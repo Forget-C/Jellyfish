@@ -108,6 +108,8 @@ try {
   await input.press('End')
   for (let i = 0; i < 5; i++) await input.press('Shift+ArrowLeft')
   await button('添加场次').click()
+  await button('场次 1 操作').click()
+  await page.getByRole('menuitem', { name: '编辑场次名称' }).click()
   await page.getByLabel('场次名称').fill('雨夜')
   await button('确认本次划分').click()
   await button('确认离开').click()

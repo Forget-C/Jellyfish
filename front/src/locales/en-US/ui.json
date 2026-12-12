@@ -4996,6 +4996,7 @@
   "重试智能划分": "Retry automatic scene division",
   "放弃分析": "Discard analysis",
   "{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字": "{{count}} scenes · {{covered}} characters covered · {{missing}} unassigned",
+  "场次分布": "Scene distribution",
   "定位未覆盖原文": "Locate unassigned text",
   "查看原文": "View source text",
   "场次列表": "Scene list",

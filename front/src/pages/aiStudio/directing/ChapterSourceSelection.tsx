@@ -70,7 +70,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
   useLayoutEffect(() => {
     if (!locate) return
     setNative(false)
-    const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-source-start="' + locate.start + '"]')?.scrollIntoView({ block: 'center' }))
+    const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-source-start="' + locate.start + '"]')?.scrollIntoView({ block: 'start' }))
     return () => cancelAnimationFrame(frame)
   }, [locate])
   const previousPending = useRef(pendingSpan)

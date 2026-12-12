@@ -66,6 +66,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const [span, setSpan] = useState<SourceSpan>()
   const [focus, setFocus] = useState<string | undefined>(initialFocus)
   const [edit, setEdit] = useState<RangeEdit>()
+  const [renaming, setRenaming] = useState<string>()
   const [fontSize, setFontSize] = useState(16)
   const [list, showList] = useState(false)
   const [locate, setLocate] = useState<SourceSpan>()
@@ -133,7 +134,12 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     start, end, text: chars.slice(start, end).join('').trim(),
   })).filter(gap => gap.text)
   const missing = gaps.reduce((count, gap) => count + gap.end - gap.start, 0)
+  const segments = [
+    ...scenes.map((scene, i) => ({ ...scene.span, id: scene.id, label: uiText("场次 {{n}}", { n: i + 1 }) })),
+    ...gaps.map(gap => ({ ...gap, id: undefined, label: uiText("未覆盖原文") + ` ${gap.start + 1}–${gap.end}` })),
+  ].sort((a, b) => a.start - b.start)
   const showSource = (range: SourceSpan, id?: string) => {
+    if (id) document.getElementById('division-row-' + id)?.scrollIntoView({ block: 'nearest' })
     setFocus(id)
     setLocate({ start: range.start, end: range.end })
     showList(false)
@@ -249,14 +255,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     </>, actions)}
     <PageToolbar className="management-division-heading">
       {reason && <span role="status">{reason}</span>}
-      <Space wrap>
-        <span>{uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count: scenes.length, covered: chars.length - missing, missing })}</span>
-        {partial && <Button onClick={() => {
-          const i = gaps.findIndex(gap => gap.start === locate?.start)
-          showSource(gaps[(i + 1) % gaps.length])
-        }}>{uiText("定位未覆盖原文")}</Button>}
-        <Button className="storyboard-division-toggle" onClick={() => showList(!list)}>{list ? uiText("查看原文") : uiText("场次列表")}</Button>
-      </Space>
+      <Button className="storyboard-division-toggle" onClick={() => showList(!list)}>{list ? uiText("查看原文") : uiText("场次列表")}</Button>
     </PageToolbar>
     <WorkspaceScrollPanel className="management-division">
       {error && <Alert type="error" message={error} />}
@@ -276,7 +275,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       <div className={list ? 'storyboard-division-columns show-list' : 'storyboard-division-columns show-source'}>
         <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
           marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
-          readOnly={readOnly} fontSize={fontSize} locate={locate} onSelect={select} onScene={showScene} actions={<>
+          readOnly={readOnly} fontSize={fontSize} locate={locate} preserveFocusScroll={!!locate} onSelect={select} onScene={showScene} actions={<>
             <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
             <Button disabled={saving || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
@@ -299,13 +298,26 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </>}
           </>} />
         <div className="storyboard-division-scenes">
+          <div className="storyboard-division-summary">
+            <span>{uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count: scenes.length, covered: chars.length - missing, missing })}</span>
+            {partial && <Button type="link" onClick={() => {
+              const i = gaps.findIndex(gap => gap.start === locate?.start)
+              showSource(gaps[(i + 1) % gaps.length])
+            }}>{uiText("定位未覆盖原文")}</Button>}
+            {!!scenes.length && <div role="group" aria-label={uiText("场次分布")} className="storyboard-distribution">
+              {segments.map(segment => <button key={segment.start} type="button" title={segment.label} aria-label={segment.label}
+                aria-pressed={segment.id ? segment.id === focus : locate?.start === segment.start}
+                data-gap={!segment.id} onClick={() => showSource(segment, segment.id)}
+                style={{ left: segment.start / chars.length * 100 + '%', width: (segment.end - segment.start) / chars.length * 100 + '%' }} />)}
+            </div>}
+          </div>
           {!scenes.length && <p>{uiText("还没有场次")}</p>}
           {scenes.map((scene, i) => <article key={scene.id} id={'division-row-' + scene.id}
             aria-label={uiText("场次 {{n}}", { n: i + 1 })} data-active={focus === scene.id}>
-            <header>
-              <strong>{i + 1}</strong>
-              <Input disabled={locked} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
+            {renaming === scene.id ? (
+              <Input autoFocus disabled={locked} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
                 onBlur={event => {
+                  if (scene.title.trim()) setRenaming(undefined)
                   if (dirty && event.relatedTarget?.id !== 'confirm-storyboard-division') persist(scenes)
                 }}
                 onPressEnter={event => { if (!event.nativeEvent.isComposing) event.currentTarget.blur() }}
@@ -313,19 +325,27 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                   if (running) { setChecking(false); setAnalysis(undefined) }
                   setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))
                 }} />
-              <Dropdown trigger={['click']} disabled={locked || !valid} menu={{ items: [
-                { key: 'range', label: uiText("调整范围") },
-                { key: 'split', label: uiText("拆分场次") },
-                { key: 'merge', label: uiText("与后场合并"), disabled: !scenes[i + 1] },
-                { key: 'remove', label: uiText("移除场次"), danger: true },
-              ], onClick: ({ key }) => setEdit({ action: key as RangeEdit['action'], index: i, selection: span }) }}>
-                <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
-              </Dropdown>
-            </header>
-            <button type="button" aria-label={uiText("定位场次 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(scene.span, scene.id)}>
-              <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
-              <small>{uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
-            </button>
+            ) : (
+              <button type="button" className="storyboard-scene-link" aria-pressed={focus === scene.id}
+                aria-label={uiText("定位场次 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(scene.span, scene.id)}>
+                <strong>{i + 1}</strong>
+                <b title={scene.title}>{scene.title}</b>
+                <small>{uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
+                <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
+              </button>
+            )}
+            <Dropdown trigger={['click']} disabled={locked || !valid} menu={{ items: [
+              { key: 'rename', label: uiText("编辑场次名称") },
+              { key: 'range', label: uiText("调整范围") },
+              { key: 'split', label: uiText("拆分场次") },
+              { key: 'merge', label: uiText("与后场合并"), disabled: !scenes[i + 1] },
+              { key: 'remove', label: uiText("移除场次"), danger: true },
+            ], onClick: ({ key }) => {
+              if (key === 'rename') setRenaming(scene.id)
+              else setEdit({ action: key as RangeEdit['action'], index: i, selection: span })
+            } }}>
+              <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
+            </Dropdown>
           </article>)}
         </div>
       </div>
