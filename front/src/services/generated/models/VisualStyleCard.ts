@@ -19,3 +19,4 @@ export type VisualStyleCard = {
     type?: 'direction.style';
     fields?: StyleDesignFields;
 };
+

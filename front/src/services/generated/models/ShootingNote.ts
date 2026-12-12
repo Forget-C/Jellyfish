@@ -15,3 +15,4 @@ export type ShootingNote = {
     choice?: 'adopt' | 'delegate' | 'skip' | 'review';
     source?: 'user' | 'check';
 };
+

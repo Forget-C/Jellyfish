@@ -16,3 +16,4 @@ export type TextSimplificationRequest = {
     request_id: string;
     chapter_id?: (string | null);
 };
+

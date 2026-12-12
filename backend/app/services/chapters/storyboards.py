@@ -13,6 +13,7 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
+from app.services.chapters.storyboard_context import SceneContext
 from app.models.task import Task
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
@@ -44,6 +45,7 @@ class SceneRun(Contract):
 
     scene_id: str
     task_id: str
+    context: SceneContext | None = None
     status: str
     continuity: SceneContinuity | None = None
     error: str | None = None
@@ -59,6 +61,7 @@ class DraftRead(DivisionEdit):
     raw_text: str
     canvas_id: str | None = None
     delivered: bool = False
+    contexts: dict[str, SceneContext] = Field(default_factory=dict)
     runs: list[SceneRun] = Field(default_factory=list)
 
 
@@ -67,7 +70,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     if row.stage == 'delivered':
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
-    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, source_version=sha256(row.raw_text.encode()).hexdigest(),
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -120,6 +123,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                 and row.name == edit.name and row.stage == edit.stage):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
+    previous = {scene['id']: scene['span'] for scene in row.scenes or []}
+    row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
+                    and previous.get(scene.id) == scene.span.model_dump()}
     row.revision += 1
     row.name, row.scenes, row.stage = edit.name, content, edit.stage
     db.add(row)

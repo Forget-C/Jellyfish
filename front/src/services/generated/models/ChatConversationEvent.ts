@@ -19,3 +19,4 @@ export type ChatConversationEvent = {
     category: 'conversation';
     detail?: null;
 };
+

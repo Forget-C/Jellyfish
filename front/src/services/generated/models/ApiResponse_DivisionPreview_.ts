@@ -21,3 +21,4 @@ export type ApiResponse_DivisionPreview_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

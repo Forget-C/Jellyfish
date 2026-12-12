@@ -20,3 +20,4 @@ export type DivisionDraft = {
     exited_sequence_ids: Array<string>;
     lineage: Array<DivisionLineage>;
 };
+

@@ -21,3 +21,4 @@ export type GenerationSubmitRequest = {
     asset_references?: (Array<AssetPromptReference> | null);
     operation_input: (TextChatInput | ImageGenerationOperationInput | VideoGenerationOperationInput);
 };
+

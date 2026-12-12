@@ -18,3 +18,4 @@ export type CanvasStoryboardShot = {
     reference_uses?: Array<CanvasStoryboardReferenceUse>;
     reference_overrides?: Record<string, string>;
 };
+

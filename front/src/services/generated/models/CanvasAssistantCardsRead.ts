@@ -9,3 +9,4 @@ import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 export type CanvasAssistantCardsRead = {
     cards: Array<CanvasAssistantReadCard>;
 };
+

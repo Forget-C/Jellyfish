@@ -21,3 +21,4 @@ export type ApiResponse_SceneObjectTaskRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

@@ -21,3 +21,4 @@ export type ApiResponse_ChatTurnReceipt_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

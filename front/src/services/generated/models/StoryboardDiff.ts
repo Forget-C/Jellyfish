@@ -19,3 +19,4 @@ export type StoryboardDiff = {
     continuity_review?: (StoryboardContinuityDiff | null);
     visual_continuity_impacts?: Array<string>;
 };
+

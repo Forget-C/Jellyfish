@@ -70,3 +70,4 @@ export type CanvasAssistantExchange = {
     question_answers?: (Array<CanvasAssistantQuestionAnswer_Output> | null);
     instructions?: (Array<CanvasAssistantInstruction> | null);
 };
+

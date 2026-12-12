@@ -9,3 +9,4 @@ export type CanvasAssistantFieldRevision = {
     group_id: string;
     change_index: number;
 };
+

@@ -21,3 +21,4 @@ export type ApiResponse_CanvasModelOptionDetail_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

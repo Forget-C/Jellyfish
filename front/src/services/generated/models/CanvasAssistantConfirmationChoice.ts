@@ -11,3 +11,4 @@ export type CanvasAssistantConfirmationChoice = {
     card_id?: (string | null);
     feedback?: (string | null);
 };
+

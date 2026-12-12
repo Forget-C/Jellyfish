@@ -21,3 +21,4 @@ export type ApiResponse_CanvasAssistantLayout_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

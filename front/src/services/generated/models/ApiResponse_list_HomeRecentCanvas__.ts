@@ -21,3 +21,4 @@ export type ApiResponse_list_HomeRecentCanvas__ = {
      */
     meta?: (Record<string, any> | null);
 };
+

@@ -36,3 +36,4 @@ export type CanvasResolvedOutput = {
     result_set_id?: (string | null);
     design_sources?: Array<DesignMediaOrigin>;
 };
+

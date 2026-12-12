@@ -21,3 +21,4 @@ export type EnvironmentActivityCard = {
     empty_space?: ReferenceDesignField;
     reason?: ReferenceDesignField;
 };
+

@@ -10,3 +10,4 @@ export type CanvasAssistantGroupReference = {
     name: string;
     card_ids: Array<string>;
 };
+

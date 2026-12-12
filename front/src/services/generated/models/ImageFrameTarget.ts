@@ -9,3 +9,4 @@ export type ImageFrameTarget = {
     binding_id: string;
     state_id: string;
 };
+

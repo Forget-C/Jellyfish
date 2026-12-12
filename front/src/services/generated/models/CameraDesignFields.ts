@@ -13,3 +13,4 @@ export type CameraDesignFields = {
     lens_effect?: ReferenceDesignField;
     support?: ReferenceDesignField;
 };
+

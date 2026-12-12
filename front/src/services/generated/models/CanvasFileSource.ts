@@ -7,3 +7,4 @@ export type CanvasFileSource = {
     name: string;
     deleted: boolean;
 };
+

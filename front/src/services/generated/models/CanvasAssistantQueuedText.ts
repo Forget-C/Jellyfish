@@ -8,3 +8,4 @@
 export type CanvasAssistantQueuedText = {
     text: string;
 };
+

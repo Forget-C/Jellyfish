@@ -33,3 +33,4 @@ export type CharacterPerformanceCard = {
     exit_state?: ReferenceDesignField;
     avoid?: ReferenceDesignField;
 };
+

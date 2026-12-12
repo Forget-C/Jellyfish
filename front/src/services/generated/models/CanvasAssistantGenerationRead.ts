@@ -19,3 +19,4 @@ export type CanvasAssistantGenerationRead = {
     omitted_references?: Array<string>;
     omitted_parameters?: Array<string>;
 };
+

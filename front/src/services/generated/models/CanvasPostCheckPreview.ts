@@ -17,3 +17,4 @@ export type CanvasPostCheckPreview = {
     observation_method?: 'text' | 'image' | 'video_frame' | 'video_sequence' | 'video_mixed';
     reason?: (string | null);
 };
+

@@ -51,3 +51,4 @@ export type CostumeCreate = {
      */
     patterns_accessories?: (string | null);
 };
+

@@ -13,3 +13,4 @@ export type StoryboardQuestion = {
     suggestion: string;
     shot_ids: Array<string>;
 };
+

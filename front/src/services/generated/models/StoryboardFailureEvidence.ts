@@ -13,3 +13,4 @@ export type StoryboardFailureEvidence = {
     shot_count: (number | null);
     diagnostics: Array<string>;
 };
+

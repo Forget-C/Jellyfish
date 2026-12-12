@@ -20,3 +20,4 @@ export type CanvasPrecheck = {
     preview_token?: (string | null);
     automatic_checks?: Array<CanvasAutomaticCheckEstimate>;
 };
+

@@ -1,0 +1,20 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SourceSpan } from './SourceSpan';
+/**
+ * 经用户确认的项目主图身份。
+ */
+export type AdoptedObject = {
+    id: string;
+    kind: 'character' | 'scene' | 'prop';
+    name: string;
+    description: string;
+    excerpt: string;
+    span: SourceSpan;
+    suggested_asset_id?: (string | null);
+    asset_id?: (string | null);
+    image_file_id?: (string | null);
+};
+

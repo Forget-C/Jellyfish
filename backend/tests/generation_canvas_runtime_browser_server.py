@@ -222,6 +222,12 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text') == '窗外大雨。' and 'mode' not in args:
+            return SimpleNamespace(content=json.dumps({'objects': [{'name': '小雨', 'kind': 'character', 'excerpt': '窗外'}]}))
+        if args.get('script_text') == '窗外大雨。' and args.get('objects'):
+            assert args['shooting_notes'][0]['text'] == '雨景使用低机位'
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
+                'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '大雨。', '窗外') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}))
         assert '前门的阿同' in args['script_text']
@@ -675,7 +681,8 @@ async def prepare():
             db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
                             content_type='image/png'))
             await db.flush()
-            db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image'))
+            db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image',
+                                  is_primary=os.environ.get('CANVAS_TEST_CONTEXT') == '1'))
             Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], 'asset.png').write_bytes(b64decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='))
 

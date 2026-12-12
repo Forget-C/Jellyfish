@@ -11,3 +11,4 @@ export type DivisionAnalysis = {
     status: string;
     candidates: Array<DraftScene>;
 };
+

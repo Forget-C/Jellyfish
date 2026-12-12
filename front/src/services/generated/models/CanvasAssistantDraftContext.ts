@@ -16,3 +16,4 @@ export type CanvasAssistantDraftContext = {
     card_ids?: Array<string>;
     layout_positions?: (Record<string, CanvasAssistantPoint> | null);
 };
+

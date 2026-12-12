@@ -17,3 +17,4 @@ export type CanvasCheckBasis = {
     input: CanvasCompiledInput;
     observed_model_inputs?: Array<string>;
 };
+

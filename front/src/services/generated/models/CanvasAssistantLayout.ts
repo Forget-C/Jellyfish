@@ -16,3 +16,4 @@ export type CanvasAssistantLayout = {
     placement?: ((MoveCanvasCards | ArrangeCanvasCards) | null);
     group?: (CanvasAssistantGrouping | null);
 };
+

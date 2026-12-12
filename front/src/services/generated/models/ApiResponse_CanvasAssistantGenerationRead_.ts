@@ -21,3 +21,4 @@ export type ApiResponse_CanvasAssistantGenerationRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

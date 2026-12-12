@@ -21,3 +21,4 @@ export type ApiResponse_StoryboardDiff_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

@@ -16,3 +16,4 @@ export type CanvasCheckResult = {
     text_evidence?: Array<CanvasCheckTextEvidence>;
     observed_media?: Array<CanvasCheckMediaObservation>;
 };
+

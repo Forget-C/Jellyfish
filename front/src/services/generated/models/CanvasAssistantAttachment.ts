@@ -16,3 +16,4 @@ export type CanvasAssistantAttachment = {
     audio_start_ms?: (number | null);
     audio_end_ms?: (number | null);
 };
+

@@ -12,3 +12,4 @@ export type CanvasCardOutputs = {
     outputs: Array<CanvasResolvedOutput>;
     candidates: Array<CanvasResolvedOutput>;
 };
+

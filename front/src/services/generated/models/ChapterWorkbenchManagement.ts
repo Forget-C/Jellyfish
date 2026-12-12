@@ -13,3 +13,4 @@ export type ChapterWorkbenchManagement = {
     sequences: Array<WorkbenchSceneSummary>;
     historical_sequences: Array<WorkbenchSceneSummary>;
 };
+

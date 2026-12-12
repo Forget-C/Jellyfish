@@ -9,3 +9,4 @@ export type ShootingExplanationSave = {
     expected_version: number;
     preparation: ShootingPreparation_Input;
 };
+

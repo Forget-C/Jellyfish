@@ -20,3 +20,4 @@ export type ApiResponse_bool_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

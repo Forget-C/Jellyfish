@@ -29,3 +29,4 @@ export type VideoModelCard = {
     config?: VideoModelConfig;
     design_media_uses?: Array<DesignMediaUse>;
 };
+

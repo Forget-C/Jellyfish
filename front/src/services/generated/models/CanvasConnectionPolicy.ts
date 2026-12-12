@@ -16,3 +16,4 @@ export type CanvasConnectionPolicy = {
     disconnect: 'protect' | 'release' | 'confirm_frame';
     message: string;
 };
+

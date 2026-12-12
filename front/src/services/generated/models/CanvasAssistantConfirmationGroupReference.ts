@@ -10,3 +10,4 @@ export type CanvasAssistantConfirmationGroupReference = {
     group_id?: (string | null);
     decision_id?: (string | null);
 };
+

@@ -15,3 +15,4 @@ export type CanvasRead = {
     source_changed?: (boolean | null);
     scene?: (CanvasSceneAssociation | null);
 };
+

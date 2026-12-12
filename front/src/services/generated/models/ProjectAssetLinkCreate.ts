@@ -13,3 +13,4 @@ export type ProjectAssetLinkCreate = {
      */
     asset_id: string;
 };
+

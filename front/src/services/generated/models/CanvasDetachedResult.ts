@@ -10,3 +10,4 @@ export type CanvasDetachedResult = {
     result_set_id: string;
     content_card_id: string;
 };
+

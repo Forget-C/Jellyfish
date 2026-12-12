@@ -21,3 +21,4 @@ export type ApiResponse_DraftRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

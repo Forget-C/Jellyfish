@@ -17,3 +17,4 @@ export type SceneCanvasSummary = {
     storyboard_review_required?: boolean;
     applied_storyboard_task_id?: (string | null);
 };
+

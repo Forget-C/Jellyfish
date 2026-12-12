@@ -10,3 +10,4 @@ export type ImmutableFactFields = {
     fact?: ReferenceDesignField;
     source_basis?: ReferenceDesignField;
 };
+

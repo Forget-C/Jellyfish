@@ -8,3 +8,4 @@
 export type LibraryCopyRequest = {
     name?: (string | null);
 };
+

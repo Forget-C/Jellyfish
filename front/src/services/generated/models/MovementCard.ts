@@ -21,3 +21,4 @@ export type MovementCard = {
     fields?: MovementDesignFields;
     phases?: Array<MovementPhase>;
 };
+

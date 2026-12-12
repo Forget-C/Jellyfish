@@ -14,3 +14,4 @@ export type CanvasAssistantConflictConfirmationChoice = {
     feedback?: (string | null);
     pending_version_ids?: (Array<string> | null);
 };
+

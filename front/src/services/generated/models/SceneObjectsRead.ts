@@ -17,3 +17,4 @@ export type SceneObjectsRead = {
     objects: Array<SceneObjectRead>;
     assets: Array<AssetSummary>;
 };
+

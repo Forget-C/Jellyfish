@@ -15,3 +15,4 @@ export type FocusDesignFields = {
     adjacent_requirements?: ReferenceDesignField;
     prohibitions?: ReferenceDesignField;
 };
+

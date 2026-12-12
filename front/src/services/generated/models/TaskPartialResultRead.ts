@@ -9,3 +9,4 @@ export type TaskPartialResultRead = {
     field: string;
     text: string;
 };
+

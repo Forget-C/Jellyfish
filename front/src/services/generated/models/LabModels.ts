@@ -7,3 +7,4 @@ export type LabModels = {
     image?: (string | null);
     video?: (string | null);
 };
+

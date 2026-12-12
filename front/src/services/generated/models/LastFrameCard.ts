@@ -10,3 +10,4 @@ export type LastFrameCard = {
     type_version?: number;
     type?: string;
 };
+

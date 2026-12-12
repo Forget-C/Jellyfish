@@ -21,3 +21,4 @@ export type ApiResponse_StoryboardBasis_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

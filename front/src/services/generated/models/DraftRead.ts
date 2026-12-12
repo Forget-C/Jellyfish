@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
+import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 /**
  * 本次流程采用的整章正文与场次范围。
@@ -17,5 +18,7 @@ export type DraftRead = {
     raw_text: string;
     canvas_id?: (string | null);
     delivered?: boolean;
+    contexts?: Record<string, SceneContext>;
     runs?: Array<SceneRun>;
 };
+

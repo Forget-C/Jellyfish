@@ -11,3 +11,4 @@ export type CanvasAssistantExecutionBudget = {
     remaining_seconds: number;
     running: boolean;
 };
+

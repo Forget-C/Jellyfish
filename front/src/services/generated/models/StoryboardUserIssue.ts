@@ -11,3 +11,4 @@ export type StoryboardUserIssue = {
     decision: string;
     context?: string;
 };
+

@@ -27,3 +27,4 @@ export type EntityNameExistenceItem = {
      */
     link_id?: (number | null);
 };
+

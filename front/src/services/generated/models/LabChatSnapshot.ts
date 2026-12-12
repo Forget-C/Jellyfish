@@ -18,3 +18,4 @@ export type LabChatSnapshot = {
     partial_reply?: string;
     question?: (ArtifactQuestion | null);
 };
+

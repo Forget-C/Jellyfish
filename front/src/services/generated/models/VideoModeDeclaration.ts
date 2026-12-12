@@ -17,3 +17,4 @@ export type VideoModeDeclaration = {
     native_audio_output?: (boolean | null);
     audio_switch?: (boolean | null);
 };
+

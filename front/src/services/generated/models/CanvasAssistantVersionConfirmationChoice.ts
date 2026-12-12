@@ -12,3 +12,4 @@ export type CanvasAssistantVersionConfirmationChoice = {
     feedback?: (string | null);
     source_id: string;
 };
+

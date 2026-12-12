@@ -8,3 +8,4 @@
 export type CanvasAssistantLayoutDecision = {
     action: 'approve' | 'reject' | 'claim' | 'applied' | 'stale';
 };
+

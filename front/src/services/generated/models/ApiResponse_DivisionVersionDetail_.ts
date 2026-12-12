@@ -21,3 +21,4 @@ export type ApiResponse_DivisionVersionDetail_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

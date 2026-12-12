@@ -16,3 +16,4 @@ export type CanvasAssistantQuestion = {
     preview?: (CanvasAssistantReadOnlyPreview | null);
     proposal_issues?: (Array<CanvasAssistantProposalIssue> | null);
 };
+

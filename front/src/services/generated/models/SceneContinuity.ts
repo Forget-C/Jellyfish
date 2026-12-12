@@ -10,4 +10,3 @@ export type SceneContinuity = {
     task_id?: (string | null);
     text: string;
 };
-

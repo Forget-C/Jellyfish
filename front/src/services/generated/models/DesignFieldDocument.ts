@@ -10,3 +10,4 @@ import type { DesignFieldText } from './DesignFieldText';
 export type DesignFieldDocument = {
     segments?: Array<(DesignFieldText | DesignFieldReference)>;
 };
+

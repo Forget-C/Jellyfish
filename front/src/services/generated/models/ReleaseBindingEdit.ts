@@ -9,3 +9,4 @@ export type ReleaseBindingEdit = {
     kind: string;
     binding_id: string;
 };
+

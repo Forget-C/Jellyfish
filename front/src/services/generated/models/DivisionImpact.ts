@@ -18,3 +18,4 @@ export type DivisionImpact = {
     cut_count: number;
     active_cut_revision_id: (string | null);
 };
+

@@ -11,3 +11,4 @@ export type CanvasDesignFieldDefinition = {
     label: string;
     default_value?: DesignField;
 };
+

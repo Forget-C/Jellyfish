@@ -8,3 +8,4 @@
 export type ConversationReset = {
     conversation_generation: number;
 };
+

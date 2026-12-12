@@ -30,3 +30,4 @@ export type ModelUpdate = {
     description?: (string | null);
     capability_profile?: (ModelCapabilityProfile_Input | null);
 };
+

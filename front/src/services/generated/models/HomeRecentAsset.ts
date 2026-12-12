@@ -12,3 +12,4 @@ export type HomeRecentAsset = {
     updated_at: string;
     thumbnail: (string | null);
 };
+

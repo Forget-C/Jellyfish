@@ -15,3 +15,4 @@ export type PropDescriptionCard = {
     source_locator?: string;
     type?: string;
 };
+

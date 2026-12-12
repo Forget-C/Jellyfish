@@ -10,3 +10,4 @@ export type CanvasAssistantGenerationReview = {
     state: 'waiting' | 'reviewing' | 'completed' | 'stopped';
     results?: Array<CanvasAssistantReviewResult>;
 };
+

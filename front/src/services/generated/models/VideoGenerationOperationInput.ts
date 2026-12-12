@@ -13,3 +13,4 @@ export type VideoGenerationOperationInput = {
     audio?: (boolean | null);
     seed?: (number | null);
 };
+

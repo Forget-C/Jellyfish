@@ -14,3 +14,4 @@ export type CanvasAssistantGenerationDifference = {
     requires_reference_confirmation?: boolean;
     requires_parameter_confirmation?: boolean;
 };
+

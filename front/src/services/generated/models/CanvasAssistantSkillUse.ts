@@ -10,3 +10,4 @@ export type CanvasAssistantSkillUse = {
     name: string;
     version: string;
 };
+

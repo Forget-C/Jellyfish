@@ -15,3 +15,4 @@ export type CanvasDraftSave = {
     start_assistant?: boolean;
     assistant_approval?: (DraftAssistantApproval | null);
 };
+

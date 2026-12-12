@@ -21,3 +21,4 @@ export type ApiResponse_PaginatedData_ChapterCanvasSummary__ = {
      */
     meta?: (Record<string, any> | null);
 };
+

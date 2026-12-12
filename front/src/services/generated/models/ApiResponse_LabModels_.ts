@@ -21,3 +21,4 @@ export type ApiResponse_LabModels_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

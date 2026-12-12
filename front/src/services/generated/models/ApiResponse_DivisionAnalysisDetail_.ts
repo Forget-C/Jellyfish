@@ -21,3 +21,4 @@ export type ApiResponse_DivisionAnalysisDetail_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

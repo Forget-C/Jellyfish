@@ -21,3 +21,4 @@ export type ApiResponse_CanvasSnapshot_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

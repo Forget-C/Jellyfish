@@ -20,3 +20,4 @@ export type ImmutableFactCard = {
     fact?: ReferenceDesignField;
     source_basis?: ReferenceDesignField;
 };
+

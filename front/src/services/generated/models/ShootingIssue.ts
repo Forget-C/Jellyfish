@@ -15,3 +15,4 @@ export type ShootingIssue = {
     suggestion?: string;
     proposed_change?: ('add' | 'update' | null);
 };
+

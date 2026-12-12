@@ -14,3 +14,4 @@ export type MovementDesignFields = {
     movement_speed?: ReferenceDesignField;
     end_frame?: ReferenceDesignField;
 };
+

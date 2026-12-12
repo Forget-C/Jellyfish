@@ -19,3 +19,4 @@ export type RenderedPromptSnapshot = {
     recommended_media?: (ImageMediaInput | VideoMediaInput_Output | null);
     warnings?: Array<string>;
 };
+

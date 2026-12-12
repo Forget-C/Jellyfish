@@ -21,3 +21,4 @@ export type ChapterConsistencyRequest = {
     request_id: string;
     chapter_id?: (string | null);
 };
+

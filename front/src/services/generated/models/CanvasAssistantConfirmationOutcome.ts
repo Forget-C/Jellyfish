@@ -13,3 +13,4 @@ export type CanvasAssistantConfirmationOutcome = {
     status: 'applied' | 'rejected' | 'retained' | 'already_satisfied' | 'pending_confirmation' | 'failed' | 'processing';
     reason?: (string | null);
 };
+

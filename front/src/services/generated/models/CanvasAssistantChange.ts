@@ -31,3 +31,4 @@ export type CanvasAssistantChange = {
     copy_of?: (string | null);
     impact_fingerprint?: (string | null);
 };
+

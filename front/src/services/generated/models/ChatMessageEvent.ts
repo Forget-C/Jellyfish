@@ -17,3 +17,4 @@ export type ChatMessageEvent = {
     category: 'message';
     detail?: (CanvasAssistantExchange | null);
 };
+

@@ -10,3 +10,4 @@ export type ChatTurnReceipt = {
      */
     cursor: number;
 };
+

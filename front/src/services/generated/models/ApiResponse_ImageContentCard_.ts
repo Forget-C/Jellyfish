@@ -21,3 +21,4 @@ export type ApiResponse_ImageContentCard_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

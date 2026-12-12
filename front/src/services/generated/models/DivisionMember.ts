@@ -13,3 +13,4 @@ export type DivisionMember = {
     span: SourceSpan;
     reconfirm_source?: boolean;
 };
+

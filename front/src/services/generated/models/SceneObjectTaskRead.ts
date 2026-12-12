@@ -12,3 +12,4 @@ export type SceneObjectTaskRead = {
     stage: string;
     error?: (string | null);
 };
+

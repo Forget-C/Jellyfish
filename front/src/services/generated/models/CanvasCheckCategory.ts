@@ -12,3 +12,4 @@ export type CanvasCheckCategory = {
     availability: 'ready' | 'unavailable' | 'not_applicable';
     reason?: (string | null);
 };
+

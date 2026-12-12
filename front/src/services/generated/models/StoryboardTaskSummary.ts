@@ -16,3 +16,4 @@ export type StoryboardTaskSummary = {
     retry_of_task_id?: (string | null);
     review_state?: ('pending' | 'incomplete' | 'passed' | 'warning' | 'conflict' | 'accepted' | 'stale' | null);
 };
+

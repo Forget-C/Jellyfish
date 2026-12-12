@@ -22,3 +22,4 @@ export type CanvasAssistantProposalResult = {
     automatic_review?: (CanvasAssistantIndependentReview | null);
     graph_resumed?: boolean;
 };
+

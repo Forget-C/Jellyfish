@@ -9,3 +9,4 @@ export type DraftAssistantApproval = {
     source_id: string;
     group_ids: Array<string>;
 };
+

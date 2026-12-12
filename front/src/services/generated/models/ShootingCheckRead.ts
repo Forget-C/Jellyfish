@@ -14,3 +14,4 @@ export type ShootingCheckRead = {
     basis_current?: boolean;
     previous_scope_text?: string;
 };
+

@@ -92,6 +92,11 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       return <section key={scene.id}>
       {draft.canvas_id ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
         onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
+      <p>{draft.contexts?.[scene.id]?.note}</p>
+      <p>{draft.contexts?.[scene.id]?.model_name}</p>
+      {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
+      {!draft.canvas_id && <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
+        + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>}
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
       {!draft.canvas_id && index > 0 && <Select disabled={busy} allowClear
         aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}

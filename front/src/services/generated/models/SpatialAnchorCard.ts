@@ -26,3 +26,4 @@ export type SpatialAnchorCard = {
     spatial_relation?: ReferenceDesignField;
     scale?: ReferenceDesignField;
 };
+

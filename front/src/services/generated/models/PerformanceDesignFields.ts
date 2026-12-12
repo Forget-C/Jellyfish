@@ -26,3 +26,4 @@ export type PerformanceDesignFields = {
     avoid?: (ReferenceDesignField | null);
     applicability?: (ReferenceDesignField | null);
 };
+

@@ -23,3 +23,4 @@ export type CanvasCheckItem = {
      */
     input_stamp?: (string | null);
 };
+

@@ -12,3 +12,4 @@ export type AnchorDesignFields = {
     spatial_relation: ReferenceDesignField;
     scale: ReferenceDesignField;
 };
+

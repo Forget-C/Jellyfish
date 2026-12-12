@@ -11,3 +11,4 @@ export type CanvasFrameConfirm = {
     expected_selection_id: (string | null);
     at_ms: number;
 };
+

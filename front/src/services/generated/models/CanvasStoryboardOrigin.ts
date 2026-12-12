@@ -13,3 +13,4 @@ export type CanvasStoryboardOrigin = {
     manually_edited?: boolean;
     applicability?: (CanvasStoryboardApplicability | null);
 };
+

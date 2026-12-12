@@ -12,3 +12,4 @@ export type CanvasSummary = {
     cover_file_id?: (string | null);
     updated_at: string;
 };
+

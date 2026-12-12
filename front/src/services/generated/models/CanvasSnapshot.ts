@@ -12,3 +12,4 @@ export type CanvasSnapshot = {
     runs: Array<CanvasRunRead>;
     current_outputs: Record<string, Array<CanvasResolvedOutput>>;
 };
+

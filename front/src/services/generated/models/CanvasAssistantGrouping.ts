@@ -7,3 +7,4 @@ export type CanvasAssistantGrouping = {
     name: string;
     card_ids: Array<string>;
 };
+

@@ -20,3 +20,4 @@ export type TaskStatusRead = {
     retry_of_task_id?: (string | null);
     supported_events?: Array<string>;
 };
+

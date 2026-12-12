@@ -11,3 +11,4 @@ export type ShootingPreparation_Input = {
     check_task_id?: (string | null);
     check_covered?: (boolean | null);
 };
+

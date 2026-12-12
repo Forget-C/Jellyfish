@@ -21,3 +21,4 @@ export type ApiResponse_ShootingCheckRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

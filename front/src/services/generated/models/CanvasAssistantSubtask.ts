@@ -18,3 +18,4 @@ export type CanvasAssistantSubtask = {
     evidence: Array<CanvasAssistantAttachment>;
     result: string;
 };
+

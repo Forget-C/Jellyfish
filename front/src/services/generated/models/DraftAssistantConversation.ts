@@ -12,3 +12,4 @@ export type DraftAssistantConversation = {
     turns?: Array<Record<string, any>>;
     model_id?: (string | null);
 };
+

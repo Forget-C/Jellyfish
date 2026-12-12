@@ -13,3 +13,4 @@ export type CanvasFixedSource = {
     source_explanations?: Array<Record<string, any>>;
     shooting_notes?: Array<Record<string, any>>;
 };
+

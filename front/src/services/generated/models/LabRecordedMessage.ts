@@ -9,3 +9,4 @@ import type { ExperimentMessageRead } from './ExperimentMessageRead';
 export type LabRecordedMessage = {
     message: ExperimentMessageRead;
 };
+

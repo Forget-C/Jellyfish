@@ -12,3 +12,4 @@ export type CanvasAssistantQueueItem = {
     state: 'queued' | 'admitted' | 'completed' | 'removed';
     message: CanvasAssistantQueuedText;
 };
+

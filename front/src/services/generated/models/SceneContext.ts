@@ -1,0 +1,16 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { AdoptedObject } from './AdoptedObject';
+/**
+ * 按场次保存用户已确认的选择。
+ */
+export type SceneContext = {
+    note?: string;
+    model_id?: (string | null);
+    model_name?: (string | null);
+    objects?: Array<AdoptedObject>;
+    reviewed_task?: (string | null);
+};
+

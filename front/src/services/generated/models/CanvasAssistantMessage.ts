@@ -27,3 +27,4 @@ export type CanvasAssistantMessage = {
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;
 };
+

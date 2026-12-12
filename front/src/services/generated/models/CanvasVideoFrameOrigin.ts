@@ -14,3 +14,4 @@ export type CanvasVideoFrameOrigin = {
     result_set_id?: (string | null);
     boundary?: (string | null);
 };
+

@@ -24,3 +24,4 @@ export type ChatSceneEvent = {
     category: 'scene';
     detail: (CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage | StoryboardQuestion | StoryboardDialogueMessage);
 };
+

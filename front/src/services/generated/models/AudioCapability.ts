@@ -9,3 +9,4 @@ export type AudioCapability = {
     declaration?: 'supported' | 'unsupported' | 'unknown';
     connected?: boolean;
 };
+

@@ -10,3 +10,4 @@ export type DesignScope = {
     phase?: (string | null);
     condition?: string;
 };
+

@@ -9,3 +9,4 @@ export type SceneObjectChoice = {
     expected_revision: number;
     asset_id?: (string | null);
 };
+

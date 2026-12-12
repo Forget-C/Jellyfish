@@ -9,3 +9,4 @@ import type { TaskDisplaySection } from './TaskDisplaySection';
 export type TaskResultPresentation = {
     sections: Array<TaskDisplaySection>;
 };
+

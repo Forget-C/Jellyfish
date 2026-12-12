@@ -9,3 +9,4 @@ export type VideoDurationRange = {
     min_seconds: number;
     max_seconds: number;
 };
+

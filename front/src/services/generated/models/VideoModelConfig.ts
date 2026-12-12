@@ -12,3 +12,4 @@ export type VideoModelConfig = {
     audio?: (boolean | null);
     seed?: (number | null);
 };
+

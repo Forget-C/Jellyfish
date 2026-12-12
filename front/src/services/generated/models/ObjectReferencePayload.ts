@@ -11,3 +11,4 @@ export type ObjectReferencePayload = {
     name: string;
     category: 'character' | 'prop' | 'costume' | 'place';
 };
+

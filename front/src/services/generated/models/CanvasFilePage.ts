@@ -16,3 +16,4 @@ export type CanvasFilePage = {
     pagination: Pagination;
     sources: Array<CanvasFileSource>;
 };
+

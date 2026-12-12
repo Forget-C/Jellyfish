@@ -6,3 +6,4 @@ export type CanvasAssistantPoint = {
     'x': number;
     'y': number;
 };
+

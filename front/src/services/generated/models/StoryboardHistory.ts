@@ -16,3 +16,4 @@ export type StoryboardHistory = {
     failure?: (StoryboardFailureEvidence | null);
     failed_suggestion?: ('regenerate' | 'closed' | null);
 };
+

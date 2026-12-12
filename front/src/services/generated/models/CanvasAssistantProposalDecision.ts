@@ -21,3 +21,4 @@ export type CanvasAssistantProposalDecision = {
     confirmation_version_choices?: (Array<CanvasAssistantVersionConfirmationChoice> | null);
     conflict_choices?: (Array<CanvasAssistantConflictConfirmationChoice> | null);
 };
+

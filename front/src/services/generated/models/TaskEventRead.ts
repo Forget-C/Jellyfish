@@ -11,3 +11,4 @@ export type TaskEventRead = {
     type: string;
     payload: Record<string, any>;
 };
+

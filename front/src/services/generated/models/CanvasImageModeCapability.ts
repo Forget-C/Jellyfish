@@ -12,3 +12,4 @@ export type CanvasImageModeCapability = {
     max_count: number;
     max_reference_images?: (number | null);
 };
+

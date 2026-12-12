@@ -14,3 +14,4 @@ export type VideoContentCard = {
     origin?: (CanvasContentOrigin | null);
     type?: string;
 };
+

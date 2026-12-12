@@ -16,3 +16,4 @@ export type CanvasAssistantReadContext = {
     observed_card_ids?: (Array<string> | null);
     layout_positions?: (Record<string, CanvasAssistantPoint> | null);
 };
+

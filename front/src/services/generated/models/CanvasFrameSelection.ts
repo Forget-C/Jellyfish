@@ -12,3 +12,4 @@ export type CanvasFrameSelection = {
     at_ms?: (number | null);
     source_changed?: boolean;
 };
+

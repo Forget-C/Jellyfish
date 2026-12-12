@@ -21,3 +21,4 @@ export type ApiResponse_DivisionSaved_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

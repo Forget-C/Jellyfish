@@ -10,3 +10,4 @@ export type DesignMediaOrigin = {
     source: OutputIdentity;
     field_id: string;
 };
+

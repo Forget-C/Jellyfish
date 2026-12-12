@@ -16,3 +16,4 @@ export type StoryboardBasisObject = {
     reference_unavailable?: boolean;
     reference_state?: ('ready' | 'unassociated' | 'missing' | 'unavailable' | null);
 };
+

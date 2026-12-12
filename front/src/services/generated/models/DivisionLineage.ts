@@ -9,3 +9,4 @@ export type DivisionLineage = {
     sequence_id: string;
     target_keys: Array<string>;
 };
+

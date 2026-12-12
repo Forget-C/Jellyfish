@@ -15,3 +15,4 @@ export type ResolvedDesignFrameTarget = {
     frame?: (DesignField | null);
     dependencies?: Array<DesignFrameDependency>;
 };
+

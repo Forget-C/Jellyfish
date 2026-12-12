@@ -18,3 +18,4 @@ export type DivisionHistoryEntry = {
     source_task_id: (string | null);
     save_relation?: 'saved' | 'unsaved' | 'not_applicable';
 };
+

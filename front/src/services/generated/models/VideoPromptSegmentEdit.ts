@@ -9,3 +9,4 @@ export type VideoPromptSegmentEdit = {
     kind: string;
     segment_id: string;
 };
+

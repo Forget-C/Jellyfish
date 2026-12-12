@@ -14,3 +14,4 @@ export type AudioContentCard = {
     origin?: (CanvasContentOrigin | null);
     type?: string;
 };
+

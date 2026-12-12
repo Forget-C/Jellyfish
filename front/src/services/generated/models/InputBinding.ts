@@ -13,3 +13,4 @@ export type InputBinding = {
     subject_name?: (string | null);
     prompt_owned?: (boolean | null);
 };
+

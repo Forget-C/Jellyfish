@@ -640,7 +640,11 @@ class TaskWorker:
             result = generated.model_dump()
 
             deliver = None
-            if task.kind == "directing_object_extract":
+            if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
+                from app.services.directing.scene_objects import object_candidates
+                candidates = object_candidates(generated, task.input_snapshot["agent_input"])
+                result = {"objects": [item.model_dump(mode="json") for item in candidates]}
+            elif task.kind == "directing_object_extract":
                 from app.services.directing.scene_objects import SceneObjectService
 
                 async def deliver(db, current):

@@ -9,3 +9,4 @@ export type Body_update_project_with_cover_upload_api_v1_studio_projects__projec
      */
     settings?: string;
 };
+

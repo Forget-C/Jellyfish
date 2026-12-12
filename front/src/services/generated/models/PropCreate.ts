@@ -51,3 +51,4 @@ export type PropCreate = {
      */
     colors?: (string | null);
 };
+

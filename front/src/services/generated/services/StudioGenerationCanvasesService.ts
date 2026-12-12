@@ -346,6 +346,147 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
+     * Get Canvas Files
+     * 分页读取本画布历次保存的媒体产物。
+     * @returns ApiResponse_CanvasFilePage_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasFiles({
+        canvasId,
+        projectId = '',
+        mediaType,
+        sourceCardId,
+        usageStatus,
+        page = 1,
+        pageSize = 24,
+    }: {
+        canvasId: string,
+        projectId?: string,
+        mediaType?: (FileType | null),
+        sourceCardId?: (string | null),
+        usageStatus?: ('in_use' | 'unused' | null),
+        page?: number,
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_CanvasFilePage_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/files',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+                'media_type': mediaType,
+                'source_card_id': sourceCardId,
+                'usage_status': usageStatus,
+                'page': page,
+                'page_size': pageSize,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Select Canvas Files
+     * 读取本次筛选命中的完整文件 ID 集合。
+     * @returns ApiResponse_CanvasFileSelection_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasFilesSelect({
+        canvasId,
+        projectId = '',
+        mediaType,
+        sourceCardId,
+        usageStatus,
+    }: {
+        canvasId: string,
+        projectId?: string,
+        mediaType?: (FileType | null),
+        sourceCardId?: (string | null),
+        usageStatus?: ('in_use' | 'unused' | null),
+    }): CancelablePromise<ApiResponse_CanvasFileSelection_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/selection',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+                'media_type': mediaType,
+                'source_card_id': sourceCardId,
+                'usage_status': usageStatus,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Export Canvas Files
+     * Prepare complete originals for browser-native download.
+     * @returns ApiResponse_CanvasFileExportReady_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasFilesExport({
+        canvasId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        requestBody: CanvasFileExportRequest,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasFileExportReady_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/export',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                404: `Not Found`,
+                409: `Conflict`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Download Canvas Files
+     * Download the completed export in the same canvas scope and release the artifact.
+     * @returns binary Successful Response
+     * @throws ApiError
+     */
+    public static canvasFilesDownload({
+        canvasId,
+        downloadId,
+        projectId = '',
+    }: {
+        canvasId: string,
+        downloadId: string,
+        projectId?: string,
+    }): CancelablePromise<Blob> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/export/{download_id}',
+            path: {
+                'canvas_id': canvasId,
+                'download_id': downloadId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Set Assistant Model
      * Set the assistant model for this canvas independently of card generation.
      * @returns ApiResponse_CanvasAssistantModelSelection_ Successful Response
@@ -1193,147 +1334,6 @@ export class StudioGenerationCanvasesService {
             mediaType: 'application/json',
             errors: {
                 422: `Unprocessable Entity`,
-            },
-        });
-    }
-    /**
-     * Get Canvas Files
-     * 分页读取本画布历次保存的媒体产物。
-     * @returns ApiResponse_CanvasFilePage_ Successful Response
-     * @throws ApiError
-     */
-    public static canvasFiles({
-        canvasId,
-        projectId = '',
-        mediaType,
-        sourceCardId,
-        usageStatus,
-        page = 1,
-        pageSize = 24,
-    }: {
-        canvasId: string,
-        projectId?: string,
-        mediaType?: (FileType | null),
-        sourceCardId?: (string | null),
-        usageStatus?: ('in_use' | 'unused' | null),
-        page?: number,
-        pageSize?: number,
-    }): CancelablePromise<ApiResponse_CanvasFilePage_> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/files',
-            path: {
-                'canvas_id': canvasId,
-            },
-            query: {
-                'project_id': projectId,
-                'media_type': mediaType,
-                'source_card_id': sourceCardId,
-                'usage_status': usageStatus,
-                'page': page,
-                'page_size': pageSize,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Export Canvas Files
-     * Prepare complete originals for browser-native download.
-     * @returns ApiResponse_CanvasFileExportReady_ Successful Response
-     * @throws ApiError
-     */
-    public static canvasFilesExport({
-        canvasId,
-        requestBody,
-        projectId = '',
-    }: {
-        canvasId: string,
-        requestBody: CanvasFileExportRequest,
-        projectId?: string,
-    }): CancelablePromise<ApiResponse_CanvasFileExportReady_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/export',
-            path: {
-                'canvas_id': canvasId,
-            },
-            query: {
-                'project_id': projectId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                404: `Not Found`,
-                409: `Conflict`,
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Download Canvas Files
-     * Download the completed export in the same canvas scope and release the artifact.
-     * @returns binary Successful Response
-     * @throws ApiError
-     */
-    public static canvasFilesDownload({
-        canvasId,
-        downloadId,
-        projectId = '',
-    }: {
-        canvasId: string,
-        downloadId: string,
-        projectId?: string,
-    }): CancelablePromise<Blob> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/export/{download_id}',
-            path: {
-                'canvas_id': canvasId,
-                'download_id': downloadId,
-            },
-            query: {
-                'project_id': projectId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Select Canvas Files
-     * 读取本次筛选命中的完整文件 ID 集合。
-     * @returns ApiResponse_CanvasFileSelection_ Successful Response
-     * @throws ApiError
-     */
-    public static canvasFilesSelect({
-        canvasId,
-        projectId = '',
-        mediaType,
-        sourceCardId,
-        usageStatus,
-    }: {
-        canvasId: string,
-        projectId?: string,
-        mediaType?: (FileType | null),
-        sourceCardId?: (string | null),
-        usageStatus?: ('in_use' | 'unused' | null),
-    }): CancelablePromise<ApiResponse_CanvasFileSelection_> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/files/selection',
-            path: {
-                'canvas_id': canvasId,
-            },
-            query: {
-                'project_id': projectId,
-                'media_type': mediaType,
-                'source_card_id': sourceCardId,
-                'usage_status': usageStatus,
-            },
-            errors: {
-                422: `Validation Error`,
             },
         });
     }

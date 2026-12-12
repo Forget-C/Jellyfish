@@ -11,3 +11,4 @@ export type CanvasVisualContinuity = {
     suspended?: (CanvasContinuitySuspension | null);
     restored?: boolean;
 };
+

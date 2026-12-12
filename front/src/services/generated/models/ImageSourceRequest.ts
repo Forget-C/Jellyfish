@@ -13,3 +13,4 @@ export type ImageSourceRequest = {
     source_id?: (string | null);
     images?: Array<UploadedAssetImage>;
 };
+

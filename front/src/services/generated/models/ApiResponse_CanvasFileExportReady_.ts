@@ -21,3 +21,4 @@ export type ApiResponse_CanvasFileExportReady_ = {
      */
     meta?: (Record<string, any> | null);
 };
+

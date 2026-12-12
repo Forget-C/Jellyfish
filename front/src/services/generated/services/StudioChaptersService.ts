@@ -7,7 +7,9 @@ import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
+import type { ApiResponse_list_str__ } from '../models/ApiResponse_list_str__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
+import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
@@ -17,6 +19,7 @@ import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { GenerationRequest } from '../models/GenerationRequest';
+import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -504,6 +507,142 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Storyboard Context
+     * 确认本场拍摄解释、对象与模型。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static saveStoryboardContext({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: SceneContextEdit,
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/context',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Scene Notes
+     * 读取当前版本及范围内可供采用的拍摄解释。
+     * @returns ApiResponse_list_str__ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardSceneNotes({
+        chapterId,
+        draftId,
+        projectId,
+        sceneId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        sceneId: string,
+    }): CancelablePromise<ApiResponse_list_str__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/notes',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+                'scene_id': sceneId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Object Options
+     * 读取真实场次的提取状态和备选参考。
+     * @returns ApiResponse_ObjectOptions_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardObjectOptions({
+        chapterId,
+        draftId,
+        projectId,
+        sceneId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        sceneId: string,
+    }): CancelablePromise<ApiResponse_ObjectOptions_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/objects',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+                'scene_id': sceneId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Extract Storyboard Objects
+     * 提取当前场次的对象候选。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static extractStoryboardObjects({
+        chapterId,
+        draftId,
+        projectId,
+        sceneId,
+        requestId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        sceneId: string,
+        requestId: string,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/objects',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+                'scene_id': sceneId,
+                'request_id': requestId,
             },
             errors: {
                 422: `Validation Error`,

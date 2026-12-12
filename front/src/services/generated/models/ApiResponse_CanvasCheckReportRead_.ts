@@ -21,3 +21,4 @@ export type ApiResponse_CanvasCheckReportRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
+
