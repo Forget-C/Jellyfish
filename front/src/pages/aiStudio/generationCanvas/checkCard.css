@@ -65,3 +65,30 @@
   .generation-check-settings { grid-template-columns: minmax(0, 1fr); }
   .generation-check-post-scope { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 两个入口共用同一操作区，切换页签时只改变内容。 */
+.generation-check-editor > .ant-alert { flex: none; max-height: 20%; overflow-y: auto; }
+.generation-check-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 76px;
+  border-top: 1px solid var(--wb-border);
+  box-sizing: border-box;
+}
+.generation-check-footer > label { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 44%; }
+.generation-check-footer .ant-select { min-width: 0; flex: 1; }
+.generation-check-footer > div { flex: 1; min-width: 0; }
+.generation-check-footer p { margin: 0; font-size: 12px; color: var(--wb-muted); }
+.generation-check-footer .generation-check-actions { padding: 0; border: 0; flex-wrap: nowrap; }
+.generation-check-footer .generation-check-actions > :first-child { max-height: 60px; overflow-y: auto; }
+@media (max-width: 700px) {
+  .generation-check-footer { flex-direction: column; align-items: stretch; justify-content: center; height: 116px; gap: 8px; }
+  .generation-check-footer > label { width: auto; }
+  .generation-check-footer > div { flex: none; }
+  .generation-check-footer .generation-check-actions { gap: 8px; }
+}
+@media (max-width: 450px) {
+  .generation-check-editor .canvas-editor-tabs .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: 8px !important; }
+}
