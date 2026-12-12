@@ -970,6 +970,19 @@ class CanvasVisualContinuity(BaseModel):
     restored: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
+class CanvasStoryboardScene(BaseModel):
+    """场次卡及其在整章原文和分镜中的范围。"""
+
+    model_config = ConfigDict(extra='forbid')
+    scene_id: str
+    card_id: str
+    title: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    task_id: str
+    shot_ids: list[str]
+
+
 class CanvasStoryboard(BaseModel):
     """由工作台建立的分镜采用范围和溯源索引。"""
     model_config = ConfigDict(extra='forbid')
@@ -979,6 +992,7 @@ class CanvasStoryboard(BaseModel):
     origins: dict[str, CanvasStoryboardOrigin]
     objects: list[CanvasStoryboardObject]
     shots: list[CanvasStoryboardShot]
+    scenes: list[CanvasStoryboardScene] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity_check_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     visual_continuity: dict[str, CanvasVisualContinuity] = Field(default_factory=dict, exclude_if=lambda value: not value)
 

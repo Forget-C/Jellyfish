@@ -93,7 +93,7 @@ class CanvasStore:
             await get_or_404(self.db, Project, self.project_id, detail="Project not found")
         # 仅让轻量 ID 参与排序，避免大 JSON 文档耗尽 MySQL 排序缓冲。
         ids = list((await self.db.scalars(select(GenerationCanvas.id).where(
-            GenerationCanvas.project_id == self.project_id).order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
+            GenerationCanvas.project_id == self.project_id, GenerationCanvas.kind != 'creating').order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
         return [await self.get(canvas_id) for canvas_id in ids]
 
     def _canvas_scope(self, canvas_id: str):

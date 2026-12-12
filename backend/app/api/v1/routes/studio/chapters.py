@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
 from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
@@ -27,9 +28,9 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
-from app.schemas.generation_canvas import CanvasRead, ChapterCanvasSummary
+from app.schemas.generation_canvas import CanvasRead, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
-from app.services.chapters import storyboards
+from app.services.chapters import storyboard_delivery, storyboards, storyboard_generation
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -216,7 +217,16 @@ async def list_chapter_canvases(
 async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
                            db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboards.DraftRead]:
     """读取同章指定的独立分镜草稿。"""
-    return success_response(storyboards.read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id)))
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_generation.progress(db, row))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
+async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                      body: storyboard_generation.GenerationRequest,
+                                      db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """为已确认的场次启动可恢复的分镜任务。"""
+    return success_response(await storyboard_generation.generate(db, project_id, chapter_id, draft_id, body))
 
 
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='save_storyboard_division')
@@ -231,3 +241,18 @@ async def list_storyboard_drafts(chapter_id: str, project_id: str,
                                  db: AsyncSession = Depends(get_db)) -> ApiResponse[list[storyboards.StoryboardDraftSummary]]:
     """按项目和章节返回创建中条目。"""
     return success_response(await storyboards.list_drafts(db, project_id, chapter_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/answer', operation_id='answer_chapter_storyboard')
+async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID, task_id: str, body: StoryboardAnswer,
+                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """答复当前场次问题并继续执行。"""
+    return success_response(await storyboard_generation.answer(db, project_id, chapter_id, draft_id, task_id, body))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
+async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                     body: storyboard_delivery.DeliveryRequest,
+                                     db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[CanvasSaved]:
+    """确认当前候选并首次写入正式画布。"""
+    return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))

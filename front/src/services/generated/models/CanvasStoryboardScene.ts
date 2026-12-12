@@ -1,0 +1,16 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 场次卡及其在整章原文和分镜中的范围。
+ */
+export type CanvasStoryboardScene = {
+    scene_id: string;
+    card_id: string;
+    title: string;
+    start: number;
+    end: number;
+    task_id: string;
+    shot_ids: Array<string>;
+};

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
+import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
@@ -12,7 +13,10 @@ import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiRespo
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
+import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
+import type { GenerationRequest } from '../models/GenerationRequest';
+import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -310,6 +314,40 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Generate Chapter Storyboard
+     * 为已确认的场次启动可恢复的分镜任务。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static generateChapterStoryboard({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: GenerationRequest,
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/generate',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * List Storyboard Drafts
      * 按项目和章节返回创建中条目。
      * @returns ApiResponse_list_StoryboardDraftSummary__ Successful Response
@@ -331,6 +369,77 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Answer Chapter Storyboard
+     * 答复当前场次问题并继续执行。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static answerChapterStoryboard({
+        chapterId,
+        draftId,
+        taskId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        taskId: string,
+        projectId: string,
+        requestBody: StoryboardAnswer,
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/answer',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+                'task_id': taskId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Deliver Chapter Storyboard
+     * 确认当前候选并首次写入正式画布。
+     * @returns ApiResponse_CanvasSaved_ Successful Response
+     * @throws ApiError
+     */
+    public static deliverChapterStoryboard({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: DeliveryRequest,
+    }): CancelablePromise<ApiResponse_CanvasSaved_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/deliver',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

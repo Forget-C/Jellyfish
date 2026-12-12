@@ -777,7 +777,7 @@ class TaskWorker:
                 'structure_history': checkpoint.get('structure_history')}
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
-            if harness:
+            if harness and task.target_type != 'storyboard_draft':
                 from app.services.directing.scene_storyboard import SceneStoryboardService
                 await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
                     task, {**result, 'skills': harness.skills})
@@ -1346,6 +1346,8 @@ class TaskWorker:
         from app.services.directing.scene_storyboard import SceneStoryboardService
 
         snapshot = task.input_snapshot
+        if task.target_type == 'storyboard_draft':
+            return set()
         latest = await SceneStoryboardService(db, task.project_id).storyboard_repair_protections(
             snapshot['canvas_id'], task.target_id, lock=lock)
         return latest | set(snapshot.get('review_protected_designs', ()))

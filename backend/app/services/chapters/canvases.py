@@ -53,6 +53,7 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
     summaries = await db.execute(select(
         GenerationCanvas.id, GenerationCanvas.revision, GenerationCanvas.updated_at,
         GenerationCanvas.document['name'].as_string().label('name'),
+        GenerationCanvas.document['storyboard']['scenes'][0]['title'].as_string().label('scene_summary'),
         GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'),
     ).where(GenerationCanvas.id.in_(ids), GenerationCanvas.project_id == project_id))
     by_id = {row["id"]: ChapterCanvasSummary.model_validate(row) for row in summaries.mappings()}

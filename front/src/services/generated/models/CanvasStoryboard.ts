@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { CanvasStoryboardObject } from './CanvasStoryboardObject';
 import type { CanvasStoryboardOrigin } from './CanvasStoryboardOrigin';
+import type { CanvasStoryboardScene } from './CanvasStoryboardScene';
 import type { CanvasStoryboardShot } from './CanvasStoryboardShot';
 import type { CanvasVisualContinuity } from './CanvasVisualContinuity';
 /**
@@ -16,6 +17,7 @@ export type CanvasStoryboard = {
     origins: Record<string, CanvasStoryboardOrigin>;
     objects: Array<CanvasStoryboardObject>;
     shots: Array<CanvasStoryboardShot>;
+    scenes?: Array<CanvasStoryboardScene>;
     continuity_check_task_id?: (string | null);
     visual_continuity?: Record<string, CanvasVisualContinuity>;
 };

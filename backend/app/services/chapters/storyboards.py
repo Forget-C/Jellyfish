@@ -10,7 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
+from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
+from app.models.task import Task
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
 
 
@@ -32,16 +36,34 @@ class DivisionEdit(Contract):
     stage: Literal['division', 'configure']
 
 
+class SceneRun(Contract):
+    """草稿当前采用的场次任务。"""
+
+    scene_id: str
+    task_id: str
+    status: str
+    error: str | None = None
+    question: StoryboardQuestion | None = None
+    issues: list[StoryboardReviewIssue] = Field(default_factory=list)
+    shots: list[str] = Field(default_factory=list)
+
+
 class DraftRead(DivisionEdit):
     """本次流程采用的整章正文与场次范围。"""
 
     id: str
     raw_text: str
+    canvas_id: str | None = None
+    delivered: bool = False
+    runs: list[SceneRun] = Field(default_factory=list)
 
 
 def read_draft(row: StoryboardDraft) -> DraftRead:
     """版本只取决于本份草稿采用的正文。"""
-    return DraftRead(id=row.id, raw_text=row.raw_text, source_version=sha256(row.raw_text.encode()).hexdigest(),
+    if row.stage == 'delivered':
+        return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
+                         name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -66,6 +88,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         raise HTTPException(404, '未找到该分镜草稿')
     if not row:
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
+    if row.canvas_id:
+        raise HTTPException(409, '分镜已在生成，请刷新后继续')
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
@@ -99,11 +123,27 @@ class StoryboardDraftSummary(Contract):
     id: str
     name: str
     stage: Literal['division', 'configure']
+    progress: str | None = None
 
 
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
-    rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage).join(Chapter)
-                            .where(Chapter.id == chapter_id, Chapter.project_id == project_id)
+    rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
+                                   StoryboardDraft.task_ids).join(Chapter)
+                            .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
+                                   StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
-    return [StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage) for row in rows]
+    drafts = rows.all()
+    ids = [task_id for row in drafts for task_id in (row.task_ids or {}).values()]
+    states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status)
+                                                          .where(Task.id.in_(ids)))).all()} if ids else {}
+    summaries = []
+    for row in drafts:
+        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage)
+        for task_id in (row.task_ids or {}).values():
+            task = states[task_id]
+            item.progress = ('待答复' if task.stage == AWAITING_STORYBOARD_ANSWER else
+                             '待核对' if task.status == 'succeeded' else
+                             '生成失败' if task.status in ('failed', 'cancelled') else '生成中')
+        summaries.append(item)
+    return summaries

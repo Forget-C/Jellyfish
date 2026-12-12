@@ -400,7 +400,8 @@ class TaskService:
             raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
         canvas_revision = await self.db.scalar(select(GenerationCanvas.revision).where(
             GenerationCanvas.id == row.input_snapshot['canvas_id'], GenerationCanvas.project_id == row.project_id,
-            GenerationCanvas.sequence_id == row.target_id).with_for_update())
+            (GenerationCanvas.kind == 'creating' if row.target_type == 'storyboard_draft'
+             else GenerationCanvas.sequence_id == row.target_id)).with_for_update())
         if canvas_revision != row.input_snapshot['interactive_initial_revision']:
             raise HTTPException(409, '画布版本已更新，请刷新后重新核对')
         cursor = len(state.get('events', []))

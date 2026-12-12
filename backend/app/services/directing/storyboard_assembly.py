@@ -242,6 +242,9 @@ class StoryboardAssembly:
 
     def _source(self, excerpt: str, field_id: str | None = None, *, start: int | None = None) -> dict:
         start, end = source_span(self.args['script_text'], excerpt) if start is None else (start, start + len(excerpt))
+        if self.baseline.fixed_source.whole_chapter:
+            offset = self.args['source_start']
+            start, end = start + offset, end + offset
         return {'card_id': self.baseline.fixed_source.card_id, 'field_id': field_id,
                 'start': start, 'end': end, 'excerpt': excerpt, 'source_version': self.args['source_version']}
 

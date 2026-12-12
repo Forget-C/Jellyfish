@@ -1,3 +1,4 @@
+import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { Alert, Button, Dropdown } from 'antd'
 import { useRef, useState, useEffect } from 'react'
@@ -81,14 +82,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       setParams(next, { replace: true })
     }}>
     {error && <Alert type="error" message={error} />}
-    {draft && <>
-      <h3>{draft.name}</h3>
-      <Button onClick={() => navigate(divisionLocation(projectId, chapter.id, draft.id))}>{uiText("调整划分")}</Button>
-      {draft.scenes.map(scene => <section key={scene.id}>
-        <strong>{scene.title}</strong>
-        <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
-      </section>)}
-    </>}
+    {draft && <StoryboardGeneration key={draft.id} initial={draft} projectId={projectId} chapterId={chapter.id} />}
   </ResourceEditorFrame>
   return <ResourceEditorFrame id="chapter-canvases" open drawer drawerWidth={720}
     title={uiText("画布 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")} onClose={onClose}
@@ -111,7 +105,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             next.set('draft', item.id)
             setParams(next)
           }
-        }}>{item.name} · {item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜")}</Button>)}
+        }}>{item.name} · {item.progress || (item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}</Button>)}
       </section>}
       <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
     </div>

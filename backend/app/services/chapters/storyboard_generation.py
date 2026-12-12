@@ -1,0 +1,114 @@
+"""章节分镜从草稿提交任务，继续使用现有分镜 Worker 和检查流程。"""
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.contracts.directing.common import Contract
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
+from app.models.directing import StoryboardDraft
+from app.models.llm import ModelCategoryKey, Provider
+from app.models.studio import Chapter
+from app.models.task import Task
+from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
+from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
+from app.services.directing.storyboard_assembly import STORYBOARD_KIND
+from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.resolver import get_model_by_category
+from app.services.llm.task_execution import freeze_model_execution
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
+
+
+class GenerationRequest(Contract):
+    """核对页面所见的划分修订。"""
+
+    revision: int
+
+
+async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
+    """针对一个流程串行核实重复提交及交付请求。"""
+    scope = (StoryboardDraft.id == draft_id.hex, StoryboardDraft.chapter_id == chapter_id)
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(StoryboardDraft).where(*scope).values(updated_at=StoryboardDraft.updated_at))
+    row = await db.scalar(select(StoryboardDraft).join(Chapter).where(
+        *scope, Chapter.project_id == project_id).with_for_update().execution_options(populate_existing=True))
+    if not row:
+        raise HTTPException(404, '未找到该分镜草稿')
+    return row
+
+
+async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
+    """任务记录是运行状态与待办的唯一来源。"""
+    draft = read_draft(row)
+    if draft.delivered:
+        return draft
+    runs = []
+    for scene_id, task_id in (row.task_ids or {}).items():
+        task = await db.get(Task, task_id)
+        pending = task.stage == AWAITING_STORYBOARD_ANSWER
+        candidate = task.result if task.status == 'succeeded' else None
+        runs.append(SceneRun(
+            scene_id=scene_id, task_id=task_id, status=task.status, error=task.error_message,
+            question=task.storyboard_interaction['pending'] if pending else None,
+            issues=candidate['review']['issues'] if candidate else [],
+            shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
+        ))
+    draft.runs = runs
+    return draft
+
+
+async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead) -> Task:
+    """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
+    model = await get_model_by_category(db, ModelCategoryKey.text)
+    provider = await db.get(Provider, model.provider_id)
+    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    args = {
+        'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],
+        'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
+        'shooting_notes': [], 'objects': [], 'production_model_id': None, 'pending_modality': 'image',
+        'production_capability': None, 'model_aware_production': True, 'production_model_name': None,
+    }
+    return await TaskService(db).submit(
+        kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
+        target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
+        snapshot={'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+                  'scene_id': scene.id, 'storyboard_request': {'interactive': True},
+                  'interactive_initial_revision': canvas.revision, 'run_args': args,
+                  'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
+                  'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json')})
+
+
+async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                   body: GenerationRequest) -> DraftRead:
+    """任务受理和预建目标共用一次事务，重复提交只返回已有进度。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.revision != body.revision or row.stage != 'configure' or len(row.scenes) != 1:
+        raise HTTPException(409, '请核对当前场次划分')
+    if row.task_ids:
+        return await progress(db, row)
+    draft = read_draft(row)
+    basis = CreativeBasisCard(id=uuid4().hex, text=row.raw_text, selection_start=0,
+                              selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
+    fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter_id,
+                              chapter_version=draft.source_version, whole_chapter=True)
+    canvas = await CanvasStore(db, project_id).create(row.name, scene=SceneCanvasSeed(None, basis, fixed))
+    canvas.kind = 'creating'
+    row.canvas_id = canvas.id
+    scene = draft.scenes[0]
+    task = await submit_scene(db, draft, scene, CanvasRead(id=canvas.id, project_id=project_id,
+                              revision=canvas.revision, document=canvas.document))
+    row.task_ids = {scene.id: task.id}
+    await db.flush()
+    return await progress(db, row)
+
+
+async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                 task_id: str, body: StoryboardAnswer) -> DraftRead:
+    """只有当前草稿正在采用的任务可以继续处理答复。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
+        raise HTTPException(409, '问题已变化，请刷新后继续')
+    await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
+    return await progress(db, row)
