@@ -20,9 +20,8 @@ from tests.one_shot_cutover import cutover_client
 @pytest.mark.parametrize('action', ['repair', 'accept'])
 async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, monkeypatch, action):
     original = '张三在车旁等待。随后车辆离开。'
-    source = {'shots': [{'id': 'first', 'excerpt': '张三在车旁等待。', 'designs': [
-        {'id': 'camera', 'card_type': 'direction.camera', 'fields': {'viewpoint': {
-            'state': 'proposal', 'text': '低机位绕行', 'excerpt': '张三在车旁等待。'}}}]}, {'id': 'second', 'excerpt': '随后车辆离开。', 'designs': []}]}
+    source = {'shots': [{'id': 'first', 'excerpt': '张三在车旁等待。', 'narrative_role': {
+            'state': 'proposal', 'text': '低机位绕行', 'excerpt': '张三在车旁等待。'}}, {'id': 'second', 'excerpt': '随后车辆离开。', 'designs': []}]}
     checks, extractions = [], []
     object_calls = 0
 
@@ -47,10 +46,10 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
                 if 'recheck_shot_ids' in args:
                     result = {'issues': []}
                 else:
-                    camera = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.camera')
+                    camera = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')
                     result = {'issues': [{'kind': 'conflict', 'shot_ids': ['first', 'second'], 'requirements': '绕行会越轴',
                         'suggestion': '固定机位', 'repair_targets': [
-                            {'shot_id': 'first', 'design_id': camera['id'], 'field_id': 'viewpoint'}]}]}
+                            {'shot_id': 'first', 'design_id': camera['id'], 'field_id': 'narrative_role'}]}]}
             elif 'storyboard_draft' in args:
                 result = {'issues': []}
             else:
@@ -64,6 +63,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='saved-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='saved-image', name='gpt-image-1', category='image', provider_id='saved-provider'))
             db.add(Model(id='saved-text', name='text', category='text', provider_id='saved-provider'))
             await db.flush()
             db.add(ModelSettings(id=1, default_text_model_id='saved-text'))
@@ -73,7 +73,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
             'source_version': book['source_version'], 'span': {'start': 0, 'end': len(original)}})
         scene_path = chapter + '/sequences/' + scene['id']
         storyboards = scene_path + '/storyboards'
-        original_task = await read_data(client, 'POST', storyboards, {'request_id': 'existing', 'text_model_id': 'saved-text'})
+        original_task = await read_data(client, 'POST', storyboards, {'request_id': 'existing', 'text_model_id': 'saved-text', 'production_model_id': 'saved-image'})
         canvas_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + original_task['canvas_id']
         checks_path = scene_path + canvas_url('/canvases/') + original_task['canvas_id'] + '/continuity-check'
         worker = TaskWorker(sessions)
@@ -163,7 +163,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
                 assert (await read_data(client, 'GET', checks_path))['review_state'] == 'accepted'
             assert applied['document']['storyboard']['task_id'] == original_task['task_id']
             assert applied['document']['groups'] == before['document']['groups']
-            assert next(card for card in applied['document']['cards'] if card['type'] == 'direction.camera')['fields']['viewpoint']['text'] == (
+            assert next(card for card in applied['document']['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')['narrative_role']['text'] == (
                 '固定低机位' if action == 'repair' else '低机位绕行')
             undone = await read_data(client, 'POST', repaired_path + '/restore', {'request_id': 'undo-saved',
                 'expected_revision': applied['revision'], 'direction': 'undo', 'document': before['document']})
@@ -172,8 +172,8 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
 
             stale = await submit(checks_path, {'request_id': 'stale-check', 'expected_revision': undone['revision']})
             manual = undone['document']
-            camera = next(card for card in manual['cards'] if card['type'] == 'direction.camera')
-            camera['fields']['viewpoint'].update(text='人工改为高机位', authorship='user')
+            camera = next(card for card in manual['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')
+            camera['narrative_role'].update(text='人工改为高机位', authorship='user')
             await read_data(client, 'PUT', canvas_path, {'request_id': 'concurrent',
                 'expected_revision': undone['revision'], 'document': manual})
             checked = await work(stale)

@@ -96,7 +96,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
 
-async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False, side_object_id="alice"):
+async def save_video_inputs(runtime, provider='volcengine', segments=None, named=False, *, select_after_save=False, side_object_id="alice"):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix='/files')
     files = []
@@ -137,6 +137,10 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
         doc['cards'][-1]['model_id'] = runtime.model_id
         selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 2, 'document': doc})
         assert selected.status_code == 200, selected.text
+
+
+async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False, side_object_id="alice"):
+    await save_video_inputs(runtime, provider, segments, named, select_after_save=select_after_save, side_object_id=side_object_id)
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
     assert preview['can_run'] is can_run, preview
     if not can_run:
@@ -458,7 +462,7 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]
 
 
-async def save_video_audio(runtime, audio, declaration):
+async def save_video_audio(runtime, audio, declaration, prompt=None):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'viduq3-pro', {}
@@ -467,6 +471,9 @@ async def save_video_audio(runtime, audio, declaration):
         provider.provider_key = 'vidu'
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     doc['cards'][0].update(id='v', type='model.video', config={'ratio': '16:9', 'audio': audio})
+    if prompt:
+        doc['cards'][0]['prompt'] = {'segments': [{'id': 'scene', 'kind': 'text', 'text': prompt}]}
+        doc['cards'].append({'id': 'notes', 'type': 'content.text', 'text': '独立声音笔记：风铃响起。'})
     saved = await runtime.client.put(runtime.url, json={'request_id': 'set-audio', 'expected_revision': 1, 'document': doc})
     assert saved.status_code == 200, saved.text
     response = await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})
@@ -515,13 +522,22 @@ async def test_stale_video_audio_locates_setting_without_admitting_run(runtime):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('audio', 'declaration'), [
-    (None, {'audio_switch': False}), (True, {}), (None, {'native_audio_output': False}),
+    (None, {'audio_switch': False}), (True, {}), (False, {}), (None, {'native_audio_output': False}),
     (True, {'native_audio_output': False, 'audio_switch': False}), (False, {'native_audio_output': False}),
 ])
 @pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime, audio, declaration):
-    preview = await save_video_audio(runtime, audio, declaration)
-    assert preview['can_run'], preview
+    text = '打开信封，停顿两秒。林雪用普通话说：“回家吧。”随后推门，门铃声响起。'
+    preview = await save_video_audio(runtime, audio, declaration, text)
+    assert preview['can_run'] and preview['input']['text'] == text
+    notices = [issue for issue in preview['diagnostics'] if issue['code'] == 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE']
+    if declaration.get('native_audio_output') is False:
+        assert notices and '不支持原生声音' in notices[0]['message']
+    elif audio is False:
+        assert notices and '关闭声音' in notices[0]['message']
+    elif audio is True:
+        assert not notices
+    assert all(not item['blocks'] and '音轨' in item['message'] for item in notices)
     accepted = await runtime.client.post(runtime.url + '/runs', json={
         'request_id': 'audio-run', 'preview_token': preview['preview_token'],
     })
@@ -543,11 +559,25 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
     assert len(requests) == 1
     path, body = requests[0]
     assert path.endswith('/ent/v2/text2video')
+    assert body['prompt'] == text
     assert preview['model']['params']['audio'] is audio
     if audio is None:
         assert 'audio' not in body
     else:
         assert body['audio'] is audio
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('text', 'warning'), [
+    ('从远景推近，保持安静。', False),
+    ('无对白，无背景音乐。音效留到后期制作。', False),
+    ('没有对白，第三秒响起脚步声。', True),
+    ('她用法语低声说：“回来。”', True),
+])
+async def test_spoken_prompt_uses_only_current_body_for_audio_warning(runtime, text, warning):
+    preview = await save_video_audio(runtime, False, {}, text)
+    assert preview['can_run'] and preview['input']['text'] == text
+    assert any(issue['code'] == 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE' for issue in preview['diagnostics']) is warning
 
 
 @pytest.mark.asyncio

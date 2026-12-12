@@ -1,4 +1,4 @@
-"""R04 sends the retained video stream through the real check worker."""
+"""Video inspection sends the retained video stream through the real check worker."""
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import base64
@@ -20,8 +20,10 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('check_model', ['qwen3-vl-plus', 'qwen3.8-omni-flash'])
-async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model):
+@pytest.mark.parametrize(('check_model', 'field'), [
+    ('qwen3-vl-plus', 'prompt:motion:0'), ('qwen3.8-omni-flash', 'prompt:motion:0'), ('qwen3-vl-plus', 'change'),
+])
+async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model, field):
     if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     original = tmp_path / 'original.mp4'
@@ -42,17 +44,10 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
     client, url = runtime.client, runtime.url
     document = runtime.document
     document['cards'][0].update(id='video', type='model.video', config={'ratio': '16:9', 'seconds': 5})
-    document['cards'] += [
-        {'id': 'activity', 'type': 'direction.environment', 'activity': {'state': 'fact', 'text': '先出现红色区域，再切换为蓝色'},
-         'empty_space': {'state': 'fact', 'text': '切换前画面中心保持留白'}},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'colors': {'state': 'fact', 'text': '主要颜色可识别'}}},
-        {'id': 'check', 'type': 'review.check', 'check_model_id': 'video-check'},
+    document['cards'][0]['prompt']['segments'] = [
+        {'kind': 'text', 'id': 'motion', 'text': '必须先出现红色区域，再切换为蓝色。'},
     ]
-    document['edges'] = [
-        {'id': key, 'source_card': key, 'source_port': 'text', 'target_card': 'video', 'target_port': 'text'}
-        for key in ('activity', 'style')
-    ]
-    document['input_order'] = {'video': {'text': ['activity', 'style']}}
+    document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'video-check'})
     connect_check(document, source='video')
     await save_canvas(client, url, document, 1)
     calls = []
@@ -78,7 +73,7 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
             reply = json.dumps({'results': [{
                 'item_id': row['item_id'], 'outcome': 'conforming', 'message': '看见可定位的动作变化',
                 'visible_evidence': '开头红色区域，随后切换为蓝色',
-                'evidence_start_ms': 500, 'evidence_end_ms': 2000 if row['field_id'] == 'activity' else 4000,
+                'evidence_start_ms': 500, 'evidence_end_ms': 2000 if row['field_id'] in ('change', 'prompt:motion:0') else 4000,
             } for row in context['requirements']]})
             if check_model == 'qwen3.8-omni-flash':
                 assert body['model'] == check_model and body['stream'] is True and body['modalities'] == ['text']
@@ -150,21 +145,32 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
                 assert len((await client.get(url + '/runtime')).json()['data']['runs']) == 1
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
             document = (await client.get(url)).json()['data']['document']
-            document['cards'][1]['activity']['text'] = '修改为先蓝后红'
+            document['cards'][0]['prompt']['segments'][0]['text'] = '修改为先蓝后红'
+            document['cards'][0]['acceptance_requirements'] = [
+                {'id': 'steps', 'content': '全程只有脚步声'},
+                {'id': 'change', 'content': '由红转蓝'},
+                {'id': 'empty_space', 'content': '切换前画面中心保持留白'},
+                {'id': 'colors', 'content': '主要颜色可识别', 'scope': '首帧'},
+            ]
             await save_canvas(client, url, document, 2)
             preview = (await client.get(inspection)).json()['data']
             assert preview['observation_method'] == 'video_mixed' and preview['estimated_calls'] == 2
-            assert {item['field_id'] for item in preview['items'] if item['category'] == 'R04'} == {'activity', 'empty_space'}
+            steps = next(item for item in preview['items'] if item['field_id'] == 'steps')
+            assert steps['availability'] == 'unavailable' and '音轨未核验' in steps['reason']
+            assert steps['estimated_calls'] == 0
+            assert {item['field_id'] for item in preview['items'] if item['field_id'] not in ('steps', 'colors')} == {'prompt:motion:0', 'empty_space', 'change'}
 
+            assert 'native_audio_output' in preview['basis']['parameters'] and 'audio' in preview['basis']['parameters']
             # One request admits just the selected process field.
-            activity = next(item for item in preview['items'] if item['field_id'] == 'activity')
+            activity = next(item for item in preview['items'] if item['field_id'] == field)
             response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': activity['id']})
             assert response.status_code == 200, response.text
             await advance()
             report, = (await client.get(url + '/checks/check/reports')).json()['data']
             assert len(calls) == 1 and report['product']['result_set_id'] == product['result_set_id']
-            assert '先出现红色区域' in str(calls[0][0]) and '修改为先蓝后红' not in str(calls[0][0])
+            expected = '由红转蓝' if field == 'change' else '先出现红色区域'
+            assert expected in str(calls[0][0]) and '修改为先蓝后红' not in str(calls[0][0])
             result, = report['results']
             assert result['outcome'] == 'conforming' and '音轨未核验' in result['boundary']
             media, = result['observed_media']
@@ -212,11 +218,11 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
             assert not unavailable_result['observed_media'] and '视频序列' in unavailable_result['message']
             assert len(calls) == 3
 
-            document['cards'][3]['check_model_id'] = 'image-check'
+            document['cards'][1]['check_model_id'] = 'image-check'
             await save_canvas(client, url, document, 3)
             limited = (await client.get(inspection)).json()['data']
             assert limited['observation_method'] == 'video_frame' and limited['estimated_calls'] == 1
             assert all(item['availability'] == 'unavailable' and '视频序列' in item['reason']
-                       for item in limited['items'] if item['category'] == 'R04')
+                       for item in limited['items'] if item['field_id'] not in ('steps', 'colors'))
         finally:
             worker.text_pool.shutdown(wait=False)

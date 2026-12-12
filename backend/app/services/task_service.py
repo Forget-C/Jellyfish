@@ -108,6 +108,9 @@ class TaskService:
         source = await self._lock(task_id)
         if source is None:
             raise HTTPException(404, detail="Task not found")
+        from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
+        if source.stage == RETIRED_STAGE:
+            raise HTTPException(409, detail=EXPIRED_REASON)
         existing = await self.db.scalar(select(Task).where(
             Task.retry_of_task_id == source.id,
             Task.input_snapshot["retry_request_id"].as_string() == request_id,

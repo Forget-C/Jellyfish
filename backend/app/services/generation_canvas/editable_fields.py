@@ -5,18 +5,39 @@ import re
 
 from app.core.contracts.generation_canvas import DesignField
 from app.schemas.canvas_edit_intents import (
-    CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
+    AcceptanceRequirementEdit, CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, ReferenceNameEdit,
     VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    CreativeBasisCard, ModelCard, MovementCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
+    AcceptanceCriterionCard, AcceptanceRequirement, CreativeBasisCard, ModelCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
     TextContentCard, VideoModelCard, VideoModelConfig,
 )
+from app.services.generation_canvas.prompt_revision import apply_revision, editable_segment
 from app.services.generation_canvas.catalog import design_fields
 from app.services.generation_canvas.errors import diagnostic
 
 
 EDITABLE_CONTENT_TYPES = (TextContentCard, CreativeBasisCard, ObjectDescriptionCard)
+
+
+@dataclass
+class _Requirement:
+    card: ModelCard | AcceptanceCriterionCard
+    requirement_id: str
+
+    @property
+    def text(self) -> str:
+        return next((item.content for item in self.card.acceptance_requirements if item.id == self.requirement_id), '')
+
+    @text.setter
+    def text(self, value: str) -> None:
+        for item in self.card.acceptance_requirements:
+            if item.id == self.requirement_id:
+                item.content = value
+                return
+        self.card.acceptance_requirements.append(AcceptanceRequirement(
+            id=self.requirement_id, content=value, source='画布助手',
+        ))
 
 
 @dataclass
@@ -64,6 +85,8 @@ class _DisplayTitle:
 
 def editable_text(card, target: CanvasEditTarget, document):
     """Find a plain-text field that can be edited without replacing its references."""
+    if isinstance(target, AcceptanceRequirementEdit) and isinstance(card, (ModelCard, AcceptanceCriterionCard)):
+        return _Requirement(card, target.requirement_id)
     if isinstance(target, CardDisplayTitleEdit) and card is not None:
         return _DisplayTitle(document.display_titles, f'card:{card.id}')
     if isinstance(target, VideoDurationEdit) and isinstance(card, VideoModelCard):
@@ -73,11 +96,6 @@ def editable_text(card, target: CanvasEditTarget, document):
             return _ReferenceName(card)
     if isinstance(target, CardTextEdit) and isinstance(card, EDITABLE_CONTENT_TYPES):
         return card
-    if isinstance(target, MovementFieldEdit) and isinstance(card, MovementCard):
-        field = getattr(card.fields, target.field)
-        # A structured field can own references. This operation only edits plain text.
-        if field.document is None:
-            return field
     if isinstance(target, DesignTextFieldEdit) and card is not None:
         if any(definition.id == target.field_name for definition in design_fields(type(card))):
             field = getattr(getattr(card, 'fields', card), target.field_name, None)
@@ -87,6 +105,8 @@ def editable_text(card, target: CanvasEditTarget, document):
         isinstance(target, ModelPromptSegmentEdit)
         or isinstance(card, VideoModelCard) and isinstance(target, VideoPromptSegmentEdit)
     ):
+        if isinstance(target, ModelPromptSegmentEdit):
+            return editable_segment(document, card, target)
         return next((part for part in card.prompt.segments
                      if isinstance(part, PromptText) and part.id == target.segment_id), None)
     return None
@@ -112,12 +132,15 @@ def normalize_text(target: CanvasEditTarget, text: str) -> str:
     return text
 
 
-def apply_text(card, field, target: CanvasEditTarget, text: str) -> None:
+def apply_text(card, field, target: CanvasEditTarget, text: str, document, *, outputs=None) -> None:
     """Update editable text and record manual authorship where applicable."""
-    field.text = normalize_text(target, text)
+    if isinstance(target, ModelPromptSegmentEdit):
+        apply_revision(document, card, target, text, outputs=outputs)
+    else:
+        field.text = normalize_text(target, text)
     if isinstance(field, DesignField):
         field.authorship = 'user'
         field.extraction_context = None
         field.extraction_reason = None
-    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, (VideoDurationEdit, CardDisplayTitleEdit)):
+    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, (VideoDurationEdit, CardDisplayTitleEdit, AcceptanceRequirementEdit)):
         card.generated_prompt.edit_confirmed = True

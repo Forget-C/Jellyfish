@@ -300,6 +300,9 @@ try {
     await overview.getByRole('heading', { name: '最近更新的画布' }).waitFor({ state: 'hidden' })
   }
   await overview.close()
+  const catalog = await request(api + '/api/v1/studio/generation-canvases/' + draft.canvas_id + '/catalog' + query)
+  assert.deepEqual(catalog.cards.map(card => card.type).filter(type => type.startsWith('direction.')).sort(), ['direction.criterion', 'direction.shot'])
+  assert.ok(catalog.cards.some(card => card.type === 'review.check'))
   assert.equal(document.cards.filter(c => c.type === 'content.basis' && c.text === raw).length, 1)
   const [scene] = document.storyboard.scenes
   assert.equal(scene.title, '雨夜')
@@ -800,7 +803,11 @@ try {
   await page.setViewportSize({ width: 1366, height: 768 })
   const renumberId = crypto.randomUUID()
   const renumber = chapters + '/chapter-a/storyboard-drafts/' + renumberId
-  const three = await request(renumber + query, 'PUT', division)
+  let three = await request(renumber + query, 'PUT', division)
+  for (const scene_id of ['m', 'a']) {
+    await request(renumber + '/context' + query, 'PUT', { scene_id, revision: three.revision, model_id: 'story-video-model' })
+    three = await request(renumber + query)
+  }
   const keep = await request(renumber + '/generate' + query, 'POST', { revision: three.revision, scene_id: 'm' })
   const two = await request(renumber + query, 'PUT', { ...division, scenes: scenes.slice(1), revision: three.revision })
   await request(renumber + '/generate' + query, 'POST', { revision: two.revision })
@@ -809,9 +816,19 @@ try {
   const reordered = await request(renumber + query)
   assert.equal(reordered.runs[0].task_id, keep.runs[0].task_id)
   await request(renumber + '/deliver' + query, 'POST', { revision: two.revision, task_ids: reordered.runs.map(run => run.task_id) })
+  await page.reload()
   const renumbered = await request(api + '/api/v1/studio/generation-canvases/' + keep.canvas_id + query)
   assert.deepEqual(renumbered.document.cards.filter(card => card.type === 'direction.shot').map(card => card.name),
     ['第1场 · 镜头 01', '第2场 · 镜头 01'])
+  for (const shot of renumbered.document.storyboard.shots) {
+    const owner = renumbered.document.cards.find(card => card.id === shot.card_id)
+    assert.equal(owner.productions.length, 1)
+    assert.deepEqual(owner.productions, shot.model_card_ids.map(model_card_id => ({ model_card_id, role: 'segment' })))
+    const video = renumbered.document.cards.find(card => card.id === shot.model_card_ids[0])
+    assert.equal(video.model_id, 'story-video-model')
+    assert.ok(video.prompt.segments.some(part => part.text))
+    assert.ok(video.config.seconds > 0)
+  }
   const remainingId = crypto.randomUUID()
   const remaining = chapters + '/chapter-a/storyboard-drafts/' + remainingId
   const only = { ...scenes[1], selected: false }
@@ -876,6 +893,10 @@ try {
   const flow = chapters + '/chapter-a/storyboard-drafts/' + id
   const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script))).toString('hex')
   if (context) {
+    await request(chapters + '/chapter-a', 'PATCH', { source_explanations: [{
+      id: 'change', policy_version: 2, kind: 'explanation', source_version,
+      excerpt: '换装', start: 7, end: 9, text: '换装指换上戏服',
+    }] })
     const knownId = crypto.randomUUID()
     const known = chapters + '/chapter-a/storyboard-drafts/' + knownId
     await request(known + query, 'PUT', { ...division, name: '沿用身份', source_version,
@@ -900,8 +921,21 @@ try {
     assert.equal(current.runs[1].context.objects[0].story_id, current.runs[0].context.objects[0].id)
     await button('创建画布').click()
     await page.waitForURL('**/canvases/' + current.canvas_id)
+    await page.reload()
+    await page.getByText('章节原文', { exact: true }).first().waitFor()
     const delivered = await request(api + '/api/v1/studio/generation-canvases/' + current.canvas_id + query)
-    assert.equal(delivered.document.storyboard.objects.length, 1)
+    const { cards, storyboard, display_titles } = delivered.document
+    assert.equal(storyboard.objects.length, 1)
+    assert.deepEqual(storyboard.scenes.map(scene => [scene.start, scene.end]), [[0, 5], [5, 10]])
+    assert.deepEqual(storyboard.scenes.flatMap(scene => scene.shot_ids), storyboard.shots.map(shot => shot.shot_id))
+    for (const shot of storyboard.shots) assert.deepEqual(shot.object_ids, [storyboard.objects[0].object_id])
+    assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 0)
+    const notes = cards.filter(card => card.type === 'content.text' && card.text === '换装指换上戏服')
+    assert.equal(notes.length, 1)
+    assert.match(display_titles['card:' + notes[0].id], /原文补充解释/)
+    const noteOrigin = storyboard.origins[notes[0].id]
+    assert.equal(noteOrigin.sources[0].start, 7)
+    assert.deepEqual(noteOrigin.applicability.shot_ids, storyboard.scenes[1].shot_ids)
   }
   const beforeMerge = (await request(list)).pagination.total
   await request(flow + query, 'PUT', { ...division, name: '阿青的故事', source_version,

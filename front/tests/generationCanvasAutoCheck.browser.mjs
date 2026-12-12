@@ -43,28 +43,39 @@ try {
   const canvas = await createStoryboardCanvas(base, '完整交付后自动检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
-    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 } },
-    { id: 'shot', type: 'direction.shot', visible_result: { state: 'fact', text: '保持红色背景' } },
+    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 }, prompt: { segments: [
+      { id: 'description', kind: 'text', text: '保持红色背景' },
+    ] }, acceptance_requirements: [{ id: 'color', content: '保持红色背景' }] },
     { id: 'check', type: 'review.check', check_model_id: 'auto-vision' },
+    { id: 'other', type: 'review.check', check_model_id: 'auto-vision' },
   ], edges: [
-    { id: 'adopt', source_card: 'shot', source_port: 'text', target_card: 'm', target_port: 'text' },
     { id: 'observe', source_card: 'm', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
-  ], input_order: { m: { text: ['adopt'] }, check: { check_basis: ['observe'] } } }
+    { id: 'second', source_card: 'm', source_port: 'check_basis', target_card: 'other', target_port: 'check_basis' },
+  ], input_order: { other: { check_basis: ['second'] }, check: { check_basis: ['observe'] } } }
   await request(canvasUrl, 'PUT', { request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) })
   await request(`${api}/test/image-controls`, 'POST', { response_delay: 3 })
   await page.goto(`http://127.0.0.1:4324${storyboardCanvasPath(canvas)}`)
   await openCanvasCard(page, 'check')
   await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
   const editor = page.getByRole('region', { name: '生成后检查', exact: true })
-  const enabled = editor.getByRole('switch', { name: '完整交付后自动检查', exact: true })
+  assert.equal(await editor.getByRole('switch', { name: '完整交付后自动检查' }).count(), 0)
+  await closeCanvasDetails(page)
+  await openCanvasCard(page, 'm')
+  await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '生成检查', exact: true })
+  await dialog.getByRole('tab', { name: '自动验收', exact: true }).click()
+  const enabled = dialog.getByRole('switch', { name: '完整交付后自动检查', exact: true })
   await enabled.waitFor()
   assert.equal(await enabled.isChecked(), false)
   await enabled.check()
-  await editor.getByRole('switch', { name: '静态摄影与风格落实', exact: true }).uncheck()
+  await dialog.getByRole('button', { name: /复制检查配置/ }).first().click()
+  await dialog.getByRole('switch', { name: '静态摄影与风格落实', exact: true }).uncheck()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   for (let attempt = 0; ; attempt++) {
-    if ((await request(canvasUrl)).document.cards.find(card => card.id === 'check').auto_post_check) break
+    if ((await request(canvasUrl)).document.cards.find(card => card.id === 'm').automatic_check?.enabled) break
     assert.ok(attempt < 60, 'automatic configuration saved')
     await delay(100)
   }
@@ -75,6 +86,8 @@ try {
   await preview.getByText('完整交付后自动检查', { exact: true }).click()
   await preview.getByRole('region', { name: '本次自动生成后检查', exact: true })
     .getByText(/产物 3 份 · 图片模型检查 · 预计调用 3 次/).waitFor()
+  await preview.getByText(/明确内容与结果落实/).waitFor()
+  assert.equal(await preview.getByText(/静态摄影与风格落实/).count(), 0)
   await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   await preview.waitFor({ state: 'hidden' })
   await openCanvasCard(page, 'check')
@@ -88,7 +101,7 @@ try {
   assert.deepEqual(reports.map(row => row.product.position).sort(), [0, 1, 2])
   assert.ok(reports.every(row => row.automatic))
   assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 3)
-  const selectedReportText = await report.getByRole('combobox', { name: '选择检查报告' }).evaluate(node => node.closest('.ant-select').querySelector('.ant-select-content-value')?.textContent)
+  const selectedReportText = await report.getByRole('combobox', { name: '选择检查报告' }).evaluate(node => node.closest('.ant-select').textContent)
   assert.ok(selectedReportText, 'a concrete automatic report is selected')
   await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
   await editor.getByRole('combobox', { name: '历史产物' }).click()
@@ -96,7 +109,7 @@ try {
   await page.locator('.generation-card-editor:visible').getByRole('button', { name: '重新检查所选产物', exact: true }).click()
   await page.getByRole('tab', { name: '检查记录', exact: true }).click()
   await report.getByRole('button', { name: '查看最新报告', exact: true }).waitFor()
-  assert.equal(await report.getByRole('combobox', { name: '选择检查报告' }).evaluate(node => node.closest('.ant-select').querySelector('.ant-select-content-value')?.textContent), selectedReportText, 'first automatic report stays selected after another report arrives')
+  assert.equal(await report.getByRole('combobox', { name: '选择检查报告' }).evaluate(node => node.closest('.ant-select').textContent), selectedReportText, 'first automatic report stays selected after another report arrives')
 
   const observedReport = reports.find(row => row.product.position === 1)
   const observeIssues = async route => {
@@ -108,7 +121,11 @@ try {
   }
   const reportUrl = url => url.pathname.endsWith(`/${canvas.id}/checks/check/reports`)
   const fixedDownload = `**/files/${observedReport.product.file_id}/download`
-  const missingFile = route => route.fulfill({ status: 404, body: 'fixture withdrawn' })
+  let fixedDownloadRequested = false
+  const missingFile = route => {
+    fixedDownloadRequested = true
+    return route.fulfill({ status: 404, body: 'fixture withdrawn' })
+  }
   await page.route(reportUrl, observeIssues)
   await page.route(fixedDownload, missingFile)
   await page.reload()
@@ -128,8 +145,8 @@ try {
   await fixedProduct.click()
   await report.getByText(`固定文件 ${observedReport.product.file_id}`, { exact: true }).waitFor()
   await report.getByText(new RegExp(`运行 ${observedReport.product.run_id}.*位置 2`)).waitFor()
-  await report.getByRole('img', { name: '图片预览' }).waitFor()
-  await report.getByText('图片暂不可预览，文件仍保留', { exact: true }).waitFor()
+  await report.getByText('图片暂不可预览', { exact: true }).waitFor()
+  assert.ok(fixedDownloadRequested, 'preview requests the fixed historical file')
   await page.unroute(fixedDownload, missingFile)
   await report.getByRole('button', { name: '查看整份报告', exact: true }).waitFor()
   await closeCanvasDetails(page)
@@ -137,9 +154,46 @@ try {
   page.off('request', recordNavigationWrite)
   await page.unroute(reportUrl, observeIssues)
 
-  const skipped = await createStoryboardCanvas(base, '已失效自动检查计划')
+  const saved = await request(canvasUrl)
+  const updated = saved.document.cards.find(card => card.id === 'm')
+  updated.acceptance_requirements[0].content = '确认蓝色背景'
+  updated.prompt.segments[0].text = '蓝色背景'
+  await request(canvasUrl, 'PUT', { request_id: 'change-standard', expected_revision: saved.revision, document: saved.document })
+  await page.reload()
+  await openCanvasCard(page, 'm')
+  await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  await dialog.getByRole('tab', { name: '检查记录', exact: true }).click()
+  await report.getByText('验收标准已变化，原结论待复核', { exact: true }).waitFor()
+  await report.getByText(/本报告要求.*保持红色背景/).waitFor()
+  await report.getByRole('button', { name: '按当前标准重验此产物' }).click()
+  await editor.getByText('确认蓝色背景', { exact: true }).first().waitFor()
+  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
+  await editor.getByText(/产物 1 份.*预计调用 1 次/).first().waitFor()
+  const targetReports = storyboardCanvasApi(base, canvas.id, '/checks/m/reports')
+  const before = await request(targetReports)
+  assert.equal(before.length, 4, 'reviewing new scope is free')
+  await dialog.getByRole('button', { name: '重新检查所选产物', exact: true }).click()
+  for (let attempt = 0; ; attempt++) {
+    const after = await request(targetReports)
+    if (after.length === 5 && after[0].results.length) {
+      assert.deepEqual(after[0].product, before[0].product)
+      assert.equal(after[0].items.find(item => item.standard).standard.content, '确认蓝色背景')
+      assert.deepEqual(after.slice(1), before)
+      break
+    }
+    assert.ok(attempt < 60, 'one new report and intact history')
+    await delay(200)
+  }
+  await report.getByText(/本报告要求.*确认蓝色背景/).waitFor()
+  assert.equal(await report.getByText('验收标准已变化，原结论待复核').count(), 0)
+  await dialog.locator('button.ant-modal-close').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await closeCanvasDetails(page)
+
+  const skipped = await createStoryboardCanvas(base, '受理后重连检查卡')
   const skippedUrl = storyboardCanvasApi(base, skipped.id)
-  const skippedDocument = withFixedSource(skipped, { ...skipped.document, cards: document.cards.map(card => card.id === 'check' ? { ...card, auto_post_check: true } : card), edges: document.edges, input_order: document.input_order })
+  const skippedDocument = withFixedSource(skipped, { ...skipped.document, cards: document.cards.map(card => card.id === 'm' ? { ...card, automatic_check: { enabled: true, check_model_id: 'auto-vision' } } : card), edges: document.edges, input_order: document.input_order })
   await request(skippedUrl, 'PUT', { request_id: 'skip-seed', expected_revision: 0, document: skippedDocument })
   const skippedPreview = await request(storyboardCanvasApi(base, skipped.id, `/precheck`), 'POST', { card_id: 'm' })
   await request(storyboardCanvasApi(base, skipped.id, `/runs`), 'POST', { request_id: 'skip-run', preview_token: skippedPreview.preview_token })
@@ -148,12 +202,17 @@ try {
   const reportReads = []
   page.on('request', request => { if (new URL(request.url()).pathname.endsWith(`/${skipped.id}/checks/check/reports`)) reportReads.push(request.url()) })
   await page.goto(`http://127.0.0.1:4324${storyboardCanvasPath(skipped)}`)
-  const expired = page.locator('[data-card-id="check"]').getByRole('button', { name: /自动报告待刷新/ })
-  await expired.waitFor({ timeout: 45000 })
-  assert.deepEqual(await request(storyboardCanvasApi(base, skipped.id, `/checks/check/reports`)), [], 'invalidated original automatic plan produces no report')
+  await prepareCanvasCard(page, 'check')
+  for (let attempt = 0; ; attempt++) {
+    const history = await request(storyboardCanvasApi(base, skipped.id, '/checks/check/reports'))
+    if (history.length === 3 && history.every(row => row.results.length)) break
+    assert.ok(attempt < 90, 'automatic plan survives check card reconnection')
+    await delay(300)
+  }
+  await delay(2000)
   const stoppedAt = reportReads.length
   await delay(1600)
-  assert.equal(reportReads.length, stoppedAt, 'missing automatic reports do not poll indefinitely')
+  assert.equal(reportReads.length, stoppedAt, 'completed automatic reports do not poll indefinitely')
   console.log('automatic check preview, existing open editor updates, and three fixed products passed')
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})

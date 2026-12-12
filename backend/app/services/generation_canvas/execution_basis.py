@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 from fastapi import HTTPException
-from app.core.contracts.generation_canvas import DesignTextPayload, InputBinding
 from app.core.contracts.generation import FrozenGenerationConfig, ImageGenerationOperationInput, VideoGenerationOperationInput
 from app.core.contracts.media import ImageMediaInput, MediaReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -72,6 +71,11 @@ class CanvasBasis:
         """供检查和预览复用已解析的公开能力。"""
         return self._model_context.capability
 
+    @property
+    def canvas_id(self) -> str:
+        '''本次编译目标所属画布。'''
+        return self._document.id
+
     def submission_inputs_hash(self) -> str:
         """Bind the input and private route independently of the effective capability hashes."""
         execution = self._model_context.execution_config
@@ -137,12 +141,6 @@ class CanvasBasis:
         """Supply the same video parameters used by preflight to the admitted task."""
         return _video_parameters(self.card.config.model_dump(), self.compiled, self.capability, self._model_context.execution_config)
 
-    def adopted_design_bindings(self) -> dict[str, list[InputBinding]]:
-        """Stable direct relations of available designs included in the compiled input."""
-        used_ids = {item.source.card_id for item in self.compiled.used
-                    if item.available and isinstance(item.payload, DesignTextPayload)}
-        return {card.id: card.input_bindings for card in self._document.cards if card.id in used_ids}
-
     def observed_model_inputs(self) -> list[str]:
         """Identify adopted model outputs, including ones that have yet to be published."""
         from app.services.generation_canvas.design_dependencies import dependency_sources
@@ -158,18 +156,18 @@ class CanvasBasis:
             if isinstance(source, ModelCard):
                 observed.add(card_id)
             else:
-                pending.extend(ref.card_id for ref in dependency_sources(source, self._document.id))
+                pending.extend(ref.card_id for ref in dependency_sources(source))
         return sorted(observed)
 
     def to_snapshot(self) -> dict:
         """固定直接来源及所采用设计的有效字段来源，不遍历任意祖先。"""
         used_sources = {ref.source.card_id for ref, _ in prompt_references(self.card)}
         used_sources.update(item.source.card_id for item in self.compiled.used)
-        from app.services.generation_canvas.design_references import effective_design_references
+        from app.services.generation_canvas.design_references import design_field_references
         cards = {card.id: card for card in self._document.cards}
         for source_id in tuple(used_sources):
             if source_id in cards:
-                used_sources.update(ref.source.card_id for ref, _, _ in effective_design_references(cards[source_id], cards))
+                used_sources.update(ref.source.card_id for ref, _, _ in design_field_references(cards[source_id], effective=True))
         context = self._model_context
         return {'document': self._document.model_dump(), 'revision': self.compiled.revision,
             'include_acceptance': self._include_acceptance,
@@ -280,14 +278,13 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     if subject_warnings:
         public["subject_warnings"] = subject_warnings
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
+    if card.type == 'model.video' and compiled.video_media and model_context.capability:
+        rule = model_context.capability.video_modes.get(canvas_video_mode(compiled.video_media))
+        public['native_audio_output'] = rule.native_audio_output if rule else None
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
               'config': parameters, 'text': compiled.text,
               'used': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.used],
               'media': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.media]}
-    targets = [{'source': item.source.model_dump(), 'state': item.payload.frame_target_state.model_dump(exclude={'label'})}
-               for item in compiled.used if getattr(item.payload, 'frame_target_state', None)]
-    if targets:
-        actual['design_frame_targets'] = targets
     if card.type == 'model.video':
         actual['video_media'] = compiled.video_media.model_dump()
     return CanvasBasis(card, compiled, public, digest({'basis': actual, 'execution': model_context.execution_config}),

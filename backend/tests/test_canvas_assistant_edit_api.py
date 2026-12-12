@@ -647,12 +647,14 @@ async def assistant_edit_model(canvas_client):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('card', 'target', 'path'), [
+    ({'id': 'target', 'type': 'model.text'}, {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'},
+     ('acceptance_requirements', 0, 'content')),
     ({'id': 'target', 'type': 'content.text', 'text': '旧正文'}, {'kind': 'card_text'}, ('text',)),
     ({'id': 'target', 'type': 'model.image', 'prompt': {'segments': [
         {'kind': 'text', 'id': 'prompt', 'text': '旧正文'},
     ]}}, {'kind': 'model_prompt_segment', 'segment_id': 'prompt'}, ('prompt', 'segments', 0, 'text')),
-    ({'id': 'target', 'type': 'direction.camera', 'fields': {'position': {'text': '旧正文'}}},
-     {'kind': 'design_text_field', 'field_name': 'position'}, ('fields', 'position', 'text')),
+    ({'id': 'target', 'type': 'direction.shot', 'visible_result': {'text': '旧正文'}},
+     {'kind': 'design_text_field', 'field_name': 'visible_result'}, ('visible_result', 'text')),
 ])
 async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, card, target, path):
     if card['type'].startswith('direction.'):
@@ -698,8 +700,12 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
         'context': {'draft': draft, 'revision': saved['revision'], 'scope': 'selection', 'card_ids': ['target']},
     })
     assert response.receipt.status_code == 202, response.receipt.text
-    assert response.detail['proposal']['before'] == '旧正文'
-    assert value((await canvas_client.get(url)).json()['data']['document']) == '旧正文'
+    if target['kind'] == 'acceptance_requirement':
+        assert response.detail['proposal']['before'] == ''
+        assert not (await canvas_client.get(url)).json()['data']['document']['cards'][0].get('acceptance_requirements')
+    else:
+        assert response.detail['proposal']['before'] == '旧正文'
+        assert value((await canvas_client.get(url)).json()['data']['document']) == '旧正文'
     decided = await canvas_client.post(canvas_chat_action_url(url, '/proposals/edit-text'), json={
         'action': 'approve', 'expected_revision': saved['revision'],
     })
@@ -718,8 +724,8 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
     if scene_owned is True:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'})).json()['data']
         url = canvas_url(f"/canvases/p/{canvas['id']}")
-        card = {'id': 'target', 'type': 'direction.movement', 'fields': {'movement_speed': {'text': '快速推近'}}}
-        target = {'kind': 'movement_field', 'field': 'movement_speed'}
+        card = {'id': 'target', 'type': 'direction.shot', 'visible_result': {'text': '快速推近'}}
+        target = {'kind': 'design_text_field', 'field_name': 'visible_result'}
     else:
         canvas = (await canvas_client.post('/canvases', json={'name': '自由画布'})).json()['data']
         url = f"/canvases/{canvas['id']}"
@@ -913,7 +919,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
     reopened = (await canvas_client.get(url)).json()['data']
     actual = next(c for c in reopened['document']['cards'] if c['id'] == 'target')
     if scene_owned is True:
-        assert actual['fields']['movement_speed']['text'] == '缓慢推近'
+        assert actual['visible_result']['text'] == '缓慢推近'
     else:
         assert [part['text'] for part in actual['prompt']['segments']] == ['缓慢推近', '午夜蓝光']
     assert (await canvas_client.get(append_canvas_path(url, '/runtime'))).json()['data']['runs'] == []
@@ -1029,12 +1035,14 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     if conflict or write_conflict:
         action = 'edit'
     if action == 'release':
-        draft['cards'].append({'id': 'reference', 'type': 'content.text', 'text': '原文'})
-        draft['edges'] = [{'id': 'linked', 'source_card': 'reference', 'source_port': 'text',
-                           'target_card': 'target', 'target_port': 'text'}]
-        draft['input_order'] = {'target': {'text': ['linked']}}
-        card['input_bindings'] = [{'id': 'selected-text', 'input_port': 'text', 'source': {
-            'canvas_id': canvas['id'], 'card_id': 'reference', 'port_id': 'text', 'position': 0,
+        # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
+        card['type'] = 'model.image'
+        draft['cards'].append({'id': 'reference', 'type': 'model.image'})
+        draft['edges'] = [{'id': 'linked', 'source_card': 'reference', 'source_port': 'image',
+                           'target_card': 'target', 'target_port': 'image'}]
+        draft['input_order'] = {'target': {'image': ['linked']}}
+        card['input_bindings'] = [{'id': 'selected-image', 'input_port': 'image', 'source': {
+            'canvas_id': canvas['id'], 'card_id': 'reference', 'port_id': 'image', 'position': 0,
         }}]
     saved = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': draft})
     assert saved.status_code == 200, saved.text
@@ -1046,7 +1054,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     name = 'preview_canvas_changes'
     target = {'edit': {'kind': 'video_prompt_segment', 'segment_id': 'first'},
               'delete': {'kind': 'delete_card'},
-              'release': {'kind': 'release_binding', 'binding_id': 'selected-text'}}[action]
+              'release': {'kind': 'release_binding', 'binding_id': 'selected-image'}}[action]
     original_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):

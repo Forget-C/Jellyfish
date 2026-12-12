@@ -46,7 +46,7 @@ try {
   const probe=async(name,run,documentOverrides={},contextOptions={})=>{
     const facts={}
     const fixture=await createStoryboardCanvas(base, name)
-    const cards=[{id:'place',type:'reference.place',name:'场所',angle:'正面'}, {id:'other',type:'reference.place',name:'其他场所',angle:'正面'}, {id:'director',type:'direction.fact',scope:{},examples:[],input_bindings:[]}]
+    const cards=[{id:'place',type:'reference.place',name:'场所',angle:'正面'}, {id:'other',type:'reference.place',name:'其他场所',angle:'正面'}, {id:'director',type:'direction.shot',scope:{},input_bindings:[]}]
     const seeded=await fetch(storyboardCanvasApi(base, fixture.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: withFixedSource(fixture, { ...fixture.document, cards, edges: [], ...documentOverrides })})})
     assert.ok(seeded.ok,await seeded.text())
     const isolated=await browser.newContext({viewport:{width:1920,height:790},...contextOptions})
@@ -83,7 +83,7 @@ try {
     const picker=panel.getByRole('combobox',{name:'参考名称',exact:true});await picker.fill('保留名称');await picker.press('Enter');await delay(220)
     assert.equal(await view(),settled,'editing and save do not move viewport')
     await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'})
-    await card.press('Enter');await panel.waitFor();assert.equal(await panel.locator('.ant-select-content-value').filter({hasText:'保留名称'}).count(),1)
+    await card.press('Enter');await panel.waitFor();await panel.locator('.generation-reference-name').getByText('保留名称',{exact:true}).waitFor()
   },{}, {reducedMotion:'reduce'})
   await probe('editor follows card movement zoom and manual pan without recentering or hiding',async({card,view})=>{
     await card.press('Enter');const panel=page.locator('.generation-card-editor:visible');await panel.waitFor();await delay(220)

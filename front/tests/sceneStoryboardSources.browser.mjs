@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { openStoryboardDefaultModels, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -46,7 +46,7 @@ try {
   const { generate, url } = await prepareImageScene(request, studio, project, 'http://127.0.0.1:4327', chapter, excerpt, '前门的阿同')
   const storyboardName = '已有图片分镜'
   const task = await generate({
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', production_model_id: 'story-image-model',
   })
   await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
@@ -62,7 +62,6 @@ try {
   }
   const pending = await poll(state => !!state.document.storyboard)
   const modelCards = pending.document.storyboard.shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
   const applied = await poll(state => modelCards.every(id =>
     state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const { shots } = applied.document.storyboard
@@ -72,7 +71,8 @@ try {
     delete input.revision
     return input
   }
-  const compiledBefore = await compile()
+  const { prompt_basis_status: beforeBasis, ...compiledBefore } = await compile()
+  assert.equal(beforeBasis.find(item => item.card_id === shots[0].card_id).changed, false)
   await page.getByRole('button', { name: '适应全部', exact: true }).click()
   const card = id => page.locator(`[data-card-id="${id}"]`)
   const trigger = card(shots[0].card_id).getByRole('button', { name: '引用', exact: true })
@@ -178,6 +178,8 @@ try {
   assert.equal(await changed.inputValue(), raw.replace('原位置。', '新内容。'))
   assert.equal(await changed.evaluate(element => element.selectionStart === element.selectionEnd), true, 'changed evidence never highlights replacement text')
   assert.equal((await read()).revision, invalidSaved.revision)
-  assert.deepEqual(await compile(), compiledBefore, 'source indexes never change actual inputs')
+  const { prompt_basis_status: afterBasis, ...compiledAfter } = await compile()
+  assert.equal(afterBasis.find(item => item.card_id === shots[0].card_id).changed, true)
+  assert.deepEqual(compiledAfter, compiledBefore, 'source indexes never change actual inputs')
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 } finally { await cleanup() }

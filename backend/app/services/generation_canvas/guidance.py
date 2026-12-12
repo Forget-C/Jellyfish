@@ -1,22 +1,20 @@
 """本卡创作要求及验收关系；不检查纯文本真实性或产生审查结论。"""
 from app.core.contracts.generation_canvas import (
-    CriterionReferencePayload, CreativeControlFields, GenerationGuidanceFields, AcceptanceCriterionFields,
+    CriterionReferencePayload, AcceptanceCriterionFields,
     DesignTextPayload, OutputIdentity,
 )
-from app.schemas.generation_canvas import CanvasResolvedOutput, GuidanceDirectionCard
+from app.schemas.generation_canvas import CanvasResolvedOutput, AcceptanceCriterionCard
 from app.services.generation_canvas.formatting import scope_source_lines, design_field_line
 from app.services.generation_canvas.errors import diagnostic
 
-FIELD_TYPES = {'direction.creative_control': CreativeControlFields,
-               'direction.guidance': GenerationGuidanceFields, 'direction.criterion': AcceptanceCriterionFields}
-FIELD_LABELS = {'freedom': '创作控制程度', 'allowed_range': '允许发挥范围', 'keep': '需要保持',
-                'undecided': '待确定事项', 'priority': '编译优先级', 'reference_requirements': '参考绑定要求',
-                'sound_strategy': '声音策略', 'prohibitions': '禁止项', 'standard': '可观察判断标准'}
+
+
+FIELD_LABELS = {'standard': '可观察判断标准'}
 
 
 def publish_guidance(canvas_id, card, _adopted_inputs):
     """默认完整输出自身字段；明确字段来源沿用完整引用解析，示例不进入输出。"""
-    fields = FIELD_TYPES[card.type](**{key: getattr(card, key) for key in FIELD_TYPES[card.type].model_fields})
+    fields = AcceptanceCriterionFields(**{key: getattr(card, key) for key in AcceptanceCriterionFields.model_fields})
     lines = ['名称：' + card.name] if card.name.strip() else []
     lines.extend(design_field_line(FIELD_LABELS[key], field)
                  for key in type(fields).model_fields if (field := getattr(fields, key)).state not in ('empty', 'not_applicable') and (field.text or field.state == 'absent'))
@@ -47,7 +45,7 @@ def validate_guidance_relations(document, published, previous, *, context=None):
     from app.services.generation_canvas.design_bindings import inspect_design_bindings
     identities, names = set(), set()
     for card in document.cards:
-        if isinstance(card, GuidanceDirectionCard):
+        if isinstance(card, AcceptanceCriterionCard):
             if card.type == 'direction.criterion':
                 old = next((row.get('criterion_id') for row in previous.get('cards', []) if row['id'] == card.id), None)
                 if old and card.criterion_id != old:
@@ -61,7 +59,7 @@ def validate_guidance_relations(document, published, previous, *, context=None):
                         raise diagnostic('DUPLICATE_CRITERION_NAME', '独立验收要求名称必须唯一', {'card_id': card.id, 'path': ['name']})
                     names.add(card.name.strip())
         bindings = getattr(card, 'input_bindings', [])
-        relevant = [binding for binding in bindings if isinstance(card, GuidanceDirectionCard) or binding.input_port == 'acceptance_basis']
+        relevant = [binding for binding in bindings if isinstance(card, AcceptanceCriterionCard) or binding.input_port == 'acceptance_basis']
         if not relevant:
             continue
         for check in inspect_design_bindings(document, card, relevant, published, context=context):
@@ -69,4 +67,3 @@ def validate_guidance_relations(document, published, previous, *, context=None):
             valid = isinstance(item.payload, CriterionReferencePayload) if item and binding.input_port == 'acceptance_basis' else False
             if not check.binding_valid or not item or not valid:
                 raise diagnostic('INVALID_REQUIREMENT_BINDING', '请选择直接候选中适用的对象或验收要求', {'card_id': card.id, 'path': ['input_bindings', binding.id]})
-

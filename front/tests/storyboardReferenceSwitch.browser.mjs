@@ -124,19 +124,20 @@ try {
   doc.input_order[later] = { ...doc.input_order[later],
     subject_image: [...(doc.input_order[later].subject_image || []), 'existing-subject-edge'] }
   const carriedSource = { ...subjectSource, card_id: 'carried-source' }
+  const style = { ...subjectSource, card_id: 'shared-style', port_id: 'text' }
   doc.cards.push({ id: 'carried-source', type: 'content.image', file_id: subjectFile },
-    { id: 'shared-style', type: 'direction.style', fields: { direction: { state: 'proposal', document: { segments: [
-      { id: 'style-text', kind: 'text', text: '保留共享风格。' }, { id: 'style-image', kind: 'reference', source: carriedSource },
-    ] } } } },
-    { id: 'other-model', type: 'model.video', model_id: target.model_id, config: target.config, prompt: { segments: [] },
-      input_bindings: [{ id: 'other-style-binding', source: { ...subjectSource, card_id: 'shared-style', port_id: 'text' }, input_port: 'text' }] })
-  target.input_bindings.push({ id: 'target-style-binding', source: { ...subjectSource, card_id: 'shared-style', port_id: 'text' }, input_port: 'text' })
-  target.design_media_uses = [{ id: 'carried-subject-use', source: carriedSource, input_port: 'subject_image', subject_name: '阿同造型' }]
-  doc.edges.push({ id: 'style-carried-edge', source_card: 'carried-source', source_port: 'image', target_card: 'shared-style', target_port: 'image' },
+    { id: 'shared-style', type: 'content.text', text: '保留共享风格。' },
+    { id: 'other-model', type: 'model.video', model_id: target.model_id, config: target.config,
+      prompt: { segments: [{ id: 'other-style', kind: 'reference', binding_id: 'other-style-binding' }] },
+      input_bindings: [{ id: 'other-style-binding', source: style, input_port: 'text' }] })
+  target.prompt.segments.push({ id: 'target-style', kind: 'reference', binding_id: 'target-style-binding' })
+  target.input_bindings.push({ id: 'target-style-binding', source: style, input_port: 'text' },
+    { id: 'second-subject', source: carriedSource, input_port: 'subject_image', subject_name: '阿同造型' })
+  doc.edges.push({ id: 'second-subject-edge', source_card: 'carried-source', source_port: 'image', target_card: later, target_port: 'subject_image' },
     { id: 'target-style-edge', source_card: 'shared-style', source_port: 'text', target_card: later, target_port: 'text' },
     { id: 'other-style-edge', source_card: 'shared-style', source_port: 'text', target_card: 'other-model', target_port: 'text' })
   doc.input_order[later].text = [...(doc.input_order[later].text || []), 'target-style-edge']
-  doc.input_order['shared-style'] = { image: ['style-carried-edge'] }
+  doc.input_order[later].subject_image.push('second-subject-edge')
   doc.input_order['other-model'] = { text: ['other-style-edge'] }
   await request(canvasUrl(canvas), 'PUT', { request_id: randomUUID(), expected_revision: seed.revision, document: doc })
   const original = await request(canvasUrl(canvas))
@@ -199,10 +200,10 @@ try {
   const relation = switched.document.storyboard.visual_continuity[later]
   assert.equal(Object.values(relation.suspended.input_bindings)[0].id, subjectBinding.id)
   assert.equal(Object.values(relation.suspended.prompt_segments)[0].id, 'subject-command')
-  assert.equal(Object.values(relation.suspended.design_media_uses)[0].id, 'carried-subject-use')
-  assert.equal(after.design_media_uses.length, 0)
+  assert.ok(Object.values(relation.suspended.input_bindings).some(item => item.id === 'second-subject'))
+  assert.equal(after.input_bindings.some(binding => binding.id === 'second-subject'), false)
   assert.deepEqual(switched.document.cards.find(card => card.id === 'shared-style'), original.document.cards.find(card => card.id === 'shared-style'))
-  assert.ok((await request(canvasUrl(canvas, '/cards/other-model/compile'))).diagnostics.some(item => item.code === 'DESIGN_MEDIA_PURPOSE_REQUIRED'))
+  assert.match((await request(canvasUrl(canvas, '/cards/other-model/compile'))).text, /保留共享风格/)
   const compiled = await request(canvasUrl(canvas, '/cards/' + later + '/compile'))
   assert.equal(compiled.video_media.frames.first.file_id, frame.file_id)
   assert.equal(compiled.video_media.subjects.length, 0)

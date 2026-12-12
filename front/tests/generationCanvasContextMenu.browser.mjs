@@ -1,6 +1,6 @@
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { toggleRunHistory, closeCanvasDetails, openCanvasCard, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCanvasCard, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -92,12 +92,12 @@ try {
   const placementPath = storyboardCanvasApi(base, placement.id)
   await request(placementPath, { request_id: 'seed', expected_revision: 0, document: { ...placement.document,
     cards: [
-      { id: 'short', type: 'direction.fact', fact: { state: 'fact', text: '门朝里开。' } },
-      { id: 'long', type: 'direction.fact', fact: { state: 'fact', text: '门朝里打开再把钥匙放回桌面。'.repeat(18) } },
-      { id: 'group-head', type: 'direction.fact' },
-      { id: 'group-far', type: 'direction.fact', fact: { state: 'fact', text: '从门后进入大厅。' } },
-      { id: 'stack-head', type: 'direction.fact' },
-      { id: 'stack-far', type: 'direction.fact', fact: { state: 'fact', text: '灯光由左侧缓慢转到右侧。'.repeat(18) } },
+      { id: 'short', type: 'direction.shot', visible_result: { state: 'fact', text: '门朝里开。' } },
+      { id: 'long', type: 'direction.shot', visible_result: { state: 'fact', text: '门朝里打开再把钥匙放回桌面。'.repeat(18) } },
+      { id: 'group-head', type: 'direction.shot' },
+      { id: 'group-far', type: 'direction.shot', visible_result: { state: 'fact', text: '从门后进入大厅。' } },
+      { id: 'stack-head', type: 'direction.shot' },
+      { id: 'stack-far', type: 'direction.shot', visible_result: { state: 'fact', text: '灯光由左侧缓慢转到右侧。'.repeat(18) } },
       ...placement.document.cards,
     ],
     groups: [
@@ -116,12 +116,12 @@ try {
   const shortFact = page.locator('[data-card-id="short"]')
   await shortFact.waitFor()
   const point = locator => locator.evaluate(el => ({ x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight }))
-  await openCardList(page, '连续性与约束')
+  await openCardList(page, '叙事与镜头')
   await page.getByRole('navigation', { name: '添加卡片', exact: true })
-    .getByRole('button', { name: '不可改事实卡', exact: true }).click()
-  const newFact = page.locator('[data-card-type="direction.fact"]').filter({ hasText: '尚未填写不可改事实' })
+    .getByRole('button', { name: '镜头设计卡', exact: true }).click()
+  const newFact = page.locator('[data-card-type="direction.shot"]').filter({ hasText: '尚未填写镜头' })
   await newFact.waitFor()
-  assert.deepEqual(await point(newFact), { x: 120, y: 180, width: 360, height: 128 }, 'new empty fact fits the gap above the existing card at its measured height')
+  assert.deepEqual(await point(newFact), { x: 120, y: 180, width: 360, height: 128 }, 'new empty shot fits the gap above the existing card at its measured height')
   await page.getByRole('button', { name: '布局', exact: true }).click()
   await page.getByRole('button', { name: '展开小地图', exact: true }).click()
   await page.keyboard.press('Escape')
@@ -137,8 +137,8 @@ try {
   const viewport = page.getByLabel('生成画布视口', { exact: true })
   const duplicateModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   await viewport.press(`${duplicateModifier}+d`)
-  const shortCopy = page.locator('[data-card-type="direction.fact"][data-selected="true"]')
-  await page.waitForFunction(() => document.querySelectorAll('[data-card-type="direction.fact"]').length === 4)
+  const shortCopy = page.locator('[data-card-type="direction.shot"][data-selected="true"]')
+  await page.waitForFunction(() => document.querySelectorAll('[data-card-type="direction.shot"]').length === 4)
   assert.equal((await point(shortCopy)).height, 128)
   assert.ok((await shortCopy.boundingBox()).y >= 0, 'duplication brings a fully offscreen short copy into view')
   assert.ok((await shortFact.boundingBox()).y > beforeDuplicate.y, 'visibility uses actual copied height when deciding whether to move the viewport')
@@ -146,13 +146,13 @@ try {
   const longFact = page.locator('[data-card-id="long"]')
   await longFact.click({ button: 'right' })
   await cardMenu.getByRole('menuitem', { name: '复制副本', exact: true }).click()
-  await page.waitForFunction(() => document.querySelectorAll('[data-card-type="direction.fact"]').length === 5)
-  assert.equal((await point(page.locator('[data-card-type="direction.fact"][data-selected="true"]'))).height, (await point(longFact)).height, 'long copy uses its own full summary height')
+  await page.waitForFunction(() => document.querySelectorAll('[data-card-type="direction.shot"]').length === 5)
+  assert.equal((await point(page.locator('[data-card-type="direction.shot"][data-selected="true"]'))).height, (await point(longFact)).height, 'long copy uses its own full summary height')
   await page.getByRole('status', { name: '画布保存状态', exact: true }).filter({ hasText: '已保存' }).waitFor()
   const beforeHiddenEdit = await request(placementPath)
   await request(placementPath, { request_id: 'edit-hidden', expected_revision: beforeHiddenEdit.revision, document: { ...beforeHiddenEdit.document,
     cards: beforeHiddenEdit.document.cards.map(item => item.id === 'group-far'
-      ? { ...item, fact: { state: 'fact', text: '从门后沿走廊进入大厅。'.repeat(18) } } : item),
+      ? { ...item, visible_result: { state: 'fact', text: '从门后沿走廊进入大厅。'.repeat(18) } } : item),
   } }, 'PUT')
   await page.reload()
   const collapsed = page.locator('[data-group-id="collapsed"]')
@@ -162,7 +162,9 @@ try {
   const revealed = page.locator('[data-card-id="group-far"]')
   await revealed.waitFor()
   const revealedPoint = await point(revealed)
-  assert.deepEqual(revealedPoint, { x: 6100, y: 6000, width: 360, height: 160 }, 'unfolded member retains its position and measures current content')
+  const longHeight = (await point(longFact)).height
+  await revealed.getByText(/从门后沿走廊进入大厅/).waitFor({ state: 'attached' })
+  assert.deepEqual(revealedPoint, { x: 6100, y: 6000, width: 360, height: longHeight }, 'unfolded member retains its position and measures current content')
   const groupBounds = await point(collapsed)
   assert.ok(groupBounds.y + groupBounds.height > revealedPoint.y + revealedPoint.height, 'expanded group frame surrounds the actual member')
   const stack = page.getByRole('button', { name: '查看堆叠 尺寸堆叠', exact: true })
@@ -170,12 +172,12 @@ try {
   await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
   const unstacked = page.locator('[data-card-id="stack-far"]')
   await unstacked.waitFor()
-  assert.deepEqual(await point(unstacked), { x: 120, y: 180, width: 360, height: 160 }, 'unstacking preserves position even where a new card was placed while the member was hidden')
+  assert.deepEqual(await point(unstacked), { x: 120, y: 180, width: 360, height: longHeight }, 'unstacking preserves position even where a new card was placed while the member was hidden')
   await page.getByRole('button', { name: '适应全部', exact: true }).click()
   await page.screenshot({ path: join(output, 'placement-groups-desktop.png') })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: '适应全部', exact: true }).click()
-  assert.equal((await point(unstacked)).height, 160, 'compact height uses logical pixels after narrow fit')
+  assert.equal((await point(unstacked)).height, longHeight, 'compact height uses logical pixels after narrow fit')
   await page.screenshot({ path: join(output, 'placement-groups-narrow.png') })
   await page.setViewportSize({ width: 1440, height: 1000 })
   const imageCanvas=await request('',{name:'右键图片与引用'})
@@ -285,7 +287,10 @@ try {
   assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.generation-context-popup')),true,'keyboard reaches the third-level nodes')
   await page.keyboard.press('Tab');await menu.waitFor({state:'hidden'});assert.equal(await menu.count(),0,'Tab closes the whole menu group')
   await page.mouse.click(1300,900,{button:'right'});await menu.waitFor()
-  await toggleRunHistory(page)
+  const moreActions = page.getByRole('button', { name: '更多操作', exact: true })
+  await moreActions.click()
+  await menu.waitFor({ state: 'hidden' })
+  assert.notEqual(await moreActions.getAttribute('aria-expanded'), 'true', 'outside click dismisses the context menu only')
   assert.equal(await page.getByRole('region',{name:'画布运行历史',exact:true}).isVisible(),false,'outside click is consumed without opening history')
   await page.mouse.click(1300,900,{button:'right'})
   await menu.waitFor();const scaleBefore=await text.boundingBox()
@@ -414,7 +419,7 @@ try {
     await page.keyboard.press('Tab');await menu.waitFor({state:'hidden'})
   }
   await page.setViewportSize({width:1440,height:1000})
-  const touch=await browser.newContext({viewport:{width:390,height:400},hasTouch:true})
+  const touch=await browser.newContext({viewport:{width:390,height:310},hasTouch:true})
   const small=await touch.newPage();small.setDefaultTimeout(12000)
   await small.addInitScript(()=>{window.__ENV={BACKEND_URL:window.location.origin}})
   await small.goto(page.url());await small.getByLabel('生成画布视口',{exact:true}).waitFor()

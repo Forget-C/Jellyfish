@@ -15,10 +15,29 @@ const orderedReports = (reports: CanvasCheckReportRead[]) => [...reports].sort((
 
 export function checkApplicability(previous: CanvasCheckItem | undefined, current: CanvasCheckItem | undefined, sameTarget: boolean) {
   if (!sameTarget) return '原生成目标已变更或断开'
+  if (previous?.standard && (!current || previous.input_stamp !== current.input_stamp)) return '验收要求或输入已变化，待复核'
   if (!current) return '此项已不在当前检查范围'
   if (!previous?.input_stamp || !current.input_stamp) return '缺少逐项比较依据，可重新检查'
   if (current.availability === 'unavailable') return '依据已变化，当前暂不可执行'
   return previous.input_stamp === current.input_stamp ? '仍适用于当前输入' : '依据已变化，请重新检查'
+}
+
+/** 历史产物始终固定，只对照该条标准的来源、适用范围和内容。 */
+export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document']) {
+  const standard = item?.standard
+  if (!standard || !item || standard.id === report.id || standard.id === report.recheck?.report_id) return ''
+  const target = report.basis.target_card_id
+  const owner = item.source.card_id
+  const linked = target === owner || document.edges?.some(edge => edge.source_card === owner
+    && edge.target_card === target && edge.target_port === 'acceptance_basis')
+  const source = document.cards?.find(card => card.id === owner)
+  const current = linked && source && 'acceptance_requirements' in source
+    ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
+  if (!current || current.enabled === false || current.content !== standard.content || current.source !== standard.source
+    || current.stage !== standard.stage || current.importance !== standard.importance || current.scope !== standard.scope) {
+    return '验收标准已变化，原结论待复核'
+  }
+  return ''
 }
 
 /** 一张卡只有一个保留会话；详情关闭、编组隐藏不影响已受理检查的观察。 */
@@ -27,9 +46,12 @@ type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarge
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
   const { card: raw, document, savedRevision, documentPending, disabled, modelOutputs, automaticCheckRunId, reportTarget, editorOpen } = props
-  const card = raw as CheckCard
+  const direct = raw.type?.startsWith('model.') === true
+  const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview>()
+  const [checkModelId, setCheckModelId] = useState<string>()
+  useEffect(() => { if (!editorOpen) setCheckModelId(undefined) }, [editorOpen])
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
   const [reportSelection, setReportSelection] = useState<{ id: string; itemId?: string }>()
   const selectedReportId = reportSelection?.id
@@ -48,7 +70,7 @@ function useCheckSession(props: CheckSessionProps) {
   const { id: canvasId } = document
   const projectId = document.project_id || ''
   const cardId = card.id
-  const saved = props.savedCard?.type === 'review.check'
+  const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
   const observedKey = JSON.stringify(observedIds)
   const observedStamp = JSON.stringify(observedIds.map(id => modelOutputs?.[id]?.map(output =>
@@ -73,7 +95,7 @@ function useCheckSession(props: CheckSessionProps) {
     if (!saved || savedRevision === undefined) { setLoading(false); return }
     let active = true
     setLoading(true)
-    Promise.all([Canvases.canvasCheckPreview({ projectId, canvasId, cardId }), Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
+    Promise.all([Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId }), Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
       .then(([basis, history]) => {
         if (active) {
           setError(''); setPreview(basis.data || undefined)
@@ -83,10 +105,10 @@ function useCheckSession(props: CheckSessionProps) {
       .catch(() => { if (active) { setPreview(undefined); setError(uiText("读取检查依据或报告失败，请重试")) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId])
 
   const checking = reports.some(reportPending)
-  const targetId = document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
+  const targetId = direct ? cardId : document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
   const expectedProducts = Math.max(1, targetId ? modelOutputs?.[targetId]?.length || 0 : 0)
   // 等待本轮全部产物的自动报告，避免第一份报告完成后漏掉其余产物。
   const awaitingAutomatic = !!automaticCheckRunId && new Set(reports.filter(entry => entry.automatic && entry.product?.run_id === automaticCheckRunId).map(entry => entry.product!.position)).size < expectedProducts
@@ -112,6 +134,7 @@ function useCheckSession(props: CheckSessionProps) {
     return () => { active = false; clearTimeout(timer) }
   }, [projectId, canvasId, cardId, saved, checking, awaitingAutomatic, automaticCheckRunId, cancelling, refresh])
 
+  const modelName = (id?: string | null) => props.models?.find(model => model.id === id)?.name || id || uiText("未选择验收模型")
   const basis = preview?.basis
   const items = preview?.items || []
   const categories = preview?.categories || []
@@ -133,8 +156,14 @@ function useCheckSession(props: CheckSessionProps) {
     try {
       const response = await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: {
         expected_revision: basis.revision, basis_hash: basis.basis_hash, item_id: itemId,
+        check_model_id: preview?.check_model_id,
+        expected_calls: itemId ? items.find(item => item.id === itemId)?.estimated_calls : preview?.estimated_calls,
       } })
-      if (response.data) showReport(response.data)
+      if (response.data) {
+        showReport(response.data)
+        setCheckModelId(undefined)
+        if (direct) { setSelectedReportId(response.data.id); setTab('history') }
+      }
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据已变，请核对更新后的内容再重查") : uiText("本次检查未完成，历史报告保留"))
       setRefresh(value => value + 1)
@@ -144,7 +173,7 @@ function useCheckSession(props: CheckSessionProps) {
     if (cancelling || disabled) return
     setCancelling(true); setError('')
     try {
-      const response = await Canvases.canvasCheckCancel({ projectId, canvasId, cardId, reportId })
+      const response = await Canvases.canvasCheckCancel({ projectId, canvasId, cardId: reports.find(row => row.id === reportId)?.check_card_id || cardId, reportId })
       if (response.data) mergeReports([response.data])
     } catch { setError(uiText("取消请求结果待核实，请查看刷新后的检查状态")); setRefresh(value => value + 1) }
     finally { setCancelling(false) }
@@ -181,6 +210,7 @@ function useCheckSession(props: CheckSessionProps) {
     return source ? ('name' in source && source.name) || cardTitles[source.type || ''] || '未命名卡片' : '未连接生成目标'
   }
   const itemName = (item: CanvasCheckItem) => {
+    if (item.standard) return `${uiText(item.label)} · ${item.requirement}`
     const source = document.cards?.find(row => row.id === item.source.card_id)
     const field = source && cardDefinitions[source.type || '']?.fields.find(row => row.id === item.field_id)
     return `${cardName(item.source.card_id)} · ${field?.label || item.label}`
@@ -194,7 +224,7 @@ function useCheckSession(props: CheckSessionProps) {
   const openItem = (id: string) => { setTab('pre'); setItemTarget({ id, serial: Date.now() }) }
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
-  return { ...props, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+  return { ...props, direct, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, automaticWaitExpired, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }

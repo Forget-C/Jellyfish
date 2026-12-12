@@ -1,11 +1,11 @@
 import { uiText } from '../../../uiText'
-import type { InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, PromptText } from '../../../services/generated'
+import type { InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, PromptRequirement, PromptText } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 
 /** 编辑表面可显示来源，但保存的来源权威只在输入绑定中。 */
 export type EditorPromptReference = Omit<PromptReference, 'binding_id'> & { binding_id?: string; source: OutputIdentity }
 export type EditorPromptInstruction = Omit<PromptInstruction, 'references'> & { references?: EditorPromptReference[] }
-export type EditorPromptDocument = { segments?: ((PromptText & { literal?: boolean }) | EditorPromptReference | EditorPromptInstruction)[] }
+export type EditorPromptDocument = { segments?: ((PromptText & { literal?: boolean }) | EditorPromptReference | EditorPromptInstruction | PromptRequirement)[] }
 const key = (source: OutputIdentity) => JSON.stringify([source.canvas_id, source.card_id, source.port_id, source.object_id || source.position])
 const commandPorts: Record<string, string> = { 首帧参考: 'first_frame', 尾帧参考: 'last_frame', 关键帧参考: 'key_frame', 主体参考: 'subject_image' }
 
@@ -40,10 +40,18 @@ export function withEditorPrompt(card: GenerationCard, prompt: EditorPromptDocum
   if (!('prompt' in card)) return card
   const mentioned = new Set((card.prompt?.segments || []).flatMap(segment => segment.kind === 'reference' ? [segment.binding_id]
     : segment.kind === 'instruction' ? (segment.references || []).map(reference => reference.binding_id) : []))
-  // 正文只移除它原先引用而本次取消的绑定，保留输入区独立采用的记录。
-  const bindings: InputBinding[] = (card.input_bindings || []).filter(binding => !mentioned.has(binding.id) || binding.prompt_owned === false)
+  // 移除本次取消的正文引用，媒体仍可在输入区独立采用。
+  const bindings: InputBinding[] = (card.input_bindings || []).filter(binding => !mentioned.has(binding.id) || binding.prompt_owned === false && binding.input_port !== 'text')
     .map(binding => !mentioned.has(binding.id) ? { ...binding, prompt_owned: binding.prompt_owned ?? false } : binding)
   const bind = (reference: EditorPromptReference, command?: string, subject_name?: string): PromptReference => {
+    // 正文可以引用已指定用途的同一素材。改动相邻文字时按原绑定身份保留用途与分组。
+    if (!command && reference.binding_id) {
+      const original = card.input_bindings?.find(value => value.id === reference.binding_id && key(value.source) === key(reference.source))
+      if (original) {
+        if (!bindings.some(value => value.id === original.id)) bindings.push(original)
+        return { id: reference.id, kind: 'reference', binding_id: original.id }
+      }
+    }
     const input_port = promptInputPort(card, reference.source, command)
     let binding = bindings.find(value => key(value.source) === key(reference.source) && value.input_port === input_port && (value.subject_name || '') === (subject_name || ''))
     if (!binding) {
@@ -54,7 +62,7 @@ export function withEditorPrompt(card: GenerationCard, prompt: EditorPromptDocum
     return { id: reference.id, kind: 'reference', binding_id: binding.id }
   }
   const next: PromptDocument = { segments: (prompt.segments || []).map(segment => segment.kind === 'reference' ? bind(segment)
-    : segment.kind === 'instruction' ? { ...segment, references: segment.references?.map(reference => bind(reference, segment.command, segment.command === '主体参考' ? String(segment.parameters?.name || '').trim() : undefined)) } : { id: segment.id, kind: segment.kind, text: segment.text }) }
+    : segment.kind === 'instruction' ? { ...segment, references: segment.references?.map(reference => bind(reference, segment.command, segment.command === '主体参考' ? String(segment.parameters?.name || '').trim() : undefined)) } : segment.kind === 'requirement' ? segment : { id: segment.id, kind: segment.kind, text: segment.text }) }
   if (card.type === 'model.video') {
     const order = new Map((card.input_bindings || []).map((binding, index) => [binding.id, index]))
     bindings.sort((left, right) => (order.get(left.id) ?? Infinity) - (order.get(right.id) ?? Infinity))
@@ -73,5 +81,5 @@ export function bindingReferences(card: GenerationCard, id: string) {
 /** 解除没有显式引用的采用，仅移除绑定拥有的配置，保留候选来源。 */
 export function withoutInputBinding(card: GenerationCard, id: string): GenerationCard {
   if (!('prompt' in card) || bindingReferences(card, id).length) return card
-  return { ...card, ...('frame_targets' in card ? { frame_targets: card.frame_targets?.filter(target => target.binding_id !== id) } : {}), input_bindings: card.input_bindings?.filter(binding => binding.id !== id) }
+  return { ...card, input_bindings: card.input_bindings?.filter(binding => binding.id !== id) }
 }

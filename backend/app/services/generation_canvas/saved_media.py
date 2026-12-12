@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 from app.models.studio import FileUsage
-from app.schemas.generation_canvas import CanvasDocument, MediaContentCard, NamedImageReferenceCard, PerformanceDirectionCard, SoundDirectionCard
+from app.schemas.generation_canvas import CanvasDocument, MediaContentCard, NamedImageReferenceCard
 from app.services.generation_canvas.errors import diagnostic
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.studio.file_usages import upsert_file_usage
@@ -21,14 +21,11 @@ class SavedMediaReference:
 
 
 def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMediaReference]]:
-    """按文档及示例顺序收集，不校验或去重；重复示例 ID 仍交由原业务流程判断。"""
+    """按文档顺序收集，不校验或去重；重复示例 ID 仍交由原业务流程判断。"""
     result = {}
     for card in document.cards:
         source_ref = f'{document.id}:{card.id}'
         refs = []
-        if isinstance(card, (PerformanceDirectionCard, SoundDirectionCard)):
-            refs = [SavedMediaReference(example.file_id, example.source.port_id, f'{source_ref}:{example.id}',
-                {'card_id': card.id, 'path': ['examples', example.id]}, '示例文件不属于当前项目') for example in card.examples if example.file_id]
         if isinstance(card, NamedImageReferenceCard) and card.image_binding:
             refs.append(SavedMediaReference(card.image_binding.file_id, 'image', source_ref,
                 {'card_id': card.id}, '文件不属于当前项目'))

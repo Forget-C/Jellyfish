@@ -3,7 +3,7 @@ from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 import pytest
 
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
-from tests.test_generation_canvas_checks import connect_check, duration_canvas, save_canvas
+from tests.test_generation_canvas_checks import connect_check, duration_canvas, save_canvas, shot_binding
 
 
 def run_request(preview, **selection):
@@ -30,6 +30,7 @@ async def test_check_selection_survives_source_replacement_and_keeps_history(can
     check.update(enabled_categories=[], disabled_items=[item['id']], scope_notes={item['id']: '核对本镜头'})
     edge = next(edge for edge in document['edges'] if edge['id'] == 'adopt')
     edge['source_card'] = 'unused'
+    document['cards'][2]['input_bindings'][0]['source']['card_id'] = edge['source_card']
     document['input_order']['model']['text'] = [edge['id']]
     await save_canvas(client, url, document, 1)
     replacement = (await client.get(checks)).json()['data']
@@ -47,6 +48,7 @@ async def test_check_selection_survives_source_replacement_and_keeps_history(can
     check['enabled_categories'] = ['P06']
     edge = next(edge for edge in document['edges'] if edge['id'] == 'adopt')
     edge['source_card'] = 'shot'
+    document['cards'][2]['input_bindings'][0]['source']['card_id'] = edge['source_card']
     await save_canvas(client, url, document, 2)
     restored = (await client.get(checks)).json()['data']
     derived, = (item for item in restored['items'] if item['category'] == 'P06')
@@ -91,6 +93,7 @@ async def test_unrelated_shots_remain_unavailable_instead_of_compared_to_whole_d
         'id': 'adopt-second', 'source_card': 'unused', 'source_port': 'text',
         'target_card': 'model', 'target_port': 'text',
     })
+    document['cards'][2]['input_bindings'].append(shot_binding(document, 'unused'))
     document['input_order']['model']['text'].append('adopt-second')
     connect_check(document)
     await save_canvas(client, url, document, 0)

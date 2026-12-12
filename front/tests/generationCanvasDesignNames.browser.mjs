@@ -36,7 +36,7 @@ try {
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
-  const labels = { creative_control: '创作控制名称', guidance: '生成指导名称', criterion: '验收要求名称', narrative: '叙事名称', beat: '节拍名称', event: '事件名称', shot: '镜头名称', anchor: '锚点名称', blocking: '调度名称' }
+  const labels = { criterion: '验收要求名称', shot: '镜头名称' }
   const canvas = await createStoryboardCanvas(base, '设计名称字段审计')
   const document = { ...canvas.document, cards: [...Object.keys(labels).map(id => ({ id, type: 'direction.' + id, name: '' })), { id: 'other-criterion', type: 'direction.criterion', name: '已占用名称' }] }
   const seeded = await fetch(storyboardCanvasApi(base, canvas.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) }) })
@@ -58,7 +58,7 @@ try {
     await input.fill('已命名-' + id)
     const saved = await poll(state => state.document.cards.find(card => card.id === id).name === '已命名-' + id)
     await detail.getByText(`revision ${saved.revision}`, { exact: true }).waitFor()
-    if (id === 'creative_control') {
+    if (id === 'shot') {
       await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
       assert.equal(await input.isVisible(), true, 'IME confirmation does not exit name editing')
     }
@@ -154,9 +154,9 @@ try {
     await closeCanvasDetails(observer)
   }
   await observer.close()
-  const failedDetail = await openCanvasCard(page, 'guidance')
-  await failedDetail.getByRole('button', { name: '编辑' + labels.guidance, exact: true }).click()
-  const failedInput = failedDetail.getByRole('textbox', { name: labels.guidance, exact: true })
+  const failedDetail = await openCanvasCard(page, 'shot')
+  await failedDetail.getByRole('button', { name: '编辑' + labels.shot, exact: true }).click()
+  const failedInput = failedDetail.getByRole('textbox', { name: labels.shot, exact: true })
   const saveUrl = url => url.pathname.endsWith(`/generation-canvases/${canvas.id}`)
   await page.route(saveUrl, route => {
     if (route.request().method() === 'PUT') return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })
@@ -172,5 +172,5 @@ try {
   await failedDetail.getByRole('heading', { name: '网络失败保留的名称', exact: true }).waitFor()
   assert.equal(await failedDetail.getByRole('alert').count(), 0, 'network failure is not a name validation error')
   await page.unroute(saveUrl)
-  console.log('PASS all nine named design types: visible label, persistent name, placeholder only, full width and readonly')
+  console.log('PASS shot and criterion: visible label, persistent name, placeholder only, full width and readonly')
 } finally { await cleanup() }

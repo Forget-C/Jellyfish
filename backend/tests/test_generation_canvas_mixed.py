@@ -12,7 +12,7 @@ from tests.test_generation_canvas_dag import save, run, drain
 
 
 @pytest.mark.asyncio
-async def test_fixed_model_image_and_named_performance_run_only_adopted_video(runtime, image_storage):
+async def test_fixed_model_image_and_named_shot_run_only_adopted_video(runtime, image_storage):
     async with runtime.sessions.begin() as db:
         db.add(Provider(id='video-provider', provider_key='volcengine', name='volcengine', api_key='test', base_url='https://video.test/v1'))
         await db.flush()
@@ -47,7 +47,7 @@ async def test_fixed_model_image_and_named_performance_run_only_adopted_video(ru
             {'id': 'person', 'type': 'content.character', 'object_id': 'alice', 'name': '小雪', 'text': '年龄二十岁'},
             {'id': 'ref', 'type': 'reference.character', 'image_binding': {'file_id': output['file_id'], 'source': source('fixed-picture', 'image')},
              'name_binding': source('person', 'object', object_id='alice')},
-            {'id': 'act', 'type': 'direction.performance', 'physical_action': {'text': '伸手拿钥匙', 'state': 'fact'},
+            {'id': 'act', 'type': 'direction.shot', 'visible_result': {'text': '伸手拿钥匙', 'state': 'fact'},
              'input_bindings': [{'id': 'actor', 'input_port': 'participant', 'source': source('ref', 'object', object_id='alice')}]},
             {'id': 'video', 'type': 'model.video', 'model_id': 'video-model', 'config': {'ratio': '16:9', 'seconds': 5},
              'input_bindings': [{'id': 'design', 'input_port': 'text', 'source': source('act', 'text')},
@@ -79,7 +79,9 @@ async def test_fixed_model_image_and_named_performance_run_only_adopted_video(ru
         doc['cards'][1]['text'] = '年龄八十岁'
         await save(runtime, doc)
         changed = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
-        assert not changed['current_outputs']['video'][0]['basis_current']
+        assert changed['current_outputs']['video'][0]['basis_current']
+        assert changed['current_outputs']['video'][0]['result_set_id'] == state['current_outputs']['video'][0]['result_set_id']
+        assert '年龄八十岁' in (await runtime.client.get(runtime.url + '/cards/video/compile')).json()['data']['text']
         doc['cards'][1]['text'] = '年龄二十岁'
         await save(runtime, doc)
         # Re-running the fixed source publishes another file without changing the
@@ -100,7 +102,8 @@ async def test_fixed_model_image_and_named_performance_run_only_adopted_video(ru
         doc['cards'][1]['name'] = '新名字'
         await save(runtime, doc)
         state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
-        assert not state['current_outputs']['video'][0]['basis_current']
+        assert state['current_outputs']['video'][0]['basis_current']
+        assert '新名字' in (await runtime.client.get(runtime.url + '/cards/video/compile')).json()['data']['text']
         # A separately adopted current output creates a real dependency, while
         # the fixed reference continues to use its original file.
         doc['cards'][4]['input_bindings'].append({'id': 'current', 'input_port': 'key_frame', 'source': source('image', 'image')})
@@ -119,7 +122,7 @@ async def test_fixed_model_image_and_named_performance_run_only_adopted_video(ru
         assert len(accepted['task_ids']) == 1
         # Accepted requests retain old identity and design even while current edits change.
         doc['cards'][1]['name'] = '再改名字'
-        doc['cards'][3]['physical_action']['text'] = '转身离开'
+        doc['cards'][3]['visible_result']['text'] = '转身离开'
         doc['cards'][0]['prompt']['segments'][0]['text'] = 'third edit'
         await save(runtime, doc)
         calls.clear()

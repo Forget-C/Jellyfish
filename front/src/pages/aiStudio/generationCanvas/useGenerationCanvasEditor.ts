@@ -7,7 +7,6 @@ import { chatClient } from '../../../services/chatSession'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantVersionConfirmationChoice, CanvasDraftSave, CanvasRead, CanvasSave, StoryboardApplication, StoryboardCandidate } from '../../../services/generated'
 import { clearDraftAssistant, draftAssistantSnapshot } from './draftAssistant'
-import { cleanObjectSources } from './objectSourceCleanup'
 import { generationCanvasEditScope, useCanvasEditOwnership } from './useCanvasEditOwnership'
 
 export const canvasRecoveryKey = (projectId: string, canvasId: string | null) =>
@@ -143,7 +142,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   const edit = (next: CanvasDocument | ((previous: CanvasDocument) => CanvasDocument), arrangement?: CanvasArrangementChange) => {
     const s = state.current
     if (!ownership.canEdit() || !s.document || s.recovery || s.initialBefore || s.scope !== key) return
-    const proposed = cleanObjectSources(typeof next === 'function' ? next(s.document) : next)
+    const proposed = typeof next === 'function' ? next(s.document) : next
     const value = markStoryboardEdits(s.document, proposed)
     if (same(value, s.document)) return
     history.current = { scope: key, past: [...history.current.past.slice(-49), { document: s.document, arrangement }], future: [] }
@@ -253,11 +252,11 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       } })
       if (!data || data.request_id !== command.request_id || data.canvas_id !== canvas.id) throw new Error('invalid draft receipt')
       clearDraftAssistant(canvas.id)
-      return { ...canvas, revision: data.revision, document: cleanObjectSources(data.document ?? command.document as CanvasDocument) }
+      return { ...canvas, revision: data.revision, document: data.document ?? command.document as CanvasDocument }
     }
     const { data } = await Canvases.canvasSave({ projectId, canvasId: canvas.id, requestBody: command })
     if (!data || data.request_id !== command.request_id || data.canvas_id !== canvas.id) throw new Error('invalid receipt')
-    return { ...canvas, revision: data.revision, document: cleanObjectSources(command.document as CanvasDocument) }
+    return { ...canvas, revision: data.revision, document: command.document as CanvasDocument }
   }
   const save = (explicit = false, create = false): Promise<boolean> => {
     if (inFlight.current) return inFlight.current
@@ -530,7 +529,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (!ownership.canEdit() || !s.current || !s.document || s.scope !== key || s.recovery || s.conflict) return Promise.resolve(false)
     if (s.pending?.request_id === id) return save()
     if (inFlight.current || s.pending || !same(s.document, s.current.document) || s.current.revision !== expectedRevision) return Promise.resolve(false)
-    const next = markStoryboardEdits(s.document, cleanObjectSources(transform(s.document)))
+    const next = markStoryboardEdits(s.document, transform(s.document))
     if (same(next, s.document)) return Promise.resolve(true)
     s.initialBefore = s.document
     s.pending = { request_id: id, expected_revision: expectedRevision, document: next }

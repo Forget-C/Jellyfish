@@ -181,7 +181,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
-        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference'}
+        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
         if 'second' in receipts:
             second = json.loads(receipts['second'])
@@ -332,7 +332,7 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
                     assert '只在编辑器可见' in supplied and '实际采用' in supplied
                     assert '另一个同名模型卡' not in supplied
                 assert '当前画布支持的卡片' in supplied
-                assert ('direction.movement（' in supplied) == scene_owned
+                assert 'direction.movement（' not in supplied
                 if '补读画布最后一条' in supplied:
                     assert '最后一张的实际内容' not in supplied
                     answer['content'] = json.dumps({'canvas_read': {'card_ids': ['camera-note']}})
@@ -350,7 +350,7 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
             assert {tool['function']['name'] for tool in body['tools']} == {
                 'read_canvas', 'load_canvas_skill', 'read_canvas_skill_example', 'preview_canvas_structure',
                 'preview_canvas_changes', 'inspect_canvas_inputs', 'read_canvas_approval',
-                'ask_canvas_question', 'delegate_canvas_tasks',
+                'ask_canvas_question', 'delegate_canvas_tasks', 'request_canvas_check',
             }
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': 'call-context', 'type': 'function',
@@ -385,7 +385,8 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
     assistant = append_canvas_path(url, '/assistant')
     draft = dict(canvas['document'], cards=[
         {'id': 'target', 'type': 'model.video', 'model_id': 'original-generator',
-         'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '只在编辑器可见'}]},
+         'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '只在编辑器可见'},
+                                 {'id': 'source', 'kind': 'reference', 'binding_id': 'basis'}]},
          'input_bindings': [{'id': 'basis', 'source': {'canvas_id': canvas['id'], 'card_id': 'basis',
                                                       'port_id': 'text', 'position': 0}, 'input_port': 'text'}]},
         {'id': 'basis', 'type': 'content.text', 'text': '实际采用'},

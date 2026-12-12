@@ -22,7 +22,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
     original = '小雨在侧光和顶光之间推门。小雨关灯。小雨离开。'
     shots = [{'id': key, 'excerpt': excerpt} for key, excerpt in (
         ('door', '小雨在侧光和顶光之间推门。'), ('light', '小雨关灯。'), ('leave', '小雨离开。'))]
-    design = {'id': 'direction', 'card_type': 'direction.lighting',
+    design = {'id': 'direction', 'topic': 'lighting',
               'fields': {'light_direction': {'state': 'fact', 'text': '侧光', 'excerpt': '小雨在侧光和顶光之间推门'}}}
     shots[0]['designs'] = [design]
 
@@ -41,8 +41,10 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = original
+            db.add(Provider(id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
             db.add(Provider(id='story-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='story-text', name='text', category='text', provider_id='story-provider'))
 
         async def data(response):
@@ -66,7 +68,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
             'source_version': chapter['source_version'], 'span': {'start': 0, 'end': len(original)}}))
         scene_path = (base + f"/sequences/{scene['id']}")
         path = scene_path + '/storyboards'
-        command = {'request_id': 'first', 'text_model_id': 'story-text', 'mode': 'faithful', 'pending_modality': 'video'}
+        command = {'request_id': 'first', 'text_model_id': 'story-text', 'mode': 'faithful', 'production_model_id': 'topology-vidu'}
         first = await complete(path, await data(await client.post(path, json=command)))
         canvas_id = first['canvas_id']
         canvas = canvas_url('/api/v1/studio/generation-canvases/p1/') + canvas_id
@@ -75,9 +77,16 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
             'expected_revision': 0, 'document': initial_document}))
         current = await data(await client.get(canvas))
         document = current['document']
-        edited = next(card for card in document['cards'] if card['type'] == 'direction.lighting')
-        edited['fields']['light_direction'].update(text='人工布光', authorship='user')
         first_shot, second_shot, third_shot = document['storyboard']['shots']
+        edited = next(card for card in document['cards'] if card['id'] == first_shot['card_id'])
+        edited['visible_result'].update(text='人工布光', authorship='user')
+        for shot in document['storyboard']['shots']:
+            group = next(item for item in document['groups'] if item['id'] == shot['group_id'])
+            group['card_ids'].remove(shot['card_id'])
+            member = 'note-' + shot['shot_id']
+            document['cards'].append({'type': 'content.text', 'id': member, 'text': '分镜补充说明'})
+            document['groups'].append({'kind': 'stack', 'id': 'storyboard-stack-' + shot['shot_id'],
+                                       'name': '分镜堆叠', 'card_ids': [shot['card_id'], member]})
 
         def stack_for(shot):
             return next(group for group in document['groups'] if group['kind'] == 'stack' and shot['card_id'] in group['card_ids'])
@@ -128,6 +137,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
         applied = await data(await client.post(application + '/apply', json={**choice, **confirmed}))
         assert applied['revision'] == before['revision'] + 1
         assert automatic['id'] not in {group['id'] for group in applied['document']['groups']}
+        unchanged = next(group for group in before['document']['groups'] if group['id'] == unchanged['id'])
         assert unchanged in applied['document']['groups']
         assert await data(await client.post(application + '/apply', json={**choice, **confirmed})) == applied
         restored = await data(await client.post(application + '/restore', json={'request_id': 'undo',

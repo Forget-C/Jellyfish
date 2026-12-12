@@ -23,39 +23,22 @@ async def read_data(client, method, path, body=None):
     return response.json()['data']
 
 
-def verify_all_design_fields(document, fixture):
+def verify_productions(document, modality):
     cards = {card['id']: card for card in document['cards']}
     storyboard = document['storyboard']
-    shot_ids = {item['id']: row['shot_id'] for item, row in zip(fixture['shots'], storyboard['shots'])}
-    checked = scoped = 0
-    for design in fixture['designs']:
-        prefix = f"scene:design:{design['id']}"
-        items = [(cards[key], origin) for key, origin in storyboard['origins'].items()
-                 if origin['semantic_key'] == prefix or origin['semantic_key'].startswith(prefix + ':scope:')]
-        fields = list(design['fields'].items()) + [('phase:' + row['id'], row['frame']) for row in design.get('phases', [])]
-        for field, original in fields:
-            if field.startswith('phase:'):
-                phase_name = next(row['name'] for row in design['phases'] if 'phase:' + row['id'] == field)
-                matches = [(phase['frame'], origin, 'phase:' + phase['id']) for card, origin in items for phase in card['phases']
-                           if phase['name'] == phase_name]
-            else:
-                matches = [(values[field], origin, field) for card, origin in items
-                           if (values := card.get('fields', card)) and values[field].get('extraction_context') == 'storyboard']
-            [(actual, origin, actual_field)] = matches
-            assert (actual['state'], actual['purpose'], actual['text'], actual['source_locator'], actual['extraction_reason']) == (
-                original['state'], original['purpose'], original['text'], original['excerpt'], original['reason'])
-            evidence = next(item for item in origin['sources'] if item['field_id'] == actual_field)
-            assert SCRIPT[evidence['start']:evidence['end']] == original['excerpt']
-            assert evidence['source_version'] == storyboard['source_version']
-            checked += 1
-            if applies := original.get('scope'):
-                stored = origin['applicability']
-                assert actual_field in stored['fields']
-                assert stored['shot_ids'] == [shot_ids[key] for key in applies['shot_ids']]
-                assert stored['phase'] == applies['phase'] and stored['condition_id'] == applies['condition_id']
-                assert stored['occurrence_ids'] == applies['occurrence_ids']
-                scoped += 1
-    assert (checked, scoped) == (129, 122)
+    assert all(card['type'] == 'direction.shot' for card in cards.values() if card['type'].startswith('direction.'))
+    for shot in storyboard['shots']:
+        assert cards[shot['card_id']]['productions'] == [
+            {'model_card_id': key, 'role': 'segment' if modality == 'video' else 'image'} for key in shot['model_card_ids']]
+        for key in shot['model_card_ids']:
+            model = cards[key]
+            assert model['type'] == f'model.{modality}' and model['prompt']['segments']
+            assert not model.get('frame_targets')
+            assert not any(binding['input_port'] == 'text' for binding in model['input_bindings'])
+            assert {row['card_id'] for row in model['prompt_basis']} >= {shot['card_id'], document['fixed_source']['card_id']}
+            for evidence in storyboard['origins'][key]['sources']:
+                assert SCRIPT[evidence['start']:evidence['end']] == evidence['excerpt']
+                assert evidence['source_version'] == storyboard['source_version']
 
 
 @pytest.mark.asyncio
@@ -139,33 +122,20 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
 
             image_path, image = await build('scope-image')
             assert calls == ['objects', 'storyboard', 'storyboard']
-            verify_all_design_fields(image['document'], outputs[0])
+            verify_productions(image['document'], 'image')
             image_story = image['document']['storyboard']
             first_model = image_story['shots'][0]['model_card_ids'][0]
             compiled = await read_data(client, 'GET', append_canvas_path(image_path, f'/cards/{first_model}/compile'))
-            used_cards = {item['source']['card_id'] for item in compiled['used']}
-            origins = image_story['origins']
-            adopted_anchor = [key for key in used_cards if origins.get(key, {}).get('semantic_key', '').startswith('scene:design:anchor')]
-            [anchor_id] = adopted_anchor
-            assert origins[anchor_id]['applicability']['fields'] == ['position']
             assert all(text in compiled['text'] for text in ('合用前段锚点', '开启画面定位', '前镜调度选择'))
             assert all(text not in compiled['text'] for text in ('排除后镜锚点', '排除候选锚点', '排除另一镜头画面', '仅声音阶段风声'))
-            assert any(item['payload'].get('frame_target_state', {}).get('label') == '开启画面'
-                       for item in compiled['used'] if item.get('payload'))
-            composition = next(item for item in image['document']['cards'] if item['type'] == 'direction.composition')
-            assert any(edge['source_card'] == composition['frame_target']['card_id']
-                       and edge['target_card'] == composition['id'] and edge['source_port'] == edge['target_port'] == 'text'
-                       for edge in image['document']['edges'])
-            image_model = next(item for item in image['document']['cards'] if item['id'] == first_model)
-            assert anchor_id not in {item['source']['card_id'] for item in image_model['input_bindings']}
-            assert image_model['frame_targets'][0]['binding_id'] in {item['id'] for item in image_model['input_bindings']}
+            assert '开启画面' in compiled['text']
             checked = await read_data(client, 'POST', image_path + '/precheck', {'card_id': first_model})
             assert checked['can_run'], checked['diagnostics']
             assert [item['file_id'] for item in checked['input']['media']] == ['image1']
 
             video_path, video = await build('scope-video')
             assert calls == ['objects', 'storyboard', 'storyboard', 'storyboard', 'organization', 'organization']
-            verify_all_design_fields(video['document'], outputs[1])
+            verify_productions(video['document'], 'video')
             data = video['document']
             first, second = data['storyboard']['shots']
             models = {card['id']: card for card in data['cards'] if card['type'] == 'model.video'}
@@ -175,7 +145,6 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             assert [(use['model_card_id'], use['active']) for use in second['reference_uses']] == [
                 (second['model_card_ids'][0], True), (second['model_card_ids'][1], True), (second['model_card_ids'][1], False)]
             assert len([card for card in data['cards'] if card['type'] == 'direction.shot']) == 2
-            assert len([card for card in data['cards'] if card['type'] == 'direction.beat']) == 2
             assert len({item for shot in (first, second) for item in shot['object_ids']}) == 2
             for model_id, include, exclude in zip(second['model_card_ids'],
                     ['分段动作取出', '分段动作举高'], ['分段动作举高', '分段动作取出']):
@@ -187,13 +156,8 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             assert not (await read_data(client, 'GET', video_path + '/runtime'))['runs']
 
             card = next(item for item in data['cards'] if item['id'] == second['model_card_ids'][1])
-            specific = next(key for key, origin in data['storyboard']['origins'].items()
-                            if origin['semantic_key'].startswith('scene:design:continuity') and
-                            origin.get('applicability', {}).get('fields') == ['after'])
-            card['input_bindings'] = [item for item in card['input_bindings'] if item['source']['card_id'] != specific]
-            detached = {edge['id'] for edge in data['edges'] if edge['source_card'] == specific and edge['target_card'] == card['id']}
-            data['edges'] = [edge for edge in data['edges'] if edge['id'] not in detached]
-            data['input_order'][card['id']]['text'] = [key for key in data['input_order'][card['id']]['text'] if key not in detached]
+            card['prompt'] = {'segments': [{'id': 'manual', 'kind': 'text', 'text': '人工调整的分段动作'}]}
+            card['generated_prompt']['edit_confirmed'] = True
             ungrouped = first['model_card_ids'][0]
             data['groups'] = [group for group in data['groups'] if group['kind'] != 'stack']
             for group in data['groups']:
@@ -217,14 +181,22 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             groups = merged['document']['groups']
             assert [group['id'] for group in groups if card['id'] in group['card_ids']] == ['manual-model-group']
             assert all(ungrouped not in group['card_ids'] for group in groups)
-            assert merged['document']['storyboard']['origins'][specific]['applicability'] == data['storyboard']['origins'][specific]['applicability']
             after = await read_data(client, 'GET', append_canvas_path(video_path, f"/cards/{card['id']}/compile"))
-            assert '分段动作举高' not in after['text']
+            assert after['text'].startswith('人工调整的分段动作') and '分段动作举高' not in after['text']
             assert [item['file_id'] for item in after['media']] == ['image1']
             undo = await read_data(client, 'POST', application + '/restore',
                 {'request_id': 'undo-segmented', 'expected_revision': merged['revision'], 'direction': 'undo',
                  'document': before_reextract['document']})
             assert undo['document'] == before_reextract['document']
+
+            for path, key in [(image_path, first_model), *[(video_path, key) for key in second['model_card_ids']]]:
+                preview = await read_data(client, 'POST', path + '/precheck', {'card_id': key})
+                await read_data(client, 'POST', path + '/runs', {'request_id': 'produce-' + key,
+                                                               'preview_token': preview['preview_token']})
+                runtime = await read_data(client, 'GET', path + '/runtime')
+                node, = [item for run in runtime['runs'] for item in run['nodes'] if item['card_id'] == key]
+                assert node['basis']['input']['text'] == preview['input']['text']
+                assert node['basis']['input']['media'][0]['file_id'] == 'image1'
 
         finally:
             worker.text_pool.shutdown(wait=False)
@@ -258,7 +230,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
                           'shots': [{'id': 'alley', 'excerpt': alley, 'object_ids': [van]},
                                     {'id': 'wait', 'excerpt': wait, 'object_ids': ['person', van]},
                                     {'id': 'detail', 'excerpt': detail, 'object_ids': ['person']}],
-                          'designs': [{'id': 'parked-van', 'card_type': 'direction.continuity', 'object_id': van,
+                          'designs': [{'id': 'parked-van', 'topic': 'continuity', 'object_id': van,
                                        'fields': {'before': {'state': 'fact', 'text': '白色面包车停在胡同里',
                                                              'excerpt': alley, 'scope': {'shot_ids': ['detail']}},
                                                   'following_constraints': {'state': 'proposal', 'text': state,

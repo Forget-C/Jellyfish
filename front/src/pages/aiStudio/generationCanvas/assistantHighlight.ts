@@ -36,9 +36,6 @@ export function proposalHighlight(sourceId: string, proposal: CanvasAssistantPro
     } else if ('reference_card_id' in target) {
       cards.add(target.reference_card_id)
       edges.add(target.edge_id)
-    } else if ('movement_card_id' in target) {
-      cards.add(target.copy_card_id ?? target.movement_card_id)
-      edges.add(target.connection_id)
     }
   }
   return { sourceId, cards: [...cards], edges: [...edges], hidden: false }

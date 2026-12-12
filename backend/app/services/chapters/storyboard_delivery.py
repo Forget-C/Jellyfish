@@ -19,6 +19,7 @@ from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft
 from app.services.chapters.storyboards import DraftRead, DraftScene, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
+from app.services.directing.storyboard_assembly import record_production_basis
 
 
 class DeliveryRequest(Contract):
@@ -52,7 +53,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDoc
         old = f'第{previous_number}场 · ' if previous_number else ''
         new = f'第{current_number}场 · ' if current_number else ''
         for card in document.cards:
-            if card.type in ('direction.shot', 'direction.beat'):
+            if card.type == 'direction.shot':
                 card.name = new + card.name.removeprefix(old)
     index = document.storyboard
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
@@ -68,6 +69,9 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDoc
             if key in descriptions and card.visible_result.text == descriptions[key]:
                 card.visible_result.authorship = 'user'
                 origin.manually_edited = True
+    for key, origin in index.origins.items():
+        if origin.semantic_key.startswith('source_explanation:'):
+            document.display_titles[f'card:{key}'] += f' · {scene.title}'
     return document
 
 
@@ -156,6 +160,11 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                   body: DeliveryRequest) -> CanvasSaved:
     """核实请求时只读首次保存回执，不读取已被继续编辑的画布修订。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
+    if row.stage != 'delivered' and await db.scalar(select(Task.id).where(
+            Task.id.in_(body.task_ids), Task.target_type == 'storyboard_draft', Task.target_id == row.id,
+            Task.stage == RETIRED_STAGE).limit(1)):
+        raise HTTPException(409, EXPIRED_REASON)
     active = row.task_ids or {}
     if row.stage != 'delivered':
         active = {item['id']: active[item['id']] for item in row.scenes
@@ -202,6 +211,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     document.name = draft.name
     if len(selected) > 1:
         consolidate(document, choices)
+    record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')

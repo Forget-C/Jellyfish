@@ -33,7 +33,7 @@ async def test_free_canvas_lifecycle_without_assistant(tmp_path):
             assert [item.id for item in summaries] == [created.id]
             catalog = await free.catalog(created.id)
             assert 'model.video' in {card.type for card in catalog.cards}
-            assert not any(card.type.startswith('direction.') for card in catalog.cards)
+            assert 'direction.shot' in {card.type for card in catalog.cards}
             await free.delete(created.id, expected_revision=reopened.revision)
 
         async with sessions() as db:

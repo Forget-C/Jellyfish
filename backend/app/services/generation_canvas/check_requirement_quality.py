@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.core.contracts.generation_canvas import CompositionFramingField, OutputIdentity
+from app.core.contracts.generation_canvas import OutputIdentity
 from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckResult, CanvasCheckTextEvidence
 from app.schemas.generation_canvas import CheckCard, PromptText
 from app.services.generation_canvas.check_adoption import adopted_design_fields
@@ -33,11 +33,7 @@ def design_requirement(identity, design, field_id, field):
         'purpose': field.purpose,
         'scope': design.scope.model_dump(exclude_defaults=True),
         'objects': {item.object_id: item.name for item in design.objects},
-        'participant_id': design.participant_id,
         'source_locator': field.source_locator or design.source_locator,
-        'frame_phase': field_id if design.design_type == 'direction.movement' and (
-            field_id.startswith('phase:') or field_id in ('movement_start', 'end_frame')
-        ) else None,
     }
 
 
@@ -55,8 +51,7 @@ def text_check_item(card: CheckCard, category: str, label: str, source: OutputId
 def consistency_checks(basis: CanvasBasis, card: CheckCard, unavailable: str | None):
     """Derive one request-level comparison so the same pair cannot produce duplicate findings."""
     requirements = [design_requirement(identity, design, field_id, field)
-                    for identity, design, field_id, _, field in adopted_design_fields(basis)
-                    if not (isinstance(field, CompositionFramingField) and field.size)]
+                    for identity, design, field_id, _, field in adopted_design_fields(basis)]
     if not requirements:
         return [], {}
     target = OutputIdentity(canvas_id=requirements[0]['source']['canvas_id'],
@@ -115,14 +110,10 @@ def _shared_scope(left: dict, right: dict) -> tuple[bool, list[str]]:
                for row in (left, right)]
     left_scope, right_scope = scopes
     left_objects, right_objects = objects
-    both_phases = left.get('frame_phase') and right.get('frame_phase')
     different = (any(left_scope[key] != right_scope[key] for key in left_scope.keys() & right_scope.keys())
-                 or bool(left_objects and right_objects and left_objects.isdisjoint(right_objects))
-                 or bool(both_phases and left['frame_phase'] != right['frame_phase']))
+                 or bool(left_objects and right_objects and left_objects.isdisjoint(right_objects)))
     # A common production stage alone says nothing about when two actions happen.
     shared = left_scope == right_scope and (left_scope.get('description') or left_scope.get('condition'))
-    if left.get('frame_phase') != right.get('frame_phase'):
-        shared = False
     return different, list(dict.fromkeys(left_scope.values())) if shared else []
 
 

@@ -80,7 +80,7 @@ async def test_angles_share_bound_identity_and_protect_downstream_adoption(canva
     binding = {'canvas_id': canvas['id'], 'card_id': 'person', 'port_id': 'object', 'position': 0, 'object_id': 'person'}
     doc.update(cards=[{'id': 'person', 'type': 'content.character', 'object_id': 'person', 'name': '林夏'},
         *[{'id': angle, 'type': 'reference.character', 'name_binding': binding, 'angle': angle} for angle in ['front', 'side']],
-        {'id': 'act', 'type': 'direction.performance', 'input_bindings': [{'id': angle, 'input_port': 'participant', 'source': {**binding, 'card_id': angle}} for angle in ['front', 'side']]}],
+        {'id': 'act', 'type': 'direction.shot', 'input_bindings': [{'id': angle, 'input_port': 'participant', 'source': {**binding, 'card_id': angle}} for angle in ['front', 'side']]}],
         edges=[{'id': angle + '-name', 'source_card': 'person', 'source_port': 'object', 'target_card': angle, 'target_port': 'name'} for angle in ['front', 'side']] +
         [{'id': angle + '-act', 'source_card': angle, 'source_port': 'object', 'target_card': 'act', 'target_port': 'participant'} for angle in ['front', 'side']],
         input_order={angle: {'name': [angle + '-name']} for angle in ['front', 'side']} | {'act': {'participant': [angle + '-act' for angle in ['front', 'side']]}})

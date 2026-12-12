@@ -1,5 +1,4 @@
 import { useUiText } from '../../../uiText'
-import { visualDesignTypes, performanceDesignTypes, narrativeDesignTypes, soundConstraintTypes } from './designFieldReferences'
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -31,7 +30,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
 }) {
   const uiText = useUiText()
   const desktop = useWorkbenchDesktop()
-  const visualDesign = [...visualDesignTypes, ...performanceDesignTypes, ...narrativeDesignTypes, ...soundConstraintTypes].includes(cardType || '')
+  const visualDesign = cardType === 'direction.shot' || cardType === 'direction.criterion'
   const formLayout = visualDesign || longForm
   const slot = useWorkbenchDetailsSlot(), slotId = useId(), selectSlot = slot?.select
   const slotSelected = !slot || slot.active === slotId

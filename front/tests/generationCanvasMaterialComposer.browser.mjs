@@ -44,7 +44,7 @@ try {
   const canvas = await json('/api/v1/studio/generation-canvases', 'POST', { name: 'A 紧凑模型编辑卡' })
   const document = { ...canvas.document, cards: [
     { id: 'source', type: 'content.text', text: '雨夜车站，两人重逢。' },
-    ...['text','image','video'].map(kind => ({ id: kind, type: `model.${kind}`, prompt: { segments: [] } })),
+    ...['text','image','video'].map(kind => ({ id: kind, type: `model.${kind}`, prompt: { segments: [] }, ...(kind === 'video' ? { config: { ratio: '16:9' } } : {}) })),
   ], edges: ['text','image','video'].map(kind => ({ id: `edge-${kind}`, source_card: 'source', source_port: 'text', target_card: kind, target_port: 'text' })), input_order: Object.fromEntries(['text','image','video'].map(kind => [kind, { text: [`edge-${kind}`] }])) }
   await json(`/api/v1/studio/generation-canvases/${canvas.id}`, 'PUT', { request_id: 'seed', expected_revision: 0, document })
   const url = `http://127.0.0.1:4533/canvases/${canvas.id}`
@@ -59,6 +59,47 @@ try {
     await page.locator(`[data-card-id="${kind}"]`).press('Enter'); await input.waitFor(); await delay(220)
   }
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => sessionStorage.getItem('test-platform') || 'MacIntel' }))
+  const shared = await json('/api/v1/studio/generation-canvases', 'POST', { name: '共享文本维护' })
+  const sharedPath = '/api/v1/studio/generation-canvases/' + shared.id
+  const sharedDocument = { ...document, id: shared.id, display_titles: { 'card:text': '第一镜', 'card:image': '第二镜' },
+    cards: document.cards.map(card => {
+      const count = card.id === 'text' ? 2 : card.id === 'image' ? 1 : 0
+      if (!count) return card
+      return { ...card, model_id: card.id === 'text' ? textModel.id : 'canvas-image-model', input_bindings: [{ id: 'note', input_port: 'text', source: { canvas_id: shared.id, card_id: 'source', port_id: 'text', position: 0 } }],
+        prompt: { segments: Array.from({ length: count }, (_, i) => ({ id: 'use-' + i, kind: 'reference', binding_id: 'note' })) } }
+    }) }
+  await json(sharedPath, 'PUT', { request_id: 'seed-shared', expected_revision: 0, document: sharedDocument })
+  await page.goto('http://127.0.0.1:4533/canvases/' + shared.id)
+  const source = page.locator('[data-card-id="source"]')
+  const removeSource = async () => {
+    await page.getByRole('button', { name: '适应全部', exact: true }).click()
+    await source.click({ button: 'right', position: { x: 8, y: 40 } })
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  }
+  await removeSource()
+  await page.getByRole('status').filter({ hasText: /第一镜.*第二镜/ }).waitFor()
+  await saved()
+  for (const [uses, targets, name] of [[3, 2, '第一镜'], [2, 2, '第一镜'], [1, 1, '第二镜']]) {
+    await page.reload()
+    await page.getByRole('button', { name: '适应全部', exact: true }).click()
+    await source.press('Enter')
+    await editor.getByText(uses + ' 处引用，涉及 ' + targets + ' 张生成卡', { exact: true }).waitFor()
+    if (uses === 3) {
+      await editor.getByLabel('文本内容', { exact: true }).fill('第二天清晨')
+      await saved()
+      assert.equal((await json(sharedPath, 'GET')).document.cards.find(card => card.id === 'source').text, '第二天清晨')
+    }
+    await editor.getByRole('button', { name: name + (uses === 3 ? ' · 2 处' : ' · 1 处'), exact: true }).click()
+    await input.waitFor()
+    if (uses === 3) { await input.press('End'); await input.press('Backspace') }
+    else await input.fill('已改为固定文字')
+    await saved()
+  }
+  await page.reload()
+  await removeSource()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await saved()
+  assert.ok(!(await json(sharedPath, 'GET')).document.cards.some(card => card.id === 'source'))
   await page.goto(url)
   for (const kind of ['text','image','video']) {
     await open(kind)
@@ -76,11 +117,25 @@ try {
     assert.equal(await editor.locator('.generation-material-adopted').count(), 0, 'connection is only a candidate')
     assert.equal(await editor.getByRole('button', { name: '预检运行', exact: true }).isDisabled(), true, 'empty content and candidates cannot submit')
     await editor.locator('.generation-material-reference').click()
-    const adopt = editor.getByRole('button', { name: kind === 'video' ? '采用 @文本1 为文本' : '采用 @文本1', exact: true })
-    await adopt.click(); await saved()
-    await editor.getByLabel('管理候选与采用', { exact: true }).press('Escape')
-    assert.equal(await editor.locator('.generation-material-adopted').count(), 1)
+    const candidate = page.getByRole('region', { name: '素材候选详情', exact: true })
+    await candidate.getByRole('button', { name: '引用到正文', exact: true }).click()
+    await input.locator('[data-segment]').waitFor()
+    await saved()
+    const inserted = (await read()).document.cards.find(card => card.id === kind)
+    assert.equal(inserted.prompt.segments[0].kind, 'reference')
+    assert.equal(inserted.prompt.segments[0].binding_id, inserted.input_bindings[0].id)
     await input.fill(`雨夜车站 · ${kind}`)
+    await saved()
+    assert.equal((await read()).document.cards.find(card => card.id === kind).input_bindings.length, 0)
+    if (kind === 'text') {
+      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+      await saved()
+      await page.reload()
+      await open(kind)
+      await input.locator('[data-segment]').waitFor()
+      assert.equal((await read()).document.cards.find(card => card.id === kind).input_bindings[0].source.card_id, 'source')
+      await input.fill(`雨夜车站 · ${kind}`)
+    }
     await input.press('End'); await input.press('Meta+Enter'); await input.press('x')
     assert.match(await input.textContent(), /\nx$/)
     assert.equal(await page.getByRole('dialog', { name: '运行预检', exact: true }).isVisible(), false, 'newline does not submit')

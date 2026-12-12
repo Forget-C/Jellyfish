@@ -46,6 +46,49 @@ try {
     fileIds.push((await (await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: form })).json()).data.id)
   }
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }], edges: [], input_order: { m: {} } }
+  // 编辑相邻文字不能把已有首尾帧、角色分组和普通参考重绑成隐式主体。
+  const draft = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '保留素材用途' }) })).json()).data
+  const roles = ['first_frame', 'last_frame', 'reference_image', 'subject_image']
+  const media = roles.map((input_port, i) => ({ id: input_port, input_port, prompt_owned: false,
+    ...(input_port === 'subject_image' ? { subject_name: '林雪' } : {}),
+    source: { canvas_id: draft.id, card_id: 's' + i % 2, port_id: 'image', position: 0 } }))
+  const draftCard = { id: 'story', type: 'model.video', input_bindings: media,
+    prompt: { segments: [...roles.map(id => ({ id, kind: 'reference', binding_id: id })), { id: 'note', kind: 'text', text: '向前走。她停下。' }] } }
+  const seed = { ...draft.document, cards: [draftCard, ...document.cards.slice(1, 3)],
+    edges: media.map(b => ({ id: b.id, source_card: b.source.card_id, source_port: 'image', target_card: 'story', target_port: b.input_port })),
+    input_order: { story: Object.fromEntries(roles.map(id => [id, [id]])) } }
+  const seedResponse = await fetch(`${base}/${draft.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: seed }) })
+  assert.ok(seedResponse.ok, await seedResponse.text())
+  await page.goto(`http://127.0.0.1:4279/canvases/${draft.id}`)
+  await page.locator('[data-card-id="story"]').press('Enter')
+  const draftBody = page.getByRole('textbox', { name: '模型正文', exact: true })
+  await draftBody.click()
+  await draftBody.press('End')
+  for (let n = 0; n < 4; n++) await draftBody.press('ArrowLeft')
+  await page.getByLabel('专业预设', { exact: true }).click()
+  await page.getByText('三分构图', { exact: true }).click()
+  const inserted = await draftBody.innerText()
+  assert.match(inserted, /向前走。主体置于三分交点.*她停下。/s)
+  await draftBody.press('End')
+  const suffixLength = inserted.slice(inserted.indexOf('主体置于三分交点') + 2).length
+  for (let n = 0; n < suffixLength; n++) await draftBody.press('ArrowLeft')
+  await draftBody.press('Shift+ArrowLeft')
+  await draftBody.press('Shift+ArrowLeft')
+  const savedDraft = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/' + draft.id)
+    && r.request().postData().includes('并回头'))
+  await page.keyboard.insertText('林雪')
+  for (let n = 0; n < suffixLength; n++) await draftBody.press('ArrowRight')
+  await page.keyboard.insertText('并回头')
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  const savedEdit = await savedDraft
+  assert.ok(savedEdit.ok(), await savedEdit.text())
+  const updated = (await (await fetch(`${base}/${draft.id}`)).json()).data.document.cards.find(c => c.id === 'story')
+  assert.match(updated.prompt.segments.map(part => part.text).join(''), /向前走。林雪置于三分交点.*她停下。并回头/s)
+  await page.reload()
+  await page.locator('[data-card-id="story"]').press('Enter')
+  assert.match(await draftBody.innerText(), /林雪置于三分交点.*她停下。并回头/s)
+  assert.deepEqual(updated.prompt.segments.filter(s => s.kind === 'reference').map(s => s.binding_id), roles)
+  assert.deepEqual(updated.input_bindings.map(b => [b.input_port, b.subject_name || '']), roles.map(port => [port, port === 'subject_image' ? '林雪' : '']))
   for (const [port, sources] of Object.entries({
     first_frame: ['s0', 's1'], last_frame: ['s1'], key_frame: ['s1', 's0'], subject_image: ['s0'], text: ['text-source'],
   })) {

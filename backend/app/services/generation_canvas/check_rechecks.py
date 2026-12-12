@@ -65,6 +65,9 @@ class CanvasCheckRechecks:
         """Resolve the original completed finding, then admit a distinct linked report."""
         await self.checks.store.get(canvas_id, lock=True)
         row = await self.checks.report_row(canvas_id, card_id, report_id)
+        if request.item_id in row.report.get('_retired_items', ()):
+            raise diagnostic('CHECK_SOURCE_RETIRED', '原设计卡已退役，可查看历史结论，请按当前输入重新检查。',
+                             {'report_id': report_id, 'item_id': request.item_id}, status=409, blocks=['check'])
         try:
             original, = await self.checks.read_reports([row])
         except ValidationError as error:
@@ -89,7 +92,7 @@ class CanvasCheckRechecks:
             if result is None:
                 raise _missing_basis(report_id, item.id)
             report.results = [result]
-        elif item.category in TEXT_CHECKS or item.category == REFERENCE_CATEGORY or original.product is not None:
+        elif item.category in TEXT_CHECKS or item.category in (REFERENCE_CATEGORY, 'requirements') or original.product is not None:
             task_id = await self._submit(canvas_id, original, original_task_id, item, report)
             if task_id is not None:
                 tasks[item.id] = task_id
@@ -115,12 +118,28 @@ class CanvasCheckRechecks:
                 observation = await self._visual_product_observation(canvas_id, original, observation, item, category)
             elif category != item.category:
                 raise ValueError('category mismatch')
+            elif category == 'requirements':
+                observation = {**observation, 'requirements': [self._selected_requirement(observation, item)]}
+                if digest(observation) != item.input_stamp:
+                    raise ValueError('item basis mismatch')
             elif category == PRODUCT_TEXT_CATEGORY:
                 observation = await self._text_product_observation(canvas_id, original, observation, item)
             elif (snapshot['item_id'] != item.id or not isinstance(observation, dict) or not observation
                   or item.input_stamp != digest(observation)):
                 raise ValueError('item basis mismatch')
-            inputs, unavailable = await self._media_inputs(original, item, category, observation, config)
+            if category == 'joint':
+                index = original.items.index(item)
+                pair = original.joint_products[index:index + 2]
+                if len(pair) != 2 or observation['pair'] != [row.model_dump(mode='json') for row in pair]:
+                    raise ValueError('joint pair mismatch')
+                report.joint_products = pair
+                inputs = [('check_product', i, row.file_id) for i, row in enumerate(pair) if row.file_id]
+                files = await owned_check_files(self.db, self.project_id, {row.file_id for row in pair if row.file_id}, lock=True)
+                if any(row.file_id and (row.file_id not in files or files[row.file_id].type != row.modality) for row in pair):
+                    raise ValueError('missing joint media')
+                unavailable = None
+            else:
+                inputs, unavailable = await self._media_inputs(original, item, category, observation, config)
         except (CanvasDomainError, KeyError, TypeError, ValueError) as error:
             raise _missing_basis(original.id, item.id) from error
         if unavailable is not None:

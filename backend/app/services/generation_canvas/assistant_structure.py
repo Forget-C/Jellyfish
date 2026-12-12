@@ -7,23 +7,21 @@ from uuid import uuid4
 from fastapi import HTTPException
 from langchain_core.tools import ToolException, tool
 
-from app.core.contracts.generation_canvas import InputBinding, MovementDesignFields, OutputIdentity, ReferenceDesignField
+from app.core.contracts.generation_canvas import InputBinding, OutputIdentity
 from app.schemas.canvas_assistant_edit import CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard, AdoptFirstFrame, AdoptFirstFrameTarget,
-    AdjustShotMovement, AdjustShotMovementTarget, ChapterScene, ChapterSceneTarget, ChapterStructurePreview,
+    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddTextCard, AdoptFirstFrame, AdoptFirstFrameTarget,
+    ChapterScene, ChapterSceneTarget, ChapterStructurePreview,
     ConnectCards, ConnectCardsTarget, ProposedStructure, ReplaceFirstFrame, StructurePreview,
 )
 from app.schemas.canvas_edit_intents import CanvasEditIntent
 from app.schemas.generation_canvas import (
-    CanvasDocument, GenerationCanvasEdge, ImageContentCard, ImageModelCard, MovementCard, PromptDocument,
+    CanvasDocument, GenerationCanvasEdge, ImageContentCard, ImageModelCard, PromptDocument,
     PromptInstruction, PromptReference, PromptText, TextContentCard, TextModelCard, VideoModelCard,
 )
 from app.services.generation_canvas.graph_edit import append_edge
 from app.services.generation_canvas.assistant_scene import apply_scene, preview_scene
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
-from app.services.generation_canvas.assistant_movement import apply_shot_movement, preview_shot_movement
-from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
 from app.services.generation_canvas.model_options import default_video_option
 from app.services.generation_canvas.capabilities import model_capability
 from app.services.generation_canvas.catalog import CARD_TITLES, canvas_card_models
@@ -35,14 +33,12 @@ def assistant_card_configuration(operation, card_id):
     if isinstance(operation, AddCatalogCard):
         card_model = canvas_card_models().get(operation.card_type)
         if card_model:
+            if operation.card_type == 'direction.criterion':
+                return card_model(id=card_id, criterion_id=card_id), ''
             return card_model(id=card_id, type=operation.card_type), ''
         raise ValueError('Unknown canvas card type')
     if isinstance(operation, AddTextCard):
         return TextContentCard(id=card_id, text=operation.text), operation.text
-    if isinstance(operation, AddMovementCard):
-        speed = ReferenceDesignField(text=operation.movement_speed, authorship='user' if operation.movement_speed else 'unknown')
-        card = MovementCard(id=card_id, fields=MovementDesignFields(movement_speed=speed))
-        return card, operation.movement_speed
     if isinstance(operation, AddModelCard):
         card_class = {'text': TextModelCard, 'image': ImageModelCard, 'video': VideoModelCard}[operation.modality]
         segments = [PromptText(id=card_id, kind='text', text=operation.prompt)] if operation.prompt else []
@@ -64,9 +60,9 @@ def assistant_card_copy(source, card_id):
     if bound(data):
         raise ToolException('请先解除原卡已采用的输入，再复制卡片。')
     basis = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    data.pop('productions', None)
     data['id'] = card_id
-    for field in ('object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id',
-                  'dialogue_id', 'criterion_id'):
+    for field in ('object_id', 'shot_id', 'criterion_id'):
         if data.get(field):
             data[field] = card_id
     return type(source).model_validate(data), basis
@@ -105,7 +101,7 @@ def _replaceable_first_frame(card: VideoModelCard):
     return binding
 
 
-def structural_preview_tool(draft, kind: str, sources):
+def structural_preview_tool(draft, sources):
     """Expose one read-only preview over the catalog and attached reference files."""
     source = draft.visible_document.fixed_source
 
@@ -117,11 +113,6 @@ def structural_preview_tool(draft, kind: str, sources):
         if isinstance(change, ChapterScene):
             preview = preview_scene(draft, change)
             title = preview.card_name
-        elif isinstance(change, AdjustShotMovement):
-            if kind == 'free':
-                raise ToolException('当前画布不允许修改设计卡')
-            preview = preview_shot_movement(draft, change)
-            title = '只修改所选镜头的运镜'
         elif isinstance(change, ConnectCards):
             preview = preview_assistant_connection(draft, change)
             title = '连接卡片'
@@ -173,9 +164,7 @@ def structural_preview_tool(draft, kind: str, sources):
             try:
                 card, text = assistant_card_configuration(change, uuid4().hex)
             except ValueError as exc:
-                raise ToolException('Choose a catalog card that can be created with its default values') from exc
-            if kind == 'free' and card.type not in FREE_CARD_TYPES:
-                raise ToolException(f'当前画布不允许创建 {CARD_TITLES[card.type]}')
+                raise ToolException('当前画布不允许创建此卡，请从目录重新选择') from exc
             preview = CanvasAssistantChange(
                 card_id=card.id, card_name=CARD_TITLES[card.type], before='', after=text,
                 target=AddCanvasCardTarget(kind='add_canvas_card', card=change),
@@ -201,8 +190,6 @@ async def apply_structural_change(store, canvas, document: CanvasDocument, edit:
     change = edit.target
     if isinstance(change, ChapterSceneTarget):
         return apply_scene(document, edit.card_id, change)
-    if isinstance(change, AdjustShotMovementTarget):
-        return apply_shot_movement(canvas, document, edit, change)
     existing = {card.id: card for card in document.cards}
     if isinstance(change, ConnectCardsTarget):
         edge = _candidate_edge(change, change.connection_id, document, existing)

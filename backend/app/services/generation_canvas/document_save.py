@@ -4,7 +4,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import select
 from app.core.contracts.task import TaskStatus
-from app.schemas.generation_canvas import CanvasDocument, CanvasResultScope, CheckCard, ModelCard, SoundDirectionCard, PerformanceDirectionCard, MediaContentCard, VideoModelCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasResultScope, CheckCard, ModelCard, DesignCard, MediaContentCard, VideoModelCard
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.graph import validate_graph
 from app.services.generation_canvas.capabilities import model_capability
@@ -28,6 +28,13 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     try:
         document = CanvasDocument.model_validate(raw_document)
     except ValidationError as exc:
+        from app.services.generation_canvas.catalog import canvas_card_models
+        if isinstance(raw_document, dict) and isinstance(raw_document.get('cards'), list):
+            allowed = canvas_card_models()
+            for item in raw_document['cards']:
+                if isinstance(item, dict) and isinstance(item.get('type'), str) and item['type'].startswith('direction.') and item['type'] not in allowed:
+                    raise diagnostic('CARD_TYPE_NOT_ALLOWED', '当前目录不支持此设计卡，请使用文本、镜头或验收要求卡',
+                                     {'card_id': item.get('id')}) from exc
         error = exc.errors()[0]
         raise diagnostic('INVALID_DOCUMENT', error['msg'], {'canvas_id': canvas_id, 'path': list(error['loc'])}) from exc
     if document.id != canvas_id or document.project_id != project_id:
@@ -82,10 +89,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         previous = previous_cards.get(card.id)
         await history.validate_origin(canvas_id, card, previous, (canvas.detached_proofs or {}).get(card.id))
         validate_video_frame_origin(canvas_id, card, previous)
-    for card in document.cards:
-        target = getattr(card, 'frame_target', None)
-        if target and target.card_id in previous_cards and (not any(source.id == target.card_id for source in document.cards) or any(edge['source_card'] == target.card_id and edge['target_card'] == card.id for edge in canvas.document.get('edges', [])) and not any(edge.source_card == target.card_id and edge.target_card == card.id for edge in document.edges)):
-            raise diagnostic('REFERENCE_IN_USE', '请先解除构图的运镜关联再删除来源', {'card_id': card.id, 'path': ['frame_target']})
     validate_graph(document, previous_document)
     detached_proofs, moved_sources = await history.validate_detached_results(
         document, previous_document, canvas.detached_proofs,
@@ -100,6 +103,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
                                  {'edge_id': edge.id, 'card_id': edge.target_card, 'port_id': edge.target_port})
     # 最终文档中的实际引用决定保护；同一次保存清理引用即可断线或删来源。
     from app.services.generation_canvas.compiler import prompt_references
+    deleted_text = {key for key, card in previous_cards.items() if card['type'] == 'content.text'} - {card.id for card in document.cards}
     for receiver in document.cards:
         references = [(reference.source, reference.id, path) for reference, path in prompt_references(receiver)] if isinstance(receiver, ModelCard) else [
             (binding.source, binding.id, ['input_bindings', binding.id]) for binding in getattr(receiver, 'input_bindings', [])]
@@ -109,8 +113,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
             references.append((receiver.name_binding, 'name', ['name_binding']))
         if isinstance(receiver, NamedImageReferenceCard) and receiver.image_binding and receiver.image_binding.source:
             references.append((receiver.image_binding.source, 'image', ['image_binding']))
-        if isinstance(receiver, (PerformanceDirectionCard, SoundDirectionCard)):
-            references.extend((example.source, example.id, ['examples', example.id]) for example in receiver.examples)
         for source, reference_id, path in references:
             def same_source(edge, identity=source, target_id=receiver.id):
                 return edge.source_card == identity.card_id and edge.source_port == identity.port_id and edge.target_card == target_id
@@ -119,7 +121,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
                                 for edge in previous_document.edges)
             matching = [edge for edge in document.edges if same_source(edge)]
             connected = any(edge.includes_position(source.position) for edge in matching)
-            if source.canvas_id == canvas_id and (was_connected or matching) and not connected:
+            if source.canvas_id == canvas_id and (source.card_id in deleted_text or was_connected or matching) and not connected:
                 raise diagnostic('REFERENCE_IN_USE', '请先清理实际引用再断开或删除来源',
                                  {'card_id': receiver.id, 'segment_id': reference_id, 'path': path})
     previous_pairs = {(edge['source_card'], edge['target_card']) for edge in canvas.document.get('edges', [])}
@@ -161,6 +163,9 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         # 视频来源只建立候选，端点及用途相容性已由 validate_graph 校验。
         if edge.source_port == 'video' and isinstance(by_id[edge.target_card], VideoModelCard):
             continue
+        # 验收是画布关系，无需生成模型支持该端口。
+        if edge.target_port == 'acceptance_basis':
+            continue
         if pair not in previous_pairs or (previous_scope and _expands_result_scope(previous_scope, edge.result_scope)):
             new_pairs.setdefault(pair, []).append(edge)
     capabilities = {}
@@ -191,24 +196,15 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     await require_external_canvas_media(db, media_references)
     from app.services.generation_canvas.references import validate_references
     await validate_references(db, document, previous_document.model_dump(), project_id, media_references, context=context)
-    if any(isinstance(card, (PerformanceDirectionCard, SoundDirectionCard)) for card in document.cards):
+    if any(isinstance(card, DesignCard) for card in document.cards):
         from app.services.generation_canvas.current_state import CanvasCurrentState
-        from app.services.generation_canvas.performance import validate_design_relations, validate_design_examples
         published = await CanvasCurrentState(db, project_id).current_outputs(canvas)
         models = {card.id for card in document.cards if isinstance(card, ModelCard)}
         published = {card_id: values for card_id, values in published.items() if card_id in models}
-        from app.services.generation_canvas.spatial import validate_spatial_relations
         from app.services.generation_canvas.narrative import validate_narrative_relations
         from app.services.generation_canvas.guidance import validate_guidance_relations
         validate_guidance_relations(document, published, canvas.document, context=context)
-        from app.services.generation_canvas.continuity import validate_constraint_relations
-        validate_constraint_relations(document, published, context=context)
         validate_narrative_relations(document, published, canvas.document, context=context)
-        validate_spatial_relations(document, published, canvas.document, context=context)
-        from app.services.generation_canvas.sound import validate_sound_relations
-        validate_sound_relations(document, published, canvas.document, context=context)
-        validate_design_relations(document, published, context=context)
-        await validate_design_examples(db, document, published, project_id, canvas.document, media_references, context=context)
     # Validate all replacements before releasing existing protection in this transaction.
     for card in document.cards:
         if isinstance(card, MediaContentCard) and card.file_id:
@@ -295,8 +291,6 @@ def _normalize_document(document, previous_document):
     document = expand_source_connections(document, previous_document)
     from app.services.generation_canvas.acceptance import synchronize_acceptance
     document = synchronize_acceptance(document, previous_document)
-    from app.services.generation_canvas.design_connections import synchronize_design_connections
-    document = synchronize_design_connections(document, previous_document)
     edges = {edge.id for edge in document.edges}
     previous_anchors = {edge.id: edge.order_anchor for edge in previous_document.edges if edge.order_anchor}
     for edge in document.edges:

@@ -51,7 +51,7 @@ class CanvasGenerationInputs(Protocol):
         """为指定参考帧准备素材，是否采用由画布编辑决定。"""
         ...
 
-    async def preview_check(self, canvas_id: str, card_id: str) -> CanvasCheckPreview:
+    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
         """读取生成前检查依据与可选项目。"""
         ...
 
@@ -61,6 +61,7 @@ class CanvasGenerationInputs(Protocol):
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
+        check_model_id: str | None = None,
     ) -> CanvasPostCheckPreview:
         """核对固定产出的生成后检查依据。"""
         ...
@@ -109,16 +110,17 @@ class _ScopedGenerationInputs:
     async def prepare_video_frame(self, canvas_id: str, command: CanvasVideoFrameRequest) -> ImageContentCard:
         return await CanvasVideoFrames(self.db, self.project_id).prepare(canvas_id, command)
 
-    async def preview_check(self, canvas_id: str, card_id: str) -> CanvasCheckPreview:
-        return await CanvasChecks(self.db, self.project_id).preview(canvas_id, card_id)
+    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
+        return await CanvasChecks(self.db, self.project_id).preview(canvas_id, card_id, check_model_id)
 
     async def check_products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
         return await CanvasPostChecks(self.db, self.project_id).products(canvas_id, card_id)
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
+        check_model_id: str | None = None,
     ) -> CanvasPostCheckPreview:
-        return await CanvasPostChecks(self.db, self.project_id).preview(canvas_id, card_id, run_id, node_id, position)
+        return await CanvasPostChecks(self.db, self.project_id).preview(canvas_id, card_id, run_id, node_id, position, check_model_id)
 
 
 def canvas_generation_inputs(db: AsyncSession, project_id: str | None) -> CanvasGenerationInputs:

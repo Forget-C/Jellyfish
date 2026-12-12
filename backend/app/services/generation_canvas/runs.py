@@ -8,6 +8,7 @@ from app.core.contracts.directing.scene_storyboard import (
     StoryboardCheckRequest, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRequest, StoryboardRetry,
     StoryboardTaskRead, StoryboardTaskSummary,
 )
+from app.schemas.canvas_checks import CanvasRepairReview, CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
@@ -17,6 +18,8 @@ from app.schemas.task import TaskCreatedRead
 from app.services.generation_canvas.check_rechecks import CanvasCheckRechecks
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
+from app.services.generation_canvas.check_repairs import review_repair
+from app.services.generation_canvas.joint_checks import CanvasJointChecks
 from app.services.generation_canvas.post_checks import CanvasPostChecks
 from app.services.generation_canvas.runtime import CanvasRuntime
 from app.services.generation_canvas.store import CanvasStore
@@ -68,6 +71,19 @@ class CanvasCheckRuns(Protocol):
     """在画布当前生成依据或历史成果上明确执行检查。"""
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
+        ...
+
+    async def review_repair(self, canvas_id: str, card_id: str, report_id: str,
+                            repair_id: str, body: CanvasRepairReview) -> CanvasCheckReportRead:
+        ...
+
+    async def joint_choices(self, canvas_id: str, card_id: str) -> CanvasJointChoices:
+        ...
+
+    async def preview_joint(self, canvas_id: str, card_id: str, body: CanvasJointRequest) -> CanvasJointPreview:
+        ...
+
+    async def run_joint(self, canvas_id: str, card_id: str, body: CanvasJointRun) -> CanvasCheckReportRead:
         ...
 
     async def run_post_check(
@@ -176,10 +192,24 @@ class _ScopedCanvasCheckRuns:
     def __init__(self, db: AsyncSession, project_id: str | None):
         self.checks = CanvasChecks(db, project_id)
         self.post_checks = CanvasPostChecks(db, project_id)
+        self.joint = CanvasJointChecks(db, project_id)
         self.rechecks = CanvasCheckRechecks(db, project_id)
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
         return await self.checks.run(canvas_id, card_id, body)
+
+    async def review_repair(self, canvas_id: str, card_id: str, report_id: str,
+                            repair_id: str, body: CanvasRepairReview) -> CanvasCheckReportRead:
+        return await review_repair(self, canvas_id, card_id, report_id, repair_id, body)
+
+    async def joint_choices(self, canvas_id: str, card_id: str) -> CanvasJointChoices:
+        return await self.joint.choices(canvas_id, card_id)
+
+    async def preview_joint(self, canvas_id: str, card_id: str, body: CanvasJointRequest) -> CanvasJointPreview:
+        return await self.joint.preview_joint(canvas_id, card_id, body)
+
+    async def run_joint(self, canvas_id: str, card_id: str, body: CanvasJointRun) -> CanvasCheckReportRead:
+        return await self.joint.run_joint(canvas_id, card_id, body)
 
     async def run_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int, body: CanvasPostCheckRequest,

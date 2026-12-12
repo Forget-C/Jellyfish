@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core.contracts.generation_canvas import OutputIdentity
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasModelCapability
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasModelCapability
 
 
 class CanvasCheckBasis(BaseModel):
@@ -28,8 +28,10 @@ class CanvasCheckItem(BaseModel):
     source: OutputIdentity
     field_id: str
     requirement: str
+    standard: AcceptanceRequirement | None = Field(default=None, exclude_if=lambda value: value is None)
     enabled: bool
     availability: Literal['ready', 'unavailable'] = 'ready'
+    estimated_calls: int = 0
     reason: str | None = None
     scope_note: str | None = None
     scope_editable: bool = False
@@ -56,6 +58,8 @@ class CanvasCheckOmission(BaseModel):
 
 class CanvasCheckPreview(BaseModel):
     """连接后列项，用户显式发起执行。"""
+    check_model_id: str | None = None
+    estimated_calls: int = 0
     basis: CanvasCheckBasis | None = None
     items: list[CanvasCheckItem] = Field(default_factory=list)
     categories: list[CanvasCheckCategory] = Field(default_factory=list)
@@ -67,6 +71,8 @@ class CanvasCheckRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_revision: int = Field(ge=0)
     basis_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_calls: int | None = Field(default=None, ge=0)
     item_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
@@ -125,6 +131,7 @@ class CanvasCheckResult(BaseModel):
     outcome: Literal['conforming', 'nonconforming', 'risk', 'indeterminate']
     message: str
     boundary: str
+    suggestion: str | None = Field(default=None, exclude_if=lambda value: value is None)
     submitted_excerpt: str | None = None
     text_evidence: list[CanvasCheckTextEvidence] = Field(default_factory=list)
     observed_media: list[CanvasCheckMediaObservation] = Field(default_factory=list)
@@ -159,12 +166,48 @@ class CanvasCheckProduct(BaseModel):
     file_id: str | None = None
 
 
+class CanvasJointChoices(BaseModel):
+    """只提供可选历史产物和当前镜头已明确标记的连续片段顺序。"""
+    products: list[CanvasCheckProduct]
+    segment_order: list[str]
+
+
+class CanvasJointProduct(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    run_id: str = Field(min_length=1, max_length=64)
+    node_id: str = Field(min_length=1, max_length=64)
+    position: int = Field(ge=0, strict=True)
+
+
+class CanvasJointRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    products: list[CanvasJointProduct] = Field(min_length=2)
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CanvasJointRun(CanvasJointRequest):
+    basis_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
+    expected_calls: int = Field(ge=1, strict=True)
+
+
+class CanvasJointPreview(BaseModel):
+    basis_hash: str
+    products: list[CanvasCheckProduct]
+    check_model_id: str | None
+    check_model_name: str | None
+    method: Literal['sequence', 'frames', 'text', 'image']
+    scope: str
+    estimated_calls: int
+    reason: str | None = None
+
+
 class CanvasPostCheckPreview(BaseModel):
     """分别显示当前检查卡修订及历史生成依据，执行由用户明确触发。"""
     revision: int
     product: CanvasCheckProduct
     basis: CanvasCheckBasis
     items: list[CanvasCheckItem]
+    check_model_id: str | None = None
     estimated_calls: int
     observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed'] = 'text'
     reason: str | None = None
@@ -176,6 +219,30 @@ class CanvasCheckConfiguration(BaseModel):
     disabled_items: list[str]
     scope_notes: dict[str, str]
     auto_post_check: bool | None = None
+
+
+class CanvasRepairReview(CanvasJointProduct):
+    check_model_id: str = Field(min_length=1, max_length=64)
+    expected_calls: int = Field(ge=1, le=1, strict=True)
+    joint_side: Literal['left', 'right'] | None = None
+
+
+class CanvasCheckIssue(BaseModel):
+    report_id: str = Field(min_length=1, max_length=64)
+    item_id: str = Field(min_length=1, max_length=256)
+
+
+class CanvasCheckRepair(BaseModel):
+    id: str
+    item_id: str
+    turn_id: str
+    group_id: str
+    target_id: str
+    suggestion: str
+    changes: list[str]
+    state: Literal['pending', 'applied', 'rejected', 'conflict', 'failed', 'no_change', 'superseded'] = 'pending'
+    applied_revision: int | None = None
+    review_ids: list[str] = Field(default_factory=list)
 
 
 class CanvasCheckReportRead(BaseModel):
@@ -194,5 +261,8 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
+    joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False

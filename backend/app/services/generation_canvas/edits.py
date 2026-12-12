@@ -10,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.directing.scene_storyboard import StoryboardApplication, StoryboardDiff, StoryboardRestore
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
+    AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
-from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ReleaseBindingEdit
+from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ModelPromptSegmentEdit, ReleaseBindingEdit
 from app.schemas.generation_canvas import (
     CanvasCard, CanvasDiagnostic, CanvasDocument, CanvasRead, CanvasSave, CanvasStoryboard, GenerationCanvasEdge, GenerationCanvasGroup,
 )
@@ -359,6 +359,17 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
             sources.add(edit.card_id)
         if isinstance(edit.target, ConnectCardsTarget):
             sources.update((edit.target.source_card, edit.target.target_card))
+        if isinstance(edit.target, ModelPromptSegmentEdit):
+            sources.update(edit.target.basis_ids or ())
+            if edit.target.text_source_id and edit.target.text_source_id != edit.card_id:
+                sources.add(edit.target.text_source_id)
+            previous = old_cards.get(edit.card_id)
+            if previous:
+                for part in previous.prompt.segments:
+                    if part.kind == 'requirement' and part.card_id != edit.card_id and part.card_id in old_cards:
+                        sources.add(part.card_id)
+                    if part.kind == 'reference' and part.id == edit.target.segment_id and part.source:
+                        sources.add(part.source.card_id)
         if edit.copy_of:
             sources.add(edit.copy_of)
     changed_cards = [card for key, card in cards.items() if old_cards.get(key) != card]
@@ -392,14 +403,16 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
     from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
     from app.services.generation_canvas.assistant_structure import apply_structural_change
     from app.services.generation_canvas.assistant_video_inputs import check_video_input
+    from app.services.generation_canvas.current_state import CanvasCurrentState
 
+    outputs = None
     for change in intents:
         current = None
         if isinstance(change.target, VideoInputTarget):
             current = await check_video_input(store, canvas, document, change)
             if current is None:
                 continue
-        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget)):
+        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget)):
             try:
                 if await apply_structural_change(store, canvas, document, change):
                     continue
@@ -418,7 +431,9 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             if field is not None:
                 current = field.text
                 if current == change.before:
-                    apply_text(card, field, change.target, change.after)
+                    if outputs is None and isinstance(change.target, ModelPromptSegmentEdit) and change.target.basis_ids:
+                        outputs = await CanvasCurrentState(store.db, store.project_id).current_outputs(canvas)
+                    apply_text(card, field, change.target, change.after, document, outputs=outputs)
                     continue
         raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请重新预演', {'group_id': group_id})
 

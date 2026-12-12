@@ -11,13 +11,33 @@ from app.models.llm import Model, Provider
 from app.services.task_service import AUTO_CHECK_DISPATCH, TaskService
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_check_reference_media import solid_png
-from tests.test_generation_canvas_checks import connect_check, save_canvas
+from tests.test_generation_canvas_checks import save_canvas
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge_identity(runtime, image_storage):
+@pytest.mark.parametrize('patch', [
+    {'enabled': 'yes'},
+    {'enabled': True, 'post_check_categories': ['R07']},
+    {'enabled': True, 'post_check_categories': ['R01', 'R01']},
+    {'enabled': True, 'check_model_id': ''},
+])
+async def test_reject_invalid_automatic_scope(runtime, patch):
+    document = runtime.document
+    document['cards'][0]['automatic_check'] = patch
+    await save_canvas(runtime.client, runtime.url, document, 1, expected_status=422)
+
+
+@pytest.mark.asyncio
+async def test_check_card_cannot_schedule_automatic_checks(runtime):
+    document = runtime.document
+    document['cards'].append({'id': 'observer', 'type': 'review.check', 'auto_post_check': True})
+    await save_canvas(runtime.client, runtime.url, document, 1, expected_status=422)
+
+
+@pytest.mark.asyncio
+async def test_complete_result_sets_use_frozen_automatic_checks_once_per_product(runtime, image_storage):
     async with runtime.sessions.begin() as db:
         generation = await db.get(Model, runtime.model_id)
         generation.category, generation.name, generation.params = 'image', 'image-model', {}
@@ -27,18 +47,16 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
 
     runtime.app.include_router(tasks_router)
     client, url = runtime.client, runtime.url
-    checks = (url + f'/checks/check')
+    checks = url + '/checks/image'
     document = runtime.document
-    document['cards'][0].update(id='image', type='model.image', config={'count': 3})
-    document['cards'].extend([
-        {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '红色背景', 'state': 'fact'}},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'colors': {'text': '暖色风格', 'state': 'fact'}}},
-        {'id': 'check', 'type': 'review.check', 'check_model_id': 'vision'},
-    ])
-    document['edges'] = [{'id': source, 'source_card': source, 'source_port': 'text', 'target_card': 'image', 'target_port': 'text'}
-                         for source in ('shot', 'style')]
-    document['input_order'] = {'image': {'text': ['shot', 'style']}}
-    connect_check(document, source='image')
+    document['cards'][0].update(id='image', type='model.image', config={'count': 3},
+        acceptance_requirements=[{'id': 'color', 'content': '红色背景'}, {'id': 'style', 'content': '暖色风格'}])
+    for key in ('check', 'other'):
+        document['cards'].append({'id': key, 'type': 'review.check', 'check_model_id': 'vision',
+                                  'post_check_categories': ['R01', 'R03']})
+        document['edges'].append({'id': key, 'source_card': 'image', 'source_port': 'check_basis',
+                                  'target_card': key, 'target_port': 'check_basis'})
+        document['input_order'][key] = {'check_basis': [key]}
     await save_canvas(client, url, document, 1)
 
     calls = []
@@ -105,18 +123,21 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert await get(append_canvas_path(checks, f'/reports')) == []
 
             def enable(doc):
-                doc['cards'][-1].update(auto_post_check=True, post_check_categories=['R01', 'R03'])
+                doc['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': 'vision',
+                                                      'post_check_categories': ['R01', 'R03']}
             await save(enable)
             assert await get(append_canvas_path(checks, f'/reports')) == []
             accepted_preview = await preview()
             estimate, = accepted_preview['automatic_checks']
-            assert estimate['check_card_id'] == 'check' and estimate['target_card_id'] == 'image'
+            assert estimate['check_card_id'] == 'image' and estimate['categories'] == ['R01', 'R03'] and estimate['target_card_id'] == 'image'
+            assert estimate['check_model_id'] == 'vision' and estimate['check_model_name'] == 'qwen3-vl-plus'
             assert estimate['product_count'] == 3 and estimate['observation_method'] == 'image' and estimate['estimated_calls'] == 3
             accepted = await submit('enabled', accepted_preview)
 
             def change_after_accept(doc):
-                doc['cards'][-1].update(auto_post_check=False, post_check_categories=['R03'], check_model_id=None)
-                doc['cards'][1]['visible_result']['text'] = '蓝色背景'
+                doc['cards'][0]['automatic_check'] = {'enabled': False, 'post_check_categories': ['R03']}
+                doc['cards'][1].update(post_check_categories=['R03'], check_model_id=None)
+                doc['cards'][0]['acceptance_requirements'][0]['content'] = '蓝色背景'
             await save(change_after_accept)
             async with runtime.sessions.begin() as db:
                 (await db.get(Provider, 'vision-provider')).api_key = 'new-key'
@@ -146,16 +167,16 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             check_task = next(row for row in listed['items'] if row['task_kind'] == 'canvas_check')
             assert check_task['source']['project_id'] == runtime.project_id
             assert check_task['source']['canvas_id'] == runtime.canvas_id
-            assert check_task['source']['check_card_id'] == 'check'
+            assert check_task['source']['check_card_id'] == 'image'
             assert check_task['source']['check_report_id'] in {row['id'] for row in reports}
             assert (await get(f'/tasks?project_id=wrong-project&target_id={check_task["target_id"]}'))['items'] == []
             assert {len(row['results']) for row in reports} == {0, 2}
-            assert all({item['category'] for item in row['items']} == {'R01', 'R03'} for row in reports)
+            assert all({item['category'] for item in row['items']} == {'R01'} for row in reports)
             assert len(calls) == 3 and {header for header, _ in calls} == {'Bearer new-key'}
             assert all('红色背景' in str(requirements) and '蓝色背景' not in str(requirements) for _, requirements in calls)
             state = await get((url + f'/runtime'))
             node = next(row['nodes'][0] for row in state['runs'] if row['id'] == accepted['run_id'])
-            assert node['status'] == 'succeeded' and not node['current_output_updated']
+            assert node['status'] == 'succeeded' and node['current_output_updated']
             assert await submit('enabled', accepted_preview) == accepted
             async with runtime.sessions.begin() as db:
                 # Deliver the same terminal notification again.
@@ -164,23 +185,17 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert len(calls) == 3 and await get(append_canvas_path(checks, f'/reports')) == reports
 
             product = next(row for row in await get(append_canvas_path(checks, f'/products')) if row['run_id'] == old['run_id'])
-            product_url = append_canvas_path(checks, f"/products/{product['run_id']}/{product['node_id']}/{product['position']}")
+            product_url = append_canvas_path(url + '/checks/check', f"/products/{product['run_id']}/{product['node_id']}/{product['position']}")
             manual = await get(product_url)
             assert manual['estimated_calls'] == 0
-            assert {item['category'] for item in manual['items'] if item['enabled']} == {'R03'}
+            assert not any(item['enabled'] for item in manual['items'])
 
-            def reenable(doc):
-                enable(doc)
-                doc['cards'][-1]['check_model_id'] = 'vision'
-            await save(reenable)
+            await save(enable)
             detached = await submit('detach', await preview())
-            def detach(doc):
-                doc['edges'] = [edge for edge in doc['edges'] if edge['id'] != 'observe']
-                del doc['input_order']['check']
-            await save(detach)
-            await save(lambda doc: connect_check(doc, source='image'))
+            await save(lambda doc: doc.update(edges=[], input_order={}))
             await drain()
-            assert len(calls) == 3 and await get(append_canvas_path(checks, f'/reports')) == reports
+            assert len(calls) == 6
+            assert len(await get(append_canvas_path(checks, '/reports'))) == 6
             generations = (await get((url + f'/runtime')))['runs']
             assert next(row for row in generations if row['id'] == detached['run_id'])['nodes'][0]['status'] == 'succeeded'
 
@@ -195,7 +210,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert cancelled.json()['data']['executions'][0]['status'] == 'cancelled'
             await drain()
             final = await get(append_canvas_path(checks, f'/reports'))
-            assert len(calls) == 5 and len(final) == 6
+            assert len(calls) == 8 and len(final) == 9
             assert next(row for row in final if row['id'] == pending[0]['id'])['results'] == []
             generations = (await get((url + f'/runtime')))['runs']
             assert next(row for row in generations if row['id'] == cancel_run['run_id'])['nodes'][0]['status'] == 'succeeded'
@@ -203,7 +218,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             partial = True
             incomplete = await submit('partial', await preview())
             await drain()
-            assert len(calls) == 5 and await get(append_canvas_path(checks, f'/reports')) == final
+            assert len(calls) == 8 and await get(append_canvas_path(checks, f'/reports')) == final
             assert any(row['run_id'] == incomplete['run_id'] and row['generation_status'] == 'failed'
                        for row in await get(append_canvas_path(checks, f'/products')))
 
@@ -222,7 +237,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert reviewed['product'] == original['product'] and reviewed['results'] == []
             assert reviewed['executions'][0]['status'] == 'failed'
             assert reviewed['executions'][0]['reason'] == 'task_provider_unavailable'
-            assert 'frozen-check-key' not in str(reviewed) and len(calls) == 5
+            assert 'frozen-check-key' not in str(reviewed) and len(calls) == 8
             after = await get(append_canvas_path(checks, '/reports'))
             assert next(row for row in after if row['id'] == original['id']) == original
         finally:

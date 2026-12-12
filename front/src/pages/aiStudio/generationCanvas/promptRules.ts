@@ -22,13 +22,9 @@ export function referenceProtection(document: CanvasDocument, disconnectPolicy: 
     && source.card_id === sourceCard && (!result || source.port_id === result.port_id && source.position === result.position)
   for (const card of document.cards || []) {
     if (removedConsumers.includes(card.id) || receiverId && card.id !== receiverId) continue
-    if (!result && 'frame_target' in card && card.frame_target?.card_id === sourceCard) add(card.id, 'frame_target', '请先解除构图的运镜关联')
     for (const { reference, field } of designReferences(card)) if (matches(reference.source)) add(card.id, reference.id, `请先清理 ${card.id} 的参数引用 ${field}`)
     if ('name_binding' in card && matches(card.name_binding)) add(card.id, 'name', '请先取消已采用的名称关联')
     if ('image_binding' in card && matches(card.image_binding?.source)) add(card.id, 'image', '请先取消或替换已采用主图来源')
-    if ('examples' in card) for (const example of card.examples || []) {
-      if (matches(example.source)) add(card.id, example.id, '请先取消示例关联')
-    }
     for (const binding of 'input_bindings' in card ? card.input_bindings || [] : []) {
       if (!matches(binding.source)) continue
       const refs = referencesIn(editorPrompt(card)).filter(reference => reference.binding_id === binding.id)

@@ -47,7 +47,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
         db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='visual-secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
-        db.add(Model(id='visual-model', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))
+        db.add(Model(id='visual-model', name='qwen3-vl-flash' if modality == 'video' else 'qwen3-vl-plus', provider_id='visual-provider', category='text'))
         db.add(Model(id='text-only', name='text-only', provider_id='visual-provider', category='text'))
         if with_reference:
             db.add(FileItem(id='reference-image', name='coat.png', type='image', storage_key='coat-image', content_type='image/png'))
@@ -58,23 +58,20 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
     client, url = runtime.client, runtime.url
     document = runtime.document
     model = document['cards'][0]
-    model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1})
+    model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1 if with_reference else 2})
     document['cards'] += [
-        {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'state': 'fact', 'text': '能看见红色背景'}},
         {'id': 'coat', 'type': 'content.costume', 'object_id': 'coat', 'name': '外套', 'text': '红色外套'},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'colors': {'state': 'fact', 'text': '红色占主要面积'}}},
-        {'id': 'sound', 'type': 'direction.sound', 'environment': {'state': 'fact', 'text': '能听见持续低鸣'}},
         {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model'},
     ]
     document['edges'] = [
-        {'id': source, 'source_card': source, 'source_port': 'text', 'target_card': 'visual', 'target_port': 'text'}
-        for source in ('shot', 'coat', 'style', 'sound')
+        {'id': 'coat', 'source_card': 'coat', 'source_port': 'text', 'target_card': 'visual', 'target_port': 'text'}
     ]
-    document['input_order'] = {'visual': {'text': ['shot', 'coat', 'style', 'sound']}}
+    document['input_order'] = {'visual': {'text': ['coat']}}
+    model['prompt']['segments'] = [{'kind': 'text', 'id': 'background', 'text': '能看见红色背景。'}]
+    model['prompt']['segments'].append({'id': 'coat-ref', 'kind': 'reference', 'binding_id': 'coat'})
     model['input_bindings'] = [
-        {'id': source, 'input_port': 'text', 'source': {'canvas_id': runtime.canvas_id, 'card_id': source,
+        {'id': 'coat', 'input_port': 'text', 'source': {'canvas_id': runtime.canvas_id, 'card_id': 'coat',
                                                         'port_id': 'text', 'position': 0}}
-        for source in ('shot', 'coat', 'style', 'sound')
     ]
     if with_reference:
         def source(card_id, port, **extra):
@@ -93,6 +90,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
         document['input_order']['reference'] = {'name': ['name'], 'image_source': ['file']}
         document['input_order']['visual']['image'] = ['image']
         model['input_bindings'].append({'id': 'image', 'input_port': 'image', 'source': source('reference', 'image')})
+    model['prompt']['segments'].append({'id': 'voice-prompt', 'kind': 'text', 'text': '必须听见海浪声。'})
     connect_check(document, source='visual')
     await save_canvas(client, url, document, 1)
 
@@ -111,7 +109,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 ]}),
             }}]})
         if modality == 'image':
-            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(media).decode()}]})
+            images = [media] if with_reference else [green, media]
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(image).decode()} for image in images]})
         if request.method == 'POST':
             return httpx.Response(200, json={'id': 'remote-video'})
         if request.url.host == 'media.test':
@@ -137,20 +136,33 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             await advance()
             await advance()
             products = url + '/checks/check/products'
-            product, = (await client.get(products)).json()['data']
+            outputs = (await client.get(products)).json()['data']
+            product = outputs[-1]
+            if modality == 'image' and not with_reference:
+                assert product['position'] == 1 and outputs[0]['file_id'] != product['file_id']
             assert product['modality'] == modality and product['generation_status'] == 'succeeded'
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
 
             document = (await client.get(url)).json()['data']['document']
-            document['cards'][1]['visible_result']['text'] = '能看见蓝色背景'
+            document['cards'][0]['prompt']['segments'][0]['text'] = '能看见蓝色背景'
+            document['cards'][0]['acceptance_requirements'] = [
+                {'id': 'red', 'content': '红色背景', 'scope': '首帧', 'stage': 'post'},
+                {'id': 'voice', 'content': '对白清晰'},
+            ]
+            if modality == 'video':
+                document['cards'][0]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
             await save_canvas(client, url, document, 2)
+            blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
+            assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
             ready = (await client.get(inspection)).json()['data']
+            assert ready['check_model_id'] == 'visual-model'
+            assert all(item['estimated_calls'] == int(item['availability'] == 'ready') for item in ready['items'])
             assert ready['product']['file_id'] == product['file_id']
             assert ready['basis']['revision'] == 2 and ready['revision'] == 3
+            spoken = next(item for item in ready['items'] if item['field_id'] == 'prompt:voice-prompt:0')
+            assert spoken['availability'] == 'unavailable' and '音轨未核验' in spoken['reason']
             assert ready['estimated_calls'] == (2 if with_reference else 1) and not calls
-            assert {item['category'] for item in ready['items'] if item['availability'] == 'ready'} == {'R01', 'R02', 'R03'}
-            audio, = [item for item in ready['items'] if item['source']['card_id'] == 'sound']
-            assert audio['availability'] == 'unavailable' and '音轨' in audio['reason']
+            assert {item['category'] for item in ready['items'] if item['availability'] == 'ready'} == {'R01', 'R02'}
             submitted = await client.post(inspection + '/runs', json={
                 'expected_revision': ready['revision'], 'basis_hash': ready['basis']['basis_hash'], 'expected_calls': ready['estimated_calls'],
             })
@@ -161,7 +173,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert sorted(map(len, calls)) == ([2, 3] if with_reference else [2])
             general = next(call for call in calls if len(call) == 2)
             assert '红色背景' in general[0]['text'] and '蓝色背景' not in general[0]['text']
-            assert '持续低鸣' not in general[0]['text']
+            assert '对白清晰' not in general[0]['text']
             image = base64.b64decode(general[1]['image_url']['url'].split(',')[1])
             assert image.startswith(b'\x89PNG\r\n\x1a\n')
             if modality == 'image':
@@ -170,7 +182,15 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 comparison = next(call for call in calls if len(call) == 3)
                 assert '原描述' in comparison[0]['text'] and '侧面' in comparison[0]['text'] and '红色背景' not in comparison[0]['text']
                 assert base64.b64decode(comparison[2]['image_url']['url'].split(',')[1]) == green
-            assert len(history['results']) == 3
+            standards = [item for item in history['items'] if item.get('standard')]
+            assert {item['field_id'] for item in standards} >= {'red', 'voice'}
+            standard, = [item for item in standards if item['availability'] == 'ready']
+            assert standard['field_id'] == 'red' and len(history['results']) == 2
+            voice = next(item for item in ready['items'] if item['field_id'] == 'voice')
+            assert voice['availability'] == 'unavailable' and '声画同步未核验' in voice['reason']
+            if modality == 'video':
+                motion = next(item for item in ready['items'] if item['field_id'] == 'action')
+                assert motion['availability'] == 'unavailable' and '视频序列' in motion['reason']
             for result in history['results']:
                 evidence = result['observed_media'][0]
                 assert evidence['file_id'] == product['file_id'] and evidence['modality'] == modality
@@ -179,17 +199,17 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             if with_reference:
                 result = next(result for result in history['results'] if result['item_id'].startswith('R02:'))
                 assert result['observed_media'][1]['file_id'] == 'reference-image'
-            assert any(row['item_id'] == audio['id'] for row in history['omitted'])
+            assert any(row['item_id'] == voice['id'] for row in history['omitted'])
             assert 'visual-secret' not in str(history) and 'base64' not in str(history)
-            document['cards'][5]['check_model_id'] = 'text-only'
+            document['cards'][2]['check_model_id'] = 'text-only'
             await save_canvas(client, url, document, 3)
             unavailable = (await client.get(inspection)).json()['data']
             assert unavailable['estimated_calls'] == 0
             assert all(item['availability'] == 'unavailable' for item in unavailable['items'])
             assert '图片读取能力' in unavailable['reason']
 
-            selected_category = 'R02' if with_reference else 'R03'
-            item_id = next(item['id'] for item in history['items'] if item['category'] == selected_category)
+            selected_category = 'R02' if with_reference else 'R01'
+            item_id = next(item['id'] for item in history['items'] if item['category'] == selected_category and item['availability'] == 'ready')
             original_result = next(result for result in history['results'] if result['item_id'] == item_id)
             response = await client.post((url + f"/checks/check/reports/{history['id']}/recheck"), json={
                 'item_id': item_id, 'clarification': '请复看原画面的红色区域',

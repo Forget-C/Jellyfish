@@ -15,119 +15,26 @@ from tests.test_generation_canvas_check_selection import run_request
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
-def sound_canvas(document, cards, *, model='seedance', check_model=None):
-    """Adopt only the provided designs into the video target."""
-    edges = [{'id': f"use-{card['id']}", 'source_card': card['id'], 'source_port': 'text',
-              'target_card': 'model', 'target_port': 'text'} for card in cards]
+def sound_canvas(document, text, *, model='seedance', check_model=None):
     document.update(cards=[
-        *cards, {'id': 'unused', 'type': 'direction.guidance', 'sound_strategy': {'text': '不应读取的声音设计', 'state': 'fact'}},
-        {'id': 'model', 'type': 'model.video', 'model_id': model,
-         'config': {'ratio': '16:9', 'seconds': 5}},
+        {'id': 'model', 'type': 'model.video', 'model_id': model, 'config': {'ratio': '16:9', 'seconds': 5},
+         'prompt': {'segments': [{'kind': 'text', 'id': 'line', 'text': text}]}},
         {'id': 'check', 'type': 'review.check', 'enabled_categories': ['P08'], 'check_model_id': check_model},
-    ], edges=edges, input_order={'model': {'text': [edge['id'] for edge in edges]}})
+    ], edges=[], input_order={})
     connect_check(document)
     return document
 
 
-def guidance(card_id, text):
-    return {'id': card_id, 'type': 'direction.guidance', 'sound_strategy': {'text': text, 'state': 'fact'}}
-
-
 @pytest.mark.asyncio
-async def test_sound_matches_actual_model_and_keeps_technical_constraints(canvas_client, canvas_file_store):
-    client = canvas_client
-    async with canvas_file_store['sessions'].begin() as db:
-        provider = await db.get(Provider, 'canvas-provider')
-        provider.api_key = 'fixture-key'
-        db.add_all([
-            Provider(id='p08-ark', provider_key='volcengine', name='volcengine', base_url='https://ark.fixture.test', api_key='fixture-key'),
-            Provider(id='p08-vidu', provider_key='vidu', name='vidu', base_url='https://vidu.fixture.test', api_key='fixture-key'),
-        ])
-        await db.flush()
-        db.add_all([
-            Model(id='seedance', name='doubao-seedance-2-0-260128', category='video', provider_id='p08-ark'),
-            Model(id='q3', name='viduq3-pro', category='video', provider_id='p08-vidu'),
-        ])
-    canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '核对声音能力'})).json()['data']
+async def test_native_sound_check_uses_submitted_prompt_without_media(canvas_client, canvas_file_store):
+    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '声音'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
-    checks = (url + f'/checks/check')
-    document = sound_canvas(canvas['document'], [
-        guidance('native', '随视频同步生成声音'),
-        guidance('switch', '关闭声音输出'),
-        guidance('reference', '使用音频参考'),
-        {'id': 'line', 'type': 'direction.dialogue', 'dialogue_id': 'line-1',
-         'content': {'text': '关闭声音输出', 'state': 'fact'}},
-        {'id': 'post', 'type': 'direction.sound', 'scope': {'phase': '后期制作'},
-         'environment': {'text': '雨声', 'state': 'fact'}},
-    ])
-    await save_canvas(client, url, document, 0)
-
-    async def run():
-        preview = (await client.get(checks)).json()['data']
-        response = await client.post(append_canvas_path(checks, f'/runs'), json=run_request(preview))
-        assert response.status_code == 200, response.text
-        data = response.json()['data']
-        assert not data['executions']
-        return data, {item['source']['card_id']: next(row for row in data['results'] if row['item_id'] == item['id'])
-                      for item in data['items']}
-
-    first, results = await run()
-    assert set(results) == {'native', 'switch', 'reference', 'post', 'line'}
-    assert results['native']['outcome'] == 'conforming' and '已接入' in results['native']['message']
-    assert results['switch']['outcome'] == results['reference']['outcome'] == 'risk'
-    assert '声明支持，当前适配器未接入' in results['switch']['message']
-    assert '音频参考输入' in results['reference']['message']
-    assert results['line']['outcome'] == 'indeterminate' and '对白正文' in results['line']['message']
-    assert results['post']['outcome'] == 'indeterminate' and '后期' in results['post']['message']
-    assert all('音轨' in result['boundary'] and '未核验' in result['boundary'] for result in results.values())
-    assert results['native']['text_evidence'][0]['source']['card_id'] == 'native'
-
-    document = (await client.get(url)).json()['data']['document']
-    target = next(card for card in document['cards'] if card['id'] == 'model')
-    target['model_id'] = 'q3'
-    await save_canvas(client, url, document, 1)
-    newer, results = await run()
-    assert results['native']['outcome'] == 'risk'
-    assert results['switch']['outcome'] == 'indeterminate' and '未知' in results['switch']['message']
-    assert newer['basis']['model_id'] == 'q3'
-    assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'][-1] == first
-    old_switch = next(item for item in first['items'] if item['source']['card_id'] == 'switch')
-    reviewed = await client.post(append_canvas_path(checks, f"/reports/{first['id']}/recheck"), json={
-        'item_id': old_switch['id'], 'clarification': '当前模型可能已经支持，按已接入算。',
-    })
-    assert reviewed.status_code == 200, reviewed.text
-    recheck = reviewed.json()['data']
-    assert recheck['basis']['model_id'] == 'seedance'
-    assert '当前适配器未接入' in recheck['results'][0]['message']
-    assert recheck['results'][0]['outcome'] == 'risk' and recheck['executions'] == []
-
-    document = (await client.get(url)).json()['data']['document']
-    document['cards'].append({'id': 'image', 'type': 'model.image', 'model_id': 'canvas-image'})
-    original = next(edge for edge in document['edges'] if edge['id'] == 'use-native')
-    original['target_card'] = 'image'
-    document['input_order']['model']['text'].remove(original['id'])
-    document['input_order']['image'] = {'text': [original['id']]}
-    next(edge for edge in document['edges'] if edge['id'] == 'observe')['source_card'] = 'image'
-    await save_canvas(client, url, document, 2)
-    _, results = await run()
-    assert set(results) == {'native'}
-    assert results['native']['outcome'] == 'risk' and '明确不支持' in results['native']['message']
-
-    document = (await client.get(url)).json()['data']['document']
-    next(card for card in document['cards'] if card['id'] == 'check')['enabled_categories'] = []
-    await save_canvas(client, url, document, 3)
-    invalid = deepcopy(document)
-    next(card for card in invalid['cards'] if card['id'] == 'model')['config']['generate_audio'] = False
-    await save_canvas(client, url, invalid, 4, expected_status=422)
-    upload = await client.post('/files/upload', files={'file': ('voice.mp3', b'audio', 'audio/mpeg')},
-                               data={'project_id': 'p', 'usage_kind': 'generation_upload'})
-    assert upload.status_code == 201, upload.text
-    invalid = deepcopy(document)
-    invalid['cards'].append({'id': 'audio', 'type': 'content.audio', 'file_id': upload.json()['data']['id']})
-    invalid['edges'].append({'id': 'audio-use', 'source_card': 'audio', 'source_port': 'audio',
-                             'target_card': 'model', 'target_port': 'audio_reference'})
-    invalid['input_order']['model']['audio_reference'] = ['audio-use']
-    await save_canvas(client, url, invalid, 4, expected_status=422)
+    document = sound_canvas(canvas['document'], '随视频同步生成声音', model='canvas-video')
+    await save_canvas(canvas_client, url, document, 0)
+    preview = (await canvas_client.get(url + '/checks/check')).raise_for_status().json()['data']
+    item, = [item for item in preview['items'] if item['category'] == 'P08']
+    assert item['source']['card_id'] == 'model' and item['requirement'] == '随视频同步生成声音'
+    assert not preview['basis']['input']['media']
 
 
 @pytest.mark.asyncio
@@ -140,7 +47,7 @@ async def test_sound_text_classifier_needs_real_source_evidence_and_uses_frozen_
             Model(id='unknown-video', name='unknown-video', category='video', provider_id=runtime.provider_id),
         ])
     requirement = '请在本次生成时把输出声轨关掉，声音后面再铺。'
-    document = sound_canvas(runtime.document, [guidance('strategy', requirement)], check_model=runtime.model_id)
+    document = sound_canvas(runtime.document, requirement, check_model=runtime.model_id)
     await save_canvas(runtime.client, runtime.url, document, 1)
     checks = (runtime.url + f'/checks/check')
     calls = []

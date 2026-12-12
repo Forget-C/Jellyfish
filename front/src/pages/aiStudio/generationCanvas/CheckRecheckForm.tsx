@@ -2,10 +2,14 @@ import { useUiText } from '../../../uiText'
 import { useState } from 'react'
 import { Alert, Input } from 'antd'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCheckReportRead } from '../../../services/generated'
+import type { CanvasCheckReportRead, ModelRead } from '../../../services/generated'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 
 export type RecheckContext = {
+  onAskRepair?: () => void
+  reports?: CanvasCheckReportRead[]
+  openReview?: (id: string) => void
+  repairModels?: ModelRead[]
   projectId: string
   canvasId: string
   disabled?: boolean

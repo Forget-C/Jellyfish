@@ -657,15 +657,68 @@ async def test_input_binding_owns_source_and_prompt_only_references_binding(canv
     compiled = (await client.get(canvas_url(f"/canvases/p/{canvas['id']}/cards/model/compile"))).json()['data']
     assert compiled['text'] == '直接上游正文'
     assert compiled['used'][0]['source'] == source
-    model['prompt']['segments'] = []
-    model['input_bindings'] = []
+    # 正文删掉最后一处引用时，遗留采用记录不能把文本重新追加。
+    model['prompt']['segments'] = [{'id': 'fixed', 'kind': 'text', 'text': '人工保留'}]
     document['cards'][1] = model
     saved = await client.put(canvas_url(f"/canvases/p/{canvas['id']}"), json={
         'request_id': 'remove-binding', 'expected_revision': 1, 'document': document})
     assert saved.status_code == 200, saved.text
     compiled = (await client.get(canvas_url(f"/canvases/p/{canvas['id']}/cards/model/compile"))).json()['data']
+    assert compiled['text'] == '人工保留'
     assert compiled['used'] == []
+    assert compiled['mapping'] == []
+    reopened = (await client.get(canvas_url(f"/canvases/p/{canvas['id']}"))).json()['data']['document']
+    assert reopened['cards'][1]['input_bindings'] == []
+    assert reopened['edges'][0]['id'] == 'edge'
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('source_card', [
+    {'type': 'content.character', 'name': '林雪', 'object_id': 'lin', 'text': '红衣'},
+    {'type': 'content.basis', 'text': '不作为请求'},
+    {'type': 'model.text'},
+])
+async def test_unreferenced_text_binding_is_only_a_candidate(canvas_client, source_card):
+    canvas = (await canvas_client.post('/canvases', json={})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    doc = canvas['document']
+    doc['cards'] = [{'id': 'source', **source_card}, {'id': 'm', 'type': 'model.text', 'model_id': 'canvas-text',
+        'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '保留正文'}]},
+        'input_bindings': [{'id': 'unused', 'input_port': 'text', 'source': {
+            'canvas_id': canvas['id'], 'card_id': 'source', 'port_id': 'text', 'position': 0}}]}]
+    doc['edges'] = [{'id': 'e', 'source_card': 'source', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'}]
+    doc['input_order'] = {'m': {'text': ['e']}}
+    (await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})).raise_for_status()
+    compiled = (await canvas_client.get(url + '/cards/m/compile')).json()['data']
+    assert compiled['text'] == '保留正文'
+    assert compiled['used'] == []
+    assert compiled['can_run']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['text', 'image', 'video'])
+async def test_chapter_positioned_text_uses_each_reference_and_ignores_orphan_binding(canvas_client, kind):
+    client = canvas_client
+    (await client.post('/chapters', json={'id': 'ch', 'project_id': 'p', 'title': '雨', 'index': 1,
+                                         'raw_text': '她举起伞。'})).raise_for_status()
+    canvas = (await client.post('/chapters/ch/canvases', params={'project_id': 'p', 'request_id': '11111111-1111-4111-a111-111111111111'})).raise_for_status().json()['data']
+    url = canvas_url(f"/canvases/p/{canvas['id']}")
+    doc = canvas['document']
+    target = {'id': 'm', 'type': f'model.{kind}', 'model_id': f'canvas-{kind}', 'input_bindings': [
+        {'id': 'quote', 'input_port': 'text', 'source': {'canvas_id': canvas['id'], 'card_id': 'note',
+                                                         'port_id': 'text', 'position': 0}}]}
+    doc['cards'].extend([{'id': 'note', 'type': 'content.text', 'text': '雨声'}, target])
+    doc['edges'] = [{'id': 'e', 'source_card': 'note', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'}]
+    doc['input_order'] = {'m': {'text': ['e']}}
+    ref = {'id': 'ref', 'kind': 'reference', 'binding_id': 'quote'}
+    body = {'id': 'body', 'kind': 'text', 'text': '停顿'}
+    for revision, (segments, expected) in enumerate([
+        ([ref, body, {**ref, 'id': 'again'}], '雨声停顿雨声'), ([body, ref], '停顿雨声'), ([body], '停顿'),
+    ]):
+        target['prompt'] = {'segments': segments}
+        (await client.put(url, json={'request_id': f'save-{revision}', 'expected_revision': revision, 'document': doc})).raise_for_status()
+        compiled = (await client.get(url + '/cards/m/compile')).raise_for_status().json()['data']
+        assert compiled['text'] == expected
 
 @pytest.mark.asyncio
 async def test_legacy_document_version_is_rejected(canvas_client):
@@ -1024,3 +1077,47 @@ async def test_model_options_filter_before_paging_and_resolve_unlisted_models_by
     assert current['capability']['video_modes']['first_last_frames']['supported'] is True
     disabled = (await canvas_client.get('/canvases/models/disabled-early/capability')).json()['data']
     assert disabled['name'] == 'viduq2-pro-disabled' and disabled['unavailable_reason'] == 'provider_disabled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['free', 'scene', 'chapter'])
+async def test_standalone_shot_on_each_canvas(canvas_client, scene_canvas_path, kind):
+    from uuid import uuid4
+    if kind == 'chapter':
+        created = await canvas_client.post('/chapters/chapter/canvases', params={'project_id': 'p', 'request_id': uuid4()})
+    else:
+        created = await canvas_client.post(scene_canvas_path if kind == 'scene' else '/canvases', json={})
+    assert created.is_success, created.text
+    canvas = created.json()['data']
+    url = '/canvases/' + canvas['id'] if kind == 'free' else canvas_url('/canvases/p/' + canvas['id'])
+    catalog = (await canvas_client.get(url + '/catalog')).json()['data']
+    assert 'direction.shot' in {card['type'] for card in catalog['cards']}
+    document = canvas['document']
+    document['cards'].append({'id': 'idea', 'type': 'direction.shot'})
+    saved = await canvas_client.put(url, json={'request_id': 'idea', 'expected_revision': canvas['revision'], 'document': document})
+    assert saved.is_success, saved.text
+    loaded = (await canvas_client.get(url)).json()['data']
+    shot = loaded['document']['cards'][-1]
+    assert shot['shot_id']
+    shot['name'] = '手部特写'
+    shot['visible_result'] = {'state': 'proposal', 'text': '握伞'}
+    updated = await canvas_client.put(url, json={'request_id': 'edit', 'expected_revision': loaded['revision'],
+                                                 'document': loaded['document']})
+    assert updated.is_success, updated.text
+    edited = (await canvas_client.get(url)).json()['data']['document']['cards'][-1]
+    assert edited['shot_id'] == shot['shot_id'] and edited['visible_result']['text'] == '握伞'
+
+
+@pytest.mark.asyncio
+async def test_copied_shot_keeps_description_and_name_with_new_identity(canvas_client):
+    canvas = (await canvas_client.post('/canvases', json={})).json()['data']
+    url = '/canvases/' + canvas['id']
+    document = canvas['document']
+    document['cards'] = [{'id': identity, 'type': 'direction.shot', 'name': '转身',
+                          'visible_result': {'state': 'proposal', 'text': '停步回头'}}
+                         for identity in ('original', 'copy')]
+    saved = await canvas_client.put(url, json={'request_id': 'copy', 'expected_revision': 0, 'document': document})
+    assert saved.is_success, saved.text
+    first, second = (await canvas_client.get(url)).json()['data']['document']['cards']
+    assert first['shot_id'] != second['shot_id']
+    assert first['visible_result']['text'] == second['visible_result']['text'] == '停步回头'

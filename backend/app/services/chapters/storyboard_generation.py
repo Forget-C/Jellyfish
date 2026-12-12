@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import storyboard_context, storyboard_identity, storyboard_objects, storyboards
+from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
@@ -287,10 +288,21 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     provider = await db.get(Provider, model.provider_id)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     context = draft.contexts.get(scene.id, SceneContext())
+    chapter = await db.get(Chapter, canvas.document.fixed_source.chapter_id)
+    explanations = []
+    if source_version(chapter.raw_text) == draft.source_version:
+        for item in explanation_basis(chapter)['items']:
+            if item.get('kind') == 'normal':
+                continue
+            if item.get('excerpt') and item.get('start') is None:
+                start = draft.raw_text.index(item['excerpt'])
+                item = {**item, 'start': start, 'end': start + len(item['excerpt'])}
+            if item.get('start') is None or (item['start'] < scene.span.end and scene.span.start < item['end']):
+                explanations.append(item)
     args = {
         'scene_number': draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None,
         'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],
-        'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
+        'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': explanations,
         'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
     if revision and revision.get('chapter_reordered'):

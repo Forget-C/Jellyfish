@@ -48,16 +48,16 @@ async def prepare(runtime, image_storage):
     document.update(cards=[
         {'id': 'red', 'type': 'content.image', 'file_id': 'red'},
         {'id': 'green', 'type': 'content.image', 'file_id': 'green'},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'direction': reference_field(source('red', 'image'), '请核对参考的主要可见色为红色：')}},
+        {'id': 'style', 'type': 'direction.shot', 'visible_result': reference_field(source('red', 'image'), '请核对参考的主要可见色为红色：')},
         {'id': 'model', 'type': 'model.image',
          'input_bindings': [{'id': 'design', 'input_port': 'text', 'source': source('style', 'text')},
                             {'id': 'unrelated', 'input_port': 'image', 'source': source('green', 'image')}]},
         {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model', 'enabled_categories': ['P03']},
     ], edges=[
-        {'id': 'field-image', 'source_card': 'red', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image_example'},
+        {'id': 'field-image', 'source_card': 'red', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'},
         {'id': 'adopt-design', 'source_card': 'style', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'},
         {'id': 'adopt-other', 'source_card': 'green', 'source_port': 'image', 'target_card': 'model', 'target_port': 'image'},
-    ], input_order={'style': {'image_example': ['field-image']}, 'model': {'text': ['adopt-design'], 'image': ['adopt-other']}})
+    ], input_order={'style': {'image': ['field-image']}, 'model': {'text': ['adopt-design'], 'image': ['adopt-other']}})
     connect_check(document)
     await save_canvas(runtime.client, runtime.url, document, 1)
     return red
@@ -186,6 +186,7 @@ async def test_p03_uses_explicit_object_mapping_and_text_reference_and_keeps_uns
         {'id': 'portrait-input', 'input_port': 'image', 'source': source('portrait', 'image')},
         {'id': 'unrelated', 'input_port': 'image', 'source': source('green', 'image')}]
     model['prompt'] = {'segments': [
+        {'id': 'person-description', 'kind': 'reference', 'binding_id': 'describe'},
         {'id': 'reference', 'kind': 'reference', 'binding_id': 'unrelated'},
         {'id': 'text', 'kind': 'text', 'text': '应以绿色为主。与前述参考无关。'},
     ]}

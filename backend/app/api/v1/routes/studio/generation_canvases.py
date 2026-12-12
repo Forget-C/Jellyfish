@@ -313,9 +313,10 @@ from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckReportRead,
 @router.get('/{canvas_id}/checks/{card_id}', response_model=ApiResponse[CanvasCheckPreview],
             operation_id='canvas_check_preview')
 async def preview_canvas_check(canvas_id: str, card_id: str,
+                               check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """查看该检查卡连接的已保存模型及可用项目。"""
-    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id))
+    """按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。"""
+    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id, check_model_id))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/runs', response_model=ApiResponse[CanvasCheckReportRead],
@@ -330,11 +331,34 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
             operation_id='canvas_check_reports')
 async def get_canvas_check_reports(canvas_id: str, card_id: str,
                                    project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """按原检查卡身份读取该项目画布内的报告。"""
+    """在当前画布按生成目标读取报告，检查卡还保留本卡过去发起的报告。"""
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
 from app.schemas.canvas_checks import CanvasCheckProduct, CanvasPostCheckPreview, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
+
+
+@router.get('/{canvas_id}/checks/{card_id}/joint', response_model=ApiResponse[CanvasJointChoices], operation_id='canvas_joint_choices')
+async def canvas_joint_choices(canvas_id: str, card_id: str, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """读取联合验收可选产物与当前镜头的连续制作顺序。"""
+    return success_response(await canvas_check_runs(db, project_id).joint_choices(canvas_id, card_id))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/joint/preview', response_model=ApiResponse[CanvasJointPreview],
+             operation_id='canvas_joint_preview')
+async def canvas_joint_preview(canvas_id: str, card_id: str, body: CanvasJointRequest,
+                               project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """仅核对用户选择的产物顺序、观察范围和预计调用。"""
+    return success_response(await canvas_check_runs(db, project_id).preview_joint(canvas_id, card_id, body))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/joint/runs', response_model=ApiResponse[CanvasCheckReportRead],
+             operation_id='canvas_joint_run')
+async def canvas_joint_run(canvas_id: str, card_id: str, body: CanvasJointRun,
+                           project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按确认的联合范围受理独立报告。"""
+    return success_response(await canvas_check_runs(db, project_id).run_joint(canvas_id, card_id, body))
 
 
 @router.get('/{canvas_id}/checks/{card_id}/products', response_model=ApiResponse[list[CanvasCheckProduct]],
@@ -348,9 +372,11 @@ async def canvas_check_products(canvas_id: str, card_id: str,
 @router.get('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}',
             response_model=ApiResponse[CanvasPostCheckPreview], operation_id='canvas_post_check_preview')
 async def canvas_post_check_preview(canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
+                                    check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                     project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """Show one pinned product, original basis and estimated model calls."""
-    return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(canvas_id, card_id, run_id, node_id, position))
+    return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(
+        canvas_id, card_id, run_id, node_id, position, check_model_id))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}/runs',
@@ -373,11 +399,20 @@ async def cancel_canvas_check(canvas_id: str, card_id: str, report_id: str,
             operation_id='canvas_check_archived_reports')
 async def get_archived_canvas_check_reports(canvas_id: str,
                                             project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """读取当前画布中已删检查卡留下的原报告。"""
+    """读取当前画布中已删除入口留下的原报告。"""
     return success_response(await canvas_check_runs(db, project_id).archived_reports(canvas_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckRecheckRequest
+from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasRepairReview
+
+
+@router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/repairs/{repair_id}/review',
+             response_model=ApiResponse[CanvasCheckReportRead], operation_id='canvas_repair_review')
+async def canvas_repair_review(canvas_id: str, card_id: str, report_id: str, repair_id: str, body: CanvasRepairReview,
+                               project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """将新产物独立复验关联到原问题和已写入的建议。"""
+    return success_response(await canvas_check_runs(db, project_id).review_repair(
+        canvas_id, card_id, report_id, repair_id, body))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/recheck',

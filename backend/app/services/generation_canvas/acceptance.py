@@ -43,6 +43,9 @@ def synchronize_acceptance(document, previous):
         if not policy or policy.connect != 'associate_acceptance':
             continue
         source, target = cards.get(edge.source_card), cards.get(edge.target_card)
+        # 生成卡的专用连线只表示验收关系，不写生成输入绑定。
+        if target and target.type.startswith('model.'):
+            continue
         if not source or source.type != 'direction.criterion' or not hasattr(target, 'input_bindings'):
             continue
         bound = any(binding.input_port == 'acceptance_basis' and binding.source.card_id == source.id
@@ -65,3 +68,14 @@ def synchronize_acceptance(document, previous):
                 if binding.input_port != 'acceptance_basis' or (binding.source.card_id, card.id) not in old_edges
                 or (binding.source.card_id, card.id) in current]
     return document
+
+
+def applicable_requirements(document, target, stage):
+    """仅按目标自己的要求和直接关联的共享卡取标准，保留各自条目身份。"""
+    linked = {edge.source_card for edge in document.edges if edge.target_card == target.id
+              and edge.source_port == 'criterion' and edge.target_port == 'acceptance_basis'}
+    sources = [target, *(card for card in document.cards if card.id in linked and card.type == 'direction.criterion')]
+    for source in sources:
+        for item in source.acceptance_requirements:
+            if item.enabled and item.stage in (stage, 'both') and item.content.strip():
+                yield source, item

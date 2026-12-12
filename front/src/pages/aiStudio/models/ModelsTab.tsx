@@ -66,7 +66,9 @@ import {
 const PAGE_SIZE = 20
 const OPTIONS_PAGE_SIZE = 100
 const defaultModelTheme = { components: { Select: { controlHeight: 36 } } }
+const DEFAULT_CATEGORIES = [...MODEL_CATEGORIES, { key: 'check' as const, label: '画布验收' }]
 const DEFAULT_MODEL_FIELD_BY_CATEGORY = {
+  check: 'default_check_model_id',
   text: 'default_text_model_id',
   image: 'default_image_model_id',
   video: 'default_video_model_id',
@@ -184,7 +186,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
   const [defaultOptionsRevision, setDefaultOptionsRevision] = useState(0)
   const defaultSaveInFlight = useRef(false)
   const defaultTrigger = useRef<HTMLButtonElement | null>(null)
-  const [savingDefaultCategory, setSavingDefaultCategory] = useState<ModelCategoryKey | null>(null)
+  const [savingDefaultCategory, setSavingDefaultCategory] = useState<keyof typeof DEFAULT_MODEL_FIELD_BY_CATEGORY | null>(null)
   const [defaultModelsModalOpen, setDefaultModelsModalOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -326,7 +328,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
 
 
   /** 更新单一类别的默认模型，不影响 API 超时和日志级别等运行参数。 */
-  const updateDefaultModel = async (category: ModelCategoryKey, modelId?: string) => {
+  const updateDefaultModel = async (category: keyof typeof DEFAULT_MODEL_FIELD_BY_CATEGORY, modelId?: string) => {
     if (defaultSaveInFlight.current) return
     defaultSaveInFlight.current = true
     const field = DEFAULT_MODEL_FIELD_BY_CATEGORY[category]
@@ -337,7 +339,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
       })
       if (!response.data) throw new Error(uiText("默认模型设置响应缺失"))
       setModelSettings(response.data)
-      message.success(uiText("{{value1}}默认模型已更新", { value1: uiText(categoryLabelMap[category]) }))
+      message.success(uiText("{{value1}}默认模型已更新", { value1: uiText(category === 'check' ? '画布验收' : categoryLabelMap[category]) }))
     } catch {
       message.error(uiText("更新默认模型失败"))
     } finally {
@@ -544,9 +546,9 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
   }
 
   const modelDefaultCategories = modelToDelete
-    ? MODEL_CATEGORIES.filter(category => modelSettings?.[DEFAULT_MODEL_FIELD_BY_CATEGORY[category.key]] === modelToDelete.id)
+    ? DEFAULT_CATEGORIES.filter(category => modelSettings?.[DEFAULT_MODEL_FIELD_BY_CATEGORY[category.key]] === modelToDelete.id)
     : []
-  const defaultFieldsKnown = MODEL_CATEGORIES.every(category => modelSettings?.[DEFAULT_MODEL_FIELD_BY_CATEGORY[category.key]] !== undefined)
+  const defaultFieldsKnown = DEFAULT_CATEGORIES.every(category => modelSettings?.[DEFAULT_MODEL_FIELD_BY_CATEGORY[category.key]] !== undefined)
 
   const handleDeleteModel = async () => {
     if (!modelToDelete || deleteInFlight.current) return
@@ -771,10 +773,10 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
             message={uiText("默认模型选项读取失败")}
             action={<Button size="small" onClick={() => setDefaultOptionsRevision(value => value + 1)}>{uiText("重试")}</Button>}
           />}
-          {MODEL_CATEGORIES.map(category => {
+          {DEFAULT_CATEGORIES.map(category => {
             const defaultId = modelSettings?.[DEFAULT_MODEL_FIELD_BY_CATEGORY[category.key]]
             const label = uiText(category.label)
-            const options = defaultOptions.filter(model => model.category === category.key).map(model => ({
+            const options = defaultOptions.filter(model => model.category === (category.key === 'check' ? 'text' : category.key)).map(model => ({
               label: `${model.name} · ${getProviderName(model.provider_id)}`,
               value: model.id,
             }))

@@ -5,8 +5,6 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind,fields', [
-    ('creative_control', {'freedom': '允许探索', 'allowed_range': '背景可自由发挥', 'keep': '保持帽子', 'undecided': '色调未定'}),
-    ('guidance', {'priority': '先呈现反应', 'reference_requirements': '使用已知参考', 'sound_strategy': '声音后期制作', 'prohibitions': '不可出现字幕'}),
     ('criterion', {'standard': '手掌与钥匙清晰可见'}),
 ])
 async def test_guidance_cards_save_reopen_and_publish_whole_design(canvas_client, kind, fields):
@@ -35,12 +33,12 @@ async def test_acceptance_relations_publish_identity_without_copying_standard_in
     doc = canvas['document']
     doc.update(cards=[{'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'hand', 'name': '手部可见', 'standard': {'state': 'fact', 'text': '秘密验收标准：五指全部可见'}}] + [
         {'id': kind, 'type': 'direction.' + kind, **({'shot_id': 's', 'name': '反应'} if kind == 'shot' else {}),
-         'input_bindings': [{'id': 'criterion', 'input_port': 'acceptance_basis', 'source': source}]} for kind in ['shot', 'performance', 'camera']],
-        edges=[{'id': kind, 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': kind, 'target_port': 'acceptance_basis'} for kind in ['shot', 'performance', 'camera']],
-        input_order={kind: {'acceptance_basis': [kind]} for kind in ['shot', 'performance', 'camera']})
+         'input_bindings': [{'id': 'criterion', 'input_port': 'acceptance_basis', 'source': source}]} for kind in ['shot']],
+        edges=[{'id': kind, 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': kind, 'target_port': 'acceptance_basis'} for kind in ['shot']],
+        input_order={kind: {'acceptance_basis': [kind]} for kind in ['shot']})
     response = await client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 200, response.text
-    for kind in ['shot', 'performance', 'camera']:
+    for kind in ['shot']:
         output = (await client.get(url + f'/cards/{kind}/outputs')).json()['data']['outputs'][0]
         assert '手部可见' in output['text'] and '秘密验收标准' not in output['text']
         assert output['payload']['acceptance_basis'] == [{'kind': 'criterion_reference', 'criterion_id': 'hand', 'name': '手部可见'}]
@@ -64,8 +62,8 @@ async def test_requirements_reject_invalid_structure_not_free_text(canvas_client
         doc['edges'] = [{'id': 'back', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'shot', 'target_port': 'text'}]
         doc['input_order'] = {'shot': {'text': ['back']}}
     if case == 'cycle':
-        doc['edges'] = [{'id': 'forward', 'source_card': 'criterion', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}, {'id': 'back', 'source_card': 'model', 'source_port': 'image', 'target_card': 'criterion', 'target_port': 'image'}]
-        doc['input_order'] = {'criterion': {'image': ['back']}, 'model': {'text': ['forward']}}
+        doc['edges'] = [{'id': 'forward', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'model', 'target_port': 'acceptance_basis'}, {'id': 'back', 'source_card': 'model', 'source_port': 'image', 'target_card': 'criterion', 'target_port': 'image'}]
+        doc['input_order'] = {'criterion': {'image': ['back']}, 'model': {'acceptance_basis': ['forward']}}
     if case == 'bad_binding':
         doc['cards'][0]['input_bindings'] = [{'id': 'bad', 'input_port': 'acceptance_basis', 'source': {'canvas_id': canvas['id'], 'card_id': 'shot', 'port_id': 'shot', 'position': 0, 'object_id': 'shot'}}]
     response = await canvas_client.put(url, json={'request_id': 'bad', 'expected_revision': 0, 'document': doc})
@@ -76,104 +74,6 @@ async def test_requirements_reject_invalid_structure_not_free_text(canvas_client
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('modality', ['text', 'image', 'video'])
-async def test_actual_worker_automatically_uses_linked_acceptance_without_extra_connection(runtime, image_storage, monkeypatch, modality):
-    import asyncio
-    import json
-    from types import SimpleNamespace
-    import httpx
-    from app.models.llm import Model, Provider
-    from app.task_worker import TaskWorker
-    from app.services.task_service import utcnow
-    from datetime import timedelta
-    async with runtime.sessions.begin() as db:
-        if modality == 'image':
-            model = await db.get(Model, runtime.model_id)
-            model.name, model.category, model.params = 'image-model', 'image', {}
-        if modality == 'video':
-            model = await db.get(Model, runtime.model_id)
-            model.name, model.category, model.params = 'doubao-seedance', 'video', {}
-            provider = await db.get(Provider, runtime.provider_id)
-            provider.provider_key = 'volcengine'
-    source = lambda card, port, **extra: {'canvas_id': runtime.canvas_id, 'card_id': card, 'port_id': port, 'position': 0, **extra}
-    doc = runtime.document
-    doc.update(cards=[{'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'hand', 'name': '手部验收', 'standard': {'state': 'fact', 'text': '提交时标准：手与钥匙清晰可见', 'authorship': 'model', 'source_locator': '原文提取定位'}},
-        {'id': 'guidance', 'type': 'direction.guidance', 'priority': {'state': 'proposal', 'text': '反应优先'}, 'reference_requirements': {'state': 'undecided', 'text': '稍后选择图片'}, 'sound_strategy': {'state': 'proposal', 'text': '声音后期制作'}, 'prohibitions': {'state': 'fact', 'purpose': 'constraint', 'text': '不可出现字幕'}},
-        {'id': 'control', 'type': 'direction.creative_control', 'freedom': {'state': 'proposal', 'text': '背景可探索'}, 'keep': {'state': 'fact', 'purpose': 'constraint', 'text': '保持帽子'}, 'undecided': {'state': 'undecided', 'text': '色调待定'}},
-        {'id': 'shot', 'type': 'direction.shot', 'name': '反应', 'input_bindings': [{'id': 'criterion', 'input_port': 'acceptance_basis', 'source': source('criterion', 'criterion', object_id='hand')}]},
-        {'id': 'consumer', 'type': 'model.' + modality, 'model_id': runtime.model_id, 'config': {'ratio': '16:9', 'seconds': 5} if modality == 'video' else {},
-         'input_bindings': [{'id': name, 'source': source(name, 'text'), 'input_port': 'text'} for name in ['control', 'guidance', 'shot']]}],
-        edges=[{'id': 'criterion', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'shot', 'target_port': 'acceptance_basis'}] + [{'id': name, 'source_card': name, 'source_port': 'text', 'target_card': 'consumer', 'target_port': 'text'} for name in ['control', 'guidance', 'shot']],
-        input_order={'shot': {'acceptance_basis': ['criterion']}, 'consumer': {'text': ['control', 'guidance', 'shot']}})
-    saved = await runtime.client.put(runtime.url, json={'request_id': 'direction', 'expected_revision': 1, 'document': doc})
-    assert saved.status_code == 200, saved.text
-    initial = (await runtime.client.get(runtime.url + '/cards/consumer/compile')).json()['data']
-    assert '手部验收' in initial['text'] and '提交时标准' in initial['text']
-    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'consumer'})).json()['data']
-    assert preview['can_run'], preview
-    assert not preview['input']['media'] and '提交时标准' in preview['input']['text']
-    accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'run', 'preview_token': preview['preview_token']})
-    assert accepted.status_code == 200
-    doc['cards'][0]['standard'].update(text='新标准：钥匙必须位于画面中央', authorship='user')
-    changed = await runtime.client.put(runtime.url, json={'request_id': 'after-admission', 'expected_revision': 2, 'document': doc})
-    assert changed.status_code == 200, changed.text
-    current = (await runtime.client.get(runtime.url + '/cards/consumer/compile')).json()['data']
-    assert '新标准' in current['text'] and '提交时标准' not in current['text']
-    assert '原文提取定位' not in current['text']
-    assert '原文提取定位' in preview['input']['text']
-    received = []
-    class ProviderText:
-        def __init__(self, **kwargs):
-            pass
-        async def astream(self, messages):
-            received.append(messages[0].content)
-            yield SimpleNamespace(content='要求分析')
-    monkeypatch.setattr('app.task_worker.build_langchain_chat', ProviderText)
-    def provider_http(request):
-        if request.method == 'POST':
-            body = json.loads(request.content)
-            if modality == 'image':
-                received.append(body['prompt'])
-                return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
-            received.append(body['content'][0]['text'])
-            return httpx.Response(200, json={'id': 'guidance-video'})
-        if request.url.host == 'media.test':
-            return httpx.Response(200, content=b'guidance-video', headers={'Content-Type': 'video/mp4'})
-        return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': 'https://media.test/video.mp4'}})
-    clock = [utcnow()]
-    monkeypatch.setattr('app.task_worker.utcnow', lambda: clock[0])
-    monkeypatch.setattr('app.services.task_service.utcnow', lambda: clock[0])
-    async with httpx.AsyncClient(transport=httpx.MockTransport(provider_http)) as client:
-        worker = TaskWorker(runtime.sessions, client=client)
-        for _ in range(3):
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
-            await asyncio.sleep(0)
-            clock[0] += timedelta(seconds=10)
-        worker.text_pool.shutdown(wait=False)
-    assert received == [preview['input']['text']]
-    for text in ['背景可探索', '保持帽子', '色调待定', '反应优先', '稍后选择图片', '声音后期制作', '不可出现字幕', '手与钥匙清晰可见']:
-        assert text in received[0]
-    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
-    assert state['runs'][0]['nodes'][0]['status'] == 'succeeded'
-    assert state['runs'][0]['nodes'][0]['basis']['input']['text'] == preview['input']['text']
-    assert (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][0]['standard']['state'] == 'fact'
-
-@pytest.mark.asyncio
-async def test_guidance_retired_object_bindings_are_rejected(canvas_client):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '作用范围'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    source = lambda card, port: {'canvas_id': canvas['id'], 'card_id': card, 'port_id': port, 'position': 0, 'object_id': card}
-    doc.update(cards=[{'id': 'event', 'type': 'direction.event', 'event_id': 'event', 'name': '钟响', 'action_change': {'state': 'fact', 'text': '不可跨级的事件正文'}},
-        {'id': 'anchor', 'type': 'direction.anchor', 'anchor_id': 'anchor', 'name': '门口', 'position': {'state': 'fact', 'text': '不可跨级的几何正文'}},
-        {'id': 'guidance', 'type': 'direction.guidance', 'name': '要求', 'input_bindings': [{'id': 'event', 'input_port': 'effect_object', 'source': source('event', 'event')}, {'id': 'anchor', 'input_port': 'effect_object', 'source': source('anchor', 'anchor')}]},
-        {'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'c', 'name': '判断', 'input_bindings': [{'id': 'anchor', 'input_port': 'effect_object', 'source': source('anchor', 'anchor')}]}],
-        edges=[{'id': 'event', 'source_card': 'event', 'source_port': 'event', 'target_card': 'guidance', 'target_port': 'effect_object'}, {'id': 'anchor', 'source_card': 'anchor', 'source_port': 'anchor', 'target_card': 'guidance', 'target_port': 'effect_object'}, {'id': 'criterion', 'source_card': 'anchor', 'source_port': 'anchor', 'target_card': 'criterion', 'target_port': 'effect_object'}],
-        input_order={'guidance': {'effect_object': ['event', 'anchor']}, 'criterion': {'effect_object': ['criterion']}})
-    response = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
-    assert response.status_code == 422, response.text
 
 @pytest.mark.asyncio
 async def test_retired_acceptance_examples_are_rejected(canvas_client):
@@ -311,63 +211,18 @@ async def test_linked_acceptance_carries_effective_standard_media_and_checks_cap
 
 
 @pytest.mark.asyncio
-async def test_independent_design_connection_adopts_and_disconnects(canvas_client):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '独立设计'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'design', 'type': 'direction.guidance', 'priority': {'state': 'fact', 'text': '只出现一次的动作设计'}},
-                      {'id': 'model', 'type': 'model.text'}],
-               edges=[{'id': 'design-edge', 'source_card': 'design', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
-               input_order={'model': {'text': ['design-edge']}})
-    saved = await canvas_client.put(url, json={'request_id': 'connect', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 200, saved.text
-    current = (await canvas_client.get(url)).json()['data']['document']
-    assert len(current['cards'][1]['input_bindings']) == 1
-    compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
-    assert compiled['text'].count('只出现一次的动作设计') == 1
-    current['edges'] = []
-    current['input_order'] = {}
-    saved = await canvas_client.put(url, json={'request_id': 'disconnect', 'expected_revision': 1, 'document': current})
-    assert saved.status_code == 200, saved.text
-    assert not (await canvas_client.get(url)).json()['data']['document']['cards'][1]['input_bindings']
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('source_type', ['direction.guidance', 'content.text'])
-async def test_whole_design_dependencies_follow_diamond_and_render_common_ancestor_once(canvas_client, source_type):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '菱形依赖'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    identity = lambda name: {'canvas_id': canvas['id'], 'card_id': name, 'port_id': 'text', 'position': 0}
-    field = lambda name: {'state': 'fact', 'document': {'segments': [{'id': 'ref-' + name, 'kind': 'reference', 'source': identity(name)}]}}
-    doc.update(cards=[({'id': 'a', 'type': source_type, 'text': '祖先内容唯一标记'} if source_type == 'content.text' else {'id': 'a', 'type': source_type, 'priority': {'state': 'fact', 'text': '祖先内容唯一标记'}}),
-        {'id': 'b', 'type': 'direction.guidance', 'priority': field('a')},
-        {'id': 'd', 'type': 'direction.guidance', 'priority': field('a')},
-        {'id': 'model', 'type': 'model.text'}], edges=[
-        {'id': 'ab', 'source_card': 'a', 'source_port': 'text', 'target_card': 'b', 'target_port': 'text'},
-        {'id': 'ad', 'source_card': 'a', 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'},
-        {'id': 'bm', 'source_card': 'b', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'},
-        {'id': 'dm', 'source_card': 'd', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
-        input_order={'b': {'text': ['ab']}, 'd': {'text': ['ad']}, 'model': {'text': ['bm', 'dm']}})
-    saved = await canvas_client.put(url, json={'request_id': 'diamond', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 200, saved.text
-    compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
-    assert compiled['text'].count('祖先内容唯一标记') == 1, compiled
-    assert {item['source']['card_id'] for item in compiled['used']} == {'a', 'b', 'd'}
-    assert not [issue for issue in compiled['diagnostics'] if issue['code'] != 'MODEL_REQUIRED'], compiled
-
-@pytest.mark.asyncio
 async def test_unavailable_asset_identity_in_design_dependency_blocks_compile(canvas_client):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '资产依赖'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     source = {'canvas_id': canvas['id'], 'card_id': 'actor', 'port_id': 'object', 'position': 0, 'object_id': 'actor'}
     doc = canvas['document']
     doc.update(cards=[{'id': 'actor', 'type': 'reference.character', 'name': '甲', 'object_id': 'actor'},
-        {'id': 'camera', 'type': 'direction.focus', 'fields': {'depth_focus': {'state': 'fact', 'text': '低角度'}},
-         'input_bindings': [{'id': 'actor-use', 'input_port': 'focus_object', 'source': source}]},
-        {'id': 'model', 'type': 'model.text'}],
-        edges=[{'id': 'actor-use', 'source_card': 'actor', 'source_port': 'object', 'target_card': 'camera', 'target_port': 'focus_object'},
+        {'id': 'camera', 'type': 'direction.shot', 'visible_result': {'state': 'fact', 'text': '低角度'},
+         'input_bindings': [{'id': 'actor-use', 'input_port': 'participant', 'source': source}]},
+        {'id': 'model', 'type': 'model.text', 'input_bindings': [{'id': 'camera', 'input_port': 'text', 'source': {'canvas_id': canvas['id'], 'card_id': 'camera', 'port_id': 'text', 'position': 0}}]}],
+        edges=[{'id': 'actor-use', 'source_card': 'actor', 'source_port': 'object', 'target_card': 'camera', 'target_port': 'participant'},
             {'id': 'camera-use', 'source_card': 'camera', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
-        input_order={'camera': {'focus_object': ['actor-use']}, 'model': {'text': ['camera-use']}})
+        input_order={'camera': {'participant': ['actor-use']}, 'model': {'text': ['camera-use']}})
     assert (await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': doc})).status_code == 200
     doc['cards'][0]['name'] = ''
     saved = await canvas_client.put(url, json={'request_id': 'incomplete', 'expected_revision': 1, 'document': doc})
@@ -403,21 +258,21 @@ async def test_design_field_authorship_roundtrip_preserves_extraction_and_simpli
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '字段来源'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = canvas['document']
-    document['cards'] = [{'id': 'design', 'type': 'direction.guidance',
-        'priority': {'text': '先呈现反应', 'state': 'fact', 'purpose': 'design', 'authorship': 'user'},
-        'reference_requirements': {'text': '保留原文参考', 'state': 'proposal', 'purpose': 'background', 'source_locator': '第三章第2段', 'authorship': 'model'},
-        'prohibitions': {'text': '历史禁止项', 'state': 'fact', 'purpose': 'constraint'}}]
+    document['cards'] = [{'id': 'design', 'type': 'direction.shot',
+        'narrative_role': {'text': '先呈现反应', 'state': 'fact', 'purpose': 'design', 'authorship': 'user'},
+        'visible_result': {'text': '保留原文参考', 'state': 'proposal', 'purpose': 'background', 'source_locator': '第三章第2段', 'authorship': 'model'},
+        'estimated_duration': {'text': '历史预计时长', 'state': 'fact', 'purpose': 'constraint'}}]
     response = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
     assert response.status_code == 200, response.text
     reopened = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
-    assert reopened['priority']['authorship'] == 'user'
-    assert reopened['reference_requirements']['authorship'] == 'model'
-    assert 'authorship' not in reopened['prohibitions']
+    assert reopened['narrative_role']['authorship'] == 'user'
+    assert reopened['visible_result']['authorship'] == 'model'
+    assert 'authorship' not in reopened['estimated_duration']
     output = (await canvas_client.get(url + '/cards/design/outputs')).json()['data']['outputs'][0]['text']
-    assert '编译优先级：先呈现反应' in output
-    assert '设计 / 编译优先级 [事实]' not in output
-    assert '背景 / 参考绑定要求 [提议]：保留原文参考（来源：第三章第2段）' in output
-    assert '约束 / 禁止项 [事实]：历史禁止项' in output
+    assert '叙事作用：先呈现反应' in output
+    assert '设计 / 叙事作用 [事实]' not in output
+    assert '背景 / 可见结果 [提议]：保留原文参考（来源：第三章第2段）' in output
+    assert '约束 / 预计时长 [事实]：历史预计时长' in output
 
 
 @pytest.mark.asyncio
@@ -426,21 +281,21 @@ async def test_user_design_values_normalize_stale_metadata_and_invalid_authorshi
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '用户设定'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = canvas['document']
-    document['cards'] = [{'id': 'design', 'type': 'direction.guidance',
-        'priority': {'text': '必须先呈现反应', 'authorship': 'user', 'state': 'not_applicable', 'purpose': 'background', 'source_locator': '旧来源'},
-        'prohibitions': {'text': '', 'authorship': 'user', 'state': 'absent', 'source_locator': '旧来源'}}]
+    document['cards'] = [{'id': 'design', 'type': 'direction.shot',
+        'narrative_role': {'text': '必须先呈现反应', 'authorship': 'user', 'state': 'not_applicable', 'purpose': 'background', 'source_locator': '旧来源'},
+        'estimated_duration': {'text': '', 'authorship': 'user', 'state': 'absent', 'source_locator': '旧来源'}}]
     response = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
     assert response.status_code == 200, response.text
     card = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
-    assert card['priority']['state'] == 'fact'
-    assert card['priority']['purpose'] == 'design'
-    assert card['priority']['source_locator'] == ''
-    assert card['prohibitions']['state'] == 'empty'
-    assert card['prohibitions']['source_locator'] == ''
-    document['cards'][0]['priority']['authorship'] = 'inferred'
+    assert card['narrative_role']['state'] == 'fact'
+    assert card['narrative_role']['purpose'] == 'design'
+    assert card['narrative_role']['source_locator'] == ''
+    assert card['estimated_duration']['state'] == 'empty'
+    assert card['estimated_duration']['source_locator'] == ''
+    document['cards'][0]['narrative_role']['authorship'] = 'inferred'
     response = await canvas_client.put(url, json={'request_id': 'invalid', 'expected_revision': 1, 'document': document})
     assert response.status_code == 422
-    document['cards'][0]['priority'].update(authorship='model', metadata_fields=['text'])
+    document['cards'][0]['narrative_role'].update(authorship='model', metadata_fields=['text'])
     response = await canvas_client.put(url, json={'request_id': 'invalid-metadata', 'expected_revision': 1, 'document': document})
     assert response.status_code == 422
 
@@ -451,53 +306,21 @@ async def test_extracted_field_preserves_missing_metadata_across_reopen(canvas_c
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '缺失元信息'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = canvas['document']
-    document['cards'] = [{'id': 'design', 'type': 'direction.guidance',
-        'priority': {'authorship': 'model'},
-        'reference_requirements': {'authorship': 'model', 'state': 'absent'}}]
+    document['cards'] = [{'id': 'design', 'type': 'direction.shot',
+        'narrative_role': {'authorship': 'model'},
+        'visible_result': {'authorship': 'model', 'state': 'absent'}}]
     saved = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
     assert saved.status_code == 200, saved.text
     reopened = (await canvas_client.get(url)).json()['data']
     card = reopened['document']['cards'][0]
-    assert card['priority']['metadata_fields'] == []
-    assert card['reference_requirements']['metadata_fields'] == ['state']
+    assert card['narrative_role']['metadata_fields'] == []
+    assert card['visible_result']['metadata_fields'] == ['state']
     again = await canvas_client.put(url, json={'request_id': 'again', 'expected_revision': 1, 'document': reopened['document']})
     assert again.status_code == 200, again.text
     card = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
-    assert card['priority']['metadata_fields'] == []
-    assert card['reference_requirements']['metadata_fields'] == ['state']
+    assert card['narrative_role']['metadata_fields'] == []
+    assert card['visible_result']['metadata_fields'] == ['state']
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('kind,key,label,nested', [
-    ('style', 'direction', '风格方向', True),
-    ('camera', 'viewpoint', '观察视点', True),
-    ('lighting', 'light_sources', '光源', True),
-    ('focus', 'depth_focus', '景深与焦点', True),
-    ('composition', 'composition', '构图重心', True),
-    ('movement', 'movement_path', '运动路径', True),
-    ('performance', 'physical_action', '身体动作', False),
-    ('shot', 'visible_result', '可见结果', False),
-    ('anchor', 'position', '位置', False),
-    ('sound', 'source_description', '声源说明', False),
-    ('continuity', 'following_constraints', '后续约束', False),
-])
-async def test_all_design_outputs_distinguish_user_settings_from_extracted_metadata(canvas_client, kind, key, label, nested):
-    """各类设计发布统一保留提取说明，用户设定只发布字段名与正文。"""
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '设计输出'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    document = canvas['document']
-    cards = []
-    for authorship in ('user', 'model'):
-        value = {'text': '完整设计正文', 'authorship': authorship, 'state': 'proposal', 'purpose': 'background', 'source_locator': '原文定位'}
-        cards.append({'id': authorship, 'type': 'direction.' + kind, **({'fields': {key: value}} if nested else {key: value})})
-    document['cards'] = cards
-    response = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
-    assert response.status_code == 200, response.text
-    user = (await canvas_client.get(url + '/cards/user/outputs')).json()['data']['outputs'][0]['text']
-    extracted = (await canvas_client.get(url + '/cards/model/outputs')).json()['data']['outputs'][0]['text']
-    assert label + '：完整设计正文' in user
-    assert '[事实]' not in user and '原文定位' not in user
-    assert f'背景 / {label} [提议]：完整设计正文（来源：原文定位）' in extracted
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('state', ['fact', 'not_applicable'])
@@ -543,90 +366,6 @@ async def test_invalid_acceptance_document_is_rejected(canvas_client, bad):
 
     response = await canvas_client.put(canvas_url(f"/canvases/p/{canvas['id']}"), json={'request_id': 'invalid', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 422, response.text
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('kind,field', [('criterion', 'standard'), ('creative_control', 'keep'), ('guidance', 'prohibitions'), ('fact', 'fact'), ('performance_rule', 'applicability')])
-async def test_requirement_retired_object_binding_is_rejected(canvas_client, kind, field):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '标准引用'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    source = {'canvas_id': canvas['id'], 'card_id': 'prop', 'port_id': 'text', 'position': 0}
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'prop', 'type': 'content.prop', 'object_id': 'key', 'name': '钥匙', 'text': '完整钥匙说明'},
-        {'id': 'criterion', 'type': 'direction.' + kind, **({'criterion_id': 'visible', 'name': '钥匙可见'} if kind == 'criterion' else {'name': '钥匙可见'} if kind in ('creative_control', 'guidance') else {}),
-         field: {'state': 'fact', 'text': '钥匙清晰可见'},
-         'input_bindings': [{'id': 'old', 'input_port': 'effect_object', 'source': {**source, 'port_id': 'object', 'object_id': 'key'}}]}],
-        edges=[{'id': 'old', 'source_card': 'prop', 'source_port': 'object', 'target_card': 'criterion', 'target_port': 'effect_object'}],
-        input_order={'criterion': {'effect_object': ['old']}})
-    saved = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 422, saved.text
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('kind,field', [('criterion', 'standard'), ('creative_control', 'keep'), ('guidance', 'prohibitions'), ('fact', 'fact'), ('performance_rule', 'applicability')])
-async def test_store_reads_requirement_object_bindings_without_rewriting(canvas_client, canvas_file_store, kind, field):
-    from app.models.generation_canvas import GenerationCanvas
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '旧对象关系'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    source = {'canvas_id': canvas['id'], 'card_id': 'prop', 'port_id': 'object', 'position': 0, 'object_id': 'key'}
-    edge = lambda ident, target, source_port, target_port: {'id': ident, 'source_card': 'prop', 'source_port': source_port, 'target_card': target, 'target_port': target_port}
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'prop', 'type': 'content.prop', 'object_id': 'key', 'name': '钥匙', 'text': '参考正文'},
-        {'id': 'criterion', 'type': 'direction.' + kind, **({'name': '清晰可见', 'criterion_id': 'visible'} if kind == 'criterion' else {'name': '清晰可见'} if kind in ('creative_control', 'guidance') else {}), field: {'text': '钥匙可见', 'authorship': 'user'}, 'input_bindings': [{'id': 'old', 'input_port': 'effect_object', 'source': source}]},
-        {'id': 'guidance', 'type': 'direction.focus', 'input_bindings': [{'id': 'keep', 'input_port': 'attention_object', 'source': source}]}],
-        edges=[edge('old', 'criterion', 'object', 'effect_object'), edge('existing', 'criterion', 'text', 'text'), edge('keep', 'guidance', 'object', 'attention_object')],
-        input_order={'criterion': {'effect_object': ['old'], 'text': ['existing']}, 'guidance': {'attention_object': ['keep']}})
-    async with canvas_file_store['sessions'].begin() as db:
-        row = await db.get(GenerationCanvas, canvas['id'])
-        row.document = doc
-    from copy import deepcopy
-    from app.services.generation_canvas.store import CanvasStore
-    async with canvas_file_store['sessions']() as db:
-        row = await db.get(GenerationCanvas, canvas['id'])
-        before = (deepcopy(row.document), deepcopy(row.card_types), row.revision)
-        store = CanvasStore(db, 'p')
-        await store.get(canvas['id'])
-        await store.get(canvas['id'])
-        await store.list()
-        await db.refresh(row)
-        assert (row.document, row.card_types, row.revision) == before
-        assert not db.dirty
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['creative_control', 'guidance', 'criterion', 'situation', 'performance', 'performance_rule', 'shot', 'blocking', 'activity', 'environment', 'space_rule', 'continuity', 'fact', 'narrative', 'beat', 'event'])
-async def test_retired_design_examples_are_rejected(canvas_client, kind):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '清理示例'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'video', 'type': 'content.video'}, {'id': 'design', 'type': 'direction.' + kind,
-        'examples': [{'id': 'old', 'file_id': 'missing', 'purpose': 'negative'}]}], edges=[
-        {'id': 'normal', 'source_card': 'video', 'source_port': 'video', 'target_card': 'design', 'target_port': 'video'},
-        {'id': 'old', 'source_card': 'video', 'source_port': 'video', 'target_card': 'design', 'target_port': 'video_example'}],
-        input_order={'design': {'video': ['normal'], 'video_example': ['old']}})
-    saved = await canvas_client.put(url, json={'request_id': 'clean', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 422, saved.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['continuity', 'fact'])
-async def test_retired_audio_example_connections_are_rejected(canvas_client, kind):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '音频候选'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'audio', 'type': 'content.audio'}, {'id': 'design', 'type': 'direction.' + kind}],
-        edges=[{'id': 'audio-edge', 'source_card': 'audio', 'source_port': 'audio', 'target_card': 'design', 'target_port': 'audio_example'}],
-        input_order={'design': {'audio_example': ['audio-edge']}})
-    saved = await canvas_client.put(url, json={'request_id': 'clean', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 422, saved.text
-
-
-@pytest.mark.asyncio
-async def test_malformed_retired_example_edge_returns_validation_error(canvas_client):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '非法连接'})).json()['data']
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'video', 'type': 'content.video'}, {'id': 'design', 'type': 'direction.criterion'}],
-        edges=[{'source_card': 'video', 'source_port': 'video', 'target_card': 'design', 'target_port': 'video_example'}])
-    saved = await canvas_client.put(canvas_url(f"/canvases/p/{canvas['id']}"), json={'request_id': 'invalid', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 422, saved.text
 
 
 @pytest.mark.asyncio

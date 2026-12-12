@@ -1107,3 +1107,72 @@ async def test_public_canvas_text_reconnects_and_retains_only_committed_partial(
             pending.cancel()
         await asyncio.gather(*worker.jobs.values(), return_exceptions=True)
         worker.text_pool.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'sqlite'], indirect=True)
+async def test_positioned_text_is_the_only_text_sent_to_the_provider(runtime):
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'native_streaming': False}
+    doc = runtime.document
+    target = doc['cards'][0]
+    note = {'id': 'note', 'type': 'content.text', 'text': '停步'}
+    doc['cards'].append(note)
+    doc['edges'] = [{'id': 'e', 'source_card': 'note', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'}]
+    doc['input_order'] = {'m': {'text': ['e']}}
+    target['input_bindings'] = [{'id': 'quote', 'input_port': 'text', 'prompt_owned': False,
+        'source': {'canvas_id': runtime.canvas_id, 'card_id': 'note', 'port_id': 'text', 'position': 0}}]
+    ref = {'id': 'left', 'kind': 'reference', 'binding_id': 'quote'}
+    fixed = {'id': 'body', 'kind': 'text', 'text': '转身'}
+    requests = []
+
+    def provider_reply(request):
+        requests.append(json.loads(request.content)['messages'][0]['content'])
+        return httpx.Response(200, json={'id': 'reply', 'choices': [{'index': 0, 'finish_reason': 'stop',
+            'message': {'role': 'assistant', 'content': '已收到'}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider_reply)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            revision = 1
+            for segments, expected in [
+                ([ref, fixed, {**ref, 'id': 'right'}], '停步转身停步'),
+                ([fixed, ref], '转身回头'),
+                ([ref, fixed], '听见脚步转身'),
+                ([fixed], '转身'),
+            ]:
+                if revision == 4:
+                    # 先更换引用，再在同一保存中移除旧来源。
+                    note.update(id='replacement', text='听见脚步')
+                    doc['edges'][0]['source_card'] = note['id']
+                    target['input_bindings'][0]['source']['card_id'] = note['id']
+                target['prompt']['segments'] = segments
+                saved = await runtime.client.put(runtime.url, json={'request_id': f'edit-{revision}',
+                    'expected_revision': revision, 'document': doc})
+                assert saved.status_code == 200, saved.text
+                reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
+                assert next(card for card in reopened['cards'] if card['id'] == note['id'])['text'] == note['text']
+                if revision == 1:
+                    # 同次保存删除来源并将引用移交给未曾连线的生成卡，不能绕过保护。
+                    dangling = {**doc, 'cards': [{**target, 'id': 'other'}], 'edges': [], 'input_order': {}}
+                    rejected = await runtime.client.put(runtime.url, json={'request_id': 'delete-in-use',
+                        'expected_revision': revision + 1, 'document': dangling})
+                    assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'REFERENCE_IN_USE'
+                    assert rejected.json()['detail']['target']['card_id'] == 'other'
+                _, preview = await accept(runtime, f'run-{revision}')
+                assert preview['input']['text'] == expected
+                revision += 1
+                if revision == 2:
+                    note['text'] = '回头'
+                    (await runtime.client.put(runtime.url, json={'request_id': 'edit-before-worker',
+                        'expected_revision': revision, 'document': doc})).raise_for_status()
+                    revision += 1
+                    assert not requests
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                assert requests[-1] == expected
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert requests == ['停步转身停步', '转身回头', '听见脚步转身', '转身']
+    snapshot = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    assert [run['nodes'][0]['basis']['input']['text'] for run in snapshot['runs']] == requests

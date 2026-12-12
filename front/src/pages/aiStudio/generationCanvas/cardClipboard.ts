@@ -26,7 +26,7 @@ export function copyRestriction(card: GenerationCard): string | undefined {
     if (!value || typeof value !== 'object') return false
     if (Array.isArray(value)) return value.some(hasReference)
     const record = value as Record<string, unknown>
-    if ('canvas_id' in record && 'card_id' in record || record.kind === 'reference') return true
+    if ('canvas_id' in record && 'card_id' in record || record.kind === 'reference' || record.kind === 'requirement') return true
     return Object.entries(record).some(([key, child]) => key !== 'origin' && hasReference(child))
   }
   return hasReference(card) ? '请先解除卡片的真实引用；失效绑定也需解除' : undefined
@@ -49,9 +49,10 @@ export function resultClipboardCard(id: string, output: CanvasResolvedOutput): G
 export function cloneCard(card: GenerationCard): GenerationCard {
   const copy = structuredClone(card)
   copy.id = crypto.randomUUID()
-  for (const key of ['object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id', 'dialogue_id', 'criterion_id'] as const) {
+  for (const key of ['object_id', 'shot_id', 'criterion_id'] as const) {
     if (key in copy && copy[key as keyof typeof copy]) Object.assign(copy, { [key]: crypto.randomUUID() })
   }
+  if ('productions' in copy) delete copy.productions
   if ('origin' in copy) delete copy.origin
   if ('frame_origin' in copy) delete copy.frame_origin
   if ('detached_results' in copy) delete copy.detached_results

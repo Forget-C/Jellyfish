@@ -5,15 +5,9 @@ from tests.test_generation_canvas_carried_images import carried_document
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('performance', [False, True])
-async def test_video_requires_explicit_purpose_and_reuses_source_across_purposes(canvas_client, performance):
+async def test_video_requires_explicit_purpose_and_reuses_source_across_purposes(canvas_client):
     client = canvas_client
     url, doc, file_id = await carried_document(client)
-    if performance:
-        values = doc['cards'][1].pop('fields')
-        doc['cards'][1].update(type='direction.environment', activity=values['direction'])
-        doc['edges'][0]['target_port'] = 'image'
-        doc['input_order']['style']['image'] = doc['input_order']['style'].pop('image_example')
     model = doc['cards'][-1]
     model.update(type='model.video', config={'ratio': '16:9'})
     async def save(revision):
@@ -31,11 +25,11 @@ async def test_video_requires_explicit_purpose_and_reuses_source_across_purposes
     assert compiled['video_media']['subjects'][0]['name'] == '张三'
     assert compiled['video_media']['subjects'][0]['media'][0]['file_id'] == file_id
     assert 'DESIGN_MEDIA_CARRY_NOT_READY' not in {item['code'] for item in compiled['diagnostics']}
-    expected_edges = [{**edge, 'target_port': 'image'} if performance and edge['target_port'] == 'image_example' else edge for edge in doc['edges']]
+    expected_edges = doc['edges']
     saved = (await client.get(url)).json()['data']['document']['edges']
     assert {(edge['source_card'], edge['target_card']) for edge in saved} == {('image', 'style'), ('style', 'model')}
     assert all(edge in saved for edge in expected_edges)
-    (doc['cards'][1]['activity'] if performance else doc['cards'][1]['fields']['direction'])['state'] = 'empty'
+    doc['cards'][1]['visible_result']['state'] = 'empty'
     inactive = await save(2)
     assert inactive['media'] == [] and inactive['video_media']['subjects'] == []
     assert inactive['video_media']['frames']['first'] is None
@@ -74,9 +68,9 @@ async def test_worker_freezes_carried_subject_image_video_and_groups(runtime, im
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '')], can_run=False)
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     source = lambda card, port: {'canvas_id': runtime.canvas_id, 'card_id': card, 'port_id': port, 'position': 0}
-    design = {'id': 'style', 'type': 'direction.style', 'fields': {
-        'direction': reference_field(source('a', 'image')),
-        'notes': reference_field(source('clip', 'video'), '动作：')}}
+    design = {'id': 'style', 'type': 'direction.shot',
+        'visible_result': reference_field(source('a', 'image')),
+        'narrative_role': reference_field(source('clip', 'video'), '动作：')}
     model = doc['cards'][-1]
     model.update(prompt={'segments': [{'id': 'body', 'kind': 'text', 'text': '补充镜头'}]},
         input_bindings=[{'id': 'design', 'source': source('style', 'text'), 'input_port': 'text'}],
@@ -125,15 +119,12 @@ async def test_carried_audio_is_explicitly_unsupported_not_silently_dropped(canv
     url, doc, _ = await carried_document(client)
     file_id = (await client.post('/files/upload', data={'project_id': 'p', 'usage_kind': 'generation_upload'}, files={'file': ('sound.wav', b'audio', 'audio/wav')})).json()['data']['id']
     doc['cards'][0].update(type='content.audio', file_id=file_id)
-    doc['cards'][1]['fields']['direction']['document']['segments'][1]['source']['port_id'] = 'audio'
+    doc['cards'][1]['visible_result']['document']['segments'][1]['source']['port_id'] = 'audio'
     doc['cards'][-1].update(type='model.video', config={'ratio': '16:9'})
     doc['edges'][0].update(source_port='audio', target_port='audio')
     doc['input_order']['style'] = {'audio': ['reference']}
     response = await client.put(url, json={'request_id': 'audio', 'expected_revision': 0, 'document': doc})
-    assert response.status_code == 200, response.text
-    compiled = (await client.get(url + '/cards/model/compile')).json()['data']
-    assert len(compiled['media']) == 1
-    assert 'UNSUPPORTED_DESIGN_MEDIA' in {issue['code'] for issue in compiled['diagnostics']}
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'INVALID_ENDPOINT'
 
 
 @pytest.mark.asyncio
@@ -143,10 +134,10 @@ async def test_direct_and_carried_video_purposes_share_identity_and_apply_merged
     url, doc, file_id = await carried_document(client)
     source = lambda card: {'canvas_id': doc['id'], 'card_id': card, 'port_id': 'image', 'position': 0}
     doc['cards'].insert(1, {'id': 'other', 'type': 'content.image', 'file_id': file_id})
-    doc['cards'][2]['fields']['notes'] = reference_field(source('other'))
+    doc['cards'][2]['narrative_role'] = reference_field(source('other'))
     doc['edges'] += [{'id': 'other', 'source_card': 'other', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'},
         {'id': 'direct', 'source_card': 'image', 'source_port': 'image', 'target_card': 'model', 'target_port': 'first_frame'}]
-    doc['input_order']['style']['image'] = ['other']
+    doc['input_order']['style']['image'] = ['reference', 'other']
     doc['input_order']['model']['first_frame'] = ['direct']
     model = doc['cards'][-1]
     model.update(type='model.video', model_id=None, config={'ratio': '16:9'},
@@ -168,7 +159,7 @@ async def test_direct_and_carried_video_purposes_share_identity_and_apply_merged
     assert 'VIDEO_REFERENCE_UNAVAILABLE' in issues, preview
     assert issues['VIDEO_REFERENCE_UNAVAILABLE']['target']['path'] == ['design_media_uses', 'unsupported']
     model['design_media_uses'] = model['design_media_uses'][:1]
-    doc['cards'][2]['fields']['notes']['state'] = 'empty'
+    doc['cards'][2]['narrative_role']['state'] = 'empty'
     assert (await client.put(url, json={'request_id': 'reuse', 'expected_revision': 2, 'document': doc})).status_code == 200
     compiled = (await client.get(url + '/cards/model/compile')).json()['data']
     assert compiled['can_run'], compiled
@@ -183,9 +174,9 @@ async def test_carried_keyframe_order_rebuilds_field_reference_positions(canvas_
     url, doc, file_id = await carried_document(client)
     source = lambda card: {'canvas_id': doc['id'], 'card_id': card, 'port_id': 'image', 'position': 0}
     doc['cards'].insert(1, {'id': 'other', 'type': 'content.image', 'file_id': file_id})
-    doc['cards'][2]['fields']['notes'] = reference_field(source('other'), '结尾：')
+    doc['cards'][2]['narrative_role'] = reference_field(source('other'), '结尾：')
     doc['edges'].append({'id': 'other', 'source_card': 'other', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'})
-    doc['input_order']['style']['image'] = ['other']
+    doc['input_order']['style']['image'] = ['reference', 'other']
     doc['cards'][-1].update(type='model.video', design_media_uses=[
         {'id': 'ending', 'source': source('other'), 'input_port': 'key_frame'},
         {'id': 'opening', 'source': source('image'), 'input_port': 'key_frame'}])

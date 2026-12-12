@@ -383,6 +383,9 @@ class CanvasStore:
         outputs = await CanvasCurrentState(self.db, self.project_id).current_outputs(canvas, context=context)
         result = compile_card(document, card_id, model_outputs=outputs, capability=capability, context=context)
         result.revision = canvas.revision
+        if card.prompt_basis:
+            from app.services.generation_canvas.prompt_basis import review_basis
+            result.prompt_basis_status = review_basis(document, card, outputs)
         if not card.model_id:
             result.diagnostics = list(result.diagnostics) + [CanvasDiagnostic(code='MODEL_REQUIRED', message='请选择模型',
                 target={'card_id': card_id, 'path': ['model_id']}, blocks=['run'])]

@@ -94,7 +94,14 @@ try {
     ['image', 'gpt-image-1', 'img', '/images/generations'],
     ['video', 'viduq2', 'video', '/text2video'],
   ]) {
-    const { canvas_id: pendingCanvas } = await generate({ name: modelName, mode: 'faithful', pending_modality: modality })
+    const { canvas_id: pendingCanvas } = await generate({ name: modelName, mode: 'faithful', production_model_id: `story-${modality}-model` })
+    // 仅设计时不创建模型卡，显式清空已交付的选模以验证重新选模和保存。
+    const delivered = await request(canvasUrl(pendingCanvas))
+    for (const card of delivered.document.cards) {
+      if (card.type === 'model.' + modality) card.model_id = null
+    }
+    await request(canvasUrl(pendingCanvas), 'PUT', { request_id: 'clear-model-' + modality,
+      expected_revision: delivered.revision, document: delivered.document })
     if (modality === 'video') await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
     {
       await page.goto(url(pendingCanvas))

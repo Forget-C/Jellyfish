@@ -23,7 +23,6 @@ async def validate_references(db, document, previous, project_id, media_referenc
         if isinstance(prior, NamedImageReferenceCard) and prior.name_binding != card.name_binding:
             for receiver in document.cards:
                 sources = [binding.source for binding in getattr(receiver, 'input_bindings', [])]
-                sources += [example.source for example in getattr(receiver, 'examples', [])]
                 from app.services.generation_canvas.design_references import design_field_references
                 sources += [ref.source for ref, _, _ in design_field_references(receiver)]
                 image = getattr(receiver, 'image_binding', None)

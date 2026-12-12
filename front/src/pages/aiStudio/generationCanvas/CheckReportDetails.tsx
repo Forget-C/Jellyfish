@@ -1,6 +1,7 @@
 import { useUiText } from '../../../uiText'
 import type { ReactNode } from 'react'
 import type { CanvasCheckBasis, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
+import { CheckRepairs } from './CheckRepairs'
 import { CheckRecheckForm } from './CheckRecheckForm'
 import type { RecheckContext } from './CheckRecheckForm'
 import { HistoricalCheckProduct } from './HistoricalCheckProduct'
@@ -14,11 +15,30 @@ const parameterLabels: Record<string, string> = {
   seconds: '时长（秒）', ratio: '画幅', target_ratio: '画幅', count: '数量', seed: '种子', resolution_profile: '分辨率',
 }
 
+export function StandardScope({ item }: { item: CanvasCheckItem }) {
+  const uiText = useUiText()
+  const standard = item.standard
+  if (!standard) return null
+  return <p>{uiText(standard.stage === 'pre' ? '生成前' : standard.stage === 'post' ? '生成后' : '生成前后')}
+    {standard.scope && <> · {uiText("适用范围")} {standard.scope}</>}
+    {standard.source && <> · {uiText("来源")} {standard.source}</>}</p>
+}
+
+export function VideoAudioBasis({ basis }: { basis: CanvasCheckBasis }) {
+  const uiText = useUiText()
+  const { native_audio_output: supported, audio } = basis.parameters
+  if (supported === undefined) return null
+  return <p>{uiText("原生声音输出：")}{uiText(supported === null ? '未声明' : supported ? '支持' : '不支持')}
+    {' · '}{uiText("生成请求")}{' '}{uiText(audio === null || audio === undefined ? '音轨未指定' : audio ? '音轨开启' : '音轨关闭')}
+    {' · '}{uiText("音轨和声画同步未核验")}</p>
+}
+
 export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label: string }) {
   const uiText = useUiText()
   return <details className="generation-check-basis"><summary>{label}</summary>
     <p>{uiText("生成目标")} {basis.target_card_id} {uiText("· 修订")} {basis.revision}{basis.model_id && uiText(" · 模型 {{model_id}}", { model_id: basis.model_id })}</p>
-    <dl>{Object.entries(basis.parameters).filter(([, value]) => value !== null).map(([key, value]) =>
+    <VideoAudioBasis basis={basis} />
+    <dl>{Object.entries(basis.parameters).filter(([key, value]) => value !== null && !('native_audio_output' in basis.parameters && ['native_audio_output', 'audio'].includes(key))).map(([key, value]) =>
       <div key={key}><dt>{uiText(parameterLabels[key] || key)}</dt><dd>{String(value)}</dd></div>)}</dl>
     {basis.capability && <p>{uiText("已接入输入：")}{basis.capability.input_ports.join('、') || uiText("无")}</p>}
     <section aria-label={uiText("实际提交文本")}><CanvasTextPreview text={basis.input.text || uiText("尚未填写生成文本")} label={uiText("实际提交文本")} /></section>
@@ -45,17 +65,27 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
 }) {
   const uiText = useUiText()
   const selected = itemId && report.items.find(item => item.id === itemId)
+  const standards = report.items.filter(item => item.standard)
+  const uncovered = standards.filter(item => !report.results.some(result => result.item_id === item.id && result.outcome !== 'indeterminate'))
   return <>
     {showContext && <p>{report.scope === 'item' ? uiText("单项检查") : uiText("整卡检查")} {uiText("· 本轮已有")} {report.results.length} {uiText("项结论")}
       {report.enabled_item_ids !== null && report.enabled_item_ids !== undefined && uiText(" · 执行时启用 {{length}} 项", { length: report.enabled_item_ids.length })}
       {report.check_model_id && uiText(" · 检查模型 {{value1}}", { value1: models?.find(model => model.id === report.check_model_id)?.name || report.check_model_id })}</p>}
+    {showContext && standards.length > 0 && <p>{uiText("必须")} {standards.filter(item => item.standard?.importance !== 'advisory').length}
+      {' · '}{uiText("建议")} {standards.filter(item => item.standard?.importance === 'advisory').length}
+      {' · '}{uiText("尚无明确判断")} {uncovered.length}</p>}
     {report.recheck && <details>
       <summary>{uiText("原报告复核 ·")} {report.recheck.report_id}</summary>
       <p>{uiText("原结论")} {uiText(outcomes[report.recheck.original_result.outcome])} · {report.recheck.original_result.message}</p>
       <p>{uiText("本次复核说明")} {report.recheck.clarification}</p>
     </details>}
     {showContext && report.automatic && <p>{uiText("完整交付后自动检查")}</p>}
-    {showContext && report.product && <HistoricalCheckProduct product={report.product} active={active} />}
+    {showContext && (report.joint_products?.length ? <ol aria-label={uiText("接缝顺序")}>
+      {report.joint_products.map((product, index) => <li key={`${product.node_id}:${product.position}`}>
+        {index + 1} · {product.source.card_id} · {product.run_id.slice(0, 8)}
+        <HistoricalCheckProduct product={product} active={active} />
+      </li>)}
+    </ol> : report.product && <HistoricalCheckProduct product={report.product} active={active} />)}
     {showContext && selected && !report.results.some(result => result.item_id === selected.id) && <>
       <p>{uiText("本报告要求 ·")} {selected.label} · {selected.requirement}</p>{sourceAction?.(selected)}
     </>}
@@ -66,6 +96,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
           {item && <span>{item.label} · </span>}
           <span role="status">{execution.status === 'running' && execution.cancel_requested
             ? uiText("已请求取消，等待执行结束") : uiText(executionStates[execution.status])}</span>
+          {!!report.joint_products?.length && item && <p>{item.requirement}</p>}
           {execution.reason && ` · ${execution.reason}`}
           {execution.status === 'failed' && retry?.(execution.item_id)}
         </li>
@@ -73,11 +104,15 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     </ul>}
     {report.results.filter(result => !itemId || result.item_id === itemId).map(result => {
       const item = report.items.find(row => row.id === result.item_id)
+      const status = applicability?.(item)
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
-        {report.product ? <p>{uiText("此结论仅适用于固定历史产物")}</p> : applicability && <p role="status">{uiText(applicability(item))}</p>}
-        {item && <><p>{uiText("本报告要求 ·")} {item.label} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{sourceAction?.(item)}</>}
+        {report.product && <p>{uiText("此结论仅适用于固定历史产物")}</p>}
+        {status && <p role="status">{uiText(status)}</p>}
+        {item && <><p>{uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
+        {item?.standard && <StandardScope item={item} />}
         <p>{result.message}</p>
+        {result.suggestion && <p>{result.suggestion}</p>}
         {!!result.text_evidence?.length && <ul aria-label={uiText("要求证据")}>
           {result.text_evidence.map(evidence => <li key={`${evidence.source.card_id}:${evidence.field_id}`}>
             <details><summary>{uiText("证据来源")}</summary><p>{evidence.source.card_id} / {evidence.field_id}</p></details>
@@ -100,13 +135,14 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
           </li>)}
         </ul>}
         <small>{result.boundary}</small>
+        {recheck && result.outcome !== 'conforming' && <CheckRepairs key={`repairs-${report.id}`} report={report} itemId={result.item_id} {...recheck} />}
         {recheck && report.recheck_item_ids?.includes(result.item_id)
           && <CheckRecheckForm key={report.id} {...recheck} cardId={report.check_card_id} reportId={report.id} itemId={result.item_id} />}
       </article>
     })}
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>
-      {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {item.reason}</li>)}
+      {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {report.items.find(entry => entry.id === item.item_id)?.requirement} {item.reason}</li>)}
     </ul>}
-    {showContext && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
+    {showContext && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
 }

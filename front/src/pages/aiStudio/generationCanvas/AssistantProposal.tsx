@@ -18,10 +18,43 @@ export type CardReviewScope = {
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
 }
 
-const movementFields = {
-  movement_type: '运镜类型', movement_start: '运动起点', movement_trigger: '运动触发',
-  movement_path: '运动路径', movement_speed: '运动速度', end_frame: '结束画面',
-} as const
+const draftLabels: Record<string, string> = {
+  seconds: '时长（秒）', ratio: '画幅', target_ratio: '画幅', count: '图片数量', seed: '随机种子',
+  audio: '原生声音', resolution: '分辨率', resolution_profile: '分辨率',
+  first_frame: '首帧', last_frame: '尾帧', key_frame: '关键帧', image: '参考图',
+  subject_image: '主体图片', subject_video: '主体视频', reference_video: '参考视频', base_video: '原视频',
+}
+
+function DraftPreview({ edit, document }: { edit: CanvasAssistantChange; document: CanvasDocument }) {
+  const uiText = useUiText()
+  const preview = edit.prompt_preview
+  if (edit.target.kind !== 'model_prompt_segment' || !('segment_id' in edit.target)) return null
+  const target = edit.target
+  const label = (key: string) => uiText(draftLabels[key] || key)
+  const sourceName = (id: string) => {
+    const card = document.cards?.find(item => item.id === id)
+    return document.display_titles?.[`card:${id}`] || (card && 'name' in card && card.name) || id
+  }
+  return <>
+    {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
+      index: preview.segment_index, total: preview.segment_count,
+    })}</p>}
+    {edit.before && <p>{edit.before} → {'exclude' in target && target.exclude ? uiText('仅本段排除') : edit.after}
+      {'text_source_id' in target && target.text_source_id && ' · ' + uiText('动态引用 {{source}}', { source: sourceName(target.text_source_id) })}</p>}
+    {preview && <details>
+      <summary>{uiText('实际提交预览')}</summary>
+      <p>{preview.text}</p>
+      <dl>
+        {'basis_ids' in target && !!target.basis_ids?.length && <><dt>{uiText('创作依据')}</dt><dd>{target.basis_ids.map(sourceName).join(' · ')}</dd></>}
+        {preview.model_id && <><dt>{uiText('模型')}</dt><dd>{preview.model_id}</dd></>}
+        {Object.entries(preview.parameters).map(([key, value]) => <div key={key}><dt>{label(key)}</dt>
+          <dd>{typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : value}</dd></div>)}
+        {Object.entries(preview.uses).map(([id, ports]) => <div key={id}><dt>{sourceName(id)}</dt><dd>{ports.map(label).join(' · ')}</dd></div>)}
+      </dl>
+      {preview.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
+    </details>}
+  </>
+}
 
 /** A stored edit preview with explicit apply and reject actions. */
 export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement, onFeedback, feedbackState, reviewStorageKey }: {
@@ -66,6 +99,7 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
       <strong>{uiText('当前问题')}</strong>
       <p>{latest !== undefined && latest !== proposal.before && uiText('画布内容已变化') + ' · '}{field}</p>
       <strong>{uiText('模型建议')}</strong><p>{proposalSuggestion([proposal], uiText)}</p>
+      <DraftPreview edit={proposal} document={current() as CanvasDocument} />
       <strong>{uiText('影响范围')}</strong><p>{confirmationScopeSummary(
         [{ group: { edits: [proposal], review_cards: [proposal.card_id] } }], proposal.card_id, current() as CanvasDocument, uiText)}</p>
     </section> : <dl>
@@ -187,13 +221,6 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
       newCards.add(target.reference_card_id)
       affectedCards.set(target.reference_card_id, '图片内容卡')
     }
-    if ('movement_card_id' in target) {
-      affectedCards.set(target.movement_card_id, cardName(target.movement_card_id))
-      if (target.copy_card_id) {
-        newCards.add(target.copy_card_id)
-        affectedCards.set(target.copy_card_id, '运镜卡')
-      }
-    }
     if ('use' in target) affectedCards.set(target.use.source_card, cardName(target.use.source_card))
     if ('source_card' in target) {
       connecting.add(target.connection_id)
@@ -246,7 +273,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
   function groupHasChanged(group: CanvasAssistantEditGroup) {
     return group.edits.some(edit => {
       const { target } = edit
-      return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'movement_card_id' in target || 'field' in target || 'field_name' in target || 'segment_id' in target)
+      return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'field_name' in target || 'segment_id' in target)
         && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
     })
   }
@@ -277,19 +304,6 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
               loading="lazy" alt={target.use.subject_name} src={buildFileDownloadUrl(target.file_id)} />} {target.use.subject_name}</dd>}
             <dt>{uiText('原生成正文')}</dt><dd>{edit.before || '—'}</dd>
             <dt>{uiText('采用后的生成正文')}</dt><dd>{edit.after || '—'}</dd>
-          </dl>
-          if ('movement_card_id' in target) return <dl key={target.connection_id}>
-            <dt>{uiText('已采用运镜')} · {uiText(movementFields[target.movement_field])}</dt>
-            <dd title={target.movement_card_id}>{target.movement_card_id}</dd>
-            <dt>{uiText('连线目标')}</dt><dd title={edit.card_id}>{edit.card_id} · {target.binding_id}</dd>
-            {target.copy_card_id && <>
-              <dt>{uiText('新建专属运镜')}</dt><dd title={target.copy_card_id}>{target.copy_card_id.slice(0, 8)}</dd>
-              <dt>{uiText('保留原运镜的卡片')}</dt><dd>{target.other_consumer_ids.join('、')}</dd>
-            </>}
-            <dt>{uiText('原值')}</dt><dd>{edit.before || '—'}</dd>
-            {(isPending || outcome === 'conflict') && currentText(currentDraft, edit) !== edit.before &&
-              <><dt>{uiText('当前值')}</dt><dd>{currentText(currentDraft, edit) ?? '—'}</dd></>}
-            <dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd>
           </dl>
           if ('reference_card_id' in target) return <dl key={target.edge_id}>
             <dt>{uiText('参考素材')}</dt><dd>{target.file_name}</dd>
@@ -326,6 +340,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
               {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
               {!removal && <><dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd></>}
             </dl>
+            <DraftPreview edit={edit} document={document} />
           </div>
         })}
       </details>
@@ -353,6 +368,8 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
+        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && edit.target.kind === 'model_prompt_segment')
+          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
             <summary>{uiText('核对受影响的镜头')}</summary>
@@ -401,10 +418,10 @@ function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<t
 }
 
 function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
+  if (target.kind === 'acceptance_requirement') return uiText('验收要求')
   if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
   if (target.kind === 'video_duration') return uiText('时长（秒）')
-  if ('field' in target) return uiText(movementFields[target.field])
   if ('field_name' in target) return target.field_name
   return target.kind === 'card_text' ? uiText('文本内容') : uiText('提示词')
 }
@@ -412,23 +429,35 @@ function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<
 export function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange) {
   const { target } = edit
   const document = draft as CanvasDocument
-  const cardId = 'movement_card_id' in target ? target.movement_card_id : edit.card_id
+  const cardId = edit.card_id
   const card = document.cards?.find(item => item.id === cardId)
+  if ('requirement_id' in target && !('segment_id' in target)) return card && 'acceptance_requirements' in card ? card.acceptance_requirements?.find(item => item.id === target.requirement_id)?.content || '' : card ? '' : undefined
   if (target.kind === 'card_display_title') return card ? document.display_titles?.[`card:${cardId}`] ?? '' : undefined
-  if ('movement_card_id' in target) return card?.type === 'direction.movement' && 'fields' in card
-    ? card.fields?.[target.movement_field]?.text : undefined
   if (target.kind === 'video_duration' && card && 'config' in card && 'seconds' in (card.config ?? {})) {
     return String((card.config as { seconds?: number }).seconds ?? '')
   }
   if (target.kind === 'reference_name') return card && 'name' in card ? card.name : undefined
   if (target.kind === 'card_text') return card && 'text' in card ? card.text : undefined
-  if ('field' in target || 'field_name' in target) {
+  if ('field_name' in target) {
     if (!card) return undefined
-    const fields = ('fields' in card ? card.fields : card) as Record<string, { text?: string }> | undefined
-    return fields?.['field' in target ? target.field : target.field_name]?.text
+    const fields = card as Record<string, { text?: string }> | undefined
+    return fields?.[target.field_name]?.text
   }
   if ('segment_id' in target && card && 'prompt' in card) {
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)
-    return part && 'text' in part ? part.text : undefined
+    if (!card.prompt?.segments?.length && 'basis_ids' in target && target.basis_ids) return ''
+    if (part?.kind === 'requirement') {
+      const source = document.cards?.find(item => item.id === part.card_id)
+      return source && 'acceptance_requirements' in source ? source.acceptance_requirements?.find(item => item.id === part.requirement_id)?.content : undefined
+    }
+    if (part?.kind === 'reference') {
+      const binding = card.input_bindings?.find(item => item.id === part.binding_id)
+      const source = document.cards?.find(item => item.id === binding?.source.card_id)
+      return source && 'text' in source ? source.text : undefined
+    }
+    if (part && 'text' in part) {
+      if ('match_text' in target && target.match_text && part.text?.split(target.match_text).length === 2) return target.match_text
+      return part.text
+    }
   }
 }

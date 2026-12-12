@@ -37,7 +37,9 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
 
         def invoke(self, _messages):
             if response := video_prompt_response(_messages):
-                return response
+                payload = json.loads(response.content)
+                payload['segments'][0]['text'] = json.loads(_messages[1].content)['prompt_unit']['excerpt']
+                return SimpleNamespace(content=json.dumps(payload, ensure_ascii=False))
             if 'storyboard_draft' in json.loads(_messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
             return SimpleNamespace(content=json.dumps(semantic, ensure_ascii=False))

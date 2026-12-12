@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraint
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard,
+    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddTextCard,
     ConnectCards, VideoTextUse, VideoCharacterUse,
 )
 from app.schemas.generation_canvas import CanvasRead, CanvasSaved
@@ -19,6 +19,18 @@ from app.schemas.canvas_edit_intents import (
 )
 
 
+class PromptDraftPreview(BaseModel):
+    """来自候选文档编译的提交预览，只包含画布公开参数。"""
+    model_id: str | None
+    text: str
+    parameters: dict[str, str | int | bool]
+    uses: dict[str, list[str]]
+    diagnostics: list[str]
+    shot_card_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    segment_index: int | None = Field(None, exclude_if=lambda value: value is None)
+    segment_count: int | None = Field(None, exclude_if=lambda value: value is None)
+
+
 class CanvasAssistantChange(BaseModel):
     """Preview of one typed change associated with its originating turn."""
 
@@ -29,6 +41,7 @@ class CanvasAssistantChange(BaseModel):
     after: str
     origin_reference: str | None = Field(default=None, exclude_if=lambda value: value is None)
     copy_of: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    prompt_preview: PromptDraftPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     impact_fingerprint: str | None = Field(default=None, exclude_if=lambda value: value is None)
 ProposalState = Literal['pending', 'rejected', 'applied', 'superseded']
 
@@ -242,7 +255,7 @@ class ProposedBatchModelCard(AddModelCard):
 class ProposedBatchCard(AddCanvasCardTarget):
     """Name a new card within an approval group so subsequent changes can connect it."""
     kind: Literal['add_card']
-    card: Annotated[AddTextCard | ProposedBatchModelCard | AddMovementCard | AddCatalogCard, Field(discriminator='kind')]
+    card: Annotated[AddTextCard | ProposedBatchModelCard | AddCatalogCard, Field(discriminator='kind')]
     copy_of: str | None = Field(default=None, description='Existing source card ID. Use only for an explicitly requested additional copy.')
     reference: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')]
 

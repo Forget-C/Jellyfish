@@ -12,6 +12,7 @@ export type CanvasCheckResult = {
     outcome: 'conforming' | 'nonconforming' | 'risk' | 'indeterminate';
     message: string;
     boundary: string;
+    suggestion?: (string | null);
     submitted_excerpt?: (string | null);
     text_evidence?: Array<CanvasCheckTextEvidence>;
     observed_media?: Array<CanvasCheckMediaObservation>;

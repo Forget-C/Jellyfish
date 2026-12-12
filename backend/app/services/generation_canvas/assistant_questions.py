@@ -92,6 +92,10 @@ def resume_question(prior, answers):
     if len(resumed) != len(prior.interrupts):
         pause = next(value for value in prior.interrupts if value.id not in resumed)
         raise CreativeQuestionPending(pause)
+    # 验收必须核对最初展示的目标、输入、观察范围与模型，签名来自原中断，不能由用户文本替代。
+    for pause in prior.interrupts:
+        if signature := pause.value.get('check_signature'):
+            resumed[pause.id] = {'answer': resumed[pause.id], 'check_signature': signature}
     return Command(resume=resumed)
 
 

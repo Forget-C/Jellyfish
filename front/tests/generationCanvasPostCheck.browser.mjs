@@ -51,13 +51,12 @@ try {
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const controlUrl = `${api}/test/runtime-controls`
   const document = { ...canvas.document, cards: [
-    { id: 'shot', type: 'direction.shot', visible_result: { text: '保留红伞', state: 'fact' } },
-    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text' },
+    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text',
+      prompt: { segments: [{ id: 'brief', kind: 'text', text: '红伞' }] } },
     { id: 'check', type: 'review.check', check_model_id: 'canvas-runtime-text' },
   ], edges: [
-    { id: 'adopt', source_card: 'shot', source_port: 'text', target_card: 'target', target_port: 'text' },
     { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
-  ], input_order: { target: { text: ['adopt'] }, check: { check_basis: ['observe'] } } }
+  ], input_order: { check: { check_basis: ['observe'] } } }
   await request(canvasUrl, 'PUT', { request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) })
   await request(controlUrl, 'POST', { release: 2 })
   const run = async (id, partial = false) => {
@@ -73,7 +72,8 @@ try {
     throw new Error('generation did not finish')
   }
   const original = await run('first')
-  document.cards[0].visible_result.text = '换成蓝伞'
+  document.cards[0].prompt.segments[0].text = '换成蓝伞'
+  document.cards[0].acceptance_requirements = [{ id: 'red', stage: 'post', scope: '第一段开头', content: '保留红伞' }]
   await request(canvasUrl, 'PUT', { request_id: 'edit', expected_revision: 1, document: withFixedSource(canvas, document) })
   await run('partial', true)
   assert.deepEqual((await request(controlUrl)).check_calls, [])
@@ -89,8 +89,9 @@ try {
     await page.locator('.ant-select-dropdown:visible').getByText(label).click()
   }
   await choose(/修订 1.*完整交付/)
-  await panel.getByText('产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
-  await panel.locator('summary').filter({ hasText: '保留红伞' }).waitFor()
+  await panel.getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
+  await panel.locator('summary').filter({ hasText: '保留红伞' }).click()
+  await panel.getByText(/适用范围 第一段开头/).waitFor()
   const check = editor.getByRole('button', { name: '检查所选产物', exact: true })
   await check.click()
   await panel.getByRole('button', { name: '查看对应报告', exact: true }).last().click()

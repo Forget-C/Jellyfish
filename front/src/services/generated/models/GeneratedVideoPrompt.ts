@@ -2,12 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { StoryboardPromptDesign } from './StoryboardPromptDesign';
 /**
- * Prompt placements written by storyboard generation for a video model card.
+ * Marker for directly editable storyboard prose.
  */
 export type GeneratedVideoPrompt = {
     version?: number;
-    designs?: Array<StoryboardPromptDesign>;
     edit_confirmed?: boolean;
 };

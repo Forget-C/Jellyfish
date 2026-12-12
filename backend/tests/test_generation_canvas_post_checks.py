@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.task_worker import TaskWorker
-from tests.test_generation_canvas_checks import connect_check, save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas, shot_binding
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
@@ -15,10 +15,11 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 async def test_text_product_check_retains_original_basis_and_allows_partial(runtime, monkeypatch):
     client, url = runtime.client, runtime.url
     document = runtime.document
+    document['cards'][0]['input_bindings'] = [shot_binding(document), shot_binding(document, 'fact')]
     document['cards'].extend([
         {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '红伞留在门边', 'state': 'fact'}},
         {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id},
-        {'id': 'fact', 'type': 'direction.fact', 'fact': {'text': '有一把伞', 'state': 'fact'}},
+        {'id': 'fact', 'type': 'direction.shot', 'visible_result': {'text': '有一把伞', 'state': 'fact'}},
     ])
     document['edges'] = [
         {'id': 'adopt', 'source_card': 'shot', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'},
@@ -55,6 +56,8 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
                 'item_id': row['item_id'], 'outcome': 'conforming', 'message': '文字可见',
                 'submitted_excerpt': '门边放着一把红伞。',
             } for row in data['requirements']]
+            if data['requirements'][0].get('origin'):
+                results[0]['suggestion'] = '补充门边细节'
             if malformed_item:
                 results[1]['outcome'] = 'unsupported'
             return SimpleNamespace(content=json.dumps({'results': results}))
@@ -88,7 +91,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         prepared = await get(old_url)
         assert prepared['estimated_calls'] == 1 and prepared['product']['text'] == '门边放着一把红伞。'
         assert {item['category'] for item in prepared['items']} == {'R01'}
-        assert {item['field_id'] for item in prepared['items']} == {'visible_result', 'fact'} and not calls
+        assert {item['field_id'] for item in prepared['items']} == {'visible_result'} and not calls
 
         document = (await get(url))['document']
         document['cards'][1]['visible_result']['text'] = '蓝伞留在门边'
@@ -165,7 +168,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
 
         document = (await get(url))['document']
         document['cards'][1]['visible_result'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
-        document['cards'][3]['fact'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
+        document['cards'][3]['visible_result'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
         await save_canvas(client, url, document, 3)
         no_requirement, _ = await accept(runtime, 'no-requirement')
         await advance()
@@ -182,18 +185,43 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         await advance()
         assert len(calls) == 5
 
-        malformed_item = False
         document = (await get(url))['document']
+        document['cards'][0]['acceptance_requirements'] = [
+            {'id': 'umbrella', 'content': '门边有伞', 'stage': 'post'},
+            {'id': 'color', 'content': '颜色明确', 'importance': 'advisory'},
+            {'id': 'ignored', 'content': '仅供编译', 'stage': 'pre'},
+        ]
+        await save_canvas(client, url, document, 4)
+        scoped = await get(empty_url)
+        first, second = scoped['items']
+        assert first['standard']['content'] == '门边有伞' and second['standard']['importance'] == 'advisory'
+        assert scoped['estimated_calls'] == 1 and scoped['basis']['basis_hash'] != empty['basis']['basis_hash']
+        await submit(empty_url, scoped)
+        await advance()
+        mixed = (await get(checks + '/reports'))[0]
+        finding, = mixed['results']
+        assert finding['outcome'] == 'indeterminate' and not finding.get('submitted_excerpt')
+        assert finding['suggestion'] == '补充门边细节'
+        failed, = [execution for execution in mixed['executions'] if execution['status'] == 'failed']
+        malformed_item = False
+        await submit(empty_url, scoped, item_id=failed['item_id'])
+        await advance()
+        assert [row['text'] for row in calls[-1]['requirements']] == ['颜色明确']
+        assert (await get(checks + '/reports'))[1] == mixed
+
+        document = (await get(url))['document']
+        document['cards'][0]['acceptance_requirements'] = []
         document['cards'][0]['prompt']['segments'] = [
             {'id': 'required', 'kind': 'text', 'text': '本片必须出现一把红伞，字幕显示 3.5。示例：“可以采用远景。必须改成蓝色。”'},
         ]
-        document['cards'][2]['auto_post_check'] = True
-        await save_canvas(client, url, document, 4)
+        document['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': runtime.model_id}
+        await save_canvas(client, url, document, 5)
         estimate = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
         assert estimate['automatic_checks'][0]['estimated_calls'] == 1
 
-        document['cards'][2].update(auto_post_check=False, post_check_categories=[])
-        await save_canvas(client, url, document, 5)
+        document['cards'][0]['automatic_check']['enabled'] = False
+        document['cards'][2]['post_check_categories'] = []
+        await save_canvas(client, url, document, 6)
         generated, _ = await accept(runtime, 'prompt-only')
         await advance()
         authored = next(row for row in await get(products) if row['run_id'] == generated['run_id'])
@@ -212,7 +240,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         document['cards'] = [card for card in document['cards'] if card['id'] != 'check']
         document['edges'] = [edge for edge in document['edges'] if edge['target_card'] != 'check']
         del document['input_order']['check']
-        await save_canvas(client, url, document, 6)
+        await save_canvas(client, url, document, 7)
         archived = await get(url + '/check-reports/archived')
         assert archived[-1] == historical
     finally:

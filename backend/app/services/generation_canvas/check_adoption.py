@@ -21,7 +21,6 @@ def adopted_design_fields(basis: CanvasBasis):
         if not source.available or not isinstance(design, DesignTextPayload):
             continue
         fields = [(name, name, value) for name, value in design.fields]
-        fields.extend((f'phase:{phase.id}', phase.name, phase.frame) for phase in design.movement_phases)
         for field_id, name, field in fields:
             if (not isinstance(field, DesignField) or field.state in ('empty', 'not_applicable')
                     or field.purpose == 'background' or not field.text.strip() and field.state != 'absent'):

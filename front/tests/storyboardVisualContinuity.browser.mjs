@@ -251,9 +251,12 @@ try {
   assert.match(changed.diff.visual_continuity_impacts.join(), /设计变化.*人工承接/)
   assert.deepEqual(await request(canvasUrl(canvas)), unchanged, 'preview leaves the saved adoption unchanged')
   const redesigned = await applyReextract(changed)
-  const usesRearPerformance = ({ document }, target) => document.cards.find(card => card.id === target).input_bindings.some(input =>
-    document.cards.some(card => card.id === input.source.card_id && card.type === 'direction.performance' &&
-      card.input_bindings.some(item => item.source.object_id === document.storyboard.shots[1].object_ids[0])))
+  const usesRearPerformance = ({ document }, target) => {
+    const card = document.cards.find(card => card.id === target)
+    const object = document.storyboard.objects.find(obj => obj.object_id === document.storyboard.shots[1].object_ids[0])
+    return card.prompt.segments.some(part => part.text?.includes('身体动作：等待')) &&
+      card.prompt_basis.some(item => item.card_id === object.description_card_id)
+  }
   assert.ok(usesRearPerformance(redesigned, later), 'the target model takes the newly extracted design')
   await checkAdoption()
   const removedSource = await openReextract('source')

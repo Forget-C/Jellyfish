@@ -38,12 +38,82 @@ try {
   page = await context.newPage()
   page.setDefaultTimeout(12000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const free = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '直接检查' }) })).json()).data
+  const freeUrl = base + '/' + free.id
+  const saved = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+    request_id: 'direct', expected_revision: free.revision,
+    document: { ...free.document, cards: [{ id: 'direct', type: 'model.text', model_id: 'canvas-runtime-text' }] },
+  }) })
+  assert.ok(saved.ok, await saved.text())
+  await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
+  const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
+  for (const first of [true, false]) {
+    await openCanvasCard(page, 'direct')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+    if (first) {
+      await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+      await directDialog.getByText(/预计调用 0 次/).waitFor()
+      await directDialog.getByRole('button', { name: '检查', exact: true }).click()
+    }
+    await directDialog.getByRole('tab', { name: '检查记录' }).click()
+    await directDialog.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+    if (first) {
+      const before = (await (await fetch(freeUrl)).json()).data
+      const linked = { ...before.document, cards: [...before.document.cards, { id: 'optional', type: 'review.check' }],
+        edges: [{ id: 'link', source_card: 'direct', source_port: 'check_basis', target_card: 'optional', target_port: 'check_basis' }],
+        input_order: { optional: { check_basis: ['link'] } } }
+      const update = async (id, revision, document) => {
+        const response = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: id, expected_revision: revision, document }) })
+        assert.ok(response.ok, await response.text())
+      }
+      await update('link', before.revision, linked)
+      await page.reload()
+      await openCanvasCard(page, 'optional')
+      const observer = page.getByRole('dialog', { name: '检查卡', exact: true })
+      await observer.getByRole('combobox', { name: '文字检查模型' }).waitFor()
+      await observer.getByRole('tab', { name: '检查记录' }).click()
+      await observer.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+      await update('detach', before.revision + 1, before.document)
+    }
+    await page.reload()
+  }
+  assert.equal((await (await fetch(freeUrl + '/checks/direct/reports')).json()).data.length, 1)
+  const checkStandard = async (id, content) => {
+    const before = (await (await fetch(freeUrl)).json()).data
+    const target = before.document.cards[0]
+    target.prompt = { segments: [{ kind: 'text', id: 'prompt', text: '人物左手持伞' }] }
+    target.acceptance_requirements = [{ id: 'hand', content, scope: '开场', source: '原文' }]
+    const updated = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+      request_id: id, expected_revision: before.revision, document: before.document,
+    }) })
+    assert.ok(updated.ok, await updated.text())
+    await page.reload()
+    await openCanvasCard(page, 'direct')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  }
+  await checkStandard('initial', '右手握伞')
+  await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+  await directDialog.getByText(/预计调用 1 次/).waitFor()
+  await directDialog.getByRole('button', { name: '重新检查', exact: true }).click()
+  await directDialog.getByRole('tab', { name: '检查记录' }).click()
+  const records = directDialog.getByRole('tabpanel', { name: '检查记录' })
+  await records.getByText('改为右手握伞', { exact: true }).waitFor()
+  await records.getByText('左手持伞', { exact: true }).waitFor()
+  await checkStandard('changed', '左手握伞')
+  await directDialog.getByRole('tab', { name: '检查记录' }).click()
+  await records.getByText('验收要求或输入已变化，待复核', { exact: true }).waitFor()
+  await records.getByText('改为右手握伞', { exact: true }).waitFor()
   const canvas = await createStoryboardCanvas(base, '独立文字检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' },
       visible_result: { text: '保留灯光', state: 'fact' } },
-    { id: 'target', type: 'model.video', config: { seconds: 5 }, input_bindings: [
+    { id: 'target', type: 'model.video', config: { seconds: 5 },
+      prompt: { segments: [{ id: 'shot-ref', kind: 'reference', binding_id: 'use-shot' }, { id: 'use-upstream', kind: 'reference', binding_id: 'upstream-binding' }] },
+      input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
       { id: 'upstream-binding', input_port: 'text',
         source: { canvas_id: canvas.id, card_id: 'upstream', port_id: 'text', position: 0 } },
     ] },
@@ -225,13 +295,11 @@ try {
   assert.equal(await report.getByRole('list', { name: '模型检查执行状态' }).count(), 0, 'missing explicit report does not show actions for another report')
   const sound = await createStoryboardCanvas(base, '声音能力检查')
   const soundDocument = { ...sound.document, cards: [
-    { id: 'sound', type: 'direction.guidance', sound_strategy: { text: '使用音频参考', state: 'fact' } },
-    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text' },
+    { id: 'target', type: 'model.video', config: { seconds: 5, ratio: '16:9' }, prompt: { segments: [{ id: 'sound', kind: 'text', text: '使用音频参考' }] } },
     { id: 'check', type: 'review.check', enabled_categories: ['P08'] },
   ], edges: [
-    { id: 'adopt', source_card: 'sound', source_port: 'text', target_card: 'target', target_port: 'text' },
     { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
-  ], input_order: { target: { text: ['adopt'] }, check: { check_basis: ['observe'] } } }
+  ], input_order: { check: { check_basis: ['observe'] } } }
   const soundSaved = await fetch(storyboardCanvasApi(base, sound.id), { method: 'PUT', headers: json,
     body: JSON.stringify({ request_id: 'seed-sound', expected_revision: 0, document: withFixedSource(sound, soundDocument) }) })
   assert.ok(soundSaved.ok, await soundSaved.text())
@@ -240,7 +308,7 @@ try {
   await editor.getByRole('switch', { name: '启用类别：声音要求与已声明能力匹配', exact: true }).waitFor()
   await editor.getByRole('button', { name: '检查', exact: true }).click()
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
-  await report.getByText(/音频参考输入：明确不支持/).waitFor()
+  await report.getByText(/音频参考输入：声明未知/).waitFor()
   await report.getByText(/实际音轨的对白准确性.*未核验/).waitFor()
   await report.getByRole('list', { name: '要求证据', exact: true }).getByText(/使用音频参考/).waitFor()
   await report.getByRole('button', { name: '补充说明后重新检查', exact: true }).click()
@@ -248,12 +316,17 @@ try {
   await report.getByRole('button', { name: '按原报告复核', exact: true }).click()
   await report.getByRole('button', { name: '查看最新报告', exact: true }).click()
   await report.getByText(/原报告复核 · /).waitFor()
-  await report.getByText(/音频参考输入：明确不支持/).filter({ visible: true }).waitFor()
+  await report.getByText(/音频参考输入：声明未知/).filter({ visible: true }).waitFor()
   assert.equal((await (await fetch(controlUrl)).json()).check_calls.length, 3, 'explicit P08 and recheck required no provider call')
   const many = await createStoryboardCanvas(base, '检查清单边界')
   const manyUrl = storyboardCanvasApi(base, many.id)
   const shots = Array.from({ length: 6 }, (_, index) => ({ id: `shot-${index}`, name: `镜头${index + 1}`, type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' } }))
-  const manyDocument = { ...many.document, cards: [...shots, { id: 'target', type: 'model.video', config: { seconds: 5 } }, { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
+  const shotTarget = (canvasId, selected) => ({
+    id: 'target', type: 'model.video', config: { seconds: 5 },
+    prompt: { segments: selected.map(shot => ({ id: 'ref-' + shot.id, kind: 'reference', binding_id: shot.id })) },
+    input_bindings: selected.map(shot => ({ id: shot.id, input_port: 'text', source: { canvas_id: canvasId, card_id: shot.id, port_id: 'text', position: 0 } })),
+  })
+  const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
     edges: [...shots.map(shot => ({ id: `adopt-${shot.id}`, source_card: shot.id, source_port: 'text', target_card: 'target', target_port: 'text' })), { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
     input_order: { target: { text: shots.map(shot => `adopt-${shot.id}`) }, check: { check_basis: ['observe'] } } }
   const seeded = await fetch(manyUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: 'seed-many', expected_revision: 0, document: withFixedSource(many, manyDocument) }) })
@@ -305,7 +378,7 @@ try {
   const single = await createStoryboardCanvas(base, '未纳入整卡的单项检查')
   const singleSeed = await fetch(storyboardCanvasApi(base, single.id), { method: 'PUT', headers: json, body: JSON.stringify({
     request_id: 'seed-single', expected_revision: 0,
-    document: { ...single.document, cards: [...single.document.cards, shots[0], ...manyDocument.cards.slice(-2)],
+    document: { ...single.document, cards: [...single.document.cards, shots[0], shotTarget(single.id, [shots[0]]), manyDocument.cards.at(-1)],
       edges: manyDocument.edges.filter(edge => ['adopt-shot-0', 'observe'].includes(edge.id)),
       input_order: { target: { text: ['adopt-shot-0'] }, check: { check_basis: ['observe'] } } },
   }) })

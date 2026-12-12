@@ -619,6 +619,10 @@ async def test_image_v2_independent_adoption_freezes_text_and_selected_image_ord
     document['cards'][0]['input_bindings'] = [{'id': name, 'input_port': 'text' if name == 'text' else 'image',
         'source': {'canvas_id': runtime.canvas_id, 'card_id': name, 'port_id': 'text' if name == 'text' else 'image', 'position': 0}}
         for name in ('b', 'text', 'a')]
+    document['cards'][0]['prompt']['segments'].extend([
+        {'id': 'newline', 'kind': 'text', 'text': '\n'},
+        {'id': 'placed', 'kind': 'reference', 'binding_id': 'text'},
+    ])
     saved = await runtime.client.put(runtime.url, json={'request_id': 'v2-inputs', 'expected_revision': 2, 'document': document})
     assert saved.status_code == 200, saved.text
     accepted, preview = await accept(runtime)

@@ -766,7 +766,8 @@ class TaskWorker:
         async with self.sessions() as db:
             candidate = {key: checkpoint[key] for key in ('base_revision', 'document')}
             if harness or review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
-                candidate.update({key: checkpoint[key] for key in ('review_draft', 'review_production')})
+                candidate.update({key: checkpoint[key] for key in (
+                    'review_draft', 'review_production', 'production_notes', 'prompt_drafts') if key in checkpoint})
             for key in ('reviewed_plan_fingerprint', 'approved_change_question', 'approved_production', 'unresolved_replan'):
                 if key in checkpoint:
                     candidate[key] = checkpoint[key]
@@ -1149,19 +1150,20 @@ class TaskWorker:
         document = CanvasDocument.model_validate(checkpoint['document'])
         saved_cards = {card['id']: card for card in prior.get('document', {}).get('cards', [])}
         identities = dict(prior.get('prompt_inputs', {}))
+        from app.core.contracts.directing.storyboard_prompt import StoryboardPromptOutput
         checkpoint['prompt_inputs'] = {}
+        checkpoint['prompt_drafts'] = dict(prior.get('prompt_drafts', {}))
         write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
         for card in document.cards:
             if not isinstance(card, VideoModelCard):
                 continue
-            inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
+            inputs = writing_inputs(document, card, task.input_snapshot['run_args'], checkpoint.get('production_notes', {}))
             if findings := checkpoint.get('prompt_repair', {}).get(card.id):
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
-            identity = input_identity(inputs, previous.get('generated_prompt'))
-            if identities.get(card.id) == identity and previous.get('generated_prompt'):
-                card.prompt = VideoModelCard.model_validate(previous).prompt
-                card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
+            draft = checkpoint['prompt_drafts'].get(card.id)
+            if draft and identities.get(card.id) == input_identity(inputs, draft):
+                apply_video_prompt(card, StoryboardPromptOutput.model_validate(draft), inputs['designs'])
             elif not card.generated_prompt or card.id in identities:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
@@ -1175,8 +1177,9 @@ class TaskWorker:
                     if segments:
                         writer_inputs = {**inputs, 'current_prompt': segments}
                 result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
-                apply_video_prompt(card, result)
-            checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
+                apply_video_prompt(card, result, inputs['designs'])
+                checkpoint['prompt_drafts'][card.id] = result.model_dump(mode='json')
+            checkpoint['prompt_inputs'][card.id] = input_identity(inputs, checkpoint['prompt_drafts'].get(card.id))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
                 if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
@@ -1275,7 +1278,7 @@ class TaskWorker:
 
         service = SceneStoryboardService(db, task.project_id)
         try:
-            candidate = await service.complete_storyboard(task, generated, args=args)
+            candidate, production_notes = await service.complete_storyboard(task, generated, args=args)
             saved = task.input_snapshot.get('review_current_document')
             planned = None
             if saved:
@@ -1286,7 +1289,7 @@ class TaskWorker:
             detail = getattr(error, 'detail', None)
             message = detail.get('message') if isinstance(detail, dict) else detail
             raise DirectingOutputError(message or '分镜结果无法建立有效画布') from error
-        return {**candidate.model_dump(mode='json'), 'review_state': 'pending',
+        return {**candidate.model_dump(mode='json'), 'review_state': 'pending', 'production_notes': production_notes,
                 **({'effective_canvas': canvas_review_evidence(planned),
                     'reviewed_plan_fingerprint': canvas_review_fingerprint(planned)} if planned else {}),
                 **TaskWorker._storyboard_draft_data(generated), 'review_repair': repair}
@@ -1318,10 +1321,7 @@ class TaskWorker:
         origins = storyboard.get('origins', {})
         canvas_shot_ids = {shot['shot_id']: origins[shot['card_id']]['semantic_key'].removeprefix('shot:')
                            for shot in storyboard.get('shots', []) if shot['card_id'] in origins}
-        beats = {f"shot:{shot['id']}:beat": shot['id'] for shot in checkpoint['review_draft']['shots'] if shot.get('beat')}
-        canvas_beat_ids = {card['id']: beats[key] for card in checkpoint['document']['cards'] if card['type'] == 'direction.beat'
-                           and (key := origins.get(card['id'], {}).get('semantic_key')) in beats}
-        return {'canvas_shot_ids': canvas_shot_ids, 'canvas_beat_ids': canvas_beat_ids, 'script_text': args['script_text'], 'mode': args['mode'],
+        return {'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
                 **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),
@@ -1490,11 +1490,16 @@ class TaskWorker:
         from app.services.generation_canvas.check_product_video import VIDEO_PRODUCT_CHECK
         from app.services.generation_canvas.check_product_visual import VISUAL_PRODUCT_CHECK
         from app.services.generation_canvas.check_rechecks import recheck_prompt
+        from app.services.generation_canvas.check_requirements import REQUIREMENT_INSTRUCTIONS, parse_requirements
         from app.services.generation_canvas.check_text import TEXT_CHECKS
         snapshot = task.input_snapshot
         observation = snapshot['observation']
         category = snapshot.get('check_category', 'P01')
-        if category == 'P03':
+        if category == 'joint':
+            from app.services.generation_canvas.joint_evidence import observe_joint
+            item = await observe_joint(self.sessions, task, await self._frozen_text_model(task))
+            result = item.model_dump(mode='json') if item is not None else None
+        elif category == 'P03':
             item = await self._canvas_reference_check(task, observation)
             result = item.model_dump(mode='json') if item is not None else None
         elif category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
@@ -1502,17 +1507,19 @@ class TaskWorker:
                              else self._canvas_product_visual(task, observation))
             result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
         else:
-            instructions = PRODUCT_TEXT_INSTRUCTIONS if category == PRODUCT_TEXT_CATEGORY else TEXT_CHECKS[category][0]
+            grouped = {PRODUCT_TEXT_CATEGORY: (PRODUCT_TEXT_INSTRUCTIONS, parse_product_text),
+                       'requirements': (REQUIREMENT_INSTRUCTIONS, parse_requirements)}
+            instructions, parse = grouped[category] if category in grouped else TEXT_CHECKS[category]
             instructions, context = recheck_prompt(instructions, observation, snapshot)
             messages = [SystemMessage(content=instructions),
                         HumanMessage(content=json.dumps(context, ensure_ascii=False))]
             model = await self._frozen_text_model(task)
             reply = await model.ainvoke(messages)
-            if category == PRODUCT_TEXT_CATEGORY:
-                results = parse_product_text(observation, reply.content)
+            if category in grouped:
+                results = parse(observation, reply.content)
                 result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
             else:
-                item = TEXT_CHECKS[category][1](snapshot['item_id'], observation, reply.content)
+                item = parse(snapshot['item_id'], observation, reply.content)
                 result = item.model_dump(mode='json') if item is not None else None
         if result is None:
             await self._fail(task.id, 'canvas_check_response_invalid', '检查模型返回无法解析')

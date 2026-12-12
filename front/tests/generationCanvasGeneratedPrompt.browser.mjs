@@ -51,7 +51,7 @@ try {
   const sceneBase = `${studio}/projects/canvas-project/directing/chapters/${chapter}/sequences`
   const sequence = await request(sceneBase, { title: '停步', position: 0, source_version: createHash('sha256').update(text).digest('hex'), span: { start: 0, end: text.length } })
   const canvas = await request(`${sceneBase}/${sequence.id}/canvases`, { name: '视频提示词' })
-  const document = { ...canvas.document, cards: [...(canvas.document.cards || []), { id: 'm', type: 'model.video', model_id: 'video-frames', generated_prompt: { version: 1, designs: [] }, prompt: { segments: [{ id: 'body', kind: 'text', text: '固定镜头，人物停步。' }] }, config: { ratio: '16:9', seconds: 5 } }] }
+  const document = { ...canvas.document, cards: [...(canvas.document.cards || []), { id: 'm', type: 'model.video', model_id: 'video-frames', generated_prompt: { version: 1 }, prompt: { segments: [{ id: 'body', kind: 'text', text: '固定镜头，人物停步。' }] }, config: { ratio: '16:9', seconds: 5 } }] }
   const response = await fetch(`${base}/${canvas.id}?project_id=canvas-project`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: canvas.revision, document }) })
   assert.equal(response.status, 200, await response.clone().text())
   await page.goto(`http://127.0.0.1:4279/projects/canvas-project/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${canvas.id}`)

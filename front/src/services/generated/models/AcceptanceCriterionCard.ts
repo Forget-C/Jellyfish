@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { DesignMediaExample } from './DesignMediaExample';
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { DesignScope } from './DesignScope';
 import type { InputBinding } from './InputBinding';
 import type { ReferenceDesignField } from './ReferenceDesignField';
@@ -12,12 +12,12 @@ import type { ReferenceDesignField } from './ReferenceDesignField';
 export type AcceptanceCriterionCard = {
     id: string;
     type_version?: number;
+    name?: string;
     scope?: DesignScope;
     source_locator?: string;
     input_bindings?: Array<InputBinding>;
-    examples?: Array<DesignMediaExample>;
-    name?: string;
     type?: 'direction.criterion';
+    acceptance_requirements?: Array<AcceptanceRequirement>;
     criterion_id?: (string | null);
     standard?: ReferenceDesignField;
 };

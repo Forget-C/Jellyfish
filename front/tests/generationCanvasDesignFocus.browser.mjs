@@ -35,21 +35,8 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const canvas = await createStoryboardCanvas(base, '全部设计卡焦点轮廓检查')
   const definitions = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data.cards.filter(card => card.type.startsWith('direction.'))
-  assert.equal(definitions.length, 25)
-  const visual = new Set(['style', 'composition', 'camera', 'movement', 'lighting', 'focus'])
-  const document = { ...canvas.document, cards: definitions.map(definition => {
-    const id = definition.type.slice('direction.'.length)
-    const fields = Object.fromEntries(definition.fields.map((field, index) => [field.id, index === 0 ? { text: '模型提取的设计参数', state: 'proposal', purpose: 'background', source_locator: '模型提取定位', authorship: 'model' } : { text: '自行填写的设计参数', state: 'fact', purpose: 'design', authorship: 'user' }]))
-    return { id, type: definition.type, source_locator: '卡片原始定位', ...(id === 'movement' ? { phases: [{ id: 'focus-phase', name: '中间阶段', frame: { text: '阶段画面' } }] } : {}), ...(id === 'dialogue' ? { dialogue_id: 'audit-dialogue' } : {}), ...(visual.has(id) ? { fields } : fields) }
-  }) }
-  const ordinaryAnchorTargets = new Set(['anchor', 'blocking', 'activity', 'beat', 'shot', 'space_rule', 'continuity'])
-  document.cards.push({ id: 'candidate-anchor', type: 'direction.anchor', anchor_id: 'candidate', name: '普通候选锚点', position: { text: '窗边', authorship: 'user' } })
-  document.edges = [...ordinaryAnchorTargets].map(id => ({ id: `candidate-${id}`, source_card: 'candidate-anchor', source_port: 'anchor', target_card: id, target_port: 'anchor' }))
-  document.input_order = Object.fromEntries([...ordinaryAnchorTargets].map(id => [id, { anchor: [`candidate-${id}`] }]))
-  const criterion = document.cards.find(card => card.id === 'criterion')
-  criterion.standard.document = { segments: [{ id: 'intro', kind: 'text', text: '参考：' }, { id: 'source', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'candidate-anchor', port_id: 'text', position: 0 } }] }
-  document.edges.push({ id: 'criterion-reference', source_card: 'candidate-anchor', source_port: 'text', target_card: 'criterion', target_port: 'text' })
-  document.input_order.criterion = { text: ['criterion-reference'] }
+  assert.deepEqual(definitions.map(card => card.type).sort(), ['direction.criterion', 'direction.shot'])
+  const document = { ...canvas.document, cards: definitions.map(({ type }) => ({ id: type.split('.')[1], type })) }
   const seeded = await fetch(storyboardCanvasApi(base, canvas.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4694${storyboardCanvasPath(canvas)}`)
@@ -86,7 +73,7 @@ try {
       return { label: node.getAttribute('aria-label') || node.id, clipped, font: { size: font.fontSize, weight: font.fontWeight, family: font.fontFamily }, family: (() => { const probe = document.createElement('span'); probe.style.fontFamily = root && getComputedStyle(root).getPropertyValue('--design-input-font') || ''; root?.append(probe); const family = getComputedStyle(probe).fontFamily; probe.remove(); return family })(), placeholder: { size: placeholder.fontSize, weight: placeholder.fontWeight } }
     })
     if (!await control.evaluate(node => !!node.closest('.design-title-row'))) {
-      const size = await control.evaluate(node => !!node.closest('.design-composition-fields .ant-select')) ? '12px' : '14px'
+      const size = '14px'
       assert.deepEqual(paint.font, { size, weight: '400', family: paint.family }, `${kind} ${paint.label}: consistent input typography`)
       if (await control.evaluate(node => node.matches('input, textarea'))) assert.deepEqual(paint.placeholder, { size, weight: '400' })
     }
@@ -98,10 +85,6 @@ try {
     const detail = await openCanvasCard(page, id)
     assert.equal(await detail.getByText('revision 1', { exact: true }).count(), 1, `${id}: saved canvas revision in footer`)
     assert.equal(await detail.locator('summary').filter({ hasText: '查看已保存完整' }).count(), 0, `${id}: no redundant output preview`)
-    if (ordinaryAnchorTargets.has(id)) await detail.locator('[data-design-source]').first().waitFor()
-    assert.equal(await detail.getByRole('region', { name: '被使用记录', exact: true }).count(), 0)
-    if (!ordinaryAnchorTargets.has(id) || id === 'anchor') for (const heading of ['对象关系', '直接对象与空间关系', '直接关系候选与已采用']) await detail.getByRole('heading', { name: heading, exact: true }).waitFor({ state: 'detached' })
-    for (const row of await detail.locator('.design-preset-relations section > div:has(> span)').all()) assert.ok(await row.getByRole('button').count() || await row.getByRole('alert').count(), `${id}: relation names have operations or warnings`)
     const advanced = detail.getByRole('button', { name: '高级设置', exact: true })
     if (await advanced.count()) await advanced.click()
     const heading = detail.locator('.design-preset-advanced-heading')
@@ -122,10 +105,12 @@ try {
       for (const input of await detail.locator('.design-scope-panel input').all()) if (await input.isEnabled()) await inspectFocus(input, id, width)
       await scopeButton.click()
       await detail.locator('.design-scope-panel').waitFor({state:'hidden'})
+      const before = checked
       const controls = detail.locator('[role="textbox"], input:not([type="hidden"]), textarea')
       for (const control of await controls.all()) {
         if (await control.isVisible() && await control.isEnabled()) await inspectFocus(control, id, width)
       }
+      assert.ok(checked > before, `${id}: focused editor at ${width}px`)
       await detail.screenshot({ path: join(output, `${id}-focus-${width}.png`) })
       const editName = detail.getByRole('button', { name: /^编辑.*名称$/ })
       if (await editName.count()) {

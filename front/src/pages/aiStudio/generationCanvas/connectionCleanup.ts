@@ -5,7 +5,7 @@ import { resultScopeIncludes, sameResultConnection } from './resultConnections'
 import type { createGraphRules, GenerationCard, GenerationEdge } from './graphRules'
 
 /** 恢复与撤销使用当前策略；只补足明确采用，不把候选升级为采用。 */
-export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<ReturnType<typeof createGraphRules>, 'connectionPolicy' | 'cardDefinitions' | 'cleanDirectDesignCandidates' | 'sourceOptions'>): CanvasDocument {
+export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<ReturnType<typeof createGraphRules>, 'connectionPolicy' | 'cardDefinitions' | 'sourceOptions'>): CanvasDocument {
   const document = structuredClone(original)
   const endpoint = (source: OutputIdentity, card: GenerationCard, port: string): GenerationEdge => ({ id: '', source_card: source.card_id, source_port: source.port_id, target_card: card.id, target_port: port })
   const valid = (source: OutputIdentity, card: GenerationCard, port: string) => {
@@ -14,13 +14,11 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
     const existing = document.edges?.find(edge => sameResultConnection(edge, endpoint(source, card, port)))
     if (!resultScopeIncludes(existing?.result_scope, source.position)) return false
     if (card.type?.startsWith('reference.') && (port === 'image_source' && origin.type !== 'content.image' || port === 'name' && origin.type !== card.type.replace('reference.', 'content.'))) return false
-    // 对白出口在位置 0 发布，稳定对白 ID 位于载荷中。
-    if (source.port_id === 'dialogue') return source.position === 0 && !source.object_id
     const record = origin as unknown as Record<string, unknown>
     // 命名参考在关联期间发布来源描述的对象 ID。
     const identity = origin.type?.startsWith('reference.')
       ? ('name_binding' in origin && origin.name_binding?.object_id) || record.object_id || origin.id
-      : ['object_id', 'anchor_id', 'blocking_id', 'beat_id', 'event_id', 'shot_id', 'dialogue_id', 'criterion_id'].map(key => record[key]).find(Boolean)
+      : ['object_id', 'shot_id', 'criterion_id'].map(key => record[key]).find(Boolean)
     return ['text', 'image', 'video', 'audio'].includes(source.port_id) || !!identity && identity === source.object_id
   }
   const endpoints = new Set<string>()
@@ -74,10 +72,9 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
       const remapped = new Map<string, string>()
       for (const binding of eligible) {
         if (conflicts.has(binding.input_port)) continue
-        const frame = 'frame_targets' in card && card.frame_targets?.find(target => target.binding_id === binding.id)
         // Repeated, separately adopted key frames are ordered inputs, including after reload.
         const keyframeId = card.type === 'model.video' && binding.input_port === 'key_frame' ? binding.id : null
-        const key = JSON.stringify([binding.input_port, sourceKey(binding.source), binding.subject_name || '', frame ? frame.state_id : null, keyframeId])
+        const key = JSON.stringify([binding.input_port, sourceKey(binding.source), binding.subject_name || '', keyframeId])
         const canonical = kept.get(key)
         if (!canonical) kept.set(key, binding)
         else {
@@ -104,13 +101,8 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
           } else segments.push(segment)
         }
         card.prompt = { ...card.prompt, segments }
-        if ('frame_targets' in card) card.frame_targets = card.frame_targets?.filter(target => retained.has(target.binding_id))
       }
       for (const binding of card.input_bindings) add(binding.source, card, binding.input_port)
-    }
-    if ('examples' in card) {
-      card.examples = card.examples?.filter(example => valid(example.source, card, example.source.port_id + '_example')) as typeof card.examples
-      for (const example of card.examples || []) add(example.source, card, example.source.port_id + '_example')
     }
     for (const [key, port] of [['name_binding', 'name'], ['image_binding', 'image_source']] as const) {
       if (!(key in card)) continue
@@ -134,13 +126,6 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
       }
     }
     fields(card)
-    if ('frame_target' in card && card.frame_target) {
-      const source = { canvas_id: document.id, card_id: card.frame_target.card_id, port_id: 'text', position: 0 }
-      const movement = document.cards?.find(item => item.id === source.card_id)
-      // 阶段删除只会使定位失效，仍有合法运镜来源时保留定位供用户修复。
-      if (movement?.type === 'direction.movement' && rules.connectionPolicy(document, endpoint(source, card, 'text'))) add(source, card, 'text')
-      else card.frame_target = null
-    }
   }
   for (const edge of visibleSourceEdges(document)) {
     for (const option of rules.sourceOptions(document, edge.source_card, edge.target_card)) {
@@ -148,6 +133,12 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
       add({ canvas_id: document.id, card_id: option.source_card, port_id: option.source_port, position: 0 }, target, option.target_port)
     }
   }
+  document.edges = document.edges.filter(edge => {
+    if (edge.target_port !== 'acceptance_basis') return true
+    const target = document.cards?.find(card => card.id === edge.target_card)
+    return target?.type !== 'direction.shot' || ('input_bindings' in target && !!target.input_bindings?.some(binding =>
+      binding.input_port === edge.target_port && binding.source.card_id === edge.source_card))
+  })
   const byId = new Map(document.edges.map(edge => [edge.id, edge]))
   document.edges = document.edges.map(edge => edge.order_anchor && !byId.has(edge.order_anchor.edge_id)
     ? { ...edge, order_anchor: undefined } : edge)
@@ -167,6 +158,5 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
     const values = ports[edge.target_port] ||= []
     if (!values.includes(edge.id)) values.push(edge.id)
   }
-  const cleaned = rules.cleanDirectDesignCandidates(document)
-  return JSON.stringify(cleaned) === JSON.stringify(original) ? original : cleaned
+  return JSON.stringify(document) === JSON.stringify(original) ? original : document
 }

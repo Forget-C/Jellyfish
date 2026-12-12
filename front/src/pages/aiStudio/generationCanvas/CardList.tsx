@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Input } from 'antd'
-import { AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, CameraOutlined, NodeIndexOutlined, VideoCameraOutlined, SoundOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
 import type { CanvasCatalog } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 
@@ -11,12 +11,11 @@ export const cardDragType = 'application/x-jellyfish-card-type'
 export const cardDragEntry = 'application/x-jellyfish-card-entry'
 export const cardCategories = [
   { title: '基础卡', icon: <AppstoreOutlined /> }, { title: '参考卡', icon: <IdcardOutlined /> },
-  { title: '媒体处理', icon: <ScissorOutlined /> }, { title: '模型生成', icon: <ThunderboltOutlined /> }, { title: '画面设计', icon: <CameraOutlined /> },
-  { title: '表演与调度', icon: <NodeIndexOutlined /> }, { title: '叙事与镜头', icon: <VideoCameraOutlined /> },
-  { title: '声音设计', icon: <SoundOutlined /> }, { title: '连续性与约束', icon: <SafetyCertificateOutlined /> }, { title: '检查', icon: <FileSearchOutlined /> },
+  { title: '媒体处理', icon: <ScissorOutlined /> }, { title: '模型生成', icon: <ThunderboltOutlined /> },
+  { title: '叙事与镜头', icon: <VideoCameraOutlined /> },
+  { title: '连续性与约束', icon: <SafetyCertificateOutlined /> }, { title: '检查', icon: <FileSearchOutlined /> },
 ]
 
-/** 左侧添加与右键菜单共用目录投影，包括摄影的独立创建入口。 */
 export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): CardEntry[] {
   const cards = catalog.cards.filter(card => category === '基础卡' ? card.type.startsWith('content.') : category === '参考卡' ? card.type.startsWith('reference.') : category === '媒体处理' ? card.type.startsWith('processor.') : category === '模型生成' ? card.group === category : card.category === category)
   const entries: CardEntry[] = cards.map(card => ({ type: card.type, title: card.title, entry: undefined, modality: card.modality }))
@@ -24,7 +23,6 @@ export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): 
 }
 export const cardEntryIcon = (modality: string) => modality === 'image' ? <PictureOutlined /> : modality === 'video' ? <PlaySquareOutlined /> : modality === 'audio' ? <SoundOutlined /> : <FileTextOutlined />
 
-/** 分组只组织添加导航；摄影的五入口创建独立设计而非五种内容类型。 */
 export function CardList({ catalog, readonly, onAdd, active, onActiveChange: setActive }: { catalog: CanvasCatalog; readonly: boolean; onAdd: (type: string, entry?: string) => void; active?: string; onActiveChange: (category?: string) => void }) {
   const uiText = useUiText()
   const [query, setQuery] = useState('')

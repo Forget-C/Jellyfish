@@ -5,7 +5,8 @@ from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.contracts.task import TaskStatus
 from app.models.generation_canvas import CanvasCheckReport, CanvasRun, CanvasRunNode
 from app.models.task import Task
-from app.schemas.generation_canvas import CanvasAutomaticCheckEstimate, CanvasDocument, CheckCard
+from app.schemas.generation_canvas import CanvasAutomaticCheckEstimate, CanvasDocument, CheckCard, ModelCard
+from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.post_checks import CanvasPostChecks, is_check_product, estimate_product_calls
@@ -16,28 +17,32 @@ from app.services.task_service import AUTO_CHECK_DISPATCH, TaskService
 async def automatic_check_plan(db, canvas, nodes):
     """Resolve selected check routes while the generation precheck/admission sees this saved revision."""
     document = CanvasDocument.model_validate(canvas.document)
-    cards = {card.id: card for card in document.cards if isinstance(card, CheckCard) and card.auto_post_check}
-    revisions = canvas.check_edge_revisions or {}
     checks = CanvasChecks(db, canvas.project_id)
     plans, estimates = {}, []
-    for edge in document.edges:
-        if edge.target_port != 'check_basis' or edge.target_card not in cards or edge.source_card not in nodes:
+    for target in document.cards:
+        if not isinstance(target, ModelCard) or target.id not in nodes:
             continue
-        card = cards[edge.target_card]
-        node = nodes[edge.source_card]
+        settings = target.automatic_check
+        if not settings or not settings.enabled:
+            continue
+        card = CheckCard(id=target.id, **settings.model_dump(exclude={'enabled'}))
+        standards = list(applicable_requirements(document, target, 'post'))
+        node = nodes[target.id]
         generation = node['basis']['card']
         modality = generation['type'].removeprefix('model.')
         count = generation['config']['count'] if modality == 'image' else 1
         model, unavailable = await checks.check_model(card)
         method, calls, reason = estimate_product_calls(node['compiled'], modality, card, model, unavailable,
-                                                      generation=generation, canvas_id=canvas.id)
-        plans.setdefault(edge.source_card, []).append({
-            'edge_id': edge.id, 'edge_revision': revisions.get(card.id),
-            'card': card.model_dump(mode='json', include={'id', 'type', 'check_model_id', 'post_check_categories', 'disabled_items', 'auto_post_check'}),
+                                                      generation=generation, canvas_id=canvas.id, standards=standards)
+        plans[target.id] = [{
+            'standards_hash': digest([(source.id, item.model_dump(mode='json')) for source, item in standards]),
+            'card': card.model_dump(mode='json', include={'id', 'type', 'check_model_id', 'post_check_categories', 'disabled_items'}),
             'execution_config': model.model_dump(mode='json') if model else None,
             'reason': unavailable, 'count': count,
-        })
-        estimates.append(CanvasAutomaticCheckEstimate(check_card_id=card.id, target_card_id=edge.source_card,
+        }]
+        estimates.append(CanvasAutomaticCheckEstimate(check_card_id=card.id, target_card_id=target.id,
+            categories=card.post_check_categories,
+            check_model_id=card.check_model_id, check_model_name=model.model_name if model else None,
             product_count=count, observation_method=method, estimated_calls=count * calls,
             reason=reason or ('当前所选范围没有可执行的产物检查项' if not calls else None)))
     return plans, estimates
@@ -72,17 +77,13 @@ async def dispatch_automatic_checks(db, task: Task) -> None:
 
 
 async def _write_automatic_reports(db, canvas, node):
-    document = CanvasDocument.model_validate(canvas.document)
-    edges = {edge.target_card: edge for edge in document.edges if edge.target_port == 'check_basis'}
-    revisions = canvas.check_edge_revisions or {}
+    document = CanvasDocument.model_validate(node.execution_snapshot['document'])
+    target = next(card for card in document.cards if card.id == node.card_id)
+    standards = list(applicable_requirements(document, target, 'post'))
     run = await db.get(CanvasRun, node.run_id)
     service = CanvasPostChecks(db, canvas.project_id)
     for plan in node.execution_snapshot['automatic_checks']:
         card = CheckCard.model_validate(plan['card'])
-        edge = edges.get(card.id)
-        if (not edge or edge.id != plan['edge_id'] or edge.source_card != node.card_id
-                or revisions.get(card.id) != plan['edge_revision']):
-            continue
         model = FrozenGenerationConfig.model_validate(plan['execution_config']) if plan['execution_config'] else None
         for position, output in enumerate(node.outputs):
             if not is_check_product(output):
@@ -91,6 +92,6 @@ async def _write_automatic_reports(db, canvas, node):
             if await db.get(CanvasCheckReport, report_id):
                 continue
             preview, requirements = await service.prepare_product(
-                node, position, run.revision, run.revision, card, model, plan['reason'], lock_files=True)
+                node, position, run.revision, run.revision, card, model, plan['reason'], standards=standards, lock_files=True)
             await service.write_product_report(canvas.id, card, preview, requirements, model,
                                                report_id=report_id, automatic=True)

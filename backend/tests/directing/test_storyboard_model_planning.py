@@ -58,11 +58,10 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         state = {'position': '门边', 'facing': '门', 'held_objects': '手搭在门把上', 'motion': '停住', 'sound': '门外敲击'}
     shared = {'state': 'proposal', 'excerpt': first, 'scope': {'shot_ids': ['conversation'], 'phase': 'image'}}
     shared_designs = [
-        {'id': 'camera-movement', 'card_type': 'direction.movement', 'fields': {},
-         'phases': [{'id': 'opening', 'name': '入镜', 'frame': {**shared, 'text': '从桌旁观察'}}]},
-        {'id': 'framing', 'card_type': 'direction.composition',
-         'fields': {'composition': {**shared, 'text': '桌边留出视线空间'}},
-         'frame_target': {'design_id': 'camera-movement', 'phase_id': 'opening'}},
+        {'id': 'camera-movement', 'topic': 'movement', 'fields': {
+            'movement_start': {**shared, 'text': '从桌旁观察'}}},
+        {'id': 'framing', 'topic': 'composition',
+         'fields': {'composition': {**shared, 'text': '桌边留出视线空间'}}},
     ]
 
     def provider(request):
@@ -165,7 +164,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         content = json.dumps(result, ensure_ascii=False)
         if scenario == 'quick_cut' and 'supported_design_fields' in inputs and 'format_feedback' not in inputs:
             if misfiled:
-                result['shots'][1]['designs'] = [{'id': 'camera2', 'card_type': 'direction.camera',
+                result['shots'][1]['designs'] = [{'id': 'camera2', 'topic': 'camera',
                     'fields': {'shot_size': {'state': 'proposal', 'text': '门把特写'},
                                'support': {'state': 'proposal', 'text': '固定支撑'}}}]
                 content = json.dumps(result, ensure_ascii=False)
@@ -269,11 +268,14 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                     cards = {card['id']: card for card in published['document']['cards']}
                     if scenario == 'accepted_change':
                         assert [cards[shot['card_id']]['visible_result']['text'] for shot in shots] == [first, second]
-                        frame = next(card for card in cards.values() if card['type'] == 'direction.composition')
-                        scope = published['document']['storyboard']['origins'][frame['id']]['applicability']
-                        assert set(scope['shot_ids']) == {shot['shot_id'] for shot in shots}
-                        assert any(cards[edge['source_card']]['type'] == 'direction.movement'
-                                   for edge in published['document']['edges'] if edge['target_card'] == frame['id'])
+                        for shot in shots:
+                            video = cards[shot['model_card_ids'][0]]
+                            text = ''.join(part['text'] for part in video['prompt']['segments'])
+                            assert '从桌旁观察' not in text and '桌边留出视线空间' not in text
+                        reviewed = next(call['storyboard_draft'] for call in reversed(calls) if 'storyboard_draft' in call)
+                        movement, framing = reviewed['designs']
+                        assert movement['fields']['movement_start']['scope']['shot_ids'] == [s['id'] for s in reviewed['shots']]
+                        assert framing['fields']['composition']['scope']['shot_ids'] == [s['id'] for s in reviewed['shots']]
                     else:
                         [original_shot] = shots
                         model = cards[original_shot['model_card_ids'][0]]
@@ -300,11 +302,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert source_task['production_base_revision'] == design['revision']
                 [draft_shot] = design['document']['storyboard']['shots']
                 assert draft_shot['estimated_seconds'] == 10
-                [draft_video] = [card for card in design['document']['cards'] if card['type'] == 'model.video']
-                assert draft_video['model_id'] is None and draft_video['config']['seconds'] is None
+                assert not draft_shot['model_card_ids']
+                assert not any(card['type'].startswith('model.') for card in design['document']['cards'])
                 assert not any('organization_inputs' in request for request in calls)
                 if scenario == 'changed_design':
-                    draft_video['config']['seconds'] = 5
+                    next(card for card in design['document']['cards'] if card['id'] == draft_shot['card_id'])['name'] = '修改镜头'
                     edited = data(await client.put(canvas_path, json={'request_id': 'edited-design',
                         'expected_revision': design['revision'], 'document': design['document']}))
                     refused = await client.post(task_path + '/production', json={'request_id': 'plan-saved',
@@ -355,11 +357,9 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
             if misfiled:
                 assert sum('supported_design_fields' in call for call in calls) == 1
-                assert any(c['type'] == 'direction.composition' and c['fields']['shot_size']['text'] == '门把特写'
-                           for c in cards.values())
-                assert any(c['type'] == 'direction.camera' and c['fields']['support']['text'] == '固定支撑'
-                           for c in cards.values())
-            assert all(action in ''.join(v['prompt']['segments'][0]['text'] for v in videos) for action in ACTIONS)
+                text = ''.join(part['text'] for v in videos for part in v['prompt']['segments'])
+                assert '门把特写' in text and '固定支撑' in text
+            assert all(action in ''.join(part['text'] for v in videos for part in v['prompt']['segments']) for action in ACTIONS)
             return
         if scenario == 'split':
             initial = next(row for row in calls if 'supported_design_fields' in row)
@@ -525,8 +525,10 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
+            db.add(Provider(id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
             db.add(Provider(id='topology-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='topology-llm', name='gpt-4.1', category='text', provider_id='topology-text'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': raw}))
@@ -537,7 +539,7 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         tasks = f"{chapter}/sequences/{scene['id']}/storyboards"
         basis = data(await client.get(tasks + '/basis'))
         admission = data(await client.post(tasks, json={'request_id': 'topology', 'name': '分镜',
-            'text_model_id': 'topology-llm', 'pending_modality': 'video', 'basis_token': basis['token'], 'interactive': True}))
+            'text_model_id': 'topology-llm', **({'production_model_id': 'topology-vidu'} if restart else {}), 'basis_token': basis['token'], 'interactive': True}))
         task_id, canvas_id = admission['task_id'], admission['canvas_id']
         path = canvas_url('/api/v1/studio/generation-canvases/p1/') + canvas_id
         chat = f'/api/v1/studio/chat/sessions/storyboard/{task_id}'
@@ -580,7 +582,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         assert [cards[shot['card_id']]['visible_result']['text'] for shot in saved['storyboard']['shots']] == expected[kind]
         if kind == 'change_shooting':
             assert [shot['estimated_seconds'] for shot in saved['storyboard']['shots']] == [5, 5, 5]
-            beats = [card['audience_must_see'] for card in cards.values() if card['type'] == 'direction.beat']
+            assert not any(card['type'] == 'direction.beat' for card in cards.values())
+            beats = [cards[shot['card_id']]['narrative_role'] for shot in saved['storyboard']['shots'][:2]]
             assert [beat['text'] for beat in beats] == ['固定中全景', '固定中全景']
             assert beats[0]['purpose'] == 'constraint' and beats[0]['source_locator'] == first
             assert beats[0]['extraction_reason'] == '保持原始依据'
@@ -594,7 +597,7 @@ def test_misfiled_fields_cannot_expand_full_design_scope(scope, limit):
     from app.core.contracts.directing.scene_storyboard import SceneStoryboard
     from app.services.directing.storyboard_assembly import organize_design_fields, storyboard_design_fields
     note = {'state': 'proposal', 'text': '固定机位'}
-    designs = [{'id': f'camera-{i}', 'card_type': 'direction.camera', 'fields': {'support': note}} for i in range(limit)]
+    designs = [{'id': f'camera-{i}', 'topic': 'camera', 'fields': {'support': note}} for i in range(limit)]
     designs[0]['fields']['shot_size'] = {'state': 'proposal', 'text': '特写'}
     shot = {'id': 'door', 'excerpt': '她握住门把。'}
     source = {'shots': [shot]}
@@ -611,8 +614,8 @@ def test_association_repair_resumes_from_reclassified_designs():
     from app.services.directing.storyboard_harness import draft_storyboard
     note = {'state': 'proposal', 'text': '固定机位'}
     excerpt = '她握住门把。'
-    camera = {'id': 'camera', 'card_type': 'direction.camera', 'fields': {'support': note, 'shot_size': note}}
-    subject = {'id': 'performance', 'card_type': 'direction.performance', 'fields': {'hands': note}}
+    camera = {'id': 'camera', 'topic': 'camera', 'fields': {'support': note, 'shot_size': note}}
+    subject = {'id': 'performance', 'topic': 'performance', 'fields': {'hands': note}}
     raw = json.dumps({'shots': [{'id': 's', 'excerpt': excerpt, 'designs': [camera, subject]}]})
     harness = Mock(design_instructions='')
     harness.invoke.return_value.content = raw
@@ -621,5 +624,5 @@ def test_association_repair_resumes_from_reclassified_designs():
     saved = error.value.storyboard_structure
     assert saved['output'] == raw
     assert 'object_id' in saved['issues'][0]
-    assert [(item['card_type'], list(item['fields'])) for item in saved['draft']['shots'][0]['designs']] == [
-        ('direction.camera', ['support']), ('direction.performance', ['hands']), ('direction.composition', ['shot_size'])]
+    assert [(item['topic'], list(item['fields'])) for item in saved['draft']['shots'][0]['designs']] == [
+        ('camera', ['support']), ('performance', ['hands']), ('composition', ['shot_size'])]

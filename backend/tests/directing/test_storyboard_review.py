@@ -35,14 +35,13 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
     }
 
 
-def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
+def test_draft_review_preserves_beat_without_converting_card_ids(monkeypatch):
     monkeypatch.setattr('app.task_worker.prompt_units', lambda _checkpoint: [])
     task = SimpleNamespace(input_snapshot={'run_args': {'script_text': '她停住。', 'mode': 'complete', 'objects': []}},
                            storyboard_interaction={})
-    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [{'id': 'beat-card', 'type': 'direction.beat'}], 'storyboard': {
-        'origins': {'beat-card': {'semantic_key': 'shot:s2:beat'}}}},
+    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [], 'storyboard': {}},
         'review_draft': {'shots': [{'id': 's1'}, {'id': 's2', 'beat': {'state': 'proposal', 'text': '停住'}}]}})
-    targets = [{'shot_id': shot, 'design_id': 'beat-card', 'field_id': 'audience_must_see'} for shot in ('s2', 's1')]
+    targets = [{'shot_id': 's2', 'field_id': 'beat'}, {'shot_id': 's1', 'design_id': 'beat-card', 'field_id': 'audience_must_see'}]
     reply = {'issues': [{'kind': 'conflict', 'shot_ids': ['s1', 's2'], 'requirements': '手部接触不连续',
                          'suggestion': '继承手的状态', 'repair_targets': targets}]}
     model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=json.dumps(reply)))
@@ -52,7 +51,7 @@ def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
 
 
 def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
-    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
+    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'style'}}
     inputs = {'designs': [row], 'references': [], 'script_text': '她停住。',
               'prompt_unit': {'shot': {'reference_uses': [{'binding_id': 'unavailable-image', 'active': False}]}}}
 
@@ -109,7 +108,7 @@ async def test_review_retry_uses_the_retained_draft_and_protects_application(tmp
             else:
                 drafts.append(args)
                 result = {'shots': [{'id': 'first', 'excerpt': '张三站在车旁不动。', 'designs': [{'id': 'continuity',
-                    'card_type': 'direction.continuity', 'fields': {'change': {'state': 'proposal', 'text': '保持原地'}}}]},
+                    'topic': 'continuity', 'fields': {'change': {'state': 'proposal', 'text': '保持原地'}}}]},
                                     {'id': 'second', 'excerpt': '镜头切到张三右手。'}]}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
 
@@ -210,13 +209,16 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
     corrected = '张三留在车旁，镜头切近'
     manual = '按人工设计保持车旁站位'
     draft = {'shots': [
-        {'id': 'first', 'excerpt': first, 'designs': [{'id': 'continuity', 'card_type': 'direction.continuity', 'fields': {
+        {'id': 'first', 'excerpt': first, 'designs': [{'id': 'continuity', 'topic': 'continuity', 'fields': {
             'before': {'state': 'fact', 'text': '站在车旁', 'excerpt': first},
             'change': {'state': 'proposal', 'text': proposed, 'excerpt': first}}}]},
         {'id': 'second', 'excerpt': second},
-        {'id': 'third', 'excerpt': third, 'designs': [{'id': 'light', 'card_type': 'direction.lighting', 'fields': {
+        {'id': 'third', 'excerpt': third, 'designs': [{'id': 'light', 'topic': 'lighting', 'fields': {
             'light_direction': {'state': 'proposal', 'text': '保留街角原有侧光'}}}]},
     ]}
+    if outcome == 'manual_protected':
+        draft['shots'][0]['narrative_role'] = {'state': 'proposal', 'text': proposed}
+        conflicts['issues'][0]['repair_targets'] = [{'shot_id': 'first', 'field_id': 'narrative_role'}]
     if outcome == 'out_of_scope':
         conflicts['issues'][0]['repair_targets'].append({'shot_id': 'first', 'design_id': 'continuity', 'field_id': 'before'})
 
@@ -245,7 +247,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 result = conflicts if outcome == 'still_conflict' and len(repairs) == 1 else {'issues': []}
             elif 'storyboard_draft' in args:
                 effective = args.get('effective_canvas', {}).get('cards', [])
-                manual_conflict = any(card['type'] == 'direction.continuity' and card['change']['text'] == manual
+                manual_conflict = any(card['type'] == 'direction.shot' and card['narrative_role']['text'] == manual
                                       for card in effective)
                 result = conflicts if review_enabled and (outcome != 'manual_protected' or manual_conflict) else {'issues': []}
             else:
@@ -258,13 +260,14 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='repair-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='repair-image', name='gpt-image-1', category='image', provider_id='repair-provider'))
             db.add(Model(id='repair-text', name='text', category='text', provider_id='repair-provider'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         source = await read_data(client, 'GET', chapter)
         scene = await read_data(client, 'POST', chapter + '/sequences', {'title': '定向修正', 'position': 0,
             'source_version': source['source_version'], 'span': {'start': 0, 'end': len(original)}})
         path = chapter + '/sequences/' + scene['id'] + '/storyboards'
-        task = await read_data(client, 'POST', path, {'request_id': 'repair', 'text_model_id': 'repair-text'})
+        task = await read_data(client, 'POST', path, {'request_id': 'repair', 'text_model_id': 'repair-text', 'production_model_id': 'repair-image'})
         canvas_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + task['canvas_id']
         before = await read_data(client, 'GET', canvas_path)
         worker = TaskWorker(sessions)
@@ -279,15 +282,15 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 applied = await read_data(client, 'PUT', canvas_path, {'request_id': 'storyboard:' + task['task_id'],
                     'expected_revision': initial['base_revision'], 'document': initial['document']})
                 current = (await read_data(client, 'GET', canvas_path))['document']
-                card = next(card for card in current['cards'] if card['type'] == 'direction.continuity')
-                card['change'].update(text=manual, authorship='user')
+                card = next(card for card in current['cards'] if card['type'] == 'direction.shot')
+                card['narrative_role'].update(text=manual, authorship='user')
                 await read_data(client, 'PUT', canvas_path, {'request_id': 'manual-design',
                     'expected_revision': applied['revision'], 'document': current})
                 before = await read_data(client, 'GET', canvas_path)
                 assert before['document']['storyboard']['origins'][card['id']]['manually_edited']
                 review_enabled = True
                 target = path.removesuffix('/storyboards') + canvas_url('/canvases/') + task['canvas_id'] + '/storyboards'
-                task = await read_data(client, 'POST', target, {'request_id': 'repair-reextract', 'text_model_id': 'repair-text'})
+                task = await read_data(client, 'POST', target, {'request_id': 'repair-reextract', 'text_model_id': 'repair-text', 'production_model_id': 'repair-image'})
             result = await complete(task)
             assert len(repairs) == (0 if outcome == 'manual_protected' else 1)
             if outcome == 'repair_invalid':
@@ -316,12 +319,12 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 assert rechecks[0]['recheck_shot_ids'] == ['first', 'second']
             assert result['review_state'] == ('passed' if outcome in ('repaired', 'recheck_timeout') else 'conflict')
             cards = result['candidate']['document']['cards']
-            continuity = next(card for card in cards if card['type'] == 'direction.continuity')
-            assert continuity['before']['text'] == '站在车旁' and continuity['before']['source_locator'] == first
-            assert continuity['change']['text'] == (corrected if applied_repair else proposed)
-            assert continuity['change']['source_locator'] == first
-            lighting = next(card for card in cards if card['type'] == 'direction.lighting')
-            assert lighting['fields']['light_direction']['text'] == '保留街角原有侧光'
+            continuity = next(card for card in cards if card['type'] == 'direction.shot')
+            images = [card for card in cards if card['type'] == 'model.image']
+            texts = [''.join(part['text'] for part in card['prompt']['segments']) for card in images]
+            assert '站在车旁' in texts[0] and (corrected if applied_repair else proposed) in texts[0]
+            assert '保留街角原有侧光' in texts[2]
+            assert result['candidate']['document']['storyboard']['origins'][images[0]['id']]['sources'][0]['excerpt'] == first
             assert await read_data(client, 'GET', canvas_path) == before
             if outcome == 'repaired':
                 candidate = result['candidate']
@@ -343,8 +346,8 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 repaired = await complete(repaired_task)
                 assert repaired['review_state'] == 'passed' and repaired['pending_application']
                 assert len(repairs) == 2
-                card = next(item for item in repaired['candidate']['document']['cards'] if item['type'] == 'direction.continuity')
-                assert card['change']['text'] == '保留车旁站位，镜头停稳'
+                card = next(item for item in repaired['candidate']['document']['cards'] if item['type'] == 'model.image')
+                assert any('保留车旁站位，镜头停稳' in part['text'] for part in card['prompt']['segments'])
                 assert await read_data(client, 'GET', canvas_path) == before
             if outcome == 'manual_protected':
                 task_path = path + '/' + task['task_id']
@@ -357,7 +360,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                                           {'request_id': 'review-overwrite', 'review_plan': choice})
                 document = before['document']
                 manual_card = next(item for item in document['cards'] if item['id'] == continuity['id'])
-                manual_card['change']['text'] = '另一页面手动改变站位'
+                manual_card['narrative_role']['text'] = '另一页面手动改变站位'
                 await read_data(client, 'PUT', canvas_path, {'request_id': 'concurrent-manual-design',
                     'expected_revision': before['revision'], 'document': document})
                 edited = await read_data(client, 'GET', canvas_path)
@@ -387,7 +390,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 applied = await read_data(client, 'POST', fresh_path + '/apply', {**choice,
                     'confirmed_auto_stack_ids': [stack['id'] for stack in current_plan['automatic_stacks']]})
                 assert next(group for group in applied['document']['groups'] if group['id'] == unrelated['id'])['name'] == '仅调整布局'
-                assert next(item for item in applied['document']['cards'] if item['id'] == continuity['id'])['change']['text'] == proposed
+                assert next(item for item in applied['document']['cards'] if item['id'] == continuity['id'])['narrative_role']['text'] == proposed
         finally:
             worker.text_pool.shutdown(wait=False)
 
@@ -510,7 +513,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
             if 'storyboard_draft' in args:
                 return SimpleNamespace(content='{"issues": []}')
             result = {'shots': [{'id': 'only', 'excerpt': '张三等待。', 'designs': [{
-                'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': 'zs',
+                'id': 'blocking', 'topic': 'blocking', 'object_id': 'zs',
                 'fields': {'position': {'state': 'proposal', 'text': '保持原地'}}}]}],
                 'missed_objects': [{'id': 'zs', 'name': '张三', 'kind': 'character', 'excerpt': '张三等待。'}]}
             if outcome.startswith('shared'):
@@ -522,7 +525,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
                 result['designs'] *= 4
                 result['designs'] = [{**design, 'id': f'blocking_{index}'} for index, design in enumerate(result['designs'])]
             if outcome in ('unsafe_association', 'shared_unsafe'):
-                result.setdefault('designs', []).append({'id': 'unrelated', 'card_type': 'direction.camera', 'fields': {
+                result.setdefault('designs', []).append({'id': 'unrelated', 'topic': 'camera', 'fields': {
                     'position': {'state': 'proposal', 'text': '保持机位', 'scope': {'shot_ids': ['only']}}}})
             if len(calls) == 2 and outcome.startswith('choice'):
                 return SimpleNamespace(content=json.dumps({'structure_choices': [{'id': 'include',
@@ -548,15 +551,17 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = '张三等待。张三离开。' if outcome == 'shared_multiple' else '张三等待。'
+            db.add(Provider(id='structure-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
             db.add(Provider(id='structure-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='structure-vidu', name='viduq2', category='video', provider_id='structure-video'))
             db.add(Model(id='structure-text', name='text', category='text', provider_id='structure-provider'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         source = await read_data(client, 'GET', chapter)
         scene = await read_data(client, 'POST', chapter + '/sequences', {'title': '等待', 'position': 0,
             'source_version': source['source_version'], 'span': {'start': 0, 'end': 10 if outcome == 'shared_multiple' else 5}})
         path = chapter + '/sequences/' + scene['id'] + '/storyboards'
-        task = await read_data(client, 'POST', path, {'request_id': 'structure', 'text_model_id': 'structure-text', 'pending_modality': 'video' if outcome == 'shared_multiple' else 'image'})
+        task = await read_data(client, 'POST', path, {'request_id': 'structure', 'text_model_id': 'structure-text', 'production_model_id': 'structure-vidu' if outcome == 'shared_multiple' else None})
         worker = TaskWorker(sessions)
         try:
             await worker.tick()
