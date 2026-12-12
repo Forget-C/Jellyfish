@@ -175,10 +175,10 @@ TEXT_PROPOSAL_PROMPT = (
     'groups 是数组，每组有 title 与 changes。change.kind 为 edit_field 时，change.change 包含 card_id、'
     'target 和 text；card_id 可用同组已创建的 reference。target.kind 为 card_text、card_display_title（卡面标题）、'
     'reference_name（参考对象名称）、acceptance_requirement（requirement_id）、design_text_field（field_name）、'
-    'movement_field（field）、model_prompt_segment（segment_id）或 video_duration（text 填秒数）。'
+    'model_prompt_segment（segment_id）或 video_duration（text 填秒数）。'
     '建卡直接返回 {"kind":"add_card","reference":"notes","card":{"kind":"add_text_card","text":"内容"}}。'
     'add_card 的 reference 和 card 与 kind 同级，card.kind 为 add_text_card（text）、'
-    'add_model_card（modality、prompt，video 可填正整数 seconds）、add_movement_card（movement_speed）或 add_catalog_card（card_type）。'
+    'add_model_card（modality、prompt，video 可填正整数 seconds）或 add_catalog_card（card_type）。'
     '按当前目录与既有卡决定类型和依赖；逐镜方案说明实际覆盖和缺项。候选线不等于采用输入。'
     '连线直接返回 {"kind":"connect_cards","source_card":"source","source_port":"text","target_card":"notes","target_port":"text"}。'
     'source_card 与 target_card 可引用同组已创建的 reference。'
@@ -1674,7 +1674,7 @@ class CanvasAssistant:
                     guidance += '\n可用卡片与端口：' + assistant_card_catalog(kind) + '\n'
             if structure_tool and not planning:
                 tools.append(structure_tool)
-                guidance += '采用附图为首帧或修改所选镜头的运镜用 preview_canvas_structure。'
+                guidance += '采用附图为首帧用 preview_canvas_structure。'
                 if edit_draft and (source := edit_draft.visible_document.fixed_source) and source.whole_chapter:
                     guidance += ('章节画布用 preview_canvas_structure 的 chapter_scene 追加场次，或传入场次卡 ID 调整边界、追加分镜。'
                                  '摘录必须逐字取自章节原文卡，可同时按顺序提供镜头描述。')

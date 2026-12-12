@@ -163,3 +163,7 @@ $rng.Dispose()
 - `401` 表示令牌缺失或不匹配。核对客户端密钥和 `Authorization` 请求头。
 - `404` 时检查 API 地址、`MCP_ENABLED` 和 `MCP_SECRET_KEY`，并确认配置已生效。
 - 浏览器客户端带有 `Origin` 时，来源未列在后端 `CORS_ORIGINS` 中会收到 `403`。本地开发在 `backend/.env` 添加来源。Compose 部署在 `deploy/compose/docker-compose.yml` 的 `backend.environment.CORS_ORIGINS` 添加来源，然后重新创建后端容器。
+
+## 升级后继续编辑已有画布
+
+升级会删除镜头卡和验收要求卡以外的旧设计卡。已写入提示词正文的文字、生成结果和原有文件会保留。仅在运行时展开或附加的设计会随旧卡删除，无法靠降级找回。升级前请将仍需使用的内容写入提示词。升级后请重新打开画布，核对正文和素材用途，再执行生成。旧检查卡上的自动检查设置不会开启生成卡的自动验收。

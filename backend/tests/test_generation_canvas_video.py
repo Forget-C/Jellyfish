@@ -96,7 +96,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
 
-async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False, side_object_id="alice"):
+async def save_video_inputs(runtime, provider='volcengine', segments=None, named=False, *, select_after_save=False, side_object_id="alice"):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix='/files')
     files = []
@@ -137,6 +137,10 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
         doc['cards'][-1]['model_id'] = runtime.model_id
         selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 2, 'document': doc})
         assert selected.status_code == 200, selected.text
+
+
+async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False, side_object_id="alice"):
+    await save_video_inputs(runtime, provider, segments, named, select_after_save=select_after_save, side_object_id=side_object_id)
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
     assert preview['can_run'] is can_run, preview
     if not can_run:

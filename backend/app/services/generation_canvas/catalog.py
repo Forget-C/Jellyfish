@@ -1,5 +1,6 @@
 """由真实卡类端点构建静态目录，并供候选图与客户端共享兼容规则。"""
 from typing import get_args
+from app.services.generation_canvas.allowed_cards import ALLOWED_CARD_TYPES
 from app.core.contracts.canvas_catalog import CanvasCatalog, CanvasCardTypeDefinition, CanvasInputPortDefinition, CanvasOutputPortDefinition, CanvasDesignFieldDefinition
 from app.core.contracts.generation_canvas import DesignField, ReferenceDesignField
 from app.schemas.generation_canvas import CanvasDocument, MovementCard, CompositionCard, CameraCard, LightingCard, FocusCard, SpatialDirectionCard, NarrativeDirectionCard, SoundDirectionCard, ConstraintDirectionCard, GuidanceDirectionCard, VisualStyleCard, ImageContentCard, VideoContentCard, AudioContentCard, NamedImageReferenceCard, ImageModelCard, VideoModelCard
@@ -78,14 +79,12 @@ def canvas_card_models():
     }
 
 
-def canvas_catalog(*, kind=None):
-    """从文档联合类型发现实际卡类；六类设计具有各自真实类型。"""
+def canvas_catalog(*, kind=None):  # pylint: disable=unused-argument
+    """三类画布仅公开当前允许写入的卡片。"""
     cards = []
     for card_type, card_model in canvas_card_models().items():
-        if kind == 'free':
-            from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
-            if card_type not in FREE_CARD_TYPES:
-                continue
+        if card_type not in ALLOWED_CARD_TYPES:
+            continue
         category = next((name for name, types in CATEGORIES.items() if card_type in types), None)
         group = '媒体处理' if card_type.startswith('processor.') else '导演工具箱' if category else '模型生成' if card_type.startswith('model.') else '基础内容'
         modality = card_model.output_ports[0] if card_type.startswith('processor.') else 'image' if issubclass(card_model, (ImageContentCard, NamedImageReferenceCard, ImageModelCard)) else 'video' if issubclass(card_model, (VideoContentCard, VideoModelCard)) else 'audio' if issubclass(card_model, AudioContentCard) else 'text'
