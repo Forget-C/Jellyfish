@@ -135,8 +135,7 @@ try {
     await button('仅生成分镜设计').click()
     await page.getByLabel('小雨的项目参考').click()
     await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
-    await button('采用本次对象').click()
-    await button('保存生成依据').click()
+    await button('确认采用').click()
     await drawer.getByText('小雨 · 窗外').waitFor()
     await button('核对生成依据').click()
     await request(api + '/test/runtime-controls', 'POST', { hold_reference_update: true })
@@ -842,13 +841,12 @@ try {
       await showScene(scenes[n].title).click()
       await button('核对生成依据').click()
       await button('提取对象').click()
-      await button('采用本次对象').waitFor()
+      await button('确认采用').waitFor()
       if (n) {
         await page.getByLabel('阿青的故事身份').click()
         await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).click()
       }
-      await button('采用本次对象').click()
-      await button('保存生成依据').click()
+      await button('确认采用').click()
       await button('开始生成（2 场）').waitFor()
     }
     await button('开始生成（2 场）').click()
@@ -872,8 +870,7 @@ try {
       await button('提取对象').click()
       await page.getByLabel('阿青的项目参考').click()
       await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
-      await button('采用本次对象').click()
-      await button('保存生成依据').click()
+      await button('确认采用').click()
       await button('开始生成（3 场）').waitFor()
     }
   }
@@ -965,6 +962,66 @@ try {
   await request(canvases + split.canvas_id + query + '&expected_revision=' + separate.revision, 'DELETE')
   assert.deepEqual((await request(canvases + pending.canvas_id + query)).document, unified)
   assert.equal((await request(chapters + '/chapter-a')).raw_text, script)
+  if (context) {
+    const entity = api + '/api/v1/studio/entities/'
+    await request(entity + 'actor', 'POST', { id: 'storyboard-library', name: '阿青' })
+    await request(entity + 'actor/storyboard-library/images', 'POST', { file_id: 'object-browser-image', is_primary: true })
+    const newScheme = async () => {
+      const id = crypto.randomUUID()
+      const path = chapters + '/chapter-a/storyboard-drafts/' + id
+      await request(path + query, 'PUT', { revision: 0, stage: 'configure', source_version,
+        scenes: [{ id: 'door', title: '门口', span: { start: 0, end: 5 } }] })
+      const url = new URL('/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + id, page.url())
+      await page.goto(url.href)
+      await button('核对生成依据').click()
+      await button('提取对象').click()
+      await page.getByLabel('阿青的项目参考').waitFor()
+      return path
+    }
+    const firstScheme = await newScheme()
+    await page.getByLabel('阿青的项目参考').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
+    await button('确认采用').click()
+    await button('核对生成依据').waitFor()
+    const before = (await request(firstScheme + query)).contexts.door.objects
+    const secondScheme = await newScheme()
+    const imports = []
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith('/entities/character/image-source')) imports.push(req.postDataJSON().id)
+    })
+    await button('选用同名').click()
+    const picker = page.getByRole('dialog', { name: '选用同名资源' })
+    await picker.getByRole('button', { name: '选择阿青', exact: true }).click()
+    await picker.getByRole('button', { name: '导入并选用' }).click()
+    await picker.waitFor({ state: 'hidden' })
+    assert.equal(imports.length, 1)
+    const images = entity + 'character/' + imports[0] + '/images'
+    const image = images + '/' + (await request(images)).items[0].id
+    await page.getByRole('img', { name: '阿青已选参考图' }).waitFor()
+    assert.ok(!(await request(secondScheme + query)).contexts.door?.objects?.length)
+    await request(image, 'PATCH', { file_id: 'costume-image' })
+    await button('确认采用').click()
+    await page.getByText('项目参考已变化，请核对最新图片后重试', { exact: true }).waitFor()
+    await button('确认采用').click()
+    await button('核对生成依据').waitFor()
+    assert.equal(imports.length, 1)
+    const selected = (await request(secondScheme + query)).contexts.door.objects[0]
+    assert.equal(selected.asset_id, imports[0])
+    assert.equal(selected.image_file_id, 'costume-image')
+    await request(image, 'PATCH', { file_id: 'object-browser-image' })
+    await page.reload()
+    await button('核对生成依据').click()
+    await button('更新参考图').click()
+    await button('确认采用').click()
+    await button('核对生成依据').waitFor()
+    assert.equal((await request(secondScheme + query)).contexts.door.objects[0].image_file_id, 'object-browser-image')
+    await button('核对生成依据').click()
+    await button('跳过对象参考').click()
+    await button('保存生成依据').click()
+    await button('核对生成依据').waitFor()
+    assert.deepEqual((await request(secondScheme + query)).contexts.door.objects, [])
+    assert.deepEqual((await request(firstScheme + query)).contexts.door.objects, before)
+  }
   assert.deepEqual(errors, [])
   console.log('Chapter storyboard delivery passed')
 } catch (error) {

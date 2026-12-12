@@ -123,3 +123,11 @@
 .storyboard-impact { max-height: 16dvh; overflow: auto; }
 .storyboard-impact p { margin-block: 4px; }
 .storyboard-submission { display: grid; gap: 4px; padding-block: 8px; overflow-y: auto; max-height: 120px; }
+
+.storyboard-object-cards { display: grid; gap: 12px; margin-block: 16px; }
+.storyboard-object-cards .ant-card { min-width: 0; }
+.storyboard-object-cards .ant-select { width: 180px; max-width: 100%; }
+.storyboard-object-summary { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
+.storyboard-object-summary .ant-image { flex: none; cursor: zoom-in; }
+.storyboard-object-summary p { margin-block: 6px; }
+.storyboard-object-summary small { color: var(--app-text-secondary); }
