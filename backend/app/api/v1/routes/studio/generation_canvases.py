@@ -336,7 +336,7 @@ async def get_canvas_check_reports(canvas_id: str, card_id: str,
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckProduct, CanvasPostCheckPreview, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest
 from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 
 
@@ -360,6 +360,26 @@ async def canvas_joint_run(canvas_id: str, card_id: str, body: CanvasJointRun,
                            project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """按确认的联合范围受理独立报告。"""
     return success_response(await canvas_check_runs(db, project_id).run_joint(canvas_id, card_id, body))
+
+
+@router.get('/{canvas_id}/checks/{card_id}/contents/{target_card_id}',
+            response_model=ApiResponse[CanvasContentCheckPreview], operation_id='canvas_content_check_preview')
+async def canvas_content_check_preview(canvas_id: str, card_id: str, target_card_id: str,
+                                       check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                                       project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """核对本卡直连内容、适用要求和预计调用。"""
+    return success_response(await canvas_generation_inputs(db, project_id).preview_content_check(
+        canvas_id, card_id, target_card_id, check_model_id))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/contents/{target_card_id}/runs',
+             response_model=ApiResponse[CanvasCheckReportRead], operation_id='canvas_content_check_run',
+             responses={409: {'model': CanvasError}, 422: {'model': CanvasError}})
+async def canvas_content_check_run(canvas_id: str, card_id: str, target_card_id: str, body: CanvasPostCheckRequest,
+                                   project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按已确认的内容快照受理验收。"""
+    return success_response(await canvas_check_runs(db, project_id).run_content_check(
+        canvas_id, card_id, target_card_id, body))
 
 
 @router.get('/{canvas_id}/checks/{card_id}/products', response_model=ApiResponse[list[CanvasCheckProduct]],

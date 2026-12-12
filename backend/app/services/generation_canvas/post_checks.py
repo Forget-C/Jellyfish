@@ -8,10 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
 from app.schemas.canvas_checks import (
-    CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
+    CanvasCheckContent, CanvasContentCheckPreview, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
     CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest,
 )
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CheckCard
+from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CheckCard, TextContentCard
 from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
@@ -104,6 +104,51 @@ class CanvasPostChecks:
         self.db, self.project_id = db, project_id or None
         self.checks = CanvasChecks(db, project_id)
         self.history = CanvasHistoricalContent(db, project_id)
+
+    async def _content(self, canvas_id, card_id, target_id, check_model_id, *, lock=False):
+        canvas = await self.checks.store.get(canvas_id, lock=lock)
+        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+        card, source = context.cards.get(card_id), context.cards.get(target_id)
+        if not isinstance(card, CheckCard) or not isinstance(source, TextContentCard) or not any(
+                edge.target_port == 'check_basis' and edge.source_card == target_id
+                for edge in context.incoming.get(card_id, ())):
+            raise diagnostic('CHECK_CONTENT_UNAVAILABLE', '请选择本卡直接连接的文本内容卡',
+                             {'card_id': card_id}, blocks=['check'])
+        model, reason = await self.checks.check_model(card, check_model_id)
+        content = CanvasCheckContent(card_id=source.id, text=source.text)
+        compiled = CanvasCompiledInput(card_id=source.id, revision=canvas.revision)
+        standards = list(applicable_requirements(context.document, card, 'post'))
+        if not source.text.strip():
+            reason = '文本内容卡正文为空，请先填写正文'
+        elif not standards:
+            reason = '没有适用于内容验收的要求'
+        basis = CanvasCheckBasis(target_card_id=target_id, revision=canvas.revision, model_id=None,
+            parameters={}, input=compiled, basis_hash=digest([content.model_dump(), card.model_dump()]))
+        items, requirements = text_product_items(compiled, unavailable=reason, canvas_id=canvas_id, standards=standards)
+        select_product_scope(card, items)
+        selected, _ = select_check_items(items, None)
+        preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
+            check_model_id=card.check_model_id, estimated_calls=int(bool(selected)), reason=reason)
+        return card, preview, requirements, model
+
+    async def preview_content(self, canvas_id, card_id, target_id, check_model_id=None):
+        """仅返回当前可观察的内容及预计调用，不触发任务。"""
+        _, preview, _, _ = await self._content(canvas_id, card_id, target_id, check_model_id)
+        return preview
+
+    async def run_content(self, canvas_id, card_id, target_id, request):
+        """锁定画布后重读正文，复用产物验收的分组任务与报告。"""
+        card, preview, requirements, model = await self._content(
+            canvas_id, card_id, target_id, request.check_model_id, lock=True)
+        if (preview.revision != request.expected_revision or preview.basis.basis_hash != request.basis_hash
+                or request.expected_calls != (1 if request.item_id else preview.estimated_calls)):
+            raise diagnostic('CHECK_BASIS_CHANGED', '内容或验收配置已变，请重新确认',
+                             {'card_id': card_id}, status=409, blocks=['check'])
+        selected, _ = select_check_items(preview.items, request.item_id)
+        if not selected:
+            raise diagnostic('CHECK_ITEM_UNAVAILABLE', preview.reason or '没有可执行的验收要求',
+                             {'card_id': card_id}, blocks=['check'])
+        return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
     async def products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
         """列出直连生成目标的历史产物，包括保留的部分输出。"""
@@ -231,21 +276,23 @@ class CanvasPostChecks:
             omitted.append(CanvasCheckOmission(item_id=PRODUCT_TEXT_CATEGORY, label=PRODUCT_TEXT_LABEL,
                 source_card_id=preview.basis.target_card_id, status='unavailable', reason=preview.reason))
         retained = [item for item in preview.items if item.standard and item.enabled and item.availability == 'unavailable']
+        content = preview.content if isinstance(preview, CanvasContentCheckPreview) else None
+        product = None if content else preview.product
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),
-            scope='item' if item_id is not None else 'all', basis=preview.basis, product=preview.product,
+            scope='item' if item_id is not None else 'all', basis=preview.basis, product=product, content=content,
             items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
             configuration=check_configuration(card, product=True),
             enabled_item_ids=[item.id for item in preview.items if item.enabled])
         tasks = {}
-        if selected and model and preview.product.modality == 'text':
+        if selected and model and (content or product.modality == 'text'):
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
                 provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
                     'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
                     'observation': {
                         'requirements': [requirements[item.id] for item in selected],
-                        'output_text': preview.product.text,
-                        'incomplete': preview.product.generation_status != 'succeeded',
+                        'output_text': content.text if content else product.text,
+                        'incomplete': product is not None and product.generation_status != 'succeeded',
                     },
                 })
             tasks = {item.id: task.id for item in selected}
