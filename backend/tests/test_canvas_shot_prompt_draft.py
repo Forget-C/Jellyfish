@@ -229,7 +229,7 @@ async def test_chapter_reads_only_applicable_explanations_and_previous_shot(canv
         origins[key] = {'semantic_key': prefix + ':' + key, 'sources': [span],
                         'applicability': {'shot_ids': [shot], 'fields': [], 'phase': 'all', 'occurrence_ids': []}}
     draft['storyboard'] = {'mode': 'complete', 'source_version': fixed['chapter_version'], 'task_id': None,
-        'origins': origins, 'objects': [{'object_id': 'woman', 'description_card_id': 'actor', 'text_source_id': 'portrait'}],
+        'origins': origins, 'objects': [{'object_id': 'woman', 'description_card_id': 'actor', 'reference_card_id': 'portrait'}],
         'scenes': [{'card_id': 'scene', 'scene_id': 'rain', 'title': '雨中', 'start': 4, 'end': len(raw),
                     'task_id': None, 'shot_ids': ['shot']}],
         'shots': [{'shot_id': key, 'card_id': key, 'group_id': key, 'object_ids': ['woman'], 'model_card_ids': []}
