@@ -2,7 +2,7 @@ import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
-import { Alert, Button, Dropdown, Input, Modal } from 'antd'
+import { Alert, Button, ConfigProvider, Dropdown, Input, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -12,6 +12,7 @@ import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivisionPage'
 import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { useStoryboardEditor } from './useStoryboardEditor'
 import { useStoryboardAutosave } from './useStoryboardAutosave'
 import './storyboard-flow.css'
 
@@ -108,7 +109,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     setParams(next, { replace })
   }
   const firstSave = useRef<string>()
-  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, value => {
+  const editor = useStoryboardEditor(projectId, chapter.id, draftId, draft, setDraft)
+  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
     setDraft(value)
     if (draftId === 'new') {
       firstSave.current = value.id
@@ -166,6 +168,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       titleExtra={autosave.heading}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
+      {editor.notice}
       {autosave.feedback}
       {draft && <>
         <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
@@ -173,21 +176,25 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
             onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
         </nav>
-        {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
-          draft={draft} scene={context} onBack={closeContext} />
-          : step === 'division' ? <DivisionEditor initial={draft} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
-            onEditing={setEditingDivision} onSaved={(id, stage) => {
-              if (stage === 'division') { back(id); return }
-              if (id === draftId) setRefresh(value => value + 1)
-              openDraft(id, stage, undefined, true)
-            }} />
-          : <StoryboardGeneration key={step} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
-            onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
-            onContext={id => leave(() => openDraft(draftId, step, id))}
-            onUpdate={(value, started) => {
-              setDraft(value)
-              if (started) openDraft(draftId, 'progress', undefined, true)
-            }} />}
+        <ConfigProvider componentDisabled={editor.readOnly}>
+          <fieldset disabled={editor.readOnly} style={{ display: 'contents' }}>
+            {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
+              draft={draft} scene={context} onBack={closeContext} />
+              : step === 'division' ? <DivisionEditor initial={draft} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+                onEditing={setEditingDivision} onSaved={(id, stage) => {
+                  if (stage === 'division') { back(id); return }
+                  if (id === draftId) setRefresh(value => value + 1)
+                  openDraft(id, stage, undefined, true)
+                }} />
+              : <StoryboardGeneration key={step} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+                onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
+                onContext={id => leave(() => openDraft(draftId, step, id))}
+                onUpdate={(value, started) => {
+                  setDraft(value)
+                  if (started) openDraft(draftId, 'progress', undefined, true)
+                }} />}
+          </fieldset>
+        </ConfigProvider>
       </>}
     </ResourceEditorFrame>
   }

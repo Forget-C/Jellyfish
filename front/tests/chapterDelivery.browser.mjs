@@ -36,7 +36,11 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const chapters = api + '/api/v1/studio/chapters'
   const request = async (url, method = 'GET', body) => {
-    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+    const headers = { 'Content-Type': 'application/json' }
+    if (method === 'POST' && url.includes('/storyboard-drafts/')) {
+      headers['X-Storyboard-Window'] = await page.evaluate(() => sessionStorage.getItem('storyboard-window'))
+    }
+    const response = await fetch(url, { method, headers, body: body && JSON.stringify(body) })
     assert.ok(response.ok, await response.clone().text())
     return (await response.json()).data
   }

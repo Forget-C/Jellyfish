@@ -66,6 +66,7 @@ export type { ApiResponse_DivisionPreview_ } from './models/ApiResponse_Division
 export type { ApiResponse_DivisionSaved_ } from './models/ApiResponse_DivisionSaved_';
 export type { ApiResponse_DivisionVersionDetail_ } from './models/ApiResponse_DivisionVersionDetail_';
 export type { ApiResponse_DraftRead_ } from './models/ApiResponse_DraftRead_';
+export type { ApiResponse_EditorAccess_ } from './models/ApiResponse_EditorAccess_';
 export type { ApiResponse_EntityNameExistenceCheckResponse_ } from './models/ApiResponse_EntityNameExistenceCheckResponse_';
 export type { ApiResponse_ExperimentSessionRead_ } from './models/ApiResponse_ExperimentSessionRead_';
 export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetailRead_';
@@ -395,6 +396,8 @@ export type { DraftAssistantApproval } from './models/DraftAssistantApproval';
 export type { DraftAssistantConversation } from './models/DraftAssistantConversation';
 export type { DraftRead } from './models/DraftRead';
 export type { DraftScene } from './models/DraftScene';
+export type { EditorAccess } from './models/EditorAccess';
+export type { EditorCommand } from './models/EditorCommand';
 export type { EffectiveModelCapabilities } from './models/EffectiveModelCapabilities';
 export type { EntityNameExistenceCheckRequest } from './models/EntityNameExistenceCheckRequest';
 export type { EntityNameExistenceCheckResponse } from './models/EntityNameExistenceCheckResponse';

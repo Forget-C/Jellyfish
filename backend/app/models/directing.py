@@ -311,6 +311,8 @@ class StoryboardDraft(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
+    editor_window: Mapped[str | None] = mapped_column(String(32))
+    editor_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     analysis_revision: Mapped[int | None] = mapped_column(Integer)
     stage: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(255))

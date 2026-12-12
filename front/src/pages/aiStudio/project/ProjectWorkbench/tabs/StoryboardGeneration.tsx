@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -67,7 +68,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const location = { projectId, chapterId, draftId }
+  const location = { xStoryboardWindow, projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const missingContinuity = (item: DraftRead['scenes'][number]) => Boolean(item.predecessor_id && !item.continuity_text &&
     !selected.some(candidate => candidate.id === item.predecessor_id))

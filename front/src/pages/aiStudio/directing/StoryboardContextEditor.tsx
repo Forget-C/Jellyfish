@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -68,6 +69,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
     setLoading(true)
     try {
       await StudioChaptersService.extractStoryboardObjects({
+        xStoryboardWindow,
         projectId, chapterId, draftId: draft.id, sceneId: scene.id, requestId: crypto.randomUUID(),
       })
       setReferences(undefined)
@@ -98,7 +100,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const save = async () => {
     setSaving(true)
     try {
-      const { data } = await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
+      const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })

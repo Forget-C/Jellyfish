@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, StudioChaptersService, type DraftRead } from '../../../../../services/generated'
@@ -12,7 +13,7 @@ type Failure = { message: string; conflict: boolean; retry: Save }
 
 /** 只重试原草稿、原修订的同一操作。失败期间保留输入，禁止被下一次写入覆盖。 */
 export function useStoryboardAutosave(projectId: string, chapterId: string, draft: DraftRead | undefined,
-  onSaved: (value: DraftRead) => void, reload: () => void) {
+  readOnly: boolean, onSaved: (value: DraftRead) => void, reload: () => void) {
   const uiText = useUiText()
   const [name, edit] = useState<string>()
   const [status, setStatus] = useState<'saving' | 'saved'>()
@@ -36,7 +37,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
   const reset = () => { setFailure(undefined); edit(undefined); setStatus(undefined) }
   useEffect(reset, [draft?.id])
   const save = async (request: Save) => {
-    if (saving.current) return false
+    if (readOnly || saving.current) return false
     saving.current = true
     setStatus('saving')
     try {
@@ -56,6 +57,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     if (!draft) return false
     return save(async () => {
       const { data } = await StudioChaptersService.saveStoryboardDivision({
+        xStoryboardWindow,
         projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, source_version: draft.source_version, scenes, stage },
       })
@@ -69,14 +71,14 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     const scope = { projectId, chapterId, draftId: draft.id }
     void save(async () => {
       if (!draft.revision) {
-        const { data } = await StudioChaptersService.saveStoryboardDivision({ ...scope, requestBody: {
+        const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, ...scope, requestBody: {
           revision: 0, source_version: draft.source_version, scenes: [], name: title, stage: 'division',
         } })
         if (!data) throw new Error(uiText("草稿保存失败"))
         return data
       }
       try {
-        await StudioChaptersService.storyboardDraftRename({ ...scope, requestBody: { name: title, expected_revision: draft.revision } })
+        await StudioChaptersService.storyboardDraftRename({ xStoryboardWindow, ...scope, requestBody: { name: title, expected_revision: draft.revision } })
       } catch (cause) {
         const { data } = await StudioChaptersService.storyboardDraft(scope).catch(() => ({ data: null }))
         if (data?.name === title && data.revision === draft.revision + 1) return data
@@ -93,7 +95,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
   })
   const heading = draft && <>
     <Input aria-label={uiText("画布名称")} maxLength={255} value={name ?? draft.name} title={name ?? draft.name}
-      disabled={blocked} onChange={event => edit(event.target.value)} onBlur={rename}
+      disabled={readOnly || blocked} onChange={event => edit(event.target.value)} onBlur={rename}
       onPressEnter={event => { if (!event.nativeEvent.isComposing) event.currentTarget.blur() }}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); edit(undefined) }
@@ -101,7 +103,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     <span role="status">{!online ? uiText("等待连接") : status === 'saving' ? uiText("正在保存…")
       : status === 'saved' ? uiText("已保存") : failure ? uiText("保存失败") : null}</span>
   </>
-  const feedback = failure && <Alert type="error" message={failure.message} action={<Space wrap>
+  const feedback = !readOnly && failure && <Alert type="error" message={failure.message} action={<Space wrap>
     {!failure.conflict && <Button disabled={!online || status === 'saving'} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
     <Button disabled={status === 'saving'} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
   </Space>} />
