@@ -23,16 +23,15 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
     <DesignNameField label={uiText(shot ? '镜头名称' : '验收要求名称')} placeholder={shot ? '例如：手部取钥匙特写' : '例如：手部与钥匙清晰可见'}
       value={card.name} disabled={disabled} error={!shot && requirementNameValidationRequested && !card.name?.trim() ? '请先填写验收要求名称' : undefined}
       onChange={name => onChange({ ...card, name })} />
-    {shot ? <ShotProductions shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
-      : <AcceptanceRequirementsEditor card={card as AcceptanceCriterionCard} document={document} disabled={disabled} onChange={onChange} />}
+    {shot && <ShotProductions shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />}
   </>
   return <DesignPresetEditor scopeTools={<DesignScopePopover card={card} disabled={disabled} onChange={onChange} editorOpen={editorOpen} />}
-    fields={fields} labels={Object.fromEntries(definitions.map(field => [field.id, field.label]))} presets={designPresets[card.type!]}
+    fields={fields} labels={Object.fromEntries(definitions.map(field => [field.id, field.label]))} presets={shot ? designPresets[card.type!] : []}
     current={designSummary([], Object.values(fields))} disabled={disabled} editorOpen={editorOpen} onUndo={onUndoDesign} relations={relations}
     onApply={preset => onChange({ ...card, ...applyPreset(fields, preset) })}>
-    <div className={shot ? 'design-preset-fields design-preset-fields-compact' : undefined}>
+    {shot ? <div className="design-preset-fields design-preset-fields-compact">
       {definitions.map(({ id, label }) => <ReferencedDesignFieldEditor compact key={id} label={uiText(label)}
-        purpose={shot ? 'design' : 'constraint'} value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
-    </div>
+        purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
+    </div> : <AcceptanceRequirementsEditor card={card as AcceptanceCriterionCard} document={document} disabled={disabled} onChange={onChange} />}
   </DesignPresetEditor>
 }

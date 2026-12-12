@@ -9,6 +9,7 @@ async def save(runtime, document, revision, request_id):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'scene'], indirect=True)
 async def test_shot_productions_roundtrip_without_changing_generation(runtime):
     document = runtime.document
     document['cards'].extend([
@@ -58,11 +59,10 @@ async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
     from tests.test_generation_canvas_runs import accept
     document = runtime.document
     owner = {'id': 'origin', 'type': 'direction.shot', 'productions': [{'model_card_id': 'm', 'role': 'text'}]}
-    document['cards'].append(owner)
-    assert (await save(runtime, document, 1, 'owner')).is_success
-    await accept(runtime)
+    requests = []
 
-    def reply(_request):
+    def reply(request):
+        requests.append(json.loads(request.content))
         chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': None}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
@@ -70,8 +70,16 @@ async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         try:
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
+            for request_id in ('before', 'after'):
+                if request_id == 'after':
+                    document['cards'].append(owner)
+                    assert (await save(runtime, document, 1, 'owner')).is_success
+                run, preview = await accept(runtime, request_id)
+                assert len(run['task_ids']) == 1
+                assert preview['input']['text'] == 'Frozen prompt' and not preview['input']['used']
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+            assert len(requests) == 2 and requests[0] == requests[1]
         finally:
             worker.text_pool.shutdown(wait=False)
     document['cards'].extend([

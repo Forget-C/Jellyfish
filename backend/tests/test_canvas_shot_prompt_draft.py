@@ -195,6 +195,16 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
             'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['two']}})
         assert report['id'] in reads[-1] and '先推门后入室' in reads[-1] and 'frame-one' not in reads[-1], reads[-1]
         assert any(run['id'] in reads[-1] for run in state['runs'] if run['nodes'][0]['card_id'] == 'two')
+        # 人工调序只改变已采用的镜头依据，实际首帧与精修正文保留。
+        document = current['document']
+        shot = next(item for item in document['cards'] if item['id'] == 'shot')
+        shot['productions'].reverse()
+        await save_canvas(client, url, document, current['revision'])
+        for key, (text, _) in plans.items():
+            compiled = (await client.get(url + f'/cards/{key}/compile')).raise_for_status().json()['data']
+            assert compiled['text'] == text
+            assert [item['card_id'] for item in compiled['prompt_basis_status'] if item['changed']] == ['shot']
+        assert len(sent) == 2
     finally:
         await transport.aclose()
         worker.text_pool.shutdown(wait=False)
@@ -262,3 +272,39 @@ async def test_chapter_reads_only_applicable_explanations_and_previous_shot(canv
     assert page['production_context']['meaning']['kind'] == 'source_explanation'
     assert page['production_context']['camera']['kind'] == 'shooting_note'
     assert next(card['text'] for card in page['cards'] if card['id'] == fixed['card_id']) == raw[4:]
+
+    # 交付索引保留旧目标。移交和解绑后，助手只应看到镜头当前的制作。
+    draft['storyboard']['shots'][0]['segments'] = [{
+        'id': 'old', 'occurrence_id': 'old', 'model_card_id': 'detached', 'basis_card_id': 'previous',
+        'object_ids': [], 'condition_ids': [],
+        'end_state': {'position': '门外', 'facing': '东', 'held_objects': '伞', 'motion': '回头', 'sound': '雨声'},
+    }]
+    draft['storyboard']['shots'][1]['model_card_ids'] = ['video', 'detached']
+    draft['cards'].extend([{'id': key, 'type': 'model.video'} for key in ('detached', 'first', 'alt', 'second')])
+    previous = next(card for card in draft['cards'] if card['id'] == 'previous')
+    previous['productions'] = [{'model_card_id': 'video', 'role': 'segment'}]
+    shot = next(card for card in draft['cards'] if card['id'] == 'shot')
+    shot['productions'] = [{'model_card_id': 'second', 'role': 'segment'},
+                           {'model_card_id': 'alt', 'role': 'alternative'},
+                           {'model_card_id': 'first', 'role': 'segment'}]
+    for attempt in range(2):
+        pages.clear()
+        draft['cards'].reverse()
+        turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
+            'request_id': f'draft-{attempt}', 'text': '按选中镜头编写承接前镜的提示词初稿',
+            'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'selection', 'card_ids': ['shot']}})
+        assert pages, turn.detail
+        page = pages[-1]
+        assert page['target_card_ids'] == ['shot', 'second', 'alt', 'first']
+        context = page['production_context']
+        assert 'end_state' not in context['previous']
+        assert context['second']['segment_index'] == 1 and context['first']['segment_index'] == 2
+        assert context['alt']['role'] == 'alternative' and 'segment_index' not in context['alt']
+
+    pages.clear()
+    draft['groups'] = [{'id': 'group', 'name': '镜头二', 'card_ids': ['shot', 'detached']}]
+    turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
+        'request_id': 'numbered', 'text': '请给第二个镜头编写提示词初稿',
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'auto', 'card_ids': []}})
+    assert pages, turn.detail
+    assert pages[-1]['target_card_ids'] == ['shot', 'second', 'alt', 'first']
