@@ -1,5 +1,6 @@
 """章节分镜从草稿提交任务，继续使用现有分镜 Worker 和检查流程。"""
 from hashlib import sha256
+from json import dumps
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -101,7 +102,10 @@ async def get_progress(db, project_id, chapter_id, draft_id):
 
 async def save_division(db, project_id, chapter_id, draft_id, body):
     """确认范围后重新计算有效任务。"""
-    await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    saved = await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    if saved.stage == 'configure' and saved.waiting_scene_ids:
+        # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
+        await start_waiting(db, project_id, await storyboards.load_draft(db, project_id, chapter_id, draft_id))
     return await get_progress(db, project_id, chapter_id, draft_id)
 
 
@@ -175,6 +179,8 @@ async def check_scene_inputs(db, project_id, draft: DraftRead):
         extraction = draft.object_task_ids.get(scene.id)
         if scene.id in draft.expired_reference_ids:
             draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
+        elif scene.predecessor_id in draft.blocked_scenes:
+            draft.blocked_scenes[scene.id] = '请先核对前场生成依据'
         elif extraction and extraction != context.reviewed_task and not context.objects:
             draft.blocked_scenes[scene.id] = '请核对对象参考，或明确跳过'
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
@@ -652,6 +658,15 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
                 args.get('allow_shot_reorder') or body.action == 'reorder')}
 
 
+def _dependent_basis(draft, scene):
+    """只核对影响后场候选的输入，排除改名、序号及未采用的提取结果。"""
+    context = draft.contexts.get(scene.id, SceneContext())
+    basis = [draft.source_version, scene.model_dump(exclude={'title', 'selected'}),
+             context.model_dump(include={'model_id', 'note', 'objects'}, mode='json'),
+             [note.model_dump(mode='json') for note in storyboard_context.applicable_notes(draft.shooting_notes, scene)]]
+    return sha256(dumps(basis, sort_keys=True).encode()).hexdigest()
+
+
 async def restore_candidate(db, row, task, project_id):
     """只允许恢复当前重做任务原先采用的候选，改稿已撤下的任务无法抵达这里。"""
     fallback = task.input_snapshot.get('chapter_fallback')
@@ -663,9 +678,15 @@ async def restore_candidate(db, row, task, project_id):
     scene_id = task.input_snapshot['scene_id']
     tasks = dict(row.task_ids)
     tasks[scene_id] = original.id
-    if fallback['revision'] == row.revision:
-        for key, prior in fallback['dependents'].items():
-            tasks.setdefault(key, prior)
+    draft = read_draft(row)
+    restored = {scene_id}
+    for scene in draft.scenes:
+        prior = fallback['dependents'].get(scene.id)
+        if not prior or scene.predecessor_id not in restored or scene.id in tasks:
+            continue
+        if fallback['basis'][scene.id] == _dependent_basis(draft, scene):
+            tasks[scene.id] = prior
+            restored.add(scene.id)
     row.task_ids = tasks
     row.revision += 1
     row.record_action()
@@ -697,7 +718,8 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     invalidate_runs(row, draft.scenes, {scene.id})
     if storyboards.review_status(task) == 'passed':
         dependents = {key: value for key, value in previous.items() if key != scene.id and key not in row.task_ids}
-        revision['chapter_fallback'] = {'task_id': task.id, 'revision': row.revision + 1, 'dependents': dependents}
+        basis = {item.id: _dependent_basis(draft, item) for item in draft.scenes if item.id in dependents}
+        revision['chapter_fallback'] = {'task_id': task.id, 'basis': basis, 'dependents': dependents}
     elif fallback := task.input_snapshot.get('chapter_fallback'):
         revision['chapter_fallback'] = fallback
     updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)

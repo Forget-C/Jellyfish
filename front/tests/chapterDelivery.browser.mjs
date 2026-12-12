@@ -1124,6 +1124,10 @@ try {
     await button('修改配置').click()
     await button('批量提取对象').click()
     await page.getByLabel('重新提取 · 入场').check()
+    await page.route('**/object-batch?*', route => route.abort('failed'), { times: 1 })
+    await button('提取所选（1 场）').click()
+    await page.getByRole('dialog', { name: '批量提取对象' }).getByRole('alert').waitFor()
+    assert.ok(await page.getByLabel('重新提取 · 入场').isChecked())
     await button('提取所选（1 场）').click()
     await page.getByText('待采用', { exact: true }).nth(2).waitFor()
     const unadopted = await readBatch()
@@ -1136,6 +1140,32 @@ try {
     const kept = await readBatch()
     assert.equal(kept.runs[0].task_id, unadopted.runs[0].task_id)
     assert.deepEqual(kept.contexts.scene0.objects, prepared)
+    // 前场生成中替换主图，已授权的后场也不能继续使用过期依据。
+    const refId = crypto.randomUUID()
+    const refPath = chapters + '/chapter-a/storyboard-drafts/' + refId + query
+    await request(refPath, 'PUT', { revision: 0, stage: 'configure', source_version: kept.source_version,
+      scenes: [kept.scenes[0], { ...kept.scenes[1], predecessor_id: 'scene0', continuity_text: '进门后' }] })
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + refId)
+    await button('核对生成依据').click()
+    await button('提取对象').click()
+    await page.getByLabel('阿青的项目参考').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
+    await button('确认采用').click()
+    await request(controls, 'POST', { storyboard_review_release: 0 })
+    await button('开始生成（2 场）').click()
+    await button('修改配置').waitFor()
+    assert.deepEqual((await request(refPath)).waiting_scene_ids, ['scene1'])
+    const photos = api + '/api/v1/studio/entities/character/object-browser-character/images'
+    const firstPhoto = photos + '/' + (await request(photos)).items[0].id
+    await request(firstPhoto, 'PATCH', { file_id: 'costume-image' })
+    await request(controls, 'POST', { storyboard_review_release: 1000 })
+    for (let i = 0; i < 100 && (await request(refPath)).runs[0].status !== 'succeeded'; i++) await delay(150)
+    const expired = await request(refPath)
+    assert.equal(expired.runs[0].status, 'succeeded')
+    assert.deepEqual(expired.expired_reference_ids, ['scene0'])
+    assert.deepEqual(expired.runs.map(item => item.scene_id), ['scene0'])
+    assert.deepEqual(expired.waiting_scene_ids, [])
+    await request(firstPhoto, 'PATCH', { file_id: 'object-browser-image' })
   }
   // 独立场次先做，等待授权不占任务，当前场次完成后按确认依据自动承接。
   const queueRaw = '门外。起身。转身。站定。穿衣。出门。挥手。入场。落座。'
@@ -1166,9 +1196,15 @@ try {
   await page.reload()
   await drawer.getByText('已授权等待（2 场） · 第4场、第5场').waitFor()
   await button('修改配置').click()
-  await check('第4场').click()
+  await check('第1场').click()
+  const selectionImpact = page.getByRole('dialog', { name: '核对改稿影响' })
+  await selectionImpact.getByText('依赖后场 · 第4场、第5场').waitFor()
+  await selectionImpact.getByRole('button', { name: /取.*消/ }).click()
+  assert.deepEqual((await request(eight)).waiting_scene_ids, ['4', '5'])
+  await check('第1场').click()
+  await button('确认改稿').click()
   await drawer.getByText('已选 7/9').waitFor()
-  await check('第4场').click()
+  await check('第1场').click()
   await drawer.getByText('已选 8/9').waitFor()
   assert.deepEqual((await request(eight)).waiting_scene_ids, [])
   const replayEight = await request(eight.replace('?', '/generate?'), 'POST', authorized)
@@ -1181,14 +1217,38 @@ try {
   await button('加入生成队列（2 场）').click()
   await drawer.getByText('已授权等待（2 场） · 第4场、第5场').waitFor()
   assert.equal((await request(threeQueued)).runs.length, 1)
-  await button('返回').click()
+  const renaming = await request(threeQueued, 'PUT', {
+    revision: (await request(threeQueued)).revision, stage: 'division', source_version: queueSource,
+    scenes: chain.map(scene => ({ ...scene, title: '重命名' + scene.title })),
+  })
   await request(controls, 'POST', { storyboard_review_release: 1000 })
+  for (let i = 0; i < 100 && (await request(threeQueued)).runs[0].status !== 'succeeded'; i++) await delay(150)
+  await request(threeQueued, 'PUT', { revision: renaming.revision, stage: 'configure',
+    scenes: renaming.scenes, source_version: queueSource })
+  const renamedAddress = page.url()
+  await button('返回').click()
   for (let i = 0; i < 100 && (await request(threeQueued)).runs.length < 3; i++) await delay(150)
   const chained = await request(threeQueued)
   assert.deepEqual(chained.runs.map(run => run.scene_id), ['1', '4', '5'])
   assert.deepEqual(chained.runs.slice(1).map(run => run.continuity.text), ['起身。', '穿衣。'])
   assert.deepEqual(chained.waiting_scene_ids, [])
   assert.equal((await request(eight)).runs.length, 3)
+  for (let i = 0; i < 100 && (await request(threeQueued)).runs[2].status !== 'succeeded'; i++) await delay(150)
+  await page.goto(renamedAddress)
+  await button('创建画布').waitFor()
+  const reviseChain = threeQueued.replace('?', '/revise?')
+  await request(controls, 'POST', { storyboard_review_fail_on: (await (await fetch(controls)).json()).storyboard_review_calls + 1 })
+  const replacing = await request(reviseChain, 'POST', {
+    revision: chained.revision, task_id: chained.runs[0].task_id, action: 'scene',
+  })
+  const renamedChain = await request(threeQueued, 'PUT', { revision: replacing.revision, stage: 'configure',
+    name: '仅改方案名', scenes: replacing.scenes, source_version: queueSource })
+  for (let i = 0; i < 100 && (await request(threeQueued)).runs[0].status !== 'failed'; i++) await delay(150)
+  const restoredChain = await request(reviseChain, 'POST', {
+    revision: renamedChain.revision, task_id: replacing.runs[0].task_id, action: 'restore',
+  })
+  assert.deepEqual(restoredChain.runs.map(item => item.task_id), chained.runs.map(item => item.task_id))
+  await button('返回').click()
   const settled = async path => {
     for (let i = 0; i < 150; i++) {
       const state = await request(path)

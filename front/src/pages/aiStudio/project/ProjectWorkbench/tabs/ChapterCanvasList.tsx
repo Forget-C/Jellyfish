@@ -1,3 +1,4 @@
+import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { Alert, Button, Empty, Grid, Pagination, Spin } from 'antd'
 import { useEffect, useRef, useState } from 'react'
@@ -40,7 +41,7 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: s
         : <ul className="chapter-canvas-list" ref={list}>
           {data.items.map(item => <li key={item.id}>
             <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
-              to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}
+              to={chapterCanvasLocation(projectId, chapterId, item.id)}
               actions={<ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
                 onChanged={deleted => {
                   if (deleted) onDeleted()

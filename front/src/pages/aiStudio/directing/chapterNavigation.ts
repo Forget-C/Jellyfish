@@ -20,3 +20,7 @@ export function chapterLocation(projectId: string, chapterId?: string): string {
   if (chapterId) query.set('canvases', chapterId)
   return `/projects/${encodeURIComponent(projectId)}?${query}`
 }
+
+export function chapterCanvasLocation(projectId: string, chapterId: string, canvasId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(canvasId)}`
+}

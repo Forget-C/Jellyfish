@@ -1,3 +1,4 @@
+import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { rememberCanvas } from '../recentCanvas'
 import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
@@ -91,7 +92,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       const { data } = await StudioChaptersService.chapterCanvasCreate({ projectId, chapterId: chapter.id, requestId })
       if (!data) throw new Error(uiText("创建结果未知"))
       sessionStorage.removeItem(storageKey)
-      if (frame.current) navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${data.id}`)
+      if (frame.current) navigate(chapterCanvasLocation(projectId, chapter.id, data.id))
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 422) {
         sessionStorage.removeItem(storageKey)
@@ -111,7 +112,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const contextId = view?.context
   useEffect(() => {
     if (!draft?.delivered || !draft.canvas_id || deliveredMismatch || draft.id !== draftId?.replace(/-/g, '')) return
-    navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${encodeURIComponent(draft.canvas_id)}`, { replace: true })
+    navigate(chapterCanvasLocation(projectId, chapter.id, draft.canvas_id), { replace: true })
   }, [draft, projectId, chapter.id, navigate, draftId, deliveredMismatch])
   const context = draft?.scenes.find(scene => scene.id === contextId)
   const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {

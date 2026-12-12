@@ -1,5 +1,5 @@
 import { StudioChaptersService } from '../../../../services/generated'
-import { chapterLocation } from '../../directing/chapterNavigation'
+import { chapterCanvasLocation, chapterLocation } from '../../directing/chapterNavigation'
 
 type Opened = { chapterId: string; id: string; kind: 'draft' | 'canvas' }
 export const storageKey = (projectId: string) => 'project-recent-canvases:' + projectId
@@ -35,7 +35,7 @@ export async function recentCanvas(projectId: string) {
       const { data } = await StudioChaptersService.chapterCanvasList({ ...scope, focus })
       const canvas = data?.items.find(item => item.id === focus)
       if (canvas) return { name: canvas.name, draft: false,
-        href: `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(focus)}` }
+        href: chapterCanvasLocation(projectId, chapterId, focus) }
     } catch { /* 失效或无权访问时继续核对更早的记录。 */ }
   }
 }

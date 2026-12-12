@@ -4,7 +4,7 @@ import { useUiText } from '../../../uiText'
 
 export function useStoryboardImpact(draft: DraftRead) {
   const uiText = useUiText()
-  return (changed: string[]) => {
+  return (changed: string[], toggled = new Set<string>()) => {
     const affected = new Set(changed)
     const direct: string[] = []
     const dependent: string[] = []
@@ -12,8 +12,11 @@ export function useStoryboardImpact(draft: DraftRead) {
     for (const scene of draft.scenes) {
       const linked = scene.predecessor_id && affected.has(scene.predecessor_id)
       if (linked) affected.add(scene.id)
+      const selectionLinked = scene.predecessor_id && toggled.has(scene.predecessor_id)
+      if (selectionLinked) toggled.add(scene.id)
+      const revoke = toggled.has(scene.id) && draft.waiting_scene_ids?.includes(scene.id)
       if (!draft.runs?.some(run => run.scene_id === scene.id) && !draft.waiting_scene_ids?.includes(scene.id)) continue
-      const group = changed.includes(scene.id) ? direct : linked ? dependent : retained
+      const group = changed.includes(scene.id) || (revoke && !selectionLinked) ? direct : linked || revoke ? dependent : retained
       group.push(scene.title)
     }
     if (!direct.length && !dependent.length) return true

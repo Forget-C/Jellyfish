@@ -1,3 +1,4 @@
+import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
@@ -63,7 +64,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
-  const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
+  const canvasPath = (id: string) => chapterCanvasLocation(projectId, chapterId, id)
   const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
@@ -82,12 +83,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     try {
       const { data } = await send()
-      if (data) { onUpdate(data, started); setRetrySave(false) }
+      if (data) { onUpdate(data, started); setRetrySave(false); return true }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
-  const extract = (ids: string[]) => void update(() => StudioChaptersService.extractStoryboardObjectBatch({
+  const extract = (ids: string[]) => update(() => StudioChaptersService.extractStoryboardObjectBatch({
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
   }))
@@ -119,9 +120,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }
   const confirmImpact = useStoryboardImpact(draft)
   const saveScenes = async (scenes: DraftRead['scenes']) => {
+    const toggled = new Set(scenes.filter((scene, i) => scene.selected !== draft.scenes[i].selected).map(scene => scene.id))
     const changed = scenes.filter((scene, i) => scene.predecessor_id !== draft.scenes[i].predecessor_id ||
-      scene.continuity_text !== draft.scenes[i].continuity_text)
-    if (await confirmImpact(changed.map(item => item.id))) await autosave(scenes, 'configure')
+      scene.continuity_text !== draft.scenes[i].continuity_text ||
+      (scene.predecessor_id && scene.continuity_text && toggled.has(scene.predecessor_id)))
+    if (await confirmImpact(changed.map(item => item.id), toggled)) await autosave(scenes, 'configure')
   }
   const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, task_id: taskId },
@@ -177,7 +180,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <PageToolbar>
       {progress && summary}
       {!progress && <Button disabled={busy} onClick={() => showCross(true)}>{uiText("跨场对象")}</Button>}
-      {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
+      {!progress && <ObjectBatchButton error={error} draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
       {progress && (!!authorized.length || draft.runs?.some(item => item.status === 'queued')) &&

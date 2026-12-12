@@ -47,8 +47,8 @@ function extractionStatus(draft: DraftRead, scene: DraftScene) {
 }
 
 /** 默认只勾选从未提取的场次，已确认和待采用的结果均须明确选择重提。 */
-export function ObjectBatchButton({ draft, busy, extract }: {
-  draft: DraftRead; busy: boolean; extract: (ids: string[]) => void
+export function ObjectBatchButton({ draft, busy, extract, error }: {
+  draft: DraftRead; busy: boolean; error: string; extract: (ids: string[]) => Promise<boolean | undefined>
 }) {
   const uiText = useUiText()
   const [ids, setIds] = useState<string[]>()
@@ -61,11 +61,12 @@ export function ObjectBatchButton({ draft, busy, extract }: {
     </Button>
     <Modal open={!!ids} title={uiText("批量提取对象")} okText={uiText("提取所选（{{count}} 场）", { count })}
       okButtonProps={{ disabled: !count || busy }} cancelText={uiText("取消")} onCancel={() => setIds(undefined)}
-      onOk={() => { if (ids?.length) extract(ids); setIds(undefined) }}>
+      onOk={async () => { if (ids?.length && await extract(ids)) setIds(undefined) }}>
+      {error && <p role="alert">{error}</p>}
       <p>{uiText("仅生成候选，确认采用前保留现有对象与分镜。")}</p>
       <Space direction="vertical">{selected.map(item => {
         const status = extractionStatus(draft, item)
-        return <Checkbox key={item.id} checked={ids?.includes(item.id)} disabled={status === '提取中'}
+        return <Checkbox key={item.id} checked={ids?.includes(item.id)} disabled={busy || status === '提取中'}
           aria-label={uiText(status ? "重新提取 · {{scene}}" : "提取 · {{scene}}", { scene: item.title })}
           onChange={event => setIds(event.target.checked ? [...(ids ?? []), item.id] : ids?.filter(id => id !== item.id))}>
           {item.title}{status && ' · ' + uiText(status)}

@@ -2,7 +2,7 @@ import { uiText } from '../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { type NavigateFunction } from 'react-router-dom'
 import { StudioChaptersService, type TaskSourceRead } from '../../../services/generated'
-import { chapterLocation } from '../directing/chapterNavigation'
+import { chapterCanvasLocation, chapterLocation } from '../directing/chapterNavigation'
 import { generationCanvasLocation } from '../generationCanvas/navigation'
 import { StudioEntitiesApi } from '../../../services/studioEntities'
 import type { TaskUiItem } from './taskUiStore'
@@ -39,7 +39,7 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
     navigateTo = projectId && chapterId && source.sequence_id
       ? `/projects/${projectId}/chapters/${chapterId}/sequences/${source.sequence_id}/canvas-workbench?canvas=${source.canvas_id}&${query}`
       : projectId && chapterId
-        ? `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(source.canvas_id)}${query.size ? '?' + query : ''}`
+        ? `${chapterCanvasLocation(projectId, chapterId, source.canvas_id)}${query.size ? '?' + query : ''}`
         : !projectId ? generationCanvasLocation(source.canvas_id, query) : null
   }
   else if (kind === 'deleted_canvas') navigateTo = null

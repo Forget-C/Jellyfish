@@ -285,6 +285,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
         affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
+        suspended = missing_continuity(content)
+        row.waiting_authorizations = [key for key in row.waiting_authorizations or [] if key not in suspended]
     if not row.revision:
         row.name = chapter.allocate_canvas_name()
     row.revision += 1
