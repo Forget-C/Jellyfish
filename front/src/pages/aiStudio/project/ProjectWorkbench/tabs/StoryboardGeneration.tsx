@@ -23,7 +23,7 @@ import type { SaveDraftScenes } from './useStoryboardAutosave'
 type Props = {
   temporary: ReturnType<typeof useStoryboardTemporary>
   sceneId?: string
-  onScene: (id: string) => void
+  onScene: (id: string, configure?: boolean) => void
   autosave: SaveDraftScenes
   blocked: boolean
   projectId: string
@@ -54,6 +54,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
       ? [{ scene: run.scene_id, number: i + 1 }] : []
   }) ?? []) ?? []
+  for (const [scene, numbers] of Object.entries(draft.unselected_edits ?? {})) {
+    for (const number of numbers.length ? numbers : [0]) unsavedShots.push({ scene, number })
+  }
   const ready = !draft.expired_reference_ids?.length
     && draft.runs?.every(run => run.review_status === 'passed')
   const dirty = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
@@ -207,9 +210,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <Modal open={discardOpen} title={uiText("尚未应用的镜头描述")}
       cancelText={uiText("返回处理")} okText={uiText("放弃这些修改并创建画布")}
       okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver()}
-      onCancel={() => { setDiscardOpen(false); if (unsavedShots[0]) onScene(unsavedShots[0].scene) }}>
+      onCancel={() => { setDiscardOpen(false); if (unsavedShots[0]) onScene(unsavedShots[0].scene, !!draft.unselected_edits?.[unsavedShots[0].scene]) }}>
+      {!!Object.keys(draft.unselected_edits ?? {}).length && <p>{uiText("未勾选场次仍有修改，重新勾选后可继续处理。")}</p>}
       {unsavedShots.map(item => <p key={item.scene + ':' + item.number}>
-        {draft.scenes.find(scene => scene.id === item.scene)?.title} · {uiText("镜头")} {item.number}
+        {draft.scenes.find(scene => scene.id === item.scene)?.title} · {item.number ? uiText("镜头") + ' ' + item.number : uiText("未发送意见")}
       </p>)}
     </Modal>
     {unknown && <Alert type="warning" message={uiText("发起结果未知，请核实原请求")} action={
@@ -235,6 +239,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && submission}
+      {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
+        message={uiText("项目参考已失效，请更新对象参考")} action={<Space wrap>
+          {selected.filter(scene => draft.expired_reference_ids?.includes(scene.id)).map(scene =>
+            <Button key={scene.id} disabled={busy} onClick={() => onContext(scene.id)}>
+              {uiText("更新「{{scene}}」的对象参考", { scene: scene.title })}
+            </Button>)}
+        </Space>} />}
       {error && !unknown && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
       {draft.scenes.map((scene, index) => {
         if (scene !== (progress ? current?.scene : configured)) return null
@@ -249,7 +260,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
           {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&
             <Alert type="warning" message={uiText("视频模型「{{model}}」不可用，已完成的分镜可保留，生成视频前请更换模型。", { model: context?.model_name })} />}
-          {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
+          {!progress && draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
           {draft.stale_scene_ids?.includes(scene.id) && <>
             <Alert type="warning" message={draft.blocked_scenes?.[scene.id] || uiText("依据已变化，请重新生成")} />
             {!!draft.comparison_shots?.[scene.id]?.length && <details>

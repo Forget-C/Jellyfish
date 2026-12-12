@@ -44,6 +44,13 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     } catch (cause) {
       if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
         clear()
+        if (cause.status === 409 && latestDraft.current?.id === draftId) {
+          const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+          if (data && latestDraft.current?.id === draftId) {
+            update(data)
+            if (data.expired_reference_ids?.length) return
+          }
+        }
         throw cause
       }
       setUnknown({ key, body: requestBody })
@@ -137,7 +144,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   const readOnly = !!active && (!access?.editable || delivering)
   const notice = active && <>
     {error && <Alert type="warning" message={error} />}
-    {!delivering && draft?.delivery_failed && <Alert type="error" showIcon message={uiText("创建画布失败，分镜成果已保留。")} />}
+    {!delivering && draft?.delivery_failed && !draft.expired_reference_ids?.length && <Alert type="error" showIcon message={uiText("创建画布失败，分镜成果已保留。")} />}
     {verifying && <Alert type="info" showIcon message={uiText("正在确认画布创建结果")} />}
     {!verifying && delivering && showProgress && <Alert type="info" showIcon message={uiText("正在创建画布…")} />}
     {!delivering && access && !access.editable && <Alert showIcon type="info"

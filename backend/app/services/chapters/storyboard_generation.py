@@ -216,8 +216,10 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             draft.blocked_scenes[key] = '待核对承接，请补选前场或修改承接依据'
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(
         Task.id.in_(task_ids.values())))).all()} if task_ids else {}
+    inputs = (row.temporary_edits or {}).get('inputs', {})
+    edited = set(inputs.get('descriptions', {})) | set(inputs.get('opinions', {}))
     for scene in draft.scenes:
-        if not scene.selected or scene.id not in task_ids:
+        if scene.id not in task_ids or (not scene.selected and task_ids[scene.id] not in edited):
             continue
         scene_id, task_id = scene.id, task_ids[scene.id]
         task = tasks[task_id]
@@ -246,6 +248,12 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             ) for item in candidate['review_draft']['shots']] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
         ))
+    failure = row.delivery_request or {}
+    if failure.get('blocked_task') and set(failure['task_ids']) == {task_ids.get(s.id) for s in draft.scenes if s.selected}:
+        for run in runs:
+            if run.task_id == failure['blocked_task']:
+                run.review_status = 'blocked'
+                run.error = failure['message']
     missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}
     if missing and draft.canvas_id:
         # 每场取最近一次成功候选供对照，不把迟到的旧结果恢复为可交付任务。
@@ -264,6 +272,16 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     if row.temporary_edits:
         saved = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
         draft.temporary_edits = storyboards.applicable_inputs(draft, saved, row.temporary_edits['tasks'])
+        # 未勾选的场次仍保留原任务，暂存内容也应随任务保留，但不计入当前进度。
+        selected = {scene.id for scene in draft.scenes if scene.selected}
+        draft.unselected_edits = {key: shots for key, shots in draft.unapplied_edits().items() if key not in selected}
+        draft.runs = [run for run in runs if run.scene_id in selected]
+        for scene in draft.scenes:
+            if not scene.selected and scene.id in task_ids:
+                task_id = task_ids[scene.id]
+                for source in (draft.temporary_edits, saved):
+                    source.descriptions.pop(task_id, None)
+                    source.opinions.pop(task_id, None)
         draft.outdated_edits = draft.temporary_edits != saved
     return draft
 
@@ -281,7 +299,14 @@ async def save_temporary_edits(db: AsyncSession, project_id: str, chapter_id: st
         return saved
     if body.inputs.version != version or storyboards.applicable_inputs(draft, body.inputs, row.task_ids or {}) != body.inputs:
         raise HTTPException(409, '临时编辑或候选已变化，请核对后再保存')
-    row.temporary_edits = {'inputs': saved.model_dump(mode='json'), 'tasks': dict(row.task_ids or {})}
+    stored = saved.model_dump(mode='json')
+    for scene_id in draft.unselected_edits:
+        task_id = row.task_ids[scene_id]
+        for kind in ('opinions', 'descriptions'):
+            previous = row.temporary_edits['inputs'][kind]
+            if task_id in previous:
+                stored[kind][task_id] = previous[task_id]
+    row.temporary_edits = {'inputs': stored, 'tasks': dict(row.task_ids or {})}
     row.record_action()
     return saved
 

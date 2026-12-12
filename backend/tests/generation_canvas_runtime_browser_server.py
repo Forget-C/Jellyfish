@@ -117,7 +117,7 @@ class ControlledModel:
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
-        if args.get('script_text') == '空镜。':
+        if args.get('script_text') == '空镜。' or args.get('script_text') == control.get('invalid_excerpt_text') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'invalid', 'excerpt': '原文不存在的场景'}]}))
         if 'shooting_preparation' in args and args['script_text'] == '序。窗外大雨。':
             return SimpleNamespace(content=json.dumps({'issues': [{'id': 'light', 'kind': 'optional',
@@ -559,7 +559,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('pause_worker', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

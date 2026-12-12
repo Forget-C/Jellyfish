@@ -180,6 +180,21 @@ class DraftRead(DivisionFields):
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None
     outdated_edits: bool = False
+    unselected_edits: dict[str, list[int]] = Field(default_factory=dict)
+
+    def unapplied_edits(self) -> dict[str, list[int]]:
+        """按场次列出与当前候选不同的镜头序号，待发送意见没有镜头序号。"""
+        if not self.temporary_edits:
+            return {}
+        result = {}
+        for run in self.runs:
+            edits = self.temporary_edits.descriptions.get(run.task_id, {})
+            changed = [i + 1 for i, text in enumerate(run.descriptions)
+                       if str(i) in edits and edits[str(i)] != text]
+            opinion = self.temporary_edits.opinions.get(run.task_id)
+            if changed or (opinion and opinion.text.strip()):
+                result[run.scene_id] = changed
+        return result
 
 
 def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str, str]) -> TemporaryInputs:

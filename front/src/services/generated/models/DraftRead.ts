@@ -38,4 +38,5 @@ export type DraftRead = {
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);
     outdated_edits?: boolean;
+    unselected_edits?: Record<string, Array<number>>;
 };

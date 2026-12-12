@@ -1,0 +1,196 @@
+import { createHash } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = await browserOutput('jellyfish-delivery-repair-')
+const api = 'http://127.0.0.1:8718', studio = `${api}/api/v1/studio`, origin = 'http://127.0.0.1:4718'
+const project = 'canvas-project', chapter = 'repair-chapter'
+const excerpt = '阿青进门。阿青换装。阿青离场。尾声。'
+const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'),
+    CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
+    CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8718' }, stdio: ['ignore', 'pipe', 'pipe'],
+})
+captureBackend(backend, output)
+let server, browser
+const cleanup = browserCleanup(() => ({ browser, server, backend }))
+let editorWindow
+const request = async (url, method = 'GET', body) => {
+  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(editorWindow && { 'X-Storyboard-Window': editorWindow }) }, body: body && JSON.stringify(body) })
+  assert.ok(response.ok, await response.clone().text())
+  return (await response.json()).data
+}
+try {
+  let ready = false
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (backend.exitCode !== null) throw new Error('isolated backend exited')
+    try { if ((await fetch(`${studio}/generation-canvases`)).ok) { ready = true; break } } catch {}
+    await delay(250)
+  }
+  assert.ok(ready)
+  await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '码头', raw_text: excerpt })
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4718, strictPort: true, proxy: { '/api': api } } })
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
+  const page = await browser.newPage()
+  page.setDefaultTimeout(15000)
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const base = studio + '/chapters/' + chapter
+  const query = '?project_id=' + project
+  const create = page.getByRole('button', { name: '创建画布', exact: true })
+  const scenes = ['开场', '转场', '离场'].map((title, i) => ({
+    id: 'scene-' + i, title, selected: i !== 1, span: { start: i * 5, end: i * 5 + 5 },
+  }))
+  const until = async (url, ready) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const data = await request(url)
+      if (ready(data)) return data
+      await delay(150)
+    }
+    assert.fail('等待任务超时 ' + url)
+  }
+  const id = crypto.randomUUID()
+  const path = base + '/storyboard-drafts/' + id
+  const draft = await request(path + query, 'PUT', { revision: 0, name: '局部重做',
+    stage: 'configure', source_version: createHash('sha256').update(excerpt).digest('hex'), scenes })
+  const noted = await request(path + '/context' + query, 'PUT', { revision: draft.revision, scene_id: 'scene-0',
+    shooting_notes: [{ id: 'shared', choice: 'adopt', text: '全程采用低机位' }] })
+  await request(path + '/object-batch' + query, 'POST', { revision: noted.revision, request_id: crypto.randomUUID(),
+    targets: { 'scene-0': null, 'scene-2': null } })
+  const review = path + '/cross-scene-objects' + query
+  const { items, revision } = await until(review, data => data.items.length === 2)
+  const decisions = Object.fromEntries(items.map(({ task_id, candidate }, i) => [candidate.id, {
+    task_id, story_id: items[0].candidate.id, asset_id: i ? 'costume-character' : 'object-browser-character',
+    image_file_id: i ? 'costume-image' : 'object-browser-image',
+  }]))
+  await request(review, 'POST', { revision, decisions })
+  const configured = await request(path + '/video-model' + query, 'PUT', {
+    revision: (await request(path + query)).revision, model_id: 'story-video-model',
+  })
+  await request(path + '/generate' + query, 'POST', { revision: configured.revision })
+  const initial = await until(path + query, data => data.runs.length === 2 && data.runs.every(run => run.review_status === 'passed'))
+  const address = origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id
+  const button = name => page.getByRole('button', { name, exact: true })
+  const list = base + '/canvases' + query
+  page.on('request', req => { editorWindow ||= req.headers()['x-storyboard-window'] })
+  await request(path + '/temporary-edits' + query, 'PUT', { revision: initial.revision, inputs: {
+    version: 0, opinions: {}, descriptions: { [initial.runs[0].task_id]: { 0: '临时开场' } },
+  } })
+  const narrowed = await request(path + query, 'PUT', { revision: initial.revision,
+    stage: 'configure', source_version: draft.source_version, scenes: scenes.map(scene => ({ ...scene, selected: scene.id === 'scene-2' })) })
+  await assert.rejects(request(path + '/deliver' + query, 'POST', { defer: true, canvas_id: initial.canvas_id,
+    revision: narrowed.revision, task_ids: [initial.runs[1].task_id] }), /请先核对尚未应用的镜头描述/)
+  await page.goto(address)
+  await create.click()
+  await page.getByText('开场 · 镜头 1', { exact: true }).waitFor()
+  await button('返回处理').click()
+  const firstScene = page.getByRole('checkbox', { name: '开场', exact: true })
+  assert.equal(await firstScene.isChecked(), false)
+  await firstScene.click()
+  await page.locator('input[aria-label="开场"]:checked').waitFor()
+  await button('分镜生成').click()
+  await create.waitFor()
+  const choose = title => page.getByRole('navigation', { name: '场次进度' }).getByRole('button').filter({ hasText: title }).click()
+  const field = title => page.getByLabel(title + '镜头 1 描述')
+  const expand = async title => {
+    if (!await field(title).isVisible()) await page.getByText(/^镜头 1 · /).click()
+    await field(title).waitFor()
+  }
+  const discard = button('放弃这些修改并创建画布')
+  await choose('开场')
+  await expand('开场')
+  assert.equal(await field('开场').inputValue(), '临时开场')
+  const images = studio + '/entities/character/costume-character/images'
+  const image = images + '/' + (await request(images)).items[0].id
+  const replace = file_id => request(image, 'PATCH', { file_id })
+  await replace('object-browser-image')
+  await create.click()
+  await discard.click()
+  await button('更新「离场」的对象参考').waitFor()
+  assert.equal(await create.count(), 0)
+  assert.equal(await button('重试创建').count(), 0)
+  assert.equal((await request(list)).pagination.total, 0)
+  await replace('costume-image')
+  await page.reload()
+  await create.click()
+  const control = body => request(api + '/test/runtime-controls', 'POST', body)
+  await control({ pause_worker: true })
+  await discard.click()
+  await until(path + query, state => state.delivering)
+  await replace('object-browser-image')
+  await control({ pause_worker: false })
+  const rejected = await until(path + query, state => !state.delivering)
+  assert.deepEqual(rejected.expired_reference_ids, ['scene-2'])
+  assert.equal(rejected.delivery_failed, false, '引用失效应进入修正流程，不应显示直接重试')
+  await button('更新「离场」的对象参考').waitFor()
+  assert.equal(await button('重试创建').count(), 0)
+  assert.equal((await request(list)).pagination.total, 0)
+  await button('更新「离场」的对象参考').click()
+  await button('更新参考图').click()
+  await button('确认采用').click()
+  await page.getByText('保留成果 · 开场', { exact: true }).waitFor()
+  await button('确认改稿').click()
+  await control({ invalid_excerpt_text: '阿青离场。' })
+  await button('生成剩余分镜（1 场）').click()
+  await choose('离场')
+  await button('重试本场').waitFor()
+  assert.equal(await create.count(), 0)
+  assert.equal((await request(list)).pagination.total, 0)
+  const broken = await request(path + query)
+  assert.equal(broken.runs[1].status, 'failed')
+  assert.equal(broken.runs[0].task_id, initial.runs[0].task_id)
+  await assert.rejects(request(path + '/deliver' + query, 'POST', {
+    defer: true, canvas_id: initial.canvas_id, revision: broken.revision, task_ids: broken.runs.map(run => run.task_id),
+    discard_edits_version: broken.temporary_edits.version,
+  }), /离场.*请先核对分镜审查问题/)
+  await control({ invalid_excerpt_text: '' })
+  await button('重试本场').click()
+  await create.waitFor()
+  const repaired = await request(path + query)
+  assert.equal(repaired.canvas_id, initial.canvas_id)
+  assert.equal(repaired.runs[0].task_id, initial.runs[0].task_id)
+  assert.notEqual(repaired.runs[1].task_id, initial.runs[1].task_id)
+  assert.equal(repaired.runs[1].context.objects[0].image_file_id, 'object-browser-image')
+  await choose('离场')
+  await expand('离场')
+  await field('离场').fill('临时离场')
+  await create.click()
+  for (const name of ['开场', '离场']) await page.getByText(name + ' · 镜头 1', { exact: true }).waitFor()
+  await button('返回处理').click()
+  await expand('开场')
+  assert.equal(await field('开场').inputValue(), '临时开场')
+  await create.click()
+  await discard.click()
+  await page.waitForURL('**/canvases/' + initial.canvas_id)
+  const { document } = await request(studio + '/generation-canvases/' + initial.canvas_id + query)
+  const { storyboard, cards, display_titles } = document
+  assert.equal((await request(list)).pagination.total, 1)
+  assert.doesNotMatch(JSON.stringify(document), /临时开场|临时离场/)
+  assert.equal(cards.filter(card => card.type === 'content.basis' && card.text === excerpt).length, 1)
+  assert.deepEqual(storyboard.scenes.map(scene => scene.title), ['开场', '转场', '离场'])
+  assert.deepEqual(storyboard.scenes.map(scene => scene.task_id), [initial.runs[0].task_id, null, repaired.runs[1].task_id])
+  assert.match(display_titles['card:' + storyboard.scenes[1].card_id], /未生成/)
+  const notes = cards.filter(card => card.text === '全程采用低机位')
+  assert.equal(notes.length, 1)
+  assert.deepEqual(storyboard.origins[notes[0].id].applicability.shot_ids, storyboard.shots.map(shot => shot.shot_id))
+  assert.equal(storyboard.objects.length, 1)
+  const [shared] = storyboard.objects
+  for (const shot of storyboard.shots) {
+    assert.deepEqual(shot.segments.map(segment => segment.object_ids), [[shared.object_id]])
+    assert.deepEqual(shot.reference_uses.map(use => use.object_id), [shared.object_id])
+    const ref = cards.find(card => card.id === (shot.reference_overrides?.[shared.object_id] || shared.reference_card_id))
+    assert.equal(ref.name_binding.card_id, shared.description_card_id)
+  }
+  console.log('Chapter delivery repair passed')
+} catch (error) {
+  console.error(output)
+  throw error
+} finally { await cleanup() }
