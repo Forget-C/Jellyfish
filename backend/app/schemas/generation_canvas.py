@@ -1274,6 +1274,12 @@ class CanvasCardOutputs(BaseModel):
     candidates: list[CanvasResolvedOutput]
 
 
+class PromptBasisStatus(PromptBasis):
+    """本次复核看到的指纹，缺失来源仅提示，不阻止生成。"""
+    changed: bool
+    missing: bool
+
+
 class CanvasCompiledInput(BaseModel):
     """单次展开与实际使用映射，媒体位置为实际提交子集内的序号。"""
     card_id: str
@@ -1282,6 +1288,7 @@ class CanvasCompiledInput(BaseModel):
     used: list[CanvasResolvedOutput] = Field(default_factory=list)
     media: list[CanvasResolvedOutput] = Field(default_factory=list)
     video_media: VideoMediaInput | None = None
+    prompt_basis_status: list[PromptBasisStatus] = Field(default_factory=list, exclude_if=lambda value: not value)
     automatic_subject_images: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     mapping: list[CanvasSourceMapping | NamedImageMapping] = Field(default_factory=list)
     diagnostics: list[CanvasDiagnostic] = Field(default_factory=list)

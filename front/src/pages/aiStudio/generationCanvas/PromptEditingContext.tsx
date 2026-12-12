@@ -1,6 +1,8 @@
 import { createContext } from 'react'
 import type { GenerationCard } from './graphRules'
 
+export const PromptBasisAnalysisContext = createContext<(cardId: string, sourceId: string) => void>(() => undefined)
+
 /** The workspace protects local prompt drafts from navigation and execution. */
 export const PromptEditingContext = createContext<(cardId: string, editing: boolean) => void>(() => undefined)
 

@@ -1,5 +1,5 @@
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Input, Select, Spin, type InputRef } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
@@ -79,8 +79,9 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
+  basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
   highlight?: AssistantHighlight
@@ -870,9 +871,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     : selectedCards.length ? ['帮我优化这张卡的提示词', '帮我看看选中的素材适合怎么用']
       : cards.length ? ['帮我梳理画布上的素材和生成方向', '帮我检查当前画布的提示词']
         : ['帮我构思一张起始画面', '帮我拟一版图片生成提示词']
-  const openDrawer = () => {
+  const openDrawer = (locateSelection = true) => {
     panelOpen.current = true
     setOpen(true)
+    if (!locateSelection) return
     const cardId = selectedCards[0]
     if (!cardId || !window.matchMedia('(min-width: 801px)').matches) return
     requestAnimationFrame(() => {
@@ -881,6 +883,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       if (graph && card && card.getBoundingClientRect().right > graph.getBoundingClientRect().right) onLocate(cardId)
     })
   }
+  useImperativeHandle(basisAnalysis, () => (cardId, sourceId) => {
+    openDrawer(false)
+    addCardReferences([cardId, ...cards.filter(card => card.id === sourceId).map(card => card.id)])
+    const question = uiText('请分析创作依据 {{source}} 的变化或缺失对生成卡 {{target}} 提示词的影响，先给出建议。', { source: sourceId, target: cardId })
+    updateDraft(draft ? draft + '\n' + question : question)
+  })
   const fillSuggestion = (text: string) => {
     updateDraft(text)
     composer.current?.querySelector('textarea')?.focus()
@@ -940,7 +948,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   return <div className="canvas-assistant-dock" data-open={open}>
     <WorkbenchIconButton ref={trigger} label={uiText(open ? "收起画布助手" : "打开画布助手")} icon={<CommentOutlined />}
       aria-expanded={open} aria-controls={open ? panelId : undefined}
-      onClick={open ? close : openDrawer} />
+      onClick={open ? close : () => openDrawer()} />
     {open && <aside ref={panel} id={panelId} className="canvas-assistant-panel" tabIndex={-1} aria-label={uiText("画布助手")}
       onKeyDown={event => {
         if (!resetOpen && event.key === 'Escape' && !event.nativeEvent.isComposing && !(event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) {

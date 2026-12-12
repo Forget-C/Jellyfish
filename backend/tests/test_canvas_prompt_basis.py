@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from tests.test_generation_canvas_checks import save_canvas
+from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
@@ -63,6 +64,7 @@ async def test_prompt_basis_review_does_not_regenerate(runtime, monkeypatch):
     note['text'] = '黄昏'
     await save()
     assert await changes() == {'note'} and not await changes('other')
+    shot['visible_result']['authorship'] = 'user'
     note['text'] = '雨中'
     await save()
     assert not await changes()
@@ -84,3 +86,39 @@ async def test_prompt_basis_review_does_not_regenerate(runtime, monkeypatch):
     assert await changes() == {'shot'}
     assert not provider_calls
     assert not (await client.get(url + '/runtime')).json()['data']['runs']
+
+
+@pytest.mark.asyncio
+async def test_reference_uses_stable_file_and_role(runtime, image_storage):
+    from app.api.v1.routes.studio.files import router
+
+    client, url, doc = runtime.client, runtime.url, runtime.document
+    runtime.app.include_router(router, prefix='/files')
+    files = []
+    for name in ('one', 'two'):
+        response = await client.post('/files/upload', files={'file': (name + '.png', name.encode(), 'image/png')},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        files.append(response.raise_for_status().json()['data']['id'])
+    source = {'id': 'image', 'type': 'content.image', 'file_id': files[0]}
+    binding = {'id': 'start', 'source': {'canvas_id': runtime.canvas_id, 'card_id': 'image',
+        'port_id': 'image', 'position': 0}, 'input_port': 'first_frame'}
+    card = {'id': 'video', 'type': 'model.video', 'prompt_basis': [{'card_id': 'image', 'fingerprint': '0' * 64}],
+            'input_bindings': [binding]}
+    edge = {'id': 'link', 'source_card': 'image', 'source_port': 'image', 'target_card': 'video', 'target_port': 'first_frame'}
+    doc.update(cards=[card, source], edges=[edge], input_order={'video': {'first_frame': ['link']}})
+
+    async def inspect(revision):
+        await save_canvas(client, url, doc, revision)
+        return (await client.get(url + '/cards/video/compile')).raise_for_status().json()['data']['prompt_basis_status'][0]
+
+    card['prompt_basis'][0]['fingerprint'] = (await inspect(1))['fingerprint']
+    binding['id'] = 'same-use'
+    assert not (await inspect(2))['changed']
+    source['file_id'] = files[1]
+    assert (await inspect(3))['changed']
+    source['file_id'] = files[0]
+    assert not (await inspect(4))['changed']
+    binding['input_port'] = 'key_frame'
+    current = (await client.get(url)).json()['data']['document']
+    doc.update(edges=current['edges'], input_order=current['input_order'])
+    assert (await inspect(5))['changed']

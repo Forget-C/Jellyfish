@@ -1,4 +1,13 @@
 {
+  "创作依据有变化（{{count}}）": "Sources changed ({{count}})",
+  "复核或解除创作依据不会改写提示词，也不会解除素材引用。": "Reviewing or unlinking a source keeps the prompt and media references unchanged.",
+  "来源缺失": "Source missing",
+  "来源已变化": "Source changed",
+  "保留当前方案": "Keep current version",
+  "请助手分析": "Ask assistant to analyze",
+  "创作依据缺失": "Creative source missing",
+  "创作依据已变化": "Creative source changed",
+  "请分析创作依据 {{source}} 的变化或缺失对生成卡 {{target}} 提示词的影响，先给出建议。": "Review how changes to or loss of source {{source}} affect the prompt on generation card {{target}}. Suggest changes first.",
   "画幅": "Aspect ratio",
   "原生声音": "Native audio",
   "开启": "On",

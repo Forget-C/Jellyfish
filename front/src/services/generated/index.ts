@@ -527,6 +527,7 @@ export type { ProjectStyleOptionsRead } from './models/ProjectStyleOptionsRead';
 export type { ProjectUpdate } from './models/ProjectUpdate';
 export type { ProjectVisualStyle } from './models/ProjectVisualStyle';
 export type { PromptBasis } from './models/PromptBasis';
+export type { PromptBasisStatus } from './models/PromptBasisStatus';
 export type { PromptCategory } from './models/PromptCategory';
 export type { PromptCategoryOptionRead } from './models/PromptCategoryOptionRead';
 export type { PromptDocument } from './models/PromptDocument';

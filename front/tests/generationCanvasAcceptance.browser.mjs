@@ -91,8 +91,19 @@ try {
   const runtime = async () => (await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data
   const sources = page.getByRole('dialog', { name: '创作依据', exact: true })
   const review = async () => card.getByRole('button', { name: /创作依据/ }).click()
+  let assistantCalls = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/turns')) assistantCalls++
+  })
   await review()
   await sources.getByText('来源缺失', { exact: true }).waitFor()
+  await sources.getByRole('button', { name: '请助手分析' }).first().click()
+  const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
+  await composer.waitFor()
+  assert.match(await composer.inputValue(), /请分析创作依据 idea/)
+  await page.getByRole('button', { name: '关闭画布助手' }).click()
+  assert.equal(assistantCalls, 0)
+  await review()
   await sources.getByRole('button', { name: '保留当前方案' }).first().click()
   await sources.getByRole('button', { name: '完成' }).click()
   await closeCanvasDetails(page)
