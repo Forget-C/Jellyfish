@@ -34,11 +34,11 @@ def standard_rows(standards, canvas_id, target_id, category, unavailable):
         ), requirement
 
 
-def requirement_items(document, target, card, basis, unavailable):
+def requirement_items(document, target, card, basis, unavailable, *, focus=None):
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
     compiled = basis.input
-    standards = list(applicable_requirements(document, target, 'pre'))
+    standards = [(target, focus)] if focus else list(applicable_requirements(document, target, 'pre'))
     if not standards:
         return items, observations
     context = {
@@ -52,8 +52,12 @@ def requirement_items(document, target, card, basis, unavailable):
     for item, requirement in standard_rows(standards, document.id, target.id, 'requirements', unavailable):
         key = item.id
         observation = {**context, 'requirements': [requirement]}
-        item.enabled = 'requirements' in card.enabled_categories and key not in card.disabled_items
+        if focus:
+            item.label = requirement['origin'] = focus.source
+        else:
+            item.enabled = 'requirements' in card.enabled_categories and key not in card.disabled_items
         item.input_stamp = digest(observation)
+        item.estimated_calls = int(not unavailable)
         items.append(item)
         if not unavailable:
             observations[key] = observation

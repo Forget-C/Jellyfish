@@ -116,14 +116,17 @@ class CanvasPlanningTools:
                 if self.context.production_context.get(card['id'], {}).get('kind') == 'production' and card.get('model_id'):
                     option = await get_canvas_model_option(db, card['model_id'])
                     card = {**card, 'production_model': option.model_dump(mode='json', exclude_none=True)}
-                if snapshot and self.context.production_context.get(card['id'], {}).get('kind') == 'production':
-                    runs = [{'run_id': run.id, 'status': node.status, 'result_set_id': node.result_set_id,
-                             'outputs': [output.model_dump(mode='json', include={'source', 'file_id', 'text', 'modality'})
-                                         for output in node.outputs]}
+                if snapshot and card['type'].startswith('model.') and card['id'] in self.context.target_card_ids:
+                    runs = [{'run_id': run.id, 'node_id': node.id, 'status': node.status, 'result_set_id': node.result_set_id,
+                             'outputs': [dict(position=index, **output.model_dump(
+                                 mode='json', include={'source', 'file_id', 'text', 'modality'}))
+                                         for index, output in enumerate(node.outputs)]}
                             for run in reversed(snapshot.runs) for node in run.nodes if node.card_id == card['id']]
                     reports = await CanvasChecks(db, self.project_id).reports(self.canvas_id, card['id'])
                     card = {**card, 'recent_runs': runs[:3], 'recent_reports': [
-                        {'report_id': report.id, 'results': [item.model_dump(include={'outcome', 'message', 'boundary'})
+                        {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
+                         'position': report.product.position if report.product else None,
+                         'checks': [item.label for item in report.items], 'results': [item.model_dump(include={'outcome', 'message', 'boundary'})
                                                             for item in report.results]} for report in reports[:3]]}
                 enriched.append(card)
         return enriched
