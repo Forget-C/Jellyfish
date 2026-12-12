@@ -12,6 +12,7 @@ from app.schemas.canvas_checks import (
     CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest,
 )
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CheckCard
+from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import (
@@ -58,6 +59,9 @@ def _historical_basis(node: CanvasRunNode, product: CanvasCheckProduct) -> Canva
         config = (original.get('card') or {}).get('config') or {}
         parameters.update({key: config[key] for key in ('seconds', 'ratio', 'target_ratio', 'count', 'resolution_profile')
                            if key in config})
+    if product.modality == 'video':
+        parameters['native_audio_output'] = original.get('native_audio_output')
+        parameters['audio'] = (model.get('params') or {}).get('audio')
     raw = original.get('input') or {}
     try:
         compiled = CanvasCompiledInput.model_validate({**raw, 'card_id': node.card_id, 'revision': product.revision})
@@ -131,7 +135,8 @@ class CanvasPostChecks:
 
     async def _prepare(self, canvas: GenerationCanvas, card_id: str, run_id: str, node_id: str, position: int,
                        *, check_model_id=None, lock_files=False):
-        card, target_id = check_target(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
+        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+        card, target_id = check_target(context, card_id)
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
         output = node.outputs[position]
         if (node.card_id != target_id or node.status not in _RETAINED_STATUSES
@@ -141,23 +146,30 @@ class CanvasPostChecks:
         run = await self.db.get(CanvasRun, run_id)
         model, unavailable = await self.checks.check_model(card, check_model_id)
         preview, requirements = await self.prepare_product(
-            node, position, run.revision, canvas.revision, card, model, unavailable, lock_files=lock_files)
+            node, position, run.revision, canvas.revision, card, model, unavailable,
+            standards=list(applicable_requirements(context.document, context.cards[target_id], 'post')), lock_files=lock_files)
         return card, preview, requirements, model
 
-    async def prepare_product(self, node, position, generated_revision, check_revision, card, model, unavailable, *, lock_files=False):
+    async def prepare_product(self, node, position, generated_revision, check_revision, card, model, unavailable, *,
+                              standards=(), lock_files=False):
         """Derive reports from an immutable product, with either manual or admitted check settings."""
         product = _product(node, node.outputs[position], position, generated_revision, include_text=True)
         basis = _historical_basis(node, product)
         generation = (node.basis or {}).get('card')
+        if standards:
+            basis.basis_hash = digest([basis.basis_hash, [(source.id, standard.model_dump(mode='json'))
+                                                         for source, standard in standards]])
         if product.modality == 'text':
-            items, requirements = text_product_items(basis.input, unavailable=unavailable, generation=generation, canvas_id=node.canvas_id)
+            items, requirements = text_product_items(basis.input, unavailable=unavailable, generation=generation,
+                                                      canvas_id=node.canvas_id, standards=standards)
             reason = unavailable if items else '依据缺失：原生成依据未保留可用的明确文字要求'
             select_product_scope(card, items)
             selected, _ = select_check_items(items, None)
             method, calls = 'text', int(bool(selected and model))
         else:
             items, requirements, reason = await self._visual_items(basis, product, model, unavailable,
-                                                                 generation=generation, canvas_id=node.canvas_id, lock_files=lock_files)
+                                                                 generation=generation, canvas_id=node.canvas_id, standards=standards,
+                                                                 lock_files=lock_files)
             select_product_scope(card, items)
             selected, _ = select_check_items(items, None)
             method, calls = _visual_method(product.modality, selected, requirements)
@@ -167,16 +179,16 @@ class CanvasPostChecks:
                                          estimated_calls=calls, observation_method=method, reason=reason)
         return preview, requirements
 
-    async def _visual_items(self, basis, product, model, unavailable, *, generation, canvas_id, lock_files=False):
+    async def _visual_items(self, basis, product, model, unavailable, *, generation, canvas_id, standards, lock_files=False):
         """Keep missing capabilities and inaccessible project files local to the affected items."""
         reason, sequence_reason = _visual_capability_reasons(model, unavailable, product.modality)
         items, requirements = visual_product_items(basis.input, product.modality, reason, sequence_unavailable=sequence_reason,
-                                                    generation=generation, canvas_id=canvas_id)
+                                                    generation=generation, canvas_id=canvas_id, standards=standards)
         if not items:
             return items, requirements, '依据缺失：原生成依据未保留可核对的视觉要求'
         ready = [item for item in items if item.availability == 'ready']
         if not ready:
-            return items, requirements, reason
+            return items, requirements, next((item.reason for item in items if item.reason), reason)
         references = {requirements[item.id]['reference_file_id'] for item in ready}
         files = await owned_check_files(self.db, self.project_id, (references - {None}) | {product.file_id}, lock=lock_files)
         product_file = files.get(product.file_id)
@@ -220,9 +232,10 @@ class CanvasPostChecks:
         if not preview.items:
             omitted.append(CanvasCheckOmission(item_id=PRODUCT_TEXT_CATEGORY, label=PRODUCT_TEXT_LABEL,
                 source_card_id=preview.basis.target_card_id, status='unavailable', reason=preview.reason))
+        retained = [item for item in preview.items if item.standard and item.enabled and item.availability == 'unavailable']
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
             scope='item' if item_id is not None else 'all', basis=preview.basis, product=preview.product,
-            items=selected, results=[], omitted=omitted, check_model_id=card.check_model_id,
+            items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
             configuration=check_configuration(card, product=True),
             enabled_item_ids=[item.id for item in preview.items if item.enabled], automatic=automatic)
         tasks = {}

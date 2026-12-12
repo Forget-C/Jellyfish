@@ -182,7 +182,15 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       for (const id of ids) {
         const protection = referenceProtection(document, connectionPolicy, id, undefined, ids)
         if (protection) {
-          const model = document.cards?.some(card => card.id === id && card.type?.startsWith('model.'))
+          const source = document.cards?.find(card => card.id === id)
+          if (source?.type === 'content.text') {
+            const targets = [...new Set(protection.blockers.map(item => item.cardId))]
+            const message = uiText("请先替换或解除以下卡片中的引用：{{targets}}", {
+              targets: targets.map(target => document.display_titles?.[`card:${target}`] || cardLabel(target)).join('、'),
+            })
+            return { reason: message, protection: { ...protection, message } }
+          }
+          const model = source?.type?.startsWith('model.')
           const message = model ? uiText("{{message}}。如需保留生成结果，请显示结果卡并断开它与生成卡的连线", { message: protection.message }) : protection.message
           return { reason: message, protection: { ...protection, message } }
         }

@@ -20,8 +20,10 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('check_model', ['qwen3-vl-plus', 'qwen3.8-omni-flash'])
-async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model):
+@pytest.mark.parametrize(('check_model', 'field'), [
+    ('qwen3-vl-plus', 'activity'), ('qwen3.8-omni-flash', 'activity'), ('qwen3-vl-plus', 'change'),
+])
+async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model, field):
     if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     original = tmp_path / 'original.mp4'
@@ -78,7 +80,7 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
             reply = json.dumps({'results': [{
                 'item_id': row['item_id'], 'outcome': 'conforming', 'message': '看见可定位的动作变化',
                 'visible_evidence': '开头红色区域，随后切换为蓝色',
-                'evidence_start_ms': 500, 'evidence_end_ms': 2000 if row['field_id'] == 'activity' else 4000,
+                'evidence_start_ms': 500, 'evidence_end_ms': 2000 if row['field_id'] in ('change', 'activity') else 4000,
             } for row in context['requirements']]})
             if check_model == 'qwen3.8-omni-flash':
                 assert body['model'] == check_model and body['stream'] is True and body['modalities'] == ['text']
@@ -151,20 +153,23 @@ async def test_r04_sends_audio_free_video_and_validates_evidence_ranges(runtime,
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
             document = (await client.get(url)).json()['data']['document']
             document['cards'][1]['activity']['text'] = '修改为先蓝后红'
+            document['cards'][0]['acceptance_requirements'] = [{'id': 'change', 'content': '由红转蓝'}]
             await save_canvas(client, url, document, 2)
             preview = (await client.get(inspection)).json()['data']
             assert preview['observation_method'] == 'video_mixed' and preview['estimated_calls'] == 2
             assert {item['field_id'] for item in preview['items'] if item['category'] == 'R04'} == {'activity', 'empty_space'}
 
+            assert 'native_audio_output' in preview['basis']['parameters'] and 'audio' in preview['basis']['parameters']
             # One request admits just the selected process field.
-            activity = next(item for item in preview['items'] if item['field_id'] == 'activity')
+            activity = next(item for item in preview['items'] if item['field_id'] == field)
             response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': activity['id']})
             assert response.status_code == 200, response.text
             await advance()
             report, = (await client.get(url + '/checks/check/reports')).json()['data']
             assert len(calls) == 1 and report['product']['result_set_id'] == product['result_set_id']
-            assert '先出现红色区域' in str(calls[0][0]) and '修改为先蓝后红' not in str(calls[0][0])
+            expected = '由红转蓝' if field == 'change' else '先出现红色区域'
+            assert expected in str(calls[0][0]) and '修改为先蓝后红' not in str(calls[0][0])
             result, = report['results']
             assert result['outcome'] == 'conforming' and '音轨未核验' in result['boundary']
             media, = result['observed_media']

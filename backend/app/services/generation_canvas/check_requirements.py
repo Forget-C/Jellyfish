@@ -15,6 +15,25 @@ def estimate_calls(items):
     return sum(item.category != 'requirements' for item in enabled) + int(any(item.category == 'requirements' for item in enabled))
 
 
+def standard_rows(standards, canvas_id, target_id, category, unavailable):
+    """前后验收共用条目身份、来源、范围与重要性。"""
+    for source, standard in standards:
+        local = source.id == target_id
+        origin = '局部' if local else '共享'
+        priority = '必须' if standard.importance == 'required' else '建议'
+        key = category + ':' + digest([source.id, standard.id])
+        requirement = dict(item_id=key, origin=origin, source_card_id=source.id, field_id=standard.id, text=standard.content,
+                           **standard.model_dump(mode='json', exclude={'content'}))
+        yield CanvasCheckItem(
+            id=key, category=category, label=f'{origin}要求 · {priority}',
+            source={'canvas_id': canvas_id, 'card_id': source.id,
+                    'port_id': 'check_basis' if local else 'criterion', 'position': 0},
+            field_id=standard.id, requirement=standard.content, standard=standard,
+            enabled=True,
+            availability='unavailable' if unavailable else 'ready', reason=unavailable,
+        ), requirement
+
+
 def requirement_items(document, target, card, basis, unavailable):
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
@@ -30,22 +49,12 @@ def requirement_items(document, target, card, basis, unavailable):
                   for ref in compiled.media],
         'video_media': compiled.video_media.model_dump(mode='json') if compiled.video_media else None,
     }
-    for source, standard in standards:
-        local = source.id == target.id
-        origin = '局部' if local else '共享'
-        priority = '必须' if standard.importance == 'required' else '建议'
-        key = 'requirements:' + digest([source.id, standard.id])
-        requirement = dict(item_id=key, origin=origin, source_card_id=source.id, text=standard.content,
-                           **standard.model_dump(mode='json', exclude={'content'}))
+    for item, requirement in standard_rows(standards, document.id, target.id, 'requirements', unavailable):
+        key = item.id
         observation = {**context, 'requirements': [requirement]}
-        items.append(CanvasCheckItem(
-            id=key, category='requirements', label=f'{origin}要求 · {priority}',
-            source={'canvas_id': document.id, 'card_id': source.id,
-                    'port_id': 'check_basis' if local else 'criterion', 'position': 0},
-            field_id=standard.id, requirement=standard.content, standard=standard,
-            enabled='requirements' in card.enabled_categories and key not in card.disabled_items,
-            availability='unavailable' if unavailable else 'ready', reason=unavailable, input_stamp=digest(observation),
-        ))
+        item.enabled = 'requirements' in card.enabled_categories and key not in card.disabled_items
+        item.input_stamp = digest(observation)
+        items.append(item)
         if not unavailable:
             observations[key] = observation
     return items, observations

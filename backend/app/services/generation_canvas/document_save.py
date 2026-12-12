@@ -100,6 +100,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
                                  {'edge_id': edge.id, 'card_id': edge.target_card, 'port_id': edge.target_port})
     # 最终文档中的实际引用决定保护；同一次保存清理引用即可断线或删来源。
     from app.services.generation_canvas.compiler import prompt_references
+    deleted_text = {key for key, card in previous_cards.items() if card['type'] == 'content.text'} - {card.id for card in document.cards}
     for receiver in document.cards:
         references = [(reference.source, reference.id, path) for reference, path in prompt_references(receiver)] if isinstance(receiver, ModelCard) else [
             (binding.source, binding.id, ['input_bindings', binding.id]) for binding in getattr(receiver, 'input_bindings', [])]
@@ -119,7 +120,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
                                 for edge in previous_document.edges)
             matching = [edge for edge in document.edges if same_source(edge)]
             connected = any(edge.includes_position(source.position) for edge in matching)
-            if source.canvas_id == canvas_id and (was_connected or matching) and not connected:
+            if source.canvas_id == canvas_id and (source.card_id in deleted_text or was_connected or matching) and not connected:
                 raise diagnostic('REFERENCE_IN_USE', '请先清理实际引用再断开或删除来源',
                                  {'card_id': receiver.id, 'segment_id': reference_id, 'path': path})
     previous_pairs = {(edge['source_card'], edge['target_card']) for edge in canvas.document.get('edges', [])}

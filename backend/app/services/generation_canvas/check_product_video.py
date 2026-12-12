@@ -43,7 +43,7 @@ VIDEO_PRODUCT_INSTRUCTIONS = (
     '对于 continuity，visibility 必须说明关键过程为 visible、occluded 或 unknown。'
     '未观察到的部分不能据此判缺失。自然度、情绪效果、提议或艺术偏好只作风险建议。不要判断声音、对白或声画同步。'
     '只返回一个 JSON 对象，results 对每项给 item_id、outcome（conforming、nonconforming、risk 或 indeterminate）、'
-    'message、visible_evidence、evidence_start_ms、evidence_end_ms。即使判为不符合，也需要填写可见证据与起止时间。'
+    'message、改进建议 suggestion、visible_evidence、evidence_start_ms、evidence_end_ms。即使判为不符合，也需要填写可见证据与起止时间。'
     '仅在无法定位证据时填 null 并返回 indeterminate。visible_evidence 是摘要字符串，不能用 moments 或对象代替。'
     '过程项的字段示例（内容与时间须以实际视频为准）：'
     '{"item_id":"原项目编号","outcome":"conforming","message":"核对理由","visible_evidence":"可见特征摘要",'
@@ -142,6 +142,7 @@ class _VideoAnswer(BaseModel):
     item_id: str
     outcome: Literal['conforming', 'nonconforming', 'risk', 'indeterminate']
     message: str = Field(min_length=1, max_length=800)
+    suggestion: str | None = Field(default=None, min_length=1, max_length=4000)
     visible_evidence: str | None = Field(default=None, max_length=500)
     evidence_start_ms: int | None = Field(default=None, strict=True)
     evidence_end_ms: int | None = Field(default=None, strict=True)
@@ -206,8 +207,8 @@ def parse_product_video(observation, content, sequence):
             outcome, message = 'indeterminate', '缺少按时间定位的前态、过程与后态证据，无法判断。'
         elif not valid and (outcome != 'indeterminate' or evidence):
             outcome, message = 'indeterminate', '未取得位于视频区间内、可覆盖多个采样时刻的过程证据。'
-        elif outcome == 'nonconforming' and (observation['incomplete'] or requirement['state'] == STATE_LABELS['proposal']
-                                            or requirement['field_id'] in ('avoid', 'intensity')):
+        elif outcome == 'nonconforming' and (observation['incomplete'] or requirement.get('state') == STATE_LABELS['proposal']
+                                            or not requirement.get('origin') and requirement.get('field_id') in ('avoid', 'intensity')):
             outcome = 'risk'
         if kind and not moments:
             interval = None
@@ -215,5 +216,6 @@ def parse_product_video(observation, content, sequence):
                                                evidence_range=interval, description=evidence if interval else None,
                                                moments=moments)
         results[answer.item_id] = CanvasCheckResult(item_id=answer.item_id, outcome=outcome, message=message,
+                                                    suggestion=answer.suggestion,
                                                     boundary=_video_boundary(requirement), observed_media=[observed])
     return results
