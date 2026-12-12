@@ -164,6 +164,9 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             # 第一张明确解绑，另一个镜头的片段转到第一个镜头作备选。
             owners[first['card_id']]['productions'] = [{'model_card_id': card['id'], 'role': 'alternative'}]
             owners[second['card_id']]['productions'].pop()
+            data['cards'].append({'id': 'manual-video', 'type': 'model.video'})
+            manual_segment = {'model_card_id': 'manual-video', 'role': 'segment'}
+            owners[second['card_id']]['productions'].append(manual_segment)
             data['groups'] = [group for group in data['groups'] if group['kind'] != 'stack']
             for group in data['groups']:
                 group['card_ids'] = [key for key in group['card_ids'] if key not in (card['id'], ungrouped)]
@@ -182,7 +185,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             diff = await read_data(client, 'POST', application + '/diff', choice)
             assert any(item['id'] == card['id'] and item['manually_edited'] for item in diff['modified'])
             assert any(ungrouped in line and '未关联' in line for line in diff['production_changes'])
-            assert any(card['id'] in line and '备选拍法' in line for line in diff['production_changes'])
+            assert any(card['id'] in line and '备选拍法' in line and line.endswith('制作片段 3') for line in diff['production_changes'])
             if overwrite:
                 choice['overwrite_productions'] = True
                 preview = await read_data(client, 'POST', application + '/diff', choice)
@@ -200,6 +203,8 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             for target in (first, second):
                 actual = next(item for item in merged['document']['cards'] if item['id'] == target['card_id'])
                 expected = [{'model_card_id': key, 'role': 'segment'} for key in target['model_card_ids']]
+                if target is second:
+                    expected.insert(1, manual_segment)
                 assert actual['productions'] == (expected if overwrite else owners[target['card_id']]['productions'])
             assert merged['document']['storyboard']['shots'][1]['segments'] == second['segments']
             groups = merged['document']['groups']

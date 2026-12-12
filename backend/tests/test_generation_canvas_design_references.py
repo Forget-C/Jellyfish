@@ -3,8 +3,6 @@ from tests.canvas_urls import canvas_url, seed_scene_canvas
 import pytest
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
-FLAT_CASES = [('criterion', 'standard', 'standard'), ('shot', 'visible_result', 'estimated_duration')]
-
 
 def referenced(canvas_id, field_id='reference', state='proposal'):
     return {'state': state, 'document': {'segments': [{'id': 'before', 'kind': 'text', 'text': '站在 '}, {'id': field_id, 'kind': 'reference', 'source': {'canvas_id': canvas_id, 'card_id': 'brief', 'port_id': 'text', 'position': 0}}, {'id': 'after', 'kind': 'text', 'text': ' 身后'}]}}
@@ -96,13 +94,24 @@ async def test_authored_unconfirmed_token_is_diagnosed_and_escaped_token_is_lite
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind,key,other', FLAT_CASES)
-async def test_flat_design_fields_publish_structured_text_references(canvas_client, kind, key, other):
+async def test_criterion_rejects_legacy_standard_references(canvas_client):
+    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '旧标准引用'})).json()['data']
+    url = canvas_url(f"/canvases/p/{canvas['id']}")
+    document = canvas['document']
+    document['cards'] = [{'id': 'brief', 'type': 'content.text', 'text': '张三'},
+                         {'id': 'design', 'type': 'direction.criterion', 'standard': referenced(canvas['id'])}]
+    denied = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
+    assert denied.status_code == 422 and denied.json()['detail']['code'] == 'INVALID_DOCUMENT'
+
+
+@pytest.mark.asyncio
+async def test_flat_design_fields_publish_structured_text_references(canvas_client):
+    key = 'visible_result'
     client = canvas_client
     canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '表演引用'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = canvas['document']
-    document.update(cards=[{'id': 'brief', 'type': 'content.text', 'text': '张三'}, {'id': 'design', 'type': f'direction.{kind}', key: referenced(canvas['id'])}], edges=[{'id': 'candidate', 'source_card': 'brief', 'source_port': 'text', 'target_card': 'design', 'target_port': 'text'}], input_order={'design': {'text': ['candidate']}})
+    document.update(cards=[{'id': 'brief', 'type': 'content.text', 'text': '张三'}, {'id': 'design', 'type': 'direction.shot', key: referenced(canvas['id'])}], edges=[{'id': 'candidate', 'source_card': 'brief', 'source_port': 'text', 'target_card': 'design', 'target_port': 'text'}], input_order={'design': {'text': ['candidate']}})
     response = await client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
     assert response.status_code == 200, response.text
     output = (await client.get(url + '/cards/design/outputs')).json()['data']['outputs'][0]

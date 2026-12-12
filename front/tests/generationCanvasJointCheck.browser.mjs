@@ -2,6 +2,7 @@ import { browserOutput, browserCleanup, captureBackend } from './browser-runtime
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { readFileSync, readdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -118,21 +119,25 @@ try {
   await preview.waitFor()
   assert.equal(await rows.count(), 2, 'changing the model invalidates only the plan')
   await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  const refreshed = page.waitForResponse(response => response.url().includes('/checks/a/joint?'))
   await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
-  // 一份历史产物失效。只更改公开候选列表，提交和报告仍经过真实执行流程。
-  await dialog.getByRole('tab', { name: '检查记录' }).click()
-  await page.route('**/checks/a/joint*', async route => {
-    const response = await route.fetch()
-    const payload = await response.json()
-    payload.data.products = payload.data.products.filter(row => row.run_id !== versions[1])
-    payload.data.segment_order = []
-    await route.fulfill({ response, json: payload })
-  }, { times: 1 })
-  await dialog.getByRole('tab', { name: '联合验收' }).click()
+  await refreshed
+  // 候选读取后撤下第二份存储对象，历史记录仍在。预览应只标记该项。
+  await dialog.getByRole('button', { name: '按制作片段预填' }).waitFor()
+  const media = join(output, 'media')
+  const right = readFileSync(second)
+  const stored = readdirSync(media).find(name => readFileSync(join(media, name)).equals(right))
+  assert.ok(stored)
+  const path = join(media, stored)
+  renameSync(path, path + '.missing')
+  await preview.click()
   await rows.last().getByText('所选产物已失效，请重新选择').waitFor()
   assert.equal(await rows.count(), 2)
   assert.equal(await preview.isDisabled(), true)
+  assert.equal(await rows.first().getByRole('alert').count(), 0)
+  await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  renameSync(path + '.missing', path)
   await dialog.getByRole('tab', { name: '检查记录' }).click()
   await dialog.getByRole('tab', { name: '联合验收' }).click()
   await preview.click()

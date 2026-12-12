@@ -18,14 +18,15 @@ export function JointCheckPanel() {
   const footer = useContext(CanvasEditorFooter)
   const { projectId, canvasId, cardId, checkModelId, targetId, cardName } = state
   const [choices, setChoices] = useState<CanvasJointChoices>()
+  const [refresh, setRefresh] = useState(0)
   const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
   const [preview, setPlan] = useState<{ basis: string; data: CanvasJointPreview }>()
   const basis = JSON.stringify([state.savedRevision, checkModelId, selected.map(identity)])
   const active = state.tab === 'joint'
   const available = choices?.products ?? []
   const availableIds = new Set(available.map(identity))
-  const missing = selected.some(row => !availableIds.has(identity(row)))
-  const plan = preview?.basis === basis && !(choices && missing) ? preview.data : undefined
+  const missing = !!choices && selected.some(row => !availableIds.has(identity(row)))
+  const plan = preview?.basis === basis && !missing ? preview.data : undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -42,7 +43,7 @@ export function JointCheckPanel() {
       if (current && response.data) setChoices(response.data)
     }).catch(() => { if (current) setError(uiText("读取历史产物失败")) })
     return () => { current = false }
-  }, [projectId, canvasId, cardId, uiText, active, state.savedRevision, checkModelId])
+  }, [projectId, canvasId, cardId, uiText, active, state.savedRevision, checkModelId, refresh])
 
   const suggestions = choices?.segment_order.map(id => available.find(row =>
     row.source.card_id === id && row.generation_status === 'succeeded')) ?? []
@@ -60,7 +61,10 @@ export function JointCheckPanel() {
     try {
       if (!plan) {
         const { data } = await Canvases.canvasJointPreview({ ...options, requestBody: { products, check_model_id: checkModelId } })
-        if (data) setPlan({ basis, data })
+        if (data) {
+          setPlan({ basis, data })
+          if (!data.estimated_calls) setRefresh(value => value + 1)
+        }
       } else {
         const { data } = await Canvases.canvasJointRun({ ...options, requestBody: {
           products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
@@ -72,6 +76,7 @@ export function JointCheckPanel() {
         }
       }
     } catch {
+      setRefresh(value => value + 1)
       setPlan(undefined)
       setError(uiText("检查依据或预计调用已变化，请重新确认"))
     } finally {
@@ -81,7 +86,7 @@ export function JointCheckPanel() {
   const includesTarget = selected.some(row => row.source.card_id === targetId)
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("联合验收")}>
     <p>{uiText("按播放顺序选择至少两份产物，包含当前目标。只检查相邻接缝。")}</p>
-    {error && <Alert type="warning" showIcon message={error} />}
+    {error && !missing && <Alert type="warning" showIcon message={error} />}
     {!plan && <>
       <label>{uiText("添加历史产物")}
         <Select aria-label={uiText("添加历史产物")} showSearch optionFilterProp="label" value={null}
@@ -115,7 +120,7 @@ export function JointCheckPanel() {
       {plan && <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}
       {plan
         ? <Button variant="primary" loading={busy} disabled={state.blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
-        : <Button variant="primary" loading={busy} disabled={state.blocked || missing || selected.length < 2 || !includesTarget}
+        : <Button variant="primary" loading={busy} disabled={state.blocked || !choices || missing || selected.length < 2 || !includesTarget}
           onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
     </WorkbenchDialogActions>, footer)}
   </section>

@@ -1,5 +1,6 @@
 """Actual canvas page/Worker fixture; only provider HTTP and object storage replaced."""
 import asyncio
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -18,15 +19,15 @@ control = {'calls': [], 'release': False}
 
 
 async def upload(*, key, data, **kwargs):
-    (media_dir / Path(key).name).write_bytes(data.read())
+    (media_dir / sha256(key.encode()).hexdigest()).write_bytes(data.read())
 
 
 async def download(*, key):
-    return (media_dir / Path(key).name).read_bytes()
+    return (media_dir / sha256(key.encode()).hexdigest()).read_bytes()
 
 
 async def head(*, key):
-    path = media_dir / Path(key).name
+    path = media_dir / sha256(key.encode()).hexdigest()
     if not path.exists():
         raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')
     return storage.StoredFileInfo(key=key, url='unused', size=path.stat().st_size, content_type='video/mp4', extra={})

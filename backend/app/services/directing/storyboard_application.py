@@ -103,25 +103,35 @@ def _merge_productions(previous, incoming, final, overwrite):
     """已有制作沿用人工安排。仅确认后才把候选中的同一批制作按提取顺序重新归属。"""
     proposed = _production_labels(incoming)
     current = _production_labels(previous)
+    preview = {}
+    for shot in final.values():
+        if not isinstance(shot, ShotDesignCard):
+            continue
+        old = previous.get(shot.id)
+        new = incoming.get(shot.id)
+        retained = [item for item in old.productions if item.model_card_id in final] if old else []
+        additions = [item for item in new.productions if item.model_card_id in final] if new else []
+        # 用候选顺序填回原交付位置，保留穿插其中的手工制作。预览和确认共用同一排列。
+        pending = deque(additions)
+        arranged = []
+        for item in retained:
+            if item.model_card_id not in proposed:
+                arranged.append(item)
+            elif pending:
+                arranged.append(pending.popleft())
+        arranged.extend(pending)
+        preview[shot.id] = shot.model_copy(update={'productions': arranged})
+        shot.productions = arranged if overwrite else retained + [
+            item for item in additions if item.model_card_id not in previous]
+
     def label(cards, assignment):
         if not assignment:
             return '未关联'
         shot_id, role = assignment
         return f'{card_name(cards[shot_id])} · {role}'
 
-    changes = [f'{card_name(previous[key])}（{key}） · {label(previous, current.get(key))} → {label(incoming, target)}'
-               for key, target in proposed.items() if key in previous and current.get(key) != target]
-    for shot in final.values():
-        if not isinstance(shot, ShotDesignCard):
-            continue
-        old = previous.get(shot.id)
-        new = incoming.get(shot.id)
-        retained = [item for item in old.productions if item.model_card_id in final
-                    and not (overwrite and item.model_card_id in proposed)] if old else []
-        additions = [item for item in new.productions if item.model_card_id in final
-                     and (overwrite or item.model_card_id not in previous)] if new else []
-        shot.productions = retained + additions
-    return changes
+    return [f'{card_name(previous[key])}（{key}） · {label(previous, current.get(key))} → {label(preview, target)}'
+            for key, target in _production_labels(preview).items() if key in previous and current.get(key) != target]
 
 
 def plan_application(current: CanvasDocument, candidate: CanvasDocument,

@@ -125,6 +125,7 @@ try {
   await add.press('Enter')
   await search.fill('开场候选')
   await search.press('Enter')
+  assert.ok(await detail.getByRole('button', { name: '确认关联' }).isDisabled())
   await detail.getByRole('button', { name: '取消', exact: true }).click()
   for (const [name, role] of [['开场', '起始图'], ['开场候选', '起始图'], ['收尾', '结束图'], ['收尾候选', '结束图'], ['停步'], ['对白'], ['回头'], ['另一种拍法', '备选拍法']]) {
     await add.press('Enter')

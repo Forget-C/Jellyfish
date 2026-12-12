@@ -1,10 +1,12 @@
 """按用户选择的相邻产物形成接缝任务，每次确认对应一份固定报告。"""
+import asyncio
 from datetime import UTC, datetime
 from itertools import pairwise
 from uuid import uuid4
 
 from sqlalchemy import select
 
+from app.core import storage
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasRun
 from app.schemas.canvas_checks import (
     CanvasCheckExecution, CanvasCheckItem, CanvasCheckReportRead, CanvasJointChoices, CanvasJointPreview,
@@ -33,6 +35,22 @@ BOUNDARIES = {
 class CanvasJointChecks(CanvasPostChecks):
     """只按明确选择取证，不改变任何单项的验收结果。"""
 
+    async def _available_files(self, products, *, lock=False):
+        """先按当前权限过滤，限并发核对存储元数据，不下载历史媒体。"""
+        files = await owned_check_files(self.db, self.project_id, {row.file_id for row in products if row.file_id}, lock=lock)
+        limit = asyncio.Semaphore(8)
+
+        async def readable(file):
+            async with limit:
+                try:
+                    info = await storage.storage_backend.get_file_info(key=file.storage_key)
+                    return bool(info.size)
+                except (OSError, RuntimeError):
+                    return False
+
+        checks = await asyncio.gather(*(readable(file) for file in files.values()))
+        return {(file.id, file.type) for file, ok in zip(files.values(), checks) if ok}
+
     async def choices(self, canvas_id, card_id):
         canvas = await self.checks.store.get(canvas_id)
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
@@ -43,6 +61,8 @@ class CanvasJointChecks(CanvasPostChecks):
         ordered = sorted((info['segment_index'], key) for key, info in details.items()
                          if shot and info.get('shot_card_id') == shot and info.get('role') == 'segment')
         products = await self.retained_products(canvas_id, ids)
+        files = await self._available_files(products)
+        products = [row for row in products if row.modality == 'text' or (row.file_id, row.modality) in files]
         order = [key for _, key in ordered] if details.get(target, {}).get('role') == 'segment' else []
         if len(order) < 2:
             return CanvasJointChoices(products=products, segment_order=[])
@@ -50,11 +70,8 @@ class CanvasJointChecks(CanvasPostChecks):
             CanvasCurrentOutput.canvas_id == canvas_id, CanvasCurrentOutput.card_id.in_(order))))
         # 手工仍可选历史版本。仅完整且可用的当前产物可供界面和助手预填。
         candidates = [row for row in products if row.result_set_id in current and row.generation_status == 'succeeded']
-        files = await owned_check_files(self.db, self.project_id, {row.file_id for row in candidates if row.file_id})
-        available = {(row.node_id, row.position) for row in candidates
-                     if row.file_id in files and files[row.file_id].type == row.modality}
-        if set(order).issubset(row.source.card_id for row in candidates if (row.node_id, row.position) in available):
-            products.sort(key=lambda row: (row.node_id, row.position) not in available)
+        if set(order).issubset(row.source.card_id for row in candidates):
+            products.sort(key=lambda row: row.result_set_id not in current or row.generation_status != 'succeeded')
         else:
             order = []
         return CanvasJointChoices(products=products, segment_order=order)
@@ -78,10 +95,11 @@ class CanvasJointChecks(CanvasPostChecks):
         if target not in nodes:
             raise diagnostic('INVALID_JOINT_TARGET', '联合验收须包含当前生成目标的产物', issue, blocks=['check'])
         model, reason = await self.checks.check_model(card, body.check_model_id)
-        files = await owned_check_files(self.db, self.project_id, {row.file_id for row in products if row.file_id}, lock=lock)
-        if any(row.modality != 'text' and (row.file_id not in files or files[row.file_id].type != row.modality)
-               for row in products):
-            reason = '所选产物文件不可用，请重新选择'
+        files = await self._available_files(products, lock=lock)
+        missing = [str(index) for index, row in enumerate(products, 1)
+                   if row.modality != 'text' and (row.file_id, row.modality) not in files]
+        if missing:
+            reason = f'第 {"、".join(missing)} 项产物文件不可用，请重新选择'
         kinds = {row.modality for row in products}
         if 'video' in kinds:
             method = 'sequence' if supports_check_video(model) else 'frames'

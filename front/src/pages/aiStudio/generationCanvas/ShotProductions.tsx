@@ -8,12 +8,15 @@ import type { CanvasDocument, ShotDesignCard, ShotProduction } from '../../../se
 import { useGraphRules } from './CanvasCatalogContext'
 
 type Role = ShotProduction['role']
+type ProductionDraft = { model_card_id: string; role?: Role }
 
 export const productionRoles: Record<string, Role[]> = {
   'model.image': ['image', 'start_frame', 'end_frame', 'alternative'],
   'model.video': ['segment', 'alternative'],
   'model.text': ['text'],
 }
+
+const initialRole = (choices: Role[]) => choices.includes('image') ? undefined : choices[0]
 
 export const productionLabels = {
   image: '画面制作', start_frame: '起始图', end_frame: '结束图',
@@ -38,7 +41,7 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
   const items = shot.productions || []
   const existing = items.find(item => item.model_card_id === model.id)
   const choices = productionRoles[model.type || '']
-  const [role, setRole] = useState<Role | undefined>(existing?.role || previous?.role || (model.type === 'model.image' ? undefined : choices[0]))
+  const [role, setRole] = useState<Role | undefined>(existing?.role || previous?.role || initialRole(choices))
   const links = document.edges?.filter(edge => edge.target_card === model.id && edge.target_port === 'acceptance_basis') || []
   const local = 'acceptance_requirements' in model ? model.acceptance_requirements?.length || 0 : 0
   const automatic = 'automatic_check' in model && model.automatic_check?.enabled
@@ -71,7 +74,7 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
   const { cardTitles } = useGraphRules()
   const trigger = useRef<HTMLElement>(null)
   const [adding, setAdding] = useState(false)
-  const [draft, setDraft] = useState<ShotProduction>()
+  const [draft, setDraft] = useState<ProductionDraft>()
   const close = () => {
     setAdding(false)
     setDraft(undefined)
@@ -96,14 +99,18 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
       return
     }
     const choices = available(id)
-    const item = { model_card_id: id, role: choices[0] }
-    if (choices.length > 1) setDraft(item)
+    if (choices.length > 1) setDraft({ model_card_id: id, role: initialRole(choices) })
     else {
-      onChange([...items, item])
+      onChange([...items, { model_card_id: id, role: choices[0] }])
       close()
     }
   }
-  const usage = (item: ShotProduction, label: string, change: (role: Role) => void) =>
+  const confirm = () => {
+    if (!draft?.role) return
+    onChange([...items, { ...draft, role: draft.role }])
+    close()
+  }
+  const usage = (item: ProductionDraft, label: string, change: (role: Role) => void) =>
     <RoleSelector choices={available(item.model_card_id)} label={label} role={item.role} disabled={disabled} onChange={change} />
   const segments = items.flatMap((item, index) => item.role === 'segment' ? [index] : [])
   const move = (from: number, to: number) => {
@@ -123,8 +130,8 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
           options={options} onSelect={choose} />
         {draft && usage(draft, t('制作用途'), role => setDraft({ ...draft, role }))}
         <WorkbenchButton onClick={close}>{t('取消')}</WorkbenchButton>
-        {draft && <WorkbenchButton variant="primary" disabled={disabled || !options.some(option => option.value === draft.model_card_id)}
-          onClick={() => { onChange([...items, draft]); close() }}>{t('确认关联')}</WorkbenchButton>}
+        {draft && <WorkbenchButton variant="primary" disabled={disabled || !draft.role || !options.some(option => option.value === draft.model_card_id)}
+          onClick={confirm}>{t('确认关联')}</WorkbenchButton>}
       </Flex>}
     {items.map(({ model_card_id: id }, index) => {
       const name = names.get(id) || id

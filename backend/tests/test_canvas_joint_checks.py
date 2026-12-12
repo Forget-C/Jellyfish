@@ -103,6 +103,15 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert preview.is_success, preview.text
             plan = preview.json()['data']
             assert plan['estimated_calls'] == 1 and not calls and plan['method'] == 'sequence'
+            # 历史节点仍存在，但对象存储中的第二份文件已不可读。
+            key = list(image_storage)[1]
+            missing = image_storage.pop(key)
+            remaining = (await client.get(endpoint)).json()['data']
+            assert {row['run_id'] for row in remaining['products']} == {versions[0], versions[2]}
+            assert remaining['segment_order'] == []
+            blocked = (await client.post(endpoint + '/preview', json=request)).json()['data']
+            assert blocked['estimated_calls'] == 0 and '2' in blocked['reason']
+            image_storage[key] = missing
             assert (await client.post(endpoint + '/runs', json=request)).status_code == 422
             approved = {**request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1}
             assert (await client.post(endpoint + '/runs', json={**approved, 'products': selected[::-1]})).status_code == 409

@@ -44,6 +44,11 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     if request.scope == 'auto':
         intent, shots, priority, whole_canvas = automatic_targets(draft, intent, supplements)
         generation = explicit_generation_quantity(intent)
+        # 编号分组可以定位普通编辑，但不能代替镜头卡授予初稿写入范围。
+        if requests_prompt(intent) and (shots is None or shots and not any(
+            cards[key].type == 'direction.shot' for key in shots if key in cards
+        )):
+            raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
         if _CURRENT_SELECTION.search(intent):
             targets, priority, scope = selection, set(), 'selection'
         elif generation and not whole_canvas:

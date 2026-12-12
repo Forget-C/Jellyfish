@@ -308,3 +308,11 @@ async def test_chapter_reads_only_applicable_explanations_and_previous_shot(canv
         'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'auto', 'card_ids': []}})
     assert pages, turn.detail
     assert pages[-1]['target_card_ids'] == ['shot', 'second', 'alt', 'first']
+
+    pages.clear()
+    draft['groups'] = [{'id': 'group', 'name': '镜头三', 'card_ids': ['detached']}]
+    turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
+        'request_id': 'empty-group', 'text': '请给第三个镜头编写提示词初稿',
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'auto', 'card_ids': []}})
+    assert turn.receipt.status_code == 422 and 'CANVAS_TARGET_UNRESOLVED' in turn.receipt.text
+    assert not pages
