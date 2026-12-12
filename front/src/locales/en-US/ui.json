@@ -1,6 +1,10 @@
 {
   "{{id}} · 正文第 {{index}} 段": "{{id}} · Prompt segment {{index}}",
   "删除前请先处理以下正文引用": "Resolve these prompt references before deleting this requirement",
+  "选择镜头": "Select a shot",
+  "关联到本镜头全部制作": "Link to all productions for this shot",
+  "关联生成卡": "Linked generation cards",
+  "关联生成卡 {{count}} 张": "Linked generation cards ({{count}})",
   "转为普通文字": "Convert to plain text",
   "制作归属变化": "Production assignment changes",
   "采用以上制作归属和顺序": "Apply these production assignments and order",
