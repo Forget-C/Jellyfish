@@ -130,7 +130,7 @@ class CanvasPostChecks:
                 for index, output in enumerate(row.outputs) if is_check_product(output)]
 
     async def _prepare(self, canvas: GenerationCanvas, card_id: str, run_id: str, node_id: str, position: int,
-                       *, lock_files=False):
+                       *, check_model_id=None, lock_files=False):
         card, target_id = check_target(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
         output = node.outputs[position]
@@ -139,7 +139,7 @@ class CanvasPostChecks:
             raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择当前连接目标的固定产物',
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
         run = await self.db.get(CanvasRun, run_id)
-        model, unavailable = await self.checks.check_model(card)
+        model, unavailable = await self.checks.check_model(card, check_model_id)
         preview, requirements = await self.prepare_product(
             node, position, run.revision, canvas.revision, card, model, unavailable, lock_files=lock_files)
         return card, preview, requirements, model
@@ -161,7 +161,9 @@ class CanvasPostChecks:
             select_product_scope(card, items)
             selected, _ = select_check_items(items, None)
             method, calls = _visual_method(product.modality, selected, requirements)
-        preview = CanvasPostCheckPreview(revision=check_revision, product=product, basis=basis, items=items,
+        for item in items:
+            item.estimated_calls = int(item.availability == 'ready')
+        preview = CanvasPostCheckPreview(check_model_id=card.check_model_id, revision=check_revision, product=product, basis=basis, items=items,
                                          estimated_calls=calls, observation_method=method, reason=reason)
         return preview, requirements
 
@@ -186,10 +188,11 @@ class CanvasPostChecks:
                 item.availability, item.reason = 'unavailable', '该项采用的对照图片不可用，无法判断外观'
         return items, requirements, reason
 
-    async def preview(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int) -> CanvasPostCheckPreview:
+    async def preview(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
+                      check_model_id: str | None = None) -> CanvasPostCheckPreview:
         """Show the pinned historical product and estimated calls without executing a model."""
         canvas = await self.checks.store.get(canvas_id)
-        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position)
+        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id)
         return preview
 
     async def run(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
@@ -199,7 +202,8 @@ class CanvasPostChecks:
         target = {'card_id': card_id, 'node_id': node_id, 'position': position}
         if canvas.revision != request.expected_revision:
             raise diagnostic('CHECK_BASIS_CHANGED', '检查卡修订已变，请重新确认产物', target, status=409, blocks=['check'])
-        card, preview, requirements, model = await self._prepare(canvas, card_id, run_id, node_id, position, lock_files=True)
+        card, preview, requirements, model = await self._prepare(
+            canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True)
         if preview.basis.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '产物版本与检查依据不一致', target, status=409, blocks=['check'])
         if request.item_id is not None and not any(item.id == request.item_id and item.availability == 'ready'

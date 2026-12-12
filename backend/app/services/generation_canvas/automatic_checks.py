@@ -38,6 +38,7 @@ async def automatic_check_plan(db, canvas, nodes):
             'reason': unavailable, 'count': count,
         })
         estimates.append(CanvasAutomaticCheckEstimate(check_card_id=card.id, target_card_id=edge.source_card,
+            check_model_id=card.check_model_id, check_model_name=model.model_name if model else None,
             product_count=count, observation_method=method, estimated_calls=count * calls,
             reason=reason or ('当前所选范围没有可执行的产物检查项' if not calls else None)))
     return plans, estimates

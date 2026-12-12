@@ -24,7 +24,7 @@ export function checkReportLabel(report: CanvasCheckReportRead) {
 /** 配置变化提示针对选中的历史报告，不改变历史结论及其固定依据。 */
 function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
   const uiText = useUiText()
-  const { savedCard, comparable, basis, items } = useCheckCard()
+  const { savedCard, comparable, basis, items, preview } = useCheckCard()
   const saved = savedCard?.type === 'review.check' ? savedCard as CheckCard : undefined
   const config = report.configuration
   const sorted = (values?: string[]) => JSON.stringify([...(values || [])].sort())
@@ -36,7 +36,7 @@ function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
     && (enabled.length !== report.enabled_item_ids.length || report.enabled_item_ids.some(id => !enabled.includes(id)))
   return <>
     {selectionChanged && !rangeChanged && <p role="status">{uiText("当前启用项目与报告生成时不同。此报告只覆盖当时执行的项目。")}</p>}
-    {saved && (saved.check_model_id ?? null) !== (report.check_model_id ?? null) && <p role="status">{uiText("当前检查模型与本报告使用的模型不同。")}</p>}
+    {comparable && (preview?.check_model_id ?? null) !== (report.check_model_id ?? null) && <p role="status">{uiText("当前检查模型与本报告使用的模型不同。")}</p>}
     {rangeChanged && <p role="status">{uiText("当前检查范围设置与本报告不同。")}</p>}
     {saved && config && report.product && !!saved.auto_post_check !== !!config.auto_post_check && <p role="status">{uiText("当前自动检查开关与本报告的配置不同。")}</p>}
   </>
@@ -117,7 +117,7 @@ export function CheckCardEditor() {
     else delete notes[id]
     onChange({ ...card, scope_notes: notes })
   }
-  const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{state.reason || uiText("本次已启用 {{length}} 项", { length: state.enabledItems.length })}{pending && <small>{uiText("本轮完成")} {pending.executions?.filter(row => !['queued', 'running'].includes(row.status)).length || 0}／{pending.executions?.length || 0} {uiText("项模型检查")}</small>}</div>}>
+  const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{state.reason || uiText("本次已启用 {{length}} 项 · 预计调用 {{calls}} 次", { length: state.enabledItems.length, calls: state.preview?.estimated_calls || 0 })}{pending && <small>{uiText("本轮完成")} {pending.executions?.filter(row => !['queued', 'running'].includes(row.status)).length || 0}／{pending.executions?.length || 0} {uiText("项模型检查")}</small>}</div>}>
     {pending ? <Button loading={cancelling} disabled={disabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void cancel(pending.id)}>{uiText("取消本轮检查")}</Button>
       : <Button variant="primary" loading={running} disabled={blocked || !ready} onClick={() => void run()}>{reports.some(row => !row.product) ? uiText("重新检查") : uiText("检查")}</Button>}
   </WorkbenchDialogActions>
@@ -151,6 +151,7 @@ export function CheckCardEditor() {
                   onClick={() => setExpanded(previous => previous.includes(item.id) ? previous.filter(id => id !== item.id) : [...previous, item.id])}
                   icon={<CaretRightOutlined rotate={expanded.includes(item.id) ? 90 : 0} />}>{itemName(item)}</Button>
                 <CheckStatus status={itemState(item)} />
+                {item.availability === 'ready' && <small>{uiText("{{count}} 次", { count: item.estimated_calls || 0 })}</small>}
                 <Button size="small" disabled={blocked || checking || item.availability === 'unavailable'} aria-label={`${uiText(previous ? '重新检查此项' : '检查此项')}：${itemName(item)}`} onClick={() => void run(item.id)}>{previous ? uiText("重新检查此项") : uiText("检查此项")}</Button>
               </div>
               <div className="generation-check-item-body" hidden={!expanded.includes(item.id)}>
@@ -191,14 +192,20 @@ export function CheckCardEditor() {
   }}>
     <div className="generation-check-settings">
       <p>{uiText("生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>
-      {!direct && <label>{uiText("检查模型")}<Select aria-label={uiText("文字检查模型")} placeholder={uiText("请选择独立的检查模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>}
+      {!direct && <label>{uiText("检查模型")}<Select aria-label={uiText("文字检查模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>}
+      {tab !== 'history' && <label>{uiText("本次验收模型")}
+        <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
+          value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
+          options={modelOptions} onChange={state.setCheckModelId} />
+      </label>}
     </div>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
         { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
-        ...direct ? [] : [{ key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
-          active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={showReport}
+        ...direct ? [] : [{ key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel checkModelId={state.checkModelId} modelName={state.modelName}
+          projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
+          active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => { showReport(accepted); state.setCheckModelId(undefined) }}
           card={card} updateCard={onChange} configDisabled={!!disabled || cancelling} automaticCheckRunId={automaticCheckRunId}
           automaticWaitExpired={state.automaticWaitExpired} targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
           onRefreshReports={state.refresh} /> }],

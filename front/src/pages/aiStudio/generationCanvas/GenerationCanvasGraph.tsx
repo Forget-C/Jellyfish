@@ -710,7 +710,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     }).catch(() => { if (active) setReason(uiText("默认模型读取失败，请手动选择模型")); return undefined })
     return () => { active = false; settings.cancel() }
   }, [uiText, document.id])
-  const inspectingCheck = cards.some(card => card.id === detailId && card.type === 'review.check')
+  const inspectingCheck = cards.some(card => card.id === detailId && (card.type === 'review.check' || card.type?.startsWith('model.')))
   useEffect(() => {
     if (!inspectingCheck) return
     let active = true
@@ -1537,7 +1537,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             if (enabled && !edge) connectDocument(current, { id: crypto.randomUUID(), source_card: sourceId, source_port: 'criterion', target_card: detailCard.id, target_port: 'acceptance_basis' })
           }}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
-          onPendingVideoDuration={setPendingVideoDurationCard}
+          models={checkModels} onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
           modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
           automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}

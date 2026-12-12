@@ -15,6 +15,7 @@ export type CanvasCheckItem = {
     requirement: string;
     enabled: boolean;
     availability?: 'ready' | 'unavailable';
+    estimated_calls?: number;
     reason?: (string | null);
     scope_note?: (string | null);
     scope_editable?: boolean;

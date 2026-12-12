@@ -900,10 +900,12 @@ export class StudioGenerationCanvasesService {
     public static canvasCheckPreview({
         canvasId,
         cardId,
+        checkModelId,
         projectId = '',
     }: {
         canvasId: string,
         cardId: string,
+        checkModelId?: (string | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasCheckPreview_> {
         return __request(OpenAPI, {
@@ -914,6 +916,7 @@ export class StudioGenerationCanvasesService {
                 'card_id': cardId,
             },
             query: {
+                'check_model_id': checkModelId,
                 'project_id': projectId,
             },
             errors: {
@@ -1028,6 +1031,7 @@ export class StudioGenerationCanvasesService {
         runId,
         nodeId,
         position,
+        checkModelId,
         projectId = '',
     }: {
         canvasId: string,
@@ -1035,6 +1039,7 @@ export class StudioGenerationCanvasesService {
         runId: string,
         nodeId: string,
         position: number,
+        checkModelId?: (string | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasPostCheckPreview_> {
         return __request(OpenAPI, {
@@ -1048,6 +1053,7 @@ export class StudioGenerationCanvasesService {
                 'position': position,
             },
             query: {
+                'check_model_id': checkModelId,
                 'project_id': projectId,
             },
             errors: {

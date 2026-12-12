@@ -270,3 +270,67 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
         snapshots = list(await db.scalars(select(Task.input_snapshot).where(Task.kind == 'canvas_check')))
     assert len(snapshots) == 2
     assert not any(secret in str(snapshots) for secret in ('private-secret', 'check-rotated', 'recheck-rotated'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_independent_check_default_and_one_off_direct_override(runtime, monkeypatch):
+    client, settings = runtime.client, '/api/v1/llm/model-settings'
+    async with runtime.sessions.begin() as db:
+        db.add_all([
+            Model(id='check', name='review', category='text', provider_id=runtime.provider_id),
+            Model(id='no-text', name='voice', category='text', provider_id=runtime.provider_id,
+                  capability_profile={'text_outputs': False}),
+        ])
+    assert (await client.put(settings, json={'default_check_model_id': 'missing'})).status_code == 422
+    saved = await client.put(settings, json={'default_check_model_id': 'check'})
+    assert saved.json()['data']['default_check_model_id'] == 'check'
+    await client.put(settings, json={'default_text_model_id': runtime.model_id})
+    document = duration_canvas(runtime.document)
+    document['cards'][2]['prompt'] = {'segments': [{'id': 'p', 'kind': 'text', 'text': '时长受限'}]}
+    await save_canvas(client, runtime.url, document, 1)
+    checks = runtime.url + '/checks/model'
+    preview = (await client.get(checks)).json()['data']
+    assert preview['check_model_id'] == 'check'
+    assert preview['estimated_calls'] > 0
+    blocked = (await client.get(checks + '&check_model_id=no-text')).json()['data']
+    assert blocked['estimated_calls'] == 0
+    assert any('文字' in (item['reason'] or '') for item in blocked['items'] if item['category'] == 'P01')
+    basis = preview['basis']
+    request = {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']}
+    rules = (await client.post(checks + '/runs', json={**request, 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
+    assert rules['results'] and not rules['executions']
+    once = (await client.get(checks + f'&check_model_id={runtime.model_id}')).json()['data']
+    assert once['check_model_id'] == runtime.model_id
+    item = next(item for item in once['items'] if item['category'] == 'P01')
+    default = (await client.post(checks + '/runs', json={**request, 'item_id': item['id'], 'expected_calls': 1})).json()['data']
+    assert default['check_model_id'] == 'check'
+    request.update(item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
+    assert (await client.post(checks + '/runs', json=request)).status_code == 409
+    request['expected_calls'] = 1
+    report = (await client.post(checks + '/runs', json=request)).json()['data']
+    assert report['check_model_id'] == runtime.model_id
+    assert (await client.get(checks)).json()['data']['check_model_id'] == 'check'
+    assert (await client.get(settings)).json()['data']['default_check_model_id'] == 'check'
+    await client.put(settings, json={'default_check_model_id': None})
+    calls = []
+
+    class Review:
+        def __init__(self, **params):
+            calls.append(params['model'])
+
+        async def ainvoke(self, messages):
+            return SimpleNamespace(content=json.dumps({
+                'outcome': 'risk', 'message': '时长不足', 'submitted_excerpt': '时长受限',
+            }))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Review)
+    worker = TaskWorker(runtime.sessions)
+    try:
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        assert sorted(calls) == ['frozen-model', 'review']
+        history = (await client.get(checks + '/reports')).json()['data']
+        assert next(row for row in history if row['id'] == report['id'])['results'][0]['item_id'] == item['id']
+    finally:
+        worker.text_pool.shutdown(wait=False)
