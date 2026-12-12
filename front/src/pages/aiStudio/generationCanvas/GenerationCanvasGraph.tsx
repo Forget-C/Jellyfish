@@ -818,7 +818,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const blocker = protection.blockers.find(item => item.requirementId)
     if (blocker) {
       navigateInspection.current(blocker.cardId, { cardId: blocker.cardId, serial: Date.now(),
-        diagnostic: { requirement_id: blocker.requirementId, reference_id: blocker.referenceId } })
+        diagnostic: { path: ['acceptance_requirements', blocker.requirementId], segment_id: blocker.referenceId } })
       return
     }
     setReason(protection.message); setDetailId(protection.cardId)

@@ -18,6 +18,9 @@ export function diagnosticControl(card: GenerationCard | undefined, target: Canv
   if (!card) return undefined
   const path = Array.isArray(target.path) ? target.path : undefined
   const [section, field, segment] = path || []
+  if (card.type === 'review.check' && section === 'acceptance_requirements' && typeof field === 'string') {
+    return { action: '定位验收要求', selector: `[data-requirement-id="${CSS.escape(field)}"] [role="textbox"]` }
+  }
   if (path?.length === 1 && section === 'name' && 'name' in card) return { action: '定位名称', selector: '[data-diagnostic-name]' }
   if (!card.type?.startsWith('model.')) return undefined
   const reference = path?.length === 5 && path[3] === 'references' && typeof path[4] === 'string' ? path[4] : undefined

@@ -35,10 +35,7 @@ export function AcceptanceRequirementsEditor({ card, inspect, candidates, docume
   const fresh = useRef<string>()
   const [focusId, setFocusId] = useState<string>()
   const [removedReference, setRemovedReference] = useState<string>()
-  useLayoutEffect(() => {
-    const id = inspect?.diagnostic?.requirement_id
-    if (typeof id === 'string') setFocusId(id)
-  }, [inspect])
+  const path = inspect?.diagnostic?.path
   useLayoutEffect(() => {
     if (!sessionOpen) fresh.current = undefined
     if (!footer) return
@@ -107,7 +104,7 @@ export function AcceptanceRequirementsEditor({ card, inspect, candidates, docume
       }
       const refs = item.document?.segments?.filter(part => part.kind === 'reference')
       return <Flex vertical gap="small" key={item.id} data-requirement-id={item.id}>
-        {item.id === inspect?.diagnostic?.requirement_id && refs?.some(part => part.id === inspect?.diagnostic?.reference_id)
+        {Array.isArray(path) && path[0] === 'acceptance_requirements' && path[1] === item.id && refs?.some(part => part.id === inspect?.diagnostic?.segment_id)
           && <small role="alert">{uiText('请先替换或移除验收要求中的引用')}</small>}
         {item.id === removedReference && !refs?.length && item.content.trim() &&
           <small role="status">{uiText('已移除最后一处引用，此要求将适用于全部关联目标。')}</small>}
