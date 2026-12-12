@@ -41,7 +41,7 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'processor.pick_frame': MediaProcessorPreview,
   'processor.audio_track': MediaProcessorPreview,
   'processor.last_frame': MediaProcessorPreview,
-  'review.check': CheckCardEditor,
+  'review.check': () => <CheckCardEditor />,
   'model.text': ModelRenderer,
   'model.image': ModelRenderer,
   'model.video': ModelRenderer,

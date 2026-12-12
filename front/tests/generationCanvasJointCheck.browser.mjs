@@ -88,6 +88,8 @@ try {
   await preview.click()
   await dialog.getByRole('button', { name: '确认联合验收' }).click()
   await dialog.getByText('接缝处换手', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '请助手修改 · a' }).waitFor()
+  await dialog.getByRole('button', { name: '请助手修改 · b' }).waitFor()
   assert.deepEqual(await controls(), [['video_url', 'video_url']])
   const reports = (await get(url + '/checks/a/reports')).filter(item => item.joint_products)
   assert.equal(reports.length, 1)

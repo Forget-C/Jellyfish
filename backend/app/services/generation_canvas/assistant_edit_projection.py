@@ -18,6 +18,7 @@ from app.schemas.canvas_edit_intents import CardDisplayTitleEdit, DisconnectCard
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, CanvasSaved
 from app.services.approval import ApprovalDecisionView
 from app.services.generation_canvas.assistant_events import publish_events
+from app.services.generation_canvas.check_repairs import record_repair
 
 if TYPE_CHECKING:
     from app.services.generation_canvas.approved_edits import CanvasEditExecutionReceipt
@@ -191,6 +192,7 @@ async def publish_assistant_edit_execution(
     record_assistant_edit_decision(db, session, turn, decision)
     proposal = _proposal(turn)
     state = dict(turn.proposal_receipt or {})
+    await record_repair(db, turn, groups=[receipt.group_id], state=receipt.state, revision=receipt.canvas_revision)
     outcome = next(group for group in proposal.groups if group.id == receipt.group_id)
     success = receipt.state in ('applied', 'no_change')
     outcome.state = 'applied' if success else 'superseded'
