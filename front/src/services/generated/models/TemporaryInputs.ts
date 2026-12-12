@@ -2,14 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ObjectChoice } from './ObjectChoice';
 import type { TemporaryOpinion } from './TemporaryOpinion';
 /**
- * 任务 ID 定位意见与镜头，描述卡 ID 定位待整合决定。
+ * 任务 ID 定位意见与镜头。
  */
 export type TemporaryInputs = {
     version: number;
     opinions: Record<string, TemporaryOpinion>;
     descriptions: Record<string, Record<string, string>>;
-    choices: Record<string, ObjectChoice>;
 };

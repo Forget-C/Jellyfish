@@ -10,6 +10,9 @@ export type StoryboardDraftSummary = {
     name: string;
     revision: number;
     stage: 'division' | 'configure';
+    delivering?: boolean;
+    verifying_delivery?: boolean;
+    delivery_failed?: boolean;
     progress?: (string | null);
     analysis_status?: (string | null);
 };

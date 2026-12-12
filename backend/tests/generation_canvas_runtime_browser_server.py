@@ -117,7 +117,7 @@ class ControlledModel:
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
-        if args.get('script_text') == '空镜。':
+        if args.get('script_text') == '空镜。' or args.get('script_text') == control.get('invalid_excerpt_text') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'invalid', 'excerpt': '原文不存在的场景'}]}))
         if 'shooting_preparation' in args and args['script_text'] == '序。窗外大雨。':
             return SimpleNamespace(content=json.dumps({'issues': [{'id': 'light', 'kind': 'optional',
@@ -209,6 +209,18 @@ class ControlledModel:
                 result = {'objects': [{'kind': 'character', 'name': '林舟', 'description': '码头勘查者',
                                        'excerpt': '林舟在码头', 'asset_id': 'object-browser-character'}]}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        from tests.storyboard_timing_fixture import ACTIONS, SCRIPT
+        if args.get('script_text') == SCRIPT and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [
+                {'id': 'door', 'excerpt': SCRIPT, 'estimated_seconds': 15}]}))
+        if args.get('organization_inputs', [{}])[0].get('excerpt') == SCRIPT:
+            state = {'position': '门边', 'facing': '门', 'held_objects': '无', 'motion': '手搭在门把上', 'sound': '室内底噪'}
+            segments = [{'id': f'beat-{i}', 'excerpt': action, 'mode': 'text_to_video', 'resolution': '720p',
+                         'ratio': '16:9', 'seconds': 5} for i, action in enumerate(ACTIONS)]
+            for i, reason in enumerate(('手搭上门把后响起敲击', '停住后收回手')):
+                segments[i]['end_state'] = state
+                segments[i + 1].update(start_state=state, cut_reason=reason)
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'door', 'segments': segments}]}))
         if args['script_text'] == '空镜。' and 'mode' not in args:
             return SimpleNamespace(content='{"objects": []}')
         if '化作千只分身围攻' in args['script_text']:
@@ -274,8 +286,10 @@ class ControlledModel:
                     {'name': '阿青', 'kind': 'character', 'excerpt': text,
                      'description': '受伤的阿青' if text == '阿青离场。' else ''}]}))
             if args.get('objects'):
-                return SimpleNamespace(content=json.dumps({'shots': [
-                    {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}]}))
+                shot = {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}
+                if 'video_timing' in args:
+                    shot['estimated_seconds'] = 5
+                return SimpleNamespace(content=json.dumps({'shots': [shot]}))
             return SimpleNamespace(content=json.dumps({
                 'missed_objects': [{'id': 'qing', 'kind': 'character', 'name': '阿青', 'excerpt': text}],
                 'shots': [{'id': 'enter', 'excerpt': text, 'object_ids': ['qing']}]}))
@@ -292,6 +306,9 @@ class ControlledModel:
             text = args['script_text']
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
                 'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))
+        if args.get('script_text') == '静候五秒。' and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [
+                {'id': 'pause', 'excerpt': '静候五秒。', 'estimated_seconds': 5}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             shot = {'id': 'rain', 'excerpt': args['script_text']}
             if 'video_timing' in args:
@@ -529,12 +546,20 @@ async def read_control():
 async def set_control(body: dict = Body(...)):
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
+    if 'reject_canvas_receipts' in body and not database_url:
+        # 让隔离存储在最后一次写入时拒绝回执，应用和 Worker 仍走真实事务与回滚。
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('DROP TRIGGER IF EXISTS reject_canvas_receipts')
+            if body['reject_canvas_receipts']:
+                await connection.exec_driver_sql('''
+                    CREATE TRIGGER reject_canvas_receipts BEFORE INSERT ON generation_canvas_save_receipts
+                    BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END''')
     if body.get('expire_events'):
         from sqlalchemy import delete
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -691,7 +716,8 @@ async def lifespan(_app):
     worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
     async def tick():
         while True:
-            await worker.tick()
+            if not control.get("pause_worker"):
+                await worker.tick()
             await asyncio.sleep(.05)
     runner = asyncio.create_task(tick())
     def report_worker_failure(future):

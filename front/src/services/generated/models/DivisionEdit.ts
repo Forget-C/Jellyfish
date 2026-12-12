@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
 /**
- * 仅提交用户可编辑的字段，正文由服务端按版本确定。
+ * 合并时按新场次指定沿用哪个原场次的目标视频模型，服务端核对原范围和选择。
  */
 export type DivisionEdit = {
     revision: number;
@@ -12,4 +12,5 @@ export type DivisionEdit = {
     name?: (string | null);
     scenes: Array<DraftScene>;
     stage: 'division' | 'configure';
+    merge_model_sources?: Record<string, string>;
 };

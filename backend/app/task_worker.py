@@ -45,6 +45,7 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
+from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_design_subjects import repair_design_subjects, apply_subject_answer
 from app.services.directing.storyboard_pending_notes import pending_paths, prepare_pending_notes
@@ -228,6 +229,7 @@ class TaskWorker:
 
     async def tick(self) -> None:
         """只在资源有空位时领取任务；远端任务只读取状态，不重新入队。"""
+        await advance_delivery(self.sessions)
         for key in await abandoned(self.sessions):
             key = tuple(key)
             if key not in self.chat_jobs:

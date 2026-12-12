@@ -5,7 +5,6 @@
 import type { Abandonment } from '../models/Abandonment';
 import type { ApiResponse_Abandonment_ } from '../models/ApiResponse_Abandonment_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
-import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
@@ -18,6 +17,7 @@ import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
+import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -377,7 +377,7 @@ export class StudioChaptersService {
     }
     /**
      * Save Storyboard Temporary Edits
-     * 只保存未提交的意见、描述和整合选择。
+     * 只保存未提交的意见和镜头描述。
      * @returns ApiResponse_TemporaryInputs_ Successful Response
      * @throws ApiError
      */
@@ -824,9 +824,48 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Check Chapter Delivery
+     * 只核实原交付请求，返回草稿进度或首次保存结果。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static checkChapterDelivery({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: DeliveryRequest,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/delivery-check',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Deliver Chapter Storyboard
-     * 确认当前候选并首次写入正式画布。
-     * @returns ApiResponse_CanvasSaved_ Successful Response
+     * 确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。
+     * @returns ApiResponse_Union_CanvasSaved__NoneType__ Successful Response
      * @throws ApiError
      */
     public static deliverChapterStoryboard({
@@ -841,7 +880,7 @@ export class StudioChaptersService {
         projectId: string,
         requestBody: DeliveryRequest,
         xStoryboardWindow?: (string | null),
-    }): CancelablePromise<ApiResponse_CanvasSaved_> {
+    }): CancelablePromise<ApiResponse_Union_CanvasSaved__NoneType__> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/deliver',
@@ -972,7 +1011,7 @@ export class StudioChaptersService {
     }
     /**
      * Apply Storyboard Video Model
-     * 将视频模型应用到当前所选场次。
+     * 设置指定场次的目标视频模型，或批量应用到勾选场次。
      * @returns ApiResponse_DraftRead_ Successful Response
      * @throws ApiError
      */
@@ -1195,7 +1234,7 @@ export class StudioChaptersService {
     }
     /**
      * Storyboard Cross Scene Objects
-     * 核对本方案已选场次的对象和参考。
+     * 核对本方案全部场次的对象和参考。
      * @returns ApiResponse_CrossSceneOverview_ Successful Response
      * @throws ApiError
      */

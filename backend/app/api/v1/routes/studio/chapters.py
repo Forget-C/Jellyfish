@@ -252,7 +252,7 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
 async def save_storyboard_temporary_edits(chapter_id: str, project_id: str, draft_id: UUID,
                                          body: storyboards.TemporarySave,
                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.TemporaryInputs]:
-    """只保存未提交的意见、描述和整合选择。"""
+    """只保存未提交的意见和镜头描述。"""
     return success_response(await storyboard_generation.save_temporary_edits(db, project_id, chapter_id, draft_id, body))
 
 
@@ -339,11 +339,19 @@ async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: 
         db, project_id, chapter_id, draft_id, task_id, candidate))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/delivery-check', operation_id='check_chapter_delivery')
+async def check_chapter_delivery(chapter_id: str, project_id: str, draft_id: UUID,
+                                 body: storyboard_delivery.DeliveryRequest,
+                                 db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """只核实原交付请求，返回草稿进度或首次保存结果。"""
+    return success_response(await storyboard_delivery.check_delivery(db, project_id, chapter_id, draft_id, body))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
-                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved]:
-    """确认当前候选并首次写入正式画布。"""
+                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved | None]:
+    """确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。"""
     return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
 
 
@@ -373,7 +381,7 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
 async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.BatchVideoModel,
         db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
-    """将视频模型应用到当前所选场次。"""
+    """设置指定场次的目标视频模型，或批量应用到勾选场次。"""
     return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
 
 
@@ -420,7 +428,7 @@ async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draf
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='storyboard_cross_scene_objects')
 async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
         db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_identity.CrossSceneOverview]:
-    """核对本方案已选场次的对象和参考。"""
+    """核对本方案全部场次的对象和参考。"""
     return success_response(await storyboard_generation.cross_scene_objects(db, project_id, chapter_id, draft_id))
 
 

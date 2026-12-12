@@ -3,10 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 仅在用户明确选择时覆盖本场单独设置的模型或纯设计选项。
+ * 单独设置指定场次，未指定场次时仅批量更新勾选范围。
  */
 export type BatchVideoModel = {
     revision: number;
     model_id: (string | null);
+    scene_id?: (string | null);
     overwrite?: boolean;
 };

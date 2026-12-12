@@ -9,29 +9,35 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
+export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds, initialPage, onPage }: {
+  draftIds: string; initialPage?: number; onPage: (page: number) => void
+  q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
-  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
-  const [data, setData] = useState<PaginatedData_ChapterCanvasSummary_>()
+  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: initialPage ?? 1, focus: !initialPage && q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
+  const [loaded, setLoaded] = useState<{ query: typeof query; data: PaginatedData_ChapterCanvasSummary_ }>()
+  const data = loaded?.query === query ? loaded.data : undefined
   const [error, setError] = useState('')
   const list = useRef<HTMLUListElement>(null)
   const target = useRef<HTMLAnchorElement>(null)
   const wide = Grid.useBreakpoint().md
+  const positioned = useRef<typeof query>()
   useEffect(() => {
     setError('')
-    setData(undefined)
     const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, q: q || undefined, ...query })
     void request.then(response => {
       if (!response.data) throw new Error(uiText("画布列表读取失败"))
-      setData(response.data)
+      onPage(response.data.pagination.page)
+      setLoaded({ query, data: response.data })
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, q, query, uiText])
+  }, [projectId, chapterId, q, query, uiText, draftIds, onPage])
   useEffect(() => {
+    if (!data || positioned.current === query) return
+    positioned.current = query
     if (target.current) target.current.focus()
     else list.current?.scrollTo(0, 0)
-  }, [data])
+  }, [data, query])
   const { page, max_page: pages, total } = data?.pagination ?? { page: 1, max_page: 0, total: 0 }
   const go = (next: number) => setQuery({ page: next })
   return <>

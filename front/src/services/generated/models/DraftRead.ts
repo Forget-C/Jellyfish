@@ -4,7 +4,6 @@
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
-import type { ObjectConflict } from './ObjectConflict';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 import type { TemporaryInputs } from './TemporaryInputs';
@@ -20,6 +19,9 @@ export type DraftRead = {
     id: string;
     raw_text: string;
     canvas_id?: (string | null);
+    delivering?: boolean;
+    verifying_delivery?: boolean;
+    delivery_failed?: boolean;
     delivered?: boolean;
     delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;
@@ -31,9 +33,11 @@ export type DraftRead = {
     object_task_ids?: Record<string, string>;
     object_task_statuses?: Record<string, string>;
     waiting_scene_ids?: Array<string>;
+    video_model_issues?: Record<string, 'unavailable' | 'missing'>;
     blocked_scenes?: Record<string, string>;
-    conflicts?: Array<ObjectConflict>;
+    retained_scene_ids?: Array<string>;
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);
     outdated_edits?: boolean;
+    unselected_edits?: Record<string, Array<number>>;
 };

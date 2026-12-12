@@ -1,0 +1,307 @@
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = await browserOutput('jellyfish-chapter-canvas-')
+const api = 'http://127.0.0.1:8788'
+const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
+  cwd: join(root, '../backend'), env: { ...process.env, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8788' }, stdio: ['ignore', 'pipe', 'pipe'],
+})
+captureBackend(backend, output)
+let server, browser, page
+const cleanup = browserCleanup(() => ({ browser, server, backend }))
+try {
+  let ready = false
+  for (let i = 0; i < 80; i++) {
+    if (backend.exitCode !== null) throw new Error('isolated backend exited: ' + output)
+    try { if ((await fetch(`${api}/health`)).ok) { ready = true; break } } catch {}
+    await delay(250)
+  }
+  assert.ok(ready)
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4788, strictPort: true, open: false, proxy: { '/api': api } } })
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
+  page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  page.setDefaultTimeout(12000)
+  let editorWindow
+  page.on('request', request => { editorWindow = request.headers()['x-storyboard-window'] || editorWindow })
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const chapters = api + '/api/v1/studio/chapters'
+  const request = async (url, method = 'GET', body) => {
+    const headers = { 'Content-Type': 'application/json' }
+    if (editorWindow && (method === 'POST' || method === 'PUT' && body?.revision > 0) && url.includes('/storyboard-drafts/')) {
+      headers['X-Storyboard-Window'] = editorWindow
+    }
+    const response = await fetch(url, { method, headers, body: body && JSON.stringify(body) })
+    assert.ok(response.ok, await response.clone().text())
+    return (await response.json()).data
+  }
+  const origin = 'http://127.0.0.1:4788'
+  const query = '?project_id=canvas-project'
+  const button = name => page.getByRole('button', { name, exact: true })
+  const raw = '静候五秒。窗外大雨。'
+  await request(chapters, 'POST', { id: 'queue', project_id: 'canvas-project', title: '改稿', index: 1, raw_text: raw })
+  const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))).toString('hex')
+  const llm = api + '/api/v1/llm'
+  const settings = await request(llm + '/model-settings')
+  const selectDefault = default_video_model_id => request(llm + '/model-settings', 'PUT', {
+    default_text_model_id: settings.default_text_model_id, default_video_model_id,
+  })
+  await request(llm + '/models', 'POST', { id: 'alternate', category: 'video', name: 'viduq2-pro', provider_id: 'story-video-provider' })
+  await request(llm + '/models/story-video-model', 'PATCH', { capability_profile: {
+    video_modes: { first_frame: { duration_by_resolution: { '720p': [5] } } },
+  } })
+  await selectDefault('alternate')
+  const draft = crypto.randomUUID()
+  const url = origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + draft
+  const path = chapters + '/queue/storyboard-drafts/' + draft
+  const scenes = [{ id: 'opening', title: '开场', span: { start: 0, end: 5 } }]
+  const read = () => request(path + query)
+  await request(path + query, 'PUT', { revision: 0, stage: 'division', scenes, source_version })
+  await page.goto(url)
+  await button('确认划分').waitFor()
+  assert.equal((await selectDefault('story-video-model')).default_video_model_id, 'story-video-model')
+  await button('确认划分').click()
+  await button('确认离开').click()
+  await button('核对生成依据').waitFor()
+  assert.equal((await read()).contexts.opening?.model_id, 'story-video-model')
+
+  await selectDefault('alternate')
+  const other = await browser.newPage({ viewport: { width: 390, height: 800 } })
+  other.setDefaultTimeout(12000)
+  await other.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  await other.goto(url)
+  await other.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
+  await other.close()
+  await page.getByRole('term').filter({ hasText: '目标视频模型' }).waitFor()
+  await page.getByText(/首帧.*720p.*秒/).first().waitFor()
+  await page.getByText(/规划.*预设视频生成卡.*不会生成视频/).waitFor()
+  await button('核对生成依据').click()
+  await button('仅生成分镜设计').click()
+  await page.getByText(/预计时长.*不创建视频生成卡/).waitFor()
+  await button('保存生成依据').click()
+  await button('核对生成依据').waitFor()
+  const both = [...scenes, { id: 'rain', title: '雨景', span: { start: 5, end: 10 } }]
+  const configure = { stage: 'configure', source_version, scenes: both }
+  const added = await request(path + query, 'PUT', { ...configure, revision: (await read()).revision })
+  assert.equal(added.contexts.opening.model_id, null)
+  assert.equal(added.contexts.rain.model_id, 'story-video-model')
+
+  await page.reload()
+  await button('生成分镜（2 场）').click()
+  await button('创建画布').waitFor()
+  await page.getByText('1 镜 · 预计 5 秒 · 0 个制作片段', { exact: true }).waitFor()
+  const progress = page.getByRole('navigation', { name: '场次进度' })
+  await progress.getByRole('button').filter({ hasText: '雨景' }).click()
+  await page.getByText('1 镜 · 预计 5 秒 · 1 个制作片段', { exact: true }).waitFor()
+  assert.equal(await page.getByLabel('雨景镜头 1 描述').isVisible(), false)
+  await page.getByText('镜头 1 · 窗外大雨。', { exact: true }).click()
+  await page.getByLabel('雨景镜头 1 描述').waitFor()
+  await page.getByText('第 1 段 · 5 秒', { exact: true }).waitFor()
+  const generated = await read()
+  assert.deepEqual(generated.runs.map(run => run.context.model_id), [null, 'story-video-model'])
+  const renamed = await request(path + query, 'PUT', { ...configure, revision: generated.revision,
+    scenes: [{ ...scenes[0], id: 'replacement', title: '静候' }, both[1]] })
+  assert.deepEqual(renamed.runs.map(run => run.task_id), generated.runs.map(run => run.task_id))
+  await page.reload()
+  await button('创建画布').click()
+  await page.waitForURL('**/canvases/' + generated.canvas_id)
+  const { document } = await request(api + '/api/v1/studio/generation-canvases/' + generated.canvas_id + query)
+  const [opening, rain] = document.storyboard.shots
+  assert.equal(opening.estimated_seconds, 5)
+  assert.deepEqual(opening.model_card_ids, [])
+  const videos = document.cards.filter(card => card.type === 'model.video')
+  assert.deepEqual(videos.map(card => card.id), rain.model_card_ids)
+  assert.deepEqual(videos.map(card => card.model_id), ['story-video-model'])
+  const tasks = await request(api + '/api/v1/film/tasks' + query)
+  assert.equal(tasks.items.filter(task => task.task_kind === 'directing_storyboard').length, 2)
+  assert.ok(!tasks.items.some(task => task.task_kind === 'video_generation'))
+
+  const confirmAnother = async expected => {
+    const id = crypto.randomUUID()
+    const endpoint = chapters + '/queue/storyboard-drafts/' + id + query
+    await request(endpoint, 'PUT', { ...configure, scenes, revision: 0 })
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
+    await button('核对生成依据').waitFor()
+    await page.getByRole('definition').filter({ hasText: expected }).waitFor()
+    return endpoint
+  }
+  await confirmAnother('viduq2-pro')
+  await selectDefault(null)
+  const design = await confirmAnother('仅生成分镜设计')
+  await selectDefault('story-video-model')
+  const kept = await request(design, 'PUT', { ...configure, revision: (await request(design)).revision })
+  assert.equal(kept.contexts.rain?.model_id ?? null, null)
+  const redivideId = crypto.randomUUID()
+  const redivide = chapters + '/queue/storyboard-drafts/' + redivideId
+  const readDivision = () => request(redivide + query)
+  const revise = async (scenes, fields = {}) => request(redivide + query, 'PUT', {
+    ...configure, scenes, revision: (await readDivision()).revision, ...fields,
+  })
+  const first = await request(redivide + query, 'PUT', { ...configure, scenes, revision: 0 })
+  await request(redivide + '/video-model' + query, 'PUT', { revision: first.revision, model_id: 'alternate', overwrite: true })
+  await selectDefault('alternate')
+  const expanded = await revise(both)
+  assert.equal(expanded.contexts.opening.model_id, 'alternate')
+  assert.equal(expanded.contexts.rain.model_id, 'story-video-model')
+  const combined = [{ ...scenes[0], span: { start: 0, end: 10 } }]
+  await assert.rejects(revise(combined), /目标视频模型/)
+  await request(redivide + '/context' + query, 'PUT', {
+    revision: expanded.revision, scene_id: 'opening', model_id: null, model_changed: true,
+  })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + redivideId)
+  const adjust = async action => {
+    await button('场次划分').click()
+    await button('场次 1 操作').click()
+    await page.getByRole('menuitem', { name: action }).click()
+    await button('确认应用').click()
+    await button('确认修改').click()
+  }
+  await adjust('拆分场次')
+  await button('核对生成依据').waitFor()
+  const split = await readDivision()
+  assert.equal(split.scenes.length, 3)
+  for (const scene of split.scenes.slice(0, 2)) {
+    assert.equal(split.contexts[scene.id].model_id, null)
+    assert.equal(split.contexts[scene.id].individual_model, true)
+  }
+  await adjust('与后场合并')
+  await button('核对生成依据').waitFor()
+  const joined = await readDivision()
+  assert.equal(joined.contexts.opening.model_id, null)
+  assert.equal(joined.contexts.opening.individual_model, true)
+  for (const merge_model_sources of [{}, { opening: 'unrelated' }]) {
+    await assert.rejects(revise(combined, { merge_model_sources }), /目标视频模型/)
+  }
+  await adjust('与后场合并')
+  const pick = page.getByRole('dialog', { name: '选择合并后的目标视频模型' })
+  await pick.getByText(/开场.*仅生成分镜设计/).waitFor()
+  await pick.getByText(/雨景.*viduq2/).waitFor()
+  assert.ok(await button('采用所选模型').isDisabled())
+  await button('取消合并').click()
+  assert.deepEqual((await readDivision()).scenes, joined.scenes)
+  assert.deepEqual((await readDivision()).contexts, joined.contexts)
+  await adjust('与后场合并')
+  await pick.getByText(/雨景.*viduq2/).click()
+  await button('采用所选模型').click()
+  await button('核对生成依据').waitFor()
+  await page.reload()
+  await page.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
+  const merged = await readDivision()
+  assert.equal(merged.scenes.length, 1)
+  assert.equal(merged.contexts.opening.model_id, 'story-video-model')
+  assert.equal(merged.contexts.opening.individual_model, true)
+
+  await revise([scenes[0], { ...both[1], predecessor_id: 'opening' }])
+  await page.reload()
+  await button('生成分镜（2 场）').click()
+  await button('处理待办（1）').click()
+  await page.getByLabel('雨景承接说明').fill('静候结束后看向窗外。')
+  await button('确认承接并生成').click()
+  await button('创建画布').waitFor()
+  const runs = (await readDivision()).runs
+  assert.equal(runs.length, 2)
+  await adjust('拆分场次')
+  const impact = page.getByRole('dialog', { name: '核对改稿影响' })
+  await impact.getByText('直接影响 · 开场').waitFor()
+  await impact.getByText('依赖后场 · 雨景').waitFor()
+  await button('确认改稿').click()
+  await button('核对生成依据').waitFor()
+  const changed = await readDivision()
+  assert.equal(changed.runs.length, 0)
+  assert.deepEqual(changed.scenes.map(scene => changed.contexts[scene.id].model_id),
+    ['story-video-model', 'story-video-model', 'story-video-model'])
+
+  await selectDefault('story-video-model')
+  const performance = '她走到门边，手搭上门把。门外响起两声敲击，她停住。她慢慢收回手，退后一步。'
+  await request(chapters, 'POST', { id: 'door', project_id: 'canvas-project', title: '门边', index: 2, raw_text: performance })
+  const videoProfile = seconds => ({ video_modes: {
+    text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': seconds } },
+  } })
+  await request(llm + '/models', 'POST', { id: 'long', category: 'video', name: 'viduq3-pro',
+    provider_id: 'story-video-provider', capability_profile: videoProfile([15]) })
+  await request(llm + '/models/story-video-model', 'PATCH', { capability_profile: videoProfile([5]) })
+  await selectDefault(null)
+  for (const [model, name, seconds] of [[null, null, []], ['long', 'viduq3-pro', [15]], ['story-video-model', 'viduq2', [5, 5, 5]]]) {
+    const id = crypto.randomUUID()
+    const endpoint = chapters + '/door/storyboard-drafts/' + id + query
+    await request(endpoint, 'PUT', { revision: 0, stage: 'configure',
+      source_version: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(performance))).toString('hex'),
+      scenes: [{ id: 'door', title: '门边', span: { start: 0, end: performance.length } }] })
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=door&draft=' + id)
+    await button('改选 · 门边 · 仅分镜设计 · 初始预选').click()
+    const picker = page.getByRole('dialog', { name: '改选目标视频模型' })
+    if (name) {
+      await picker.getByLabel('视频模型', { exact: true }).click()
+      await page.getByText(name, { exact: true }).last().click()
+    } else await picker.getByRole('button', { name: '仅生成分镜设计' }).click()
+    await picker.getByRole('button', { name: '确认应用' }).click()
+    await button('核对生成依据').click()
+    await page.getByLabel('拍摄解释', { exact: true }).fill('全段 15 秒，保持同一视点。')
+    await button('保存生成依据').click()
+    if (model === 'long') await request(api + '/test/runtime-controls', 'POST', { pause_worker: true })
+    await button('生成分镜（1 场）').click()
+    if (model === 'long') {
+      await progress.getByText('排队中', { exact: true }).waitFor()
+      await request(llm + '/models/long', 'PATCH', { capability_profile: videoProfile([5]) })
+      await request(api + '/test/runtime-controls', 'POST', { pause_worker: false })
+    }
+    await page.getByText('1 镜 · 预计 15 秒 · ' + seconds.length + ' 个制作片段', { exact: true }).waitFor()
+    if (model === 'long') await request(llm + '/models/long', 'PATCH', { capability_profile: videoProfile([15]) })
+    const draft = await request(endpoint)
+    assert.deepEqual(draft.runs[0].shot_timings, [{ estimated_seconds: 15, segment_seconds: seconds }])
+    await button('创建画布').click()
+    await page.waitForURL('**/canvases/' + draft.canvas_id)
+    const canvas = api + '/api/v1/studio/generation-canvases/' + draft.canvas_id
+    const { document } = await request(canvas + query)
+    assert.equal(document.storyboard.shots.length, 1)
+    const [shot] = document.storyboard.shots
+    assert.equal(shot.estimated_seconds, 15)
+    const segments = shot.segments ?? []
+    assert.deepEqual(segments.map(piece => piece.model_card_id), shot.model_card_ids)
+    assert.deepEqual(segments.map(piece => piece.seconds), seconds)
+    const cards = doc => shot.model_card_ids.map(id => doc.cards.find(card => card.id === id))
+    assert.deepEqual(cards(document).map(card => card.model_id), seconds.map(() => model))
+    assert.deepEqual(cards(document).map(card => card.config.seconds), seconds)
+    if (segments.length < 2) continue
+    for (const [i, piece] of segments.slice(1).entries()) {
+      assert.ok(piece.start_state)
+      assert.deepEqual(piece.start_state, segments[i].end_state)
+    }
+    const middle = segments[1].model_card_id
+    await openCanvasCard(page, middle)
+    await page.getByRole('combobox', { name: '选择模型', exact: true }).click()
+    const saved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+      response.url().includes('/generation-canvases/' + draft.canvas_id + '?'))
+    await page.getByText('viduq3-pro', { exact: true }).last().click()
+    assert.ok((await saved).ok())
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    const changed = (await request(canvas + query)).document
+    assert.deepEqual(changed.storyboard.shots, document.storyboard.shots)
+    assert.deepEqual(cards(changed).map(card => card.model_id), [model, 'long', model])
+    assert.deepEqual(cards(changed).map(card => card.config.seconds), seconds)
+    await button('预检运行').click()
+    await page.getByRole('dialog', { name: '运行预检' }).getByText(/未声明支持该时长/).first().waitFor()
+  }
+  assert.ok(!(await request(api + '/api/v1/film/tasks' + query)).items.some(task => task.task_kind === 'video_generation'))
+  await selectDefault('story-video-model')
+  await request(llm + '/providers/story-video-provider', 'PATCH', { status: 'disabled' })
+  assert.equal((await request(llm + '/model-settings')).default_video_model_id, 'story-video-model')
+  await confirmAnother('仅生成分镜设计')
+  assert.deepEqual(errors, [])
+} catch (error) {
+  console.error(output, await page?.locator('body').innerText())
+  throw error
+} finally {
+  await cleanup()
+}

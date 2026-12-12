@@ -15,7 +15,7 @@ export function useStoryboardImpact(draft: DraftRead) {
       const selectionLinked = scene.predecessor_id && toggled.has(scene.predecessor_id)
       if (selectionLinked) toggled.add(scene.id)
       const revoke = toggled.has(scene.id) && draft.waiting_scene_ids?.includes(scene.id)
-      if (!draft.runs?.some(run => run.scene_id === scene.id) && !draft.waiting_scene_ids?.includes(scene.id)) continue
+      if (!draft.retained_scene_ids?.includes(scene.id) && !draft.waiting_scene_ids?.includes(scene.id)) continue
       const group = changed.includes(scene.id) || (revoke && !selectionLinked) ? direct : linked || revoke ? dependent : retained
       group.push(scene.title)
     }

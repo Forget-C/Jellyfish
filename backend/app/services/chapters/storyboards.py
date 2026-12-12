@@ -9,7 +9,6 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters.storyboard_consolidation import ObjectChoice, ObjectConflict, conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
@@ -22,6 +21,10 @@ from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
+from app.services.generation_canvas.model_options import default_video_option
+
+
+DELIVERY_STAGES = ('delivering', 'verifying')
 
 
 class EditorCommand(Contract):
@@ -41,6 +44,8 @@ class EditorAccess(Contract):
 
 def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
     """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
+    if row.stage in DELIVERY_STAGES:
+        raise HTTPException(409, '正在创建画布，草稿只读')
     if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
             and row.editor_window != db.info['storyboard_window']):
         raise HTTPException(409, '当前窗口只读，请先接管编辑')
@@ -57,7 +62,7 @@ class DraftScene(Contract):
     continuity_text: Text | None = Field(default=None, max_length=2000)
 
 
-class DivisionEdit(Contract):
+class DivisionFields(Contract):
     """仅提交用户可编辑的字段，正文由服务端按版本确定。"""
 
     revision: int = Field(ge=0)
@@ -65,6 +70,12 @@ class DivisionEdit(Contract):
     name: Text | None = Field(default=None, max_length=255)
     scenes: list[DraftScene]
     stage: Literal['division', 'configure']
+
+
+class DivisionEdit(DivisionFields):
+    """合并时按新场次指定沿用哪个原场次的目标视频模型，服务端核对原范围和选择。"""
+
+    merge_model_sources: dict[str, Identity] = Field(default_factory=dict)
 
 
 def candidate_revision(task):
@@ -87,6 +98,13 @@ def review_status(task):
     return 'pending'
 
 
+class StoryboardShotTiming(Contract):
+    """按镜头顺序保留预计时长和实际规划的各制作片段时长。"""
+
+    estimated_seconds: int | None
+    segment_seconds: list[int | None]
+
+
 class SceneRun(Contract):
     """草稿当前采用的场次任务。"""
 
@@ -105,6 +123,7 @@ class SceneRun(Contract):
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
+    shot_timings: list[StoryboardShotTiming] = Field(default_factory=list)
     previous_shots: list[str] = Field(default_factory=list)
     descriptions: list[str] = Field(default_factory=list)
 
@@ -117,13 +136,17 @@ class TemporaryOpinion(Contract):
     text: str = Field(max_length=16000)
 
 
+def without_legacy_choices(payload: dict) -> dict:
+    """旧稿及已排队的交付请求仍可能带有整合选择，恢复时只忽略这个废弃字段。"""
+    return {key: value for key, value in payload.items() if key != 'choices'}
+
+
 class TemporaryInputs(Contract):
-    """任务 ID 定位意见与镜头，描述卡 ID 定位待整合决定。"""
+    """任务 ID 定位意见与镜头。"""
 
     version: int = Field(ge=0)
     opinions: dict[str, TemporaryOpinion]
     descriptions: dict[str, dict[str, Annotated[str, Field(max_length=4000)]]]
-    choices: dict[str, ObjectChoice]
 
 
 class TemporarySave(Contract):
@@ -131,13 +154,16 @@ class TemporarySave(Contract):
     inputs: TemporaryInputs
 
 
-class DraftRead(DivisionEdit):
+class DraftRead(DivisionFields):
     """本次流程采用的整章正文与场次范围。"""
 
     id: str
     name: Text = Field(max_length=255)
     raw_text: str
     canvas_id: str | None = None
+    delivering: bool = False
+    verifying_delivery: bool = False
+    delivery_failed: bool = False
     delivered: bool = False
     delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
@@ -149,18 +175,33 @@ class DraftRead(DivisionEdit):
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
+    video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
-    conflicts: list[ObjectConflict] = Field(default_factory=list)
+    retained_scene_ids: list[str] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None
     outdated_edits: bool = False
+    unselected_edits: dict[str, list[int]] = Field(default_factory=dict)
+
+    def unapplied_edits(self) -> dict[str, list[int]]:
+        """按场次列出与当前候选不同的镜头序号，待发送意见没有镜头序号。"""
+        if not self.temporary_edits:
+            return {}
+        result = {}
+        for run in self.runs:
+            edits = self.temporary_edits.descriptions.get(run.task_id, {})
+            changed = [i + 1 for i, text in enumerate(run.descriptions)
+                       if str(i) in edits and edits[str(i)] != text]
+            opinion = self.temporary_edits.opinions.get(run.task_id)
+            if changed or (opinion and opinion.text.strip()):
+                result[run.scene_id] = changed
+        return result
 
 
 def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str, str]) -> TemporaryInputs:
-    """只恢复有效场次的原任务。整合选择还要求所有相关来源仍是原候选。"""
+    """只恢复有效场次的原任务。"""
     runs = {item.task_id: item for item in draft.runs if tasks.get(item.scene_id) == item.task_id}
-    active = {item.scene_id for item in runs.values()}
-    result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={}, choices={})
+    result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={})
     for task_id, opinion in inputs.opinions.items():
         run = runs.get(task_id)
         if (run and run.question and run.question.id == opinion.question_id
@@ -172,15 +213,16 @@ def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str
             values = {str(i): edits[str(i)] for i in range(len(run.shots)) if str(i) in edits}
             if values:
                 result.descriptions[task_id] = values
-    for item in draft.conflicts:
-        key = item.current.card_id
-        choice = inputs.choices.get(key)
-        if not choice or any(evidence.scene_id not in active for evidence in [item.current, *item.previous]):
-            continue
-        if (choice.action == 'separate' and choice.target is None) or (
-                choice.action != 'separate' and choice.target in {source.card_id for source in item.previous}):
-            result.choices[key] = choice
     return result
+
+
+def delivery_failed(row) -> bool:
+    """仅在交付范围及候选仍然相同时恢复重试入口。"""
+    request = row.delivery_request or {}
+    if row.stage != 'configure' or not request.get('failed'):
+        return False
+    selected = [(row.task_ids or {}).get(scene['id']) for scene in row.scenes if scene.get('selected', True)]
+    return set(selected) == set(request['task_ids'])
 
 
 def read_draft(row: StoryboardDraft) -> DraftRead:
@@ -191,8 +233,10 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
-                     waiting_scene_ids=row.waiting_authorizations or [],
-                     revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
+                     waiting_scene_ids=row.waiting_authorizations or [], retained_scene_ids=list(row.task_ids or {}),
+                     revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
+                     verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
+                     stage='configure' if row.stage in DELIVERY_STAGES else row.stage)
 
 
 async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -202,6 +246,40 @@ async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
     if not row:
         raise HTTPException(404, '未找到该分镜草稿')
     return row
+
+
+def _division_contexts(row, scenes, previous, choices):
+    """同范围保留完整依据。范围变化只继承目标模型，不能复制原场的对象和拍摄解释。"""
+    contexts = {}
+    saved = row.contexts or {}
+    for scene in scenes:
+        if previous.get(scene.id) == scene.span.model_dump():
+            if scene.id in saved:
+                contexts[scene.id] = saved[scene.id]
+            continue
+        if row.initial_video_model is None and row.stage != 'configure':
+            continue
+        sources = {key: saved.get(key, {}) for key, span in previous.items()
+                   if span['start'] < scene.span.end and scene.span.start < span['end']}
+        if not sources:
+            if row.initial_video_model:
+                contexts[scene.id] = dict(row.initial_video_model)
+            continue
+        conflict = len({item.get('model_id') for item in sources.values()}) > 1
+        if conflict:
+            selected = choices.pop(scene.id, None)
+            if selected not in sources:
+                raise HTTPException(422, '请为合并场次选择目标视频模型')
+            model = sources[selected]
+        else:
+            model = next(iter(sources.values()))
+        individual = conflict or any(item.get('individual_model') for item in sources.values())
+        contexts[scene.id] = {'model_id': model.get('model_id'), 'model_name': model.get('model_name'),
+                              'individual_model': individual,
+                              'batch_model': not individual and any(item.get('batch_model') for item in sources.values())}
+    if choices:
+        raise HTTPException(422, '目标视频模型选择与合并范围不符')
+    return contexts
 
 
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
@@ -254,6 +332,15 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
         end = span.end
+    # 同版同范围重新划分时沿用原身份，确保任务、引用和后场承接仍指向同一场。
+    by_span = {(item['span']['start'], item['span']['end']): item['id'] for item in row.scenes or []}
+    identities = {item.id: by_span.get((item.span.start, item.span.end), item.id) for item in scenes}
+    if len(set(identities.values())) != len(scenes):
+        raise HTTPException(422, '场次身份重复')
+    for item in scenes:
+        item.id = identities[item.id]
+        if item.predecessor_id:
+            item.predecessor_id = identities[item.predecessor_id]
     content = [item.model_dump(mode='json') for item in scenes]
     stage = edit.stage
     if analyzing and row.stage == 'configure':
@@ -273,8 +360,15 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
-    row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
-                    and previous.get(scene.id) == scene.span.model_dump()}
+    contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())
+    if stage == 'configure' and not analyzing and row.initial_video_model is None:
+        # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
+        option = await default_video_option(db) if row.stage != 'configure' else None
+        row.initial_video_model = {'model_id': option.id, 'model_name': option.name} if option else {}
+        if row.initial_video_model:
+            for scene in scenes:
+                contexts.setdefault(scene.id, dict(row.initial_video_model))
+    row.contexts = contexts
     if row.task_ids or row.waiting_authorizations:
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}
@@ -316,6 +410,9 @@ class StoryboardDraftSummary(Contract):
     name: str
     revision: int
     stage: Literal['division', 'configure']
+    delivering: bool = False
+    verifying_delivery: bool = False
+    delivery_failed: bool = False
     progress: str | None = None
 
     analysis_status: str | None = None
@@ -325,7 +422,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
                                    StoryboardDraft.revision, StoryboardDraft.analysis_revision,
-                                   StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.scenes, StoryboardDraft.task_ids, StoryboardDraft.delivery_request).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
@@ -340,7 +437,13 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     summaries = []
     assets = None
     for row in drafts:
+        if row.stage in DELIVERY_STAGES:
+            summaries.append(StoryboardDraftSummary(id=row.id, name=row.name, stage='configure',
+                revision=row.revision, delivering=True, verifying_delivery=row.stage == 'verifying',
+                progress='正在确认画布创建结果' if row.stage == 'verifying' else '正在创建画布…'))
+            continue
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
+                                      delivery_failed=delivery_failed(row),
                                       analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
         suspended = missing_continuity(row.scenes)
@@ -356,8 +459,6 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                      '待确认承接' if waiting or suspended.intersection(selected) else
                      '待创建画布' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected):
-                if done > 1 and conflicts(tasks):
-                    stage = '待整合确认'
                 references = [SceneContext.model_validate(task.input_snapshot['scene_context']).objects for task in tasks
                               if (task.input_snapshot.get('scene_context') or {}).get('objects')]
                 if references:
@@ -365,6 +466,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                         assets = await WorkspaceService(db, project_id).assets(main_only=True)
                     if any(has_expired_asset(assets, objects) for objects in references):
                         stage = '参考已失效'
+            if item.delivery_failed and stage == '待创建画布':
+                stage = '重试创建'
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

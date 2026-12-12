@@ -1,25 +1,37 @@
 """一次性整合已核对的分镜，保存回执和草稿结束在同一事务内生效。"""
+import logging
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters.storyboard_consolidation import ObjectChoice, consolidate, resolve_objects
+from app.services.chapters.storyboard_consolidation import consolidate
 from app.core.contracts.directing.common import Contract
+from app.models.directing import StoryboardDraft
+from app.models.studio import Chapter
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
+from app.models.llm import Model
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
     CanvasStoryboardScene, TextContentCard,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
-from app.services.chapters.storyboard_generation import lock_draft
-from app.services.chapters.storyboards import DraftRead, DraftScene, missing_continuity, read_draft, review_status
+from app.services.chapters.storyboard_generation import lock_draft, progress
+from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import record_production_basis
+
+
+class SceneDeliveryError(HTTPException):
+    """候选或引用存在确定的结构问题，按原任务定位修正入口。"""
+
+    def __init__(self, scene: DraftScene, task_id: str, message: str):
+        super().__init__(409, f'「{scene.title}」{message}')
+        self.task_id = task_id
 
 
 class DeliveryRequest(Contract):
@@ -27,8 +39,9 @@ class DeliveryRequest(Contract):
 
     revision: int
     task_ids: list[str]
+    defer: bool = False
+    canvas_id: str | None = None
     discard_edits_version: int | None = None
-    choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
 def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
@@ -122,9 +135,9 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], lin
         index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f'scene:{scene.id}', sources=[source])
         continuity = links.get(scene.id)
         if continuity:
-            previous = next(item for item in index.scenes if item.scene_id == continuity['scene_id'])
-            if previous.task_id != continuity['task_id']:
-                raise HTTPException(409, '前场任务已变化，请重新核对承接')
+            previous = next((item for item in index.scenes if item.scene_id == continuity['scene_id']), None)
+            if not previous or previous.task_id != continuity['task_id']:
+                raise SceneDeliveryError(scene, part.storyboard.task_id, '前场任务已变化，请重新核对承接')
             note = TextContentCard(id=uuid4().hex, text=continuity['text'])
             cards.append(note)
             document.display_titles[f'card:{note.id}'] = f'承接 · {previous.title} → {scene.title}'
@@ -159,10 +172,40 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], lin
     return document
 
 
+def record_failure(row: StoryboardDraft, revision: int, task_ids: list[str]) -> None:
+    """结束本次尝试并拒绝原请求迟到写入，保留候选和原画布。"""
+    row.stage = 'configure'
+    row.revision = revision + 1
+    row.delivery_request = {'failed': True, 'task_ids': task_ids}
+
+
+async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                         body: DeliveryRequest) -> DraftRead:
+    """核对原请求与首次保存回执，不重新发起交付。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id, opening=True)
+    if not body.canvas_id or row.canvas_id != body.canvas_id:
+        raise HTTPException(409, '目标画布已变化')
+    if row.stage == 'delivered':
+        await deliver(db, project_id, chapter_id, draft_id, body)
+    elif row.stage in DELIVERY_STAGES:
+        if without_legacy_choices(row.delivery_request) != body.model_dump(mode='json', exclude={'defer'}):
+            raise HTTPException(409, '交付请求已变化')
+        row.stage = 'verifying'
+    elif row.stage == 'configure' and row.revision == body.revision:
+        check_editor(db, row)
+        selected = [(row.task_ids or {}).get(scene['id']) for scene in row.scenes if scene.get('selected', True)]
+        if not selected or None in selected or sorted(selected) != sorted(body.task_ids):
+            raise HTTPException(409, '请核对最新场次任务')
+        record_failure(row, body.revision, body.task_ids)
+    return await progress(db, row, project_id)
+
+
 async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
-                  body: DeliveryRequest) -> CanvasSaved:
+                  body: DeliveryRequest) -> CanvasSaved | None:
     """核实请求时只读首次保存回执，不读取已被继续编辑的画布修订。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if (body.defer or body.canvas_id is not None) and body.canvas_id != row.canvas_id:
+        raise HTTPException(409, '目标画布已变化')
     from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
     if row.stage != 'delivered' and await db.scalar(select(Task.id).where(
             Task.id.in_(body.task_ids), Task.target_type == 'storyboard_draft', Task.target_id == row.id,
@@ -193,27 +236,45 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     if await expired_references(db, project_id, draft):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
-    if row.temporary_edits:
-        inputs = row.temporary_edits['inputs']
-        for task in tasks.values():
-            edits = inputs['descriptions'].get(task.id, {})
-            if not edits:
-                continue
-            shots = (task.result or {}).get('review_draft', {}).get('shots', [])
-            changed = any(str(i) in edits and edits[str(i)] != ((shot.get('visible_result') or {}).get('text') or shot['excerpt'])
-                          for i, shot in enumerate(shots))
-            if changed and body.discard_edits_version != inputs['version']:
-                raise HTTPException(409, '请先核对尚未应用的镜头描述')
-    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]])
-                  for scene in selected}
-    choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
+    if row.temporary_edits and body.discard_edits_version != row.temporary_edits['inputs']['version']:
+        current = await progress(db, row, project_id)
+        if current.unselected_edits or current.unapplied_edits():
+            raise HTTPException(409, '请先核对尚未应用的镜头描述或意见')
+    # 停用不改变已有镜头和卡片。提交与后台首次保存均核对实际卡片引用，防止排队期间删除。
+    required = {scene.id: {card['model_id'] for card in
+                            ((tasks[active[scene.id]].result or {}).get('document') or {}).get('cards', [])
+                            if card.get('type') == 'model.video' and card.get('model_id')}
+                for scene in selected}
+    models = set().union(*required.values())
+    if models:
+        existing = set(await db.scalars(select(Model.id).where(
+            Model.id.in_(models), Model.category == 'video').order_by(Model.id).with_for_update()))
+        invalid = [scene.title for scene in selected if required[scene.id] - existing]
+        if invalid:
+            raise HTTPException(409, f'「{"、".join(invalid)}」的视频模型已删除或类别已变更，请重新选择或仅生成分镜设计')
+    if body.defer:
+        for scene in selected:
+            if review_status(tasks[active[scene.id]]) != 'passed':
+                raise HTTPException(409, f'「{scene.title}」请先核对分镜审查问题')
+        row.stage = 'delivering'
+        row.delivery_request = body.model_dump(mode='json', exclude={'defer'})
+        row.record_action()
+        return None
+    candidates = {}
+    for scene in selected:
+        task = tasks[active[scene.id]]
+        try:
+            candidates[scene.id] = scene_document(draft, scene, task)
+        except (ValidationError, KeyError, HTTPException) as exc:
+            message = exc.detail if isinstance(exc, HTTPException) else '分镜结构异常，请核对或重做本场'
+            raise SceneDeliveryError(scene, task.id, message) from exc
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
     append_notes(document, draft, tasks)
     document.name = draft.name
     if len(selected) > 1:
-        consolidate(document, choices)
+        consolidate(document, tasks)
     record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
@@ -222,14 +283,53 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '目标画布版本已变化')
     canvas.kind = 'scene'
     await db.flush()
-    receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
-                               expected_revision=canvas.revision, document=document.model_dump()))
+    try:
+        receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
+                                   expected_revision=canvas.revision, document=document.model_dump()))
+    except HTTPException as exc:
+        if exc.status_code == 422 and isinstance(exc.detail, dict):
+            card_id = exc.detail.get('target', {}).get('card_id')
+            for scene in selected:
+                task = tasks[active[scene.id]]
+                if card_id and any(card['id'] == card_id for card in task.result['document']['cards']):
+                    raise SceneDeliveryError(scene, task.id, exc.detail['message']) from exc
+        raise
     row.waiting_authorizations = None
     row.authorization_receipts = None
     row.task_ids = active
     row.shooting_notes = None
+    row.initial_video_model = None
     row.contexts = None
     row.temporary_edits = None
+    row.delivery_request = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
     return CanvasSaved.model_validate(receipt)
+
+
+async def advance_delivery(sessions) -> None:
+    """领取一份已授权草稿。崩溃时事务回滚，下一次轮询仍可领取原请求。"""
+    async with sessions.begin() as db:
+        pending = (await db.execute(select(StoryboardDraft, Chapter.project_id).join(Chapter)
+            .where(StoryboardDraft.stage.in_(DELIVERY_STAGES)).order_by(StoryboardDraft.last_action_at)
+            .limit(1).with_for_update(skip_locked=True))).first()
+        if not pending:
+            return
+        row, project_id = pending
+        request = without_legacy_choices(row.delivery_request)
+        try:
+            async with db.begin_nested():
+                body = DeliveryRequest.model_validate(request)
+                row.stage = 'configure'
+                await db.flush()
+                await deliver(db, project_id, row.chapter_id, UUID(row.id), body)
+        except HTTPException as exc:
+            record_failure(row, request['revision'], request['task_ids'])
+            if isinstance(exc, SceneDeliveryError):
+                row.delivery_request = {'blocked_task': exc.task_id, 'message': exc.detail, 'task_ids': request['task_ids']}
+            elif exc.status_code == 409:
+                # 模型或项目参考按最新状态重查，修复前不提供保存重试。
+                row.delivery_request = None
+        except Exception:
+            logging.getLogger(__name__).exception('Storyboard delivery failed')
+            record_failure(row, request['revision'], request['task_ids'])

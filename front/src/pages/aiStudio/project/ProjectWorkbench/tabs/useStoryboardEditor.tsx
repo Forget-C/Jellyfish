@@ -1,6 +1,6 @@
 import { Alert, Button } from 'antd'
-import { useEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type DraftRead, type EditorAccess, type EditorCommand } from '../../../../../services/generated'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, StudioChaptersService, type DeliveryRequest, type DraftRead, type EditorAccess, type EditorCommand } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
@@ -10,11 +10,54 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   draft: DraftRead | undefined, update: (value: DraftRead) => void) {
   const uiText = useUiText()
   const [access, setAccess] = useState<EditorAccess>()
+  const key = 'storyboard-delivery:' + JSON.stringify([projectId, chapterId, draftId])
+  const [posting, setPosting] = useState<string>()
+  const [unknown, setUnknown] = useState<{ key: string; body: DeliveryRequest }>()
+  const checking = unknown?.key === key ? unknown.body : undefined
+  useEffect(() => {
+    try {
+      const stored = sessionStorage.getItem(key)
+      if (stored) setUnknown({ key, body: JSON.parse(stored) })
+    } catch { /* 存储不可用时仍可从服务端恢复已受理的请求。 */ }
+  }, [key])
+  const clear = useCallback(() => {
+    try { sessionStorage.removeItem(key) } catch { /* 仍可在当前窗口核实。 */ }
+    setUnknown(value => value?.key === key ? undefined : value)
+  }, [key])
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
   const active = draftId && draftId !== 'new' && !draft?.delivered
+  const accepted = !!draft?.delivering
   const latestDraft = useRef(draft)
   latestDraft.current = draft
+  const deliver = async (requestBody: DeliveryRequest) => {
+    if (!draftId || !draft || checking || posting === key || accepted) return
+    setPosting(key)
+    try { sessionStorage.setItem(key, JSON.stringify(requestBody)) } catch { /* 不阻断提交。 */ }
+    try {
+      const { data } = await StudioChaptersService.deliverChapterStoryboard({
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody,
+      })
+      clear()
+      if (latestDraft.current?.id === draftId) update(data ? { ...draft, delivered: true, canvas_id: data.canvas_id }
+        : { ...draft, delivering: true, delivery_failed: false })
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
+        clear()
+        if (cause.status === 409 && latestDraft.current?.id === draftId) {
+          const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+          if (data && latestDraft.current?.id === draftId) {
+            update(data)
+            if (data.expired_reference_ids?.length) return
+          }
+        }
+        throw cause
+      }
+      setUnknown({ key, body: requestBody })
+    } finally { setPosting(value => value === key ? undefined : value) }
+  }
+  const pendingCheck = useRef(false)
+  pendingCheck.current = !!checking || posting === key
   const take = useRef<() => void>()
   useEffect(() => {
     setAccess(undefined)
@@ -35,6 +78,19 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       pending = true
       clearTimeout(timer)
       try {
+        if (checking) {
+          const { data } = await StudioChaptersService.checkChapterDelivery({ ...scope, xStoryboardWindow, requestBody: checking })
+          if (!disposed && data) {
+            clear()
+            update(data)
+          }
+          return
+        }
+        if (latestDraft.current?.delivering) {
+          const { data } = await StudioChaptersService.storyboardDraft(scope)
+          if (!disposed && data && (!data.delivering || data.verifying_delivery !== latestDraft.current.verifying_delivery)) update(data)
+          return
+        }
         const { data } = await request({ action, epoch: current?.epoch })
         if (disposed || !data) return
         if (current?.editable && !data.editable) transferred = true
@@ -46,7 +102,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         if (action === 'take' || !data.editable || (action === 'open' && data.revision !== latestDraft.current?.revision)) {
           const { data: latest } = await StudioChaptersService.storyboardDraft(scope)
           if (disposed || !latest) return
-          if (latest.delivered || action === 'take' || (!transferred && (
+          if (latest.delivered || latest.delivering || latest.delivery_failed !== latestDraft.current?.delivery_failed || action === 'take' || (!transferred && (
             latestDraft.current?.revision !== latest.revision ||
             latestDraft.current?.temporary_edits?.version !== latest.temporary_edits?.version))) {
             update(latest)
@@ -59,10 +115,12 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         }
         setError('')
       } catch (cause) {
-        if (!disposed) setError(apiErrorMessage(cause))
+        if (disposed) return
+        if (checking && cause instanceof ApiError && [404, 409, 422].includes(cause.status)) clear()
+        if (!checking) setError(apiErrorMessage(cause))
       } finally {
         pending = false
-        if (!disposed) timer = setTimeout(() => void sync(current ? 'check' : 'open'), 2000)
+        if (!disposed) timer = setTimeout(() => void sync(current ? 'check' : 'open'), checking || latestDraft.current?.delivering ? 500 : 2000)
       }
     }
     take.current = () => void sync('take')
@@ -70,16 +128,28 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     return () => {
       disposed = true
       clearTimeout(timer)
-      if (current?.editable) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
+      if (current?.editable && !latestDraft.current?.delivering && !pendingCheck.current) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
     }
-  }, [active, projectId, chapterId, draftId, update])
+  }, [active, projectId, chapterId, draftId, accepted, checking, update, clear])
 
-  const readOnly = !!active && !access?.editable
+  const verifying = !!checking || !!draft?.verifying_delivery
+  const delivering = posting === key || accepted || verifying
+  const [showProgress, setShowProgress] = useState(false)
+  useEffect(() => {
+    setShowProgress(false)
+    if (!delivering) return
+    const timer = setTimeout(() => setShowProgress(true), 900)
+    return () => clearTimeout(timer)
+  }, [draft?.id, delivering])
+  const readOnly = !!active && (!access?.editable || delivering)
   const notice = active && <>
     {error && <Alert type="warning" message={error} />}
-    {access && !access.editable && <Alert showIcon type="info"
+    {!delivering && draft?.delivery_failed && !draft.expired_reference_ids?.length && <Alert type="error" showIcon message={uiText("创建画布失败，分镜成果已保留。")} />}
+    {verifying && <Alert type="info" showIcon message={uiText("正在确认画布创建结果")} />}
+    {!verifying && delivering && showProgress && <Alert type="info" showIcon message={uiText("正在创建画布…")} />}
+    {!delivering && access && !access.editable && <Alert showIcon type="info"
       message={lost ? uiText("编辑权已转移，当前窗口只读，未保存的输入仍在此处。") : uiText("另一窗口正在编辑，当前窗口只读。")}
       action={<Button onClick={() => take.current?.()}>{uiText("接管编辑")}</Button>} />}
   </>
-  return { readOnly, notice }
+  return { readOnly, notice, deliver, verifying }
 }
