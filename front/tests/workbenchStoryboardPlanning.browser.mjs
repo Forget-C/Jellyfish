@@ -182,7 +182,7 @@ try {
   await fit()
   await card(successor).getByRole('button', { name: '生成视频', exact: true }).click()
   await precheck.getByText(/当前模型未声明支持本次视频模式/).first().waitFor()
-  await precheck.getByRole('button', { name: '仍然生成视频', exact: true }).waitFor()
+  assert.equal(await confirm.isEnabled(), true)
   await verifyNoAutomaticRuns(1)
   await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-tail-unsupported-mode.png') })
   await closePrecheck(page)

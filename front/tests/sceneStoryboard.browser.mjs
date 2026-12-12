@@ -91,7 +91,7 @@ try {
   await page.getByRole('button', { name: '重做操作', exact: true }).click()
   await poll(state => state.document.storyboard?.task_id === applied.document.storyboard.task_id)
   const modelCards = shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
+  await openStoryboardDefaultModels(page, modelCards, 'gpt-image-1')
   await poll(state => modelCards.every(id => state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const firstModel = shots[0].model_card_ids[0]
   const checked = await omitMissingStoryboardImages(page, firstModel, read,

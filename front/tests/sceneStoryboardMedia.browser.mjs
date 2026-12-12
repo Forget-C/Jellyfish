@@ -115,7 +115,7 @@ try {
   const modelSettings = await request(modelSettingsUrl)
   let callCount = 0
   for (const [modality, modelName, outputTag, providerPath] of [
-    ['image', '分镜测试图片模型', 'img', '/images/generations'],
+    ['image', 'gpt-image-1', 'img', '/images/generations'],
     ['video', 'viduq2', 'video', '/text2video'],
   ]) {
     let defaultName
