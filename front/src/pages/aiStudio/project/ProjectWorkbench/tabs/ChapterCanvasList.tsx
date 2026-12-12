@@ -9,7 +9,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
+export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftCount }: { draftCount: number; q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
   const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
@@ -18,17 +18,22 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: s
   const list = useRef<HTMLUListElement>(null)
   const target = useRef<HTMLAnchorElement>(null)
   const wide = Grid.useBreakpoint().md
+  const lastQuery = useRef<typeof query>()
+  const restorePosition = useRef(false)
   useEffect(() => {
+    restorePosition.current = lastQuery.current === query
+    lastQuery.current = query
     setError('')
-    setData(undefined)
+    if (!restorePosition.current) setData(undefined)
     const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, q: q || undefined, ...query })
     void request.then(response => {
       if (!response.data) throw new Error(uiText("画布列表读取失败"))
       setData(response.data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, q, query, uiText])
+  }, [projectId, chapterId, q, query, uiText, draftCount])
   useEffect(() => {
+    if (restorePosition.current) return
     if (target.current) target.current.focus()
     else list.current?.scrollTo(0, 0)
   }, [data])

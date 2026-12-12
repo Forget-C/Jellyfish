@@ -10,9 +10,11 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   draft: DraftRead | undefined, update: (value: DraftRead) => void) {
   const uiText = useUiText()
   const [access, setAccess] = useState<EditorAccess>()
+  const [posting, setPosting] = useState(false)
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
   const active = draftId && draftId !== 'new' && !draft?.delivered
+  const accepted = !!draft?.delivering
   const latestDraft = useRef(draft)
   latestDraft.current = draft
   const take = useRef<() => void>()
@@ -35,6 +37,11 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       pending = true
       clearTimeout(timer)
       try {
+        if (latestDraft.current?.delivering) {
+          const { data } = await StudioChaptersService.storyboardDraft(scope)
+          if (!disposed && data && !data.delivering) update(data)
+          return
+        }
         const { data } = await request({ action, epoch: current?.epoch })
         if (disposed || !data) return
         if (current?.editable && !data.editable) transferred = true
@@ -46,7 +53,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         if (action === 'take' || !data.editable || (action === 'open' && data.revision !== latestDraft.current?.revision)) {
           const { data: latest } = await StudioChaptersService.storyboardDraft(scope)
           if (disposed || !latest) return
-          if (latest.delivered || action === 'take' || (!transferred && (
+          if (latest.delivered || latest.delivering || action === 'take' || (!transferred && (
             latestDraft.current?.revision !== latest.revision ||
             latestDraft.current?.temporary_edits?.version !== latest.temporary_edits?.version))) {
             update(latest)
@@ -62,7 +69,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         if (!disposed) setError(apiErrorMessage(cause))
       } finally {
         pending = false
-        if (!disposed) timer = setTimeout(() => void sync(current ? 'check' : 'open'), 2000)
+        if (!disposed) timer = setTimeout(() => void sync(current ? 'check' : 'open'), latestDraft.current?.delivering ? 500 : 2000)
       }
     }
     take.current = () => void sync('take')
@@ -70,16 +77,25 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     return () => {
       disposed = true
       clearTimeout(timer)
-      if (current?.editable) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
+      if (current?.editable && !latestDraft.current?.delivering) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
     }
-  }, [active, projectId, chapterId, draftId, update])
+  }, [active, projectId, chapterId, draftId, accepted, update])
 
-  const readOnly = !!active && !access?.editable
+  const delivering = posting || accepted
+  const [showProgress, setShowProgress] = useState(false)
+  useEffect(() => {
+    setShowProgress(false)
+    if (!delivering) return
+    const timer = setTimeout(() => setShowProgress(true), 900)
+    return () => clearTimeout(timer)
+  }, [draft?.id, delivering])
+  const readOnly = !!active && (!access?.editable || delivering)
   const notice = active && <>
     {error && <Alert type="warning" message={error} />}
-    {access && !access.editable && <Alert showIcon type="info"
+    {delivering && showProgress && <Alert type="info" showIcon message={uiText("正在创建画布…")} />}
+    {!delivering && access && !access.editable && <Alert showIcon type="info"
       message={lost ? uiText("编辑权已转移，当前窗口只读，未保存的输入仍在此处。") : uiText("另一窗口正在编辑，当前窗口只读。")}
       action={<Button onClick={() => take.current?.()}>{uiText("接管编辑")}</Button>} />}
   </>
-  return { readOnly, notice }
+  return { readOnly, notice, setPosting }
 }

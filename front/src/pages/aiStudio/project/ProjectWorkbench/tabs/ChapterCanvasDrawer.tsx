@@ -224,7 +224,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+            : <StoryboardGeneration onDelivering={editor.setPosting} temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {
@@ -261,7 +261,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
         </div>
         <div className="chapter-canvas-draft-items">
           {visible.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
-            actions={<ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
+            actions={!item.delivering && <ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
               onChanged={() => setRefresh(value => value + 1)} />}
             detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
               : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
@@ -270,7 +270,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             onClick={() => openDraft(item.id)} />)}
         </div>
       </section>}
-      <ChapterCanvasList key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList key={q} draftCount={drafts.length} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

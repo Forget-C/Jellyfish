@@ -5,7 +5,6 @@
 import type { Abandonment } from '../models/Abandonment';
 import type { ApiResponse_Abandonment_ } from '../models/ApiResponse_Abandonment_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
-import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
@@ -18,6 +17,7 @@ import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
+import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -825,8 +825,8 @@ export class StudioChaptersService {
     }
     /**
      * Deliver Chapter Storyboard
-     * 确认当前候选并首次写入正式画布。
-     * @returns ApiResponse_CanvasSaved_ Successful Response
+     * 确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。
+     * @returns ApiResponse_Union_CanvasSaved__NoneType__ Successful Response
      * @throws ApiError
      */
     public static deliverChapterStoryboard({
@@ -841,7 +841,7 @@ export class StudioChaptersService {
         projectId: string,
         requestBody: DeliveryRequest,
         xStoryboardWindow?: (string | null),
-    }): CancelablePromise<ApiResponse_CanvasSaved_> {
+    }): CancelablePromise<ApiResponse_Union_CanvasSaved__NoneType__> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/deliver',
