@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 class SceneCanvasSeed:
     """场次入口校验后的初始依据与归属，与画布在同一事务内保存。"""
 
-    sequence_id: str
+    sequence_id: str | None
     basis: CreativeBasisCard
     fixed_source: CanvasFixedSource
     canvas_id: str | None = None
@@ -93,7 +93,7 @@ class CanvasStore:
             await get_or_404(self.db, Project, self.project_id, detail="Project not found")
         # 仅让轻量 ID 参与排序，避免大 JSON 文档耗尽 MySQL 排序缓冲。
         ids = list((await self.db.scalars(select(GenerationCanvas.id).where(
-            GenerationCanvas.project_id == self.project_id).order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
+            GenerationCanvas.project_id == self.project_id, GenerationCanvas.kind != 'creating').order_by(GenerationCanvas.created_at, GenerationCanvas.id))).all())
         return [await self.get(canvas_id) for canvas_id in ids]
 
     def _canvas_scope(self, canvas_id: str):
@@ -141,7 +141,7 @@ class CanvasStore:
             chapter = await self.db.scalar(select(Chapter).where(
                 Chapter.id == source.chapter_id, Chapter.project_id == self.project_id))
             source_changed = (chapter is None or hashlib.sha256(chapter.raw_text.encode()).hexdigest() != source.chapter_version
-                              or source.source_explanations != explanation_basis(chapter)['items'])
+                              or (not source.whole_chapter and source.source_explanations != explanation_basis(chapter)['items']))
         return CanvasRead(id=canvas.id, project_id=canvas.project_id, revision=canvas.revision,
                           document=document, source_changed=source_changed, scene=await self._scene_association(canvas))
 
@@ -180,12 +180,14 @@ class CanvasStore:
         canvas_id = scene.canvas_id if scene and scene.canvas_id else canvas_id or uuid4().hex
         document = CanvasDocument(id=canvas_id, project_id=self.project_id, name=name,
                                   cards=[scene.basis] if scene else [],
+                                  display_titles=({f'card:{scene.basis.id}': '章节原文'}
+                                                  if scene and scene.fixed_source.whole_chapter else {}),
                                   fixed_source=scene.fixed_source if scene else None)
         canvas = GenerationCanvas(id=canvas_id, project_id=self.project_id,
                                   sequence_id=scene.sequence_id if scene else None, kind='scene' if self.project_id else 'free',
                                   document=document.model_dump(), revision=0,
                                   card_types={scene.basis.id: scene.basis.type} if scene else {})
-        if scene:
+        if scene and scene.sequence_id:
             # Scene admission is serialized by the caller. Keep even equal clock readings ordered.
             previous = await self.db.scalar(select(func.max(GenerationCanvas.created_at)).where(
                 GenerationCanvas.project_id == self.project_id, GenerationCanvas.sequence_id == scene.sequence_id))

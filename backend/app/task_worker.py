@@ -640,7 +640,11 @@ class TaskWorker:
             result = generated.model_dump()
 
             deliver = None
-            if task.kind == "directing_object_extract":
+            if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
+                from app.services.directing.scene_objects import object_candidates
+                candidates = object_candidates(generated, task.input_snapshot["agent_input"])
+                result = {"objects": [item.model_dump(mode="json") for item in candidates]}
+            elif task.kind == "directing_object_extract":
                 from app.services.directing.scene_objects import SceneObjectService
 
                 async def deliver(db, current):
@@ -777,7 +781,7 @@ class TaskWorker:
                 'structure_history': checkpoint.get('structure_history')}
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
-            if harness:
+            if harness and task.target_type != 'storyboard_draft':
                 from app.services.directing.scene_storyboard import SceneStoryboardService
                 await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
                     task, {**result, 'skills': harness.skills})
@@ -881,6 +885,15 @@ class TaskWorker:
             generated = SceneStoryboard.model_validate(prior['review_draft'])
             if prior.get('review_production'):
                 generated.attach_production(StoryboardOrganization.model_validate({'shots': prior['review_production']}))
+            return generated
+        if candidate := task.input_snapshot.get('chapter_candidate'):
+            if change := task.input_snapshot.get('chapter_change'):
+                generated = await self._run_script(task, harness, {
+                    **args, 'prior_draft': candidate, 'approved_change': change,
+                }, stopped, execute=replan_storyboard)
+            else:
+                # 已验证的局部修订直接复用结构，仅重新建卡、检查和核对制作依据。
+                generated = SceneStoryboard.model_validate(candidate)
             return generated
         if source_task_id := task.input_snapshot.get('production_plan_source'):
             async with self.sessions() as db:
@@ -1346,6 +1359,8 @@ class TaskWorker:
         from app.services.directing.scene_storyboard import SceneStoryboardService
 
         snapshot = task.input_snapshot
+        if task.target_type == 'storyboard_draft':
+            return set()
         latest = await SceneStoryboardService(db, task.project_id).storyboard_repair_protections(
             snapshot['canvas_id'], task.target_id, lock=lock)
         return latest | set(snapshot.get('review_protected_designs', ()))

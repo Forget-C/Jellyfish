@@ -1,0 +1,204 @@
+"""独立分镜草稿。用户确认前的划分不写入章节的历史场次。"""
+from hashlib import sha256
+from typing import Literal
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import Field
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.chapters.storyboard_consolidation import ObjectConflict, conflicts
+from app.core.contracts.directing.common import Contract, Identity, Text
+from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
+from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
+from app.models.directing import StoryboardDraft
+from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
+from app.models.task import Task
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER
+from app.models.studio import Chapter
+
+
+class DraftScene(Contract):
+    """稳定场次身份和按 Unicode 字符定位的原文范围。"""
+
+    id: Identity
+    title: Text = Field(max_length=255)
+    span: SourceSpan
+    selected: bool = True
+    predecessor_id: Identity | None = None
+    continuity_text: Text | None = Field(default=None, max_length=2000)
+
+
+class DivisionEdit(Contract):
+    """仅提交用户可编辑的字段，正文由服务端按版本确定。"""
+
+    revision: int = Field(ge=0)
+    source_version: str
+    name: Text = Field(max_length=255)
+    scenes: list[DraftScene]
+    stage: Literal['division', 'configure']
+
+
+class SceneRun(Contract):
+    """草稿当前采用的场次任务。"""
+
+    scene_id: str
+    task_id: str
+    context: SceneContext | None = None
+    status: str
+    continuity: SceneContinuity | None = None
+    error: str | None = None
+    question: StoryboardQuestion | None = None
+    issues: list[StoryboardReviewIssue] = Field(default_factory=list)
+    shots: list[str] = Field(default_factory=list)
+    descriptions: list[str] = Field(default_factory=list)
+
+
+class DraftRead(DivisionEdit):
+    """本次流程采用的整章正文与场次范围。"""
+
+    id: str
+    raw_text: str
+    canvas_id: str | None = None
+    delivered: bool = False
+    contexts: dict[str, SceneContext] = Field(default_factory=dict)
+    expired_reference_ids: list[str] = Field(default_factory=list)
+    stale_scene_ids: list[str] = Field(default_factory=list)
+    conflicts: list[ObjectConflict] = Field(default_factory=list)
+    runs: list[SceneRun] = Field(default_factory=list)
+
+
+def read_draft(row: StoryboardDraft) -> DraftRead:
+    """版本只取决于本份草稿采用的正文。"""
+    if row.stage == 'delivered':
+        return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
+                         name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+                     revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
+
+
+async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
+    """始终从章节核对项目归属。"""
+    row = await db.scalar(select(StoryboardDraft).join(Chapter).where(
+        Chapter.project_id == project_id, Chapter.id == chapter_id, StoryboardDraft.id == draft_id.hex))
+    if not row:
+        raise HTTPException(404, '未找到该分镜草稿')
+    return row
+
+
+async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                        edit: DivisionEdit) -> DraftRead:
+    """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == project_id)
+                         .values(updated_at=Chapter.updated_at))
+    chapter = await db.scalar(select(Chapter).where(Chapter.id == chapter_id,
+                                                    Chapter.project_id == project_id).with_for_update())
+    if not chapter:
+        raise HTTPException(404, '未找到该章节')
+    row = await db.get(StoryboardDraft, draft_id.hex, with_for_update=True)
+    if row and row.chapter_id != chapter.id:
+        raise HTTPException(404, '未找到该分镜草稿')
+    if not row:
+        row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
+    if row.stage == 'delivered':
+        raise HTTPException(409, '画布已经交付')
+    # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
+    if (row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+            and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
+            and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
+        row.raw_text = chapter.raw_text
+    raw = row.raw_text
+    if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
+        raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
+    if edit.stage == 'configure' and not edit.scenes:
+        raise HTTPException(422, '请至少划分一个场次')
+    if len({item.id for item in edit.scenes}) != len(edit.scenes):
+        raise HTTPException(422, '场次身份重复')
+    scenes = sorted(edit.scenes, key=lambda item: item.span.start)
+    end = 0
+    earlier = set()
+    for item in scenes:
+        if item.predecessor_id and item.predecessor_id not in earlier:
+            raise HTTPException(422, '承接场次必须在当前场次之前')
+        if not item.predecessor_id:
+            item.continuity_text = None
+        earlier.add(item.id)
+        span = item.span
+        if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
+            raise HTTPException(422, '场次范围重叠、越界或缺少正文')
+        end = span.end
+    content = [item.model_dump(mode='json') for item in scenes]
+    if row.revision != edit.revision:
+        if (row.revision == edit.revision + 1 and row.scenes == content
+                and row.name == edit.name and row.stage == edit.stage):
+            return read_draft(row)
+        raise HTTPException(409, '草稿已更新，请刷新后继续')
+    previous = {scene['id']: scene['span'] for scene in row.scenes or []}
+    row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
+                    and previous.get(scene.id) == scene.span.model_dump()}
+    if row.task_ids:
+        old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
+        chosen = {item.id for item in scenes if item.selected}
+        affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
+                    or item.predecessor_id != old[item.id].predecessor_id
+                    or (item.predecessor_id and (
+                        old[item.predecessor_id].selected != (item.predecessor_id in chosen)
+                        or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
+        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
+        invalidate_runs(row, scenes, affected)
+    row.revision += 1
+    row.name, row.scenes, row.stage = edit.name, content, edit.stage
+    db.add(row)
+    await db.flush()
+    return read_draft(row)
+
+
+class StoryboardDraftSummary(Contract):
+    """未交付流程的恢复入口，不在列表中返回整章正文。"""
+
+    id: str
+    name: str
+    stage: Literal['division', 'configure']
+    progress: str | None = None
+
+    analysis_status: str | None = None
+
+
+async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
+    """只列本章的可恢复流程，独立于正式画布分页。"""
+    rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
+                                   StoryboardDraft.revision, StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
+                            .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
+                                   StoryboardDraft.stage != 'delivered')
+                            .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
+    drafts = rows.all()
+    targets = [f'{row.id}:{row.revision}' for row in drafts if row.stage == 'division']
+    statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
+        Task.project_id == project_id, Task.target_type == 'storyboard_division',
+        Task.target_id.in_(targets)))).all()) if targets else {}
+    ids = [task_id for row in drafts for task_id in (row.task_ids or {}).values()]
+    states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status, Task.input_snapshot, Task.result)
+                                                          .where(Task.id.in_(ids)))).all()} if ids else {}
+    summaries = []
+    for row in drafts:
+        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
+                                      analysis_status=statuses.get(f'{row.id}:{row.revision}'))
+        selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
+        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
+        if tasks:
+            done = sum(task.status == 'succeeded' for task in tasks)
+            ready = {key for key, value in row.task_ids.items() if states[value].status == 'succeeded'}
+            waiting = any(scene['id'] in selected and scene['id'] not in row.task_ids
+                          and scene.get('predecessor_id') in ready for scene in row.scenes)
+            stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
+                     '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
+                     '待确认承接' if waiting else
+                     '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
+            if done == len(selected) and done > 1 and conflicts(tasks):
+                stage = '待整合确认'
+            item.progress = f'{stage} · {done}/{len(selected)}'
+        summaries.append(item)
+    return summaries

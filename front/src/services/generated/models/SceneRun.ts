@@ -1,0 +1,23 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SceneContext } from './SceneContext';
+import type { SceneContinuity } from './SceneContinuity';
+import type { StoryboardQuestion } from './StoryboardQuestion';
+import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
+/**
+ * 草稿当前采用的场次任务。
+ */
+export type SceneRun = {
+    scene_id: string;
+    task_id: string;
+    context?: (SceneContext | null);
+    status: string;
+    continuity?: (SceneContinuity | null);
+    error?: (string | null);
+    question?: (StoryboardQuestion | null);
+    issues?: Array<StoryboardReviewIssue>;
+    shots?: Array<string>;
+    descriptions?: Array<string>;
+};

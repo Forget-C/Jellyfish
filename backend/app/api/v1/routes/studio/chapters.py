@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
 from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
@@ -25,6 +28,9 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
+from app.schemas.generation_canvas import CanvasRead, CanvasSaved, ChapterCanvasSummary
+from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
+from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -74,6 +80,7 @@ async def list_chapters(
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
 
     chapter_ids = [c.id for c in items]
+    counts = await canvas_counts(db, chapter_ids)
     sequence_count_by_chapter: dict[str, int] = {}
     if chapter_ids:
         count_stmt = (
@@ -86,7 +93,9 @@ async def list_chapters(
 
     return paginated_response(
         [
-            ChapterRead.model_validate(x).model_copy(update={"sequence_count": sequence_count_by_chapter.get(x.id, 0)})
+            ChapterRead.model_validate(x).model_copy(update={
+                "sequence_count": sequence_count_by_chapter.get(x.id, 0), "canvas_count": counts.get(x.id, 0),
+            })
             for x in items
         ],
         page=page,
@@ -136,7 +145,10 @@ async def get_chapter(
     count_stmt = select(func.count(Sequence.id)).where(Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True))
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)
-    return success_response(ChapterRead.model_validate(obj).model_copy(update={"sequence_count": sequence_count}))
+    counts = await canvas_counts(db, [chapter_id])
+    return success_response(ChapterRead.model_validate(obj).model_copy(update={
+        "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
+    }))
 
 
 @router.patch(
@@ -181,3 +193,116 @@ async def delete_chapter(
 ) -> ApiResponse[None]:
     await delete_if_exists(db, Chapter, chapter_id)
     return empty_response()
+
+
+@router.post("/{chapter_id}/canvases", response_model=ApiResponse[CanvasRead], operation_id="chapter_canvas_create")
+async def direct_create_canvas(
+    chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[CanvasRead]:
+    """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
+    return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
+
+
+@router.get("/{chapter_id}/canvases", operation_id="chapter_canvas_list")
+async def list_chapter_canvases(
+    chapter_id: str, project_id: str, page: int = Query(1, ge=1), focus: str | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[PaginatedData[ChapterCanvasSummary]]:
+    """每页十张正式画布；可按返回画布的身份定位到所在页。"""
+    items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus)
+    return paginated_response(items, page=page, page_size=PAGE_SIZE, total=total)
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='storyboard_draft')
+async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
+                           db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboards.DraftRead]:
+    """读取同章指定的独立分镜草稿。"""
+    return success_response(await storyboard_generation.get_progress(db, project_id, chapter_id, draft_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/revise', operation_id='revise_chapter_storyboard')
+async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                    body: storyboard_generation.CandidateRevision,
+                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """修订本次分镜候选，重新检查受影响的场次。"""
+    return success_response(await storyboard_generation.revise(db, project_id, chapter_id, draft_id, body))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
+async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                      body: storyboard_generation.GenerationRequest,
+                                      db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """为已确认的场次启动可恢复的分镜任务。"""
+    return success_response(await storyboard_generation.generate(db, project_id, chapter_id, draft_id, body))
+
+
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='save_storyboard_division')
+async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
+                                   db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """保存划分进度或确认本次划分。"""
+    return success_response(await storyboard_generation.save_division(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts', operation_id='list_storyboard_drafts')
+async def list_storyboard_drafts(chapter_id: str, project_id: str,
+                                 db: AsyncSession = Depends(get_db)) -> ApiResponse[list[storyboards.StoryboardDraftSummary]]:
+    """按项目和章节返回创建中条目。"""
+    return success_response(await storyboards.list_drafts(db, project_id, chapter_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/answer', operation_id='answer_chapter_storyboard')
+async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID, task_id: str, body: StoryboardAnswer,
+                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """答复当前场次问题并继续执行。"""
+    return success_response(await storyboard_generation.answer(db, project_id, chapter_id, draft_id, task_id, body))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
+async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                     body: storyboard_delivery.DeliveryRequest,
+                                     db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[CanvasSaved]:
+    """确认当前候选并首次写入正式画布。"""
+    return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
+async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+    """受理本次草稿的智能划分。"""
+    return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='storyboard_division_analysis')
+async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[draft_analysis.DivisionAnalysis | None]:
+    """恢复本次划分任务及建议。"""
+    return success_response(await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id))
+
+
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}/context', operation_id='save_storyboard_context')
+async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_context.SceneContextEdit,
+        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """确认本场拍摄解释、对象与模型。"""
+    return success_response(await storyboard_generation.save_context(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_scene_notes')
+async def storyboard_scene_notes(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[list[str]]:
+    """读取当前版本及范围内可供采用的拍摄解释。"""
+    return success_response(await storyboard_generation.scene_notes(db, project_id, chapter_id, draft_id, scene_id))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='storyboard_object_options')
+async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_objects.ObjectOptions]:
+    """读取真实场次的提取状态和备选参考。"""
+    return success_response(await storyboard_generation.object_options(db, project_id, chapter_id, draft_id, scene_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
+async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
+        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+    """提取当前场次的对象候选。"""
+    return success_response(await storyboard_generation.extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id))

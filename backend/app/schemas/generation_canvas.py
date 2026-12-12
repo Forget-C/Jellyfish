@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.model_capabilities import (
@@ -866,6 +867,7 @@ class CanvasFixedSource(BaseModel):
     card_id: str
     chapter_id: str
     chapter_version: str
+    whole_chapter: bool = Field(default=False, exclude_if=lambda value: not value)
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
 
@@ -969,15 +971,30 @@ class CanvasVisualContinuity(BaseModel):
     restored: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
+class CanvasStoryboardScene(BaseModel):
+    """场次卡及其在整章原文和分镜中的范围。"""
+
+    model_config = ConfigDict(extra='forbid')
+    scene_id: str
+    card_id: str
+    title: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    task_id: str | None
+    shot_ids: list[str]
+    continuity: SceneContinuity | None = None
+
+
 class CanvasStoryboard(BaseModel):
     """由工作台建立的分镜采用范围和溯源索引。"""
     model_config = ConfigDict(extra='forbid')
-    task_id: str
+    task_id: str | None
     mode: CanvasStoryboardMode
     source_version: str
     origins: dict[str, CanvasStoryboardOrigin]
     objects: list[CanvasStoryboardObject]
     shots: list[CanvasStoryboardShot]
+    scenes: list[CanvasStoryboardScene] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity_check_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     visual_continuity: dict[str, CanvasVisualContinuity] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
@@ -1305,6 +1322,11 @@ class CanvasSummary(BaseModel):
     revision: int
     cover_file_id: str | None = None
     updated_at: datetime
+
+
+class ChapterCanvasSummary(CanvasSummary):
+    """章节画布列表上的场次生成摘要。"""
+    scene_summary: str | None = None
 
 
 class CanvasRename(CanvasCreate):

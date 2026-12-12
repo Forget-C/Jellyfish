@@ -1,0 +1,94 @@
+"""以保存的整章正文创建独立画布。"""
+from datetime import UTC, datetime
+from hashlib import sha256
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.studio import Chapter
+from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
+from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, ChapterCanvasSummary, CreativeBasisCard
+from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
+
+
+DELIVERY_RECEIPT = 'chapter-create'
+PAGE_SIZE = 10
+
+
+def _delivered():
+    """两种创建方式都在首次交付时写入唯一回执，预建目标不占用页码。"""
+    return (select(Chapter.id.label('chapter_id'), GenerationCanvas.id, GenerationCanvas.updated_at)
+            .select_from(Chapter)
+            .join(GenerationCanvas, GenerationCanvas.project_id == Chapter.project_id)
+            .join(CanvasSaveReceipt, CanvasSaveReceipt.canvas_id == GenerationCanvas.id)
+            .where(GenerationCanvas.kind == 'scene', CanvasSaveReceipt.request_id == DELIVERY_RECEIPT,
+                   GenerationCanvas.document['fixed_source']['chapter_id'].as_string() == Chapter.id))
+
+
+async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
+    """章节列表和概览一次聚合当前页的正式画布数量。"""
+    if not chapter_ids:
+        return {}
+    rows = _delivered().where(Chapter.id.in_(chapter_ids)).subquery()
+    return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
+
+
+async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str, page: int, focus: str | None):
+    """返回编辑器时按当前稳定排序定位画布。只为目标页读取文档摘要。"""
+    scope = (Chapter.project_id == project_id, Chapter.id == chapter_id)
+    if not await db.scalar(select(Chapter.id).where(*scope)):
+        raise HTTPException(404, 'Chapter not found in project')
+    rows = _delivered().where(*scope).subquery()
+    total = await db.scalar(select(func.count()).select_from(rows))
+    order = (rows.c.updated_at.desc(), rows.c.id.desc())
+    if focus:
+        ranked = select(rows.c.id, func.row_number().over(order_by=order).label('position')).subquery()
+        position = await db.scalar(select(ranked.c.position).where(ranked.c.id == focus))
+        if position:
+            page = (position - 1) // PAGE_SIZE + 1
+    page = min(page, max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE))
+    ids = (await db.scalars(select(rows.c.id).order_by(*order).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE))).all()
+    summaries = await db.execute(select(
+        GenerationCanvas.id, GenerationCanvas.revision, GenerationCanvas.updated_at,
+        GenerationCanvas.document['name'].as_string().label('name'),
+        GenerationCanvas.document['storyboard']['scenes'].label('scenes'),
+        GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'),
+    ).where(GenerationCanvas.id.in_(ids), GenerationCanvas.project_id == project_id))
+    by_id = {}
+    for row in summaries.mappings():
+        fields = dict(row)
+        scenes = fields.pop('scenes') or []
+        summary = scenes[0]['title'] if scenes else None
+        if len(scenes) > 1:
+            generated = sum(bool(scene.get('task_id') or scene.get('shot_ids')) for scene in scenes)
+            summary = f'已生成 {generated}/{len(scenes)} 场'
+        by_id[row['id']] = ChapterCanvasSummary(**fields, scene_summary=summary)
+    return [by_id[key] for key in ids if key in by_id], page, total
+
+
+async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: str, request_id: UUID) -> CanvasRead:
+    """锁定同章创建请求。回执只记录目标身份，正文只保存到固定原文卡。"""
+    scope = (Chapter.id == chapter_id, Chapter.project_id == project_id)
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(Chapter).where(*scope).values(updated_at=Chapter.updated_at))
+    chapter = await db.scalar(select(Chapter).where(*scope).with_for_update())
+    if not chapter:
+        raise HTTPException(404, 'Chapter not found in project')
+    store = CanvasStore(db, chapter.project_id)
+    digest = store.command_digest({'chapter': chapter.id, 'project': chapter.project_id, 'request': str(request_id)})
+    canvas_id = uuid5(NAMESPACE_URL, f'chapter-canvas:{digest}').hex
+    receipt = await store.save_receipt(canvas_id, DELIVERY_RECEIPT, digest)
+    if receipt:
+        return await store.read(receipt['canvas_id'])
+    if not chapter.raw_text.strip():
+        raise HTTPException(422, '请先保存章节原文')
+    version = sha256(chapter.raw_text.encode()).hexdigest()
+    basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
+                              selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
+    source = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True)
+    await store.create(f'画布-{datetime.now(UTC):%Y%m%d-%H%M%S}', scene=SceneCanvasSeed(
+        sequence_id=None, basis=basis, canvas_id=canvas_id, fixed_source=source))
+    await store.record_save_receipt(canvas_id, DELIVERY_RECEIPT, digest, {'canvas_id': canvas_id})
+    return await store.read(canvas_id)

@@ -320,7 +320,28 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (draftText === '请确认要优化的镜头') {
+    if (result && draftText === '再加一个重复的场次') {
+      answer = proposed ? { role: 'assistant', content: '无法重复划分' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
+          name: 'preview_canvas_structure', arguments: JSON.stringify({
+            change: { kind: 'chapter_scene', title: '重复', excerpt: '雨点打在玻璃上。' },
+          }),
+        } }] }
+    } else if (result && draftText === '扩大初雨场次并追加人物镜头') {
+      const current = draft.cards.find(c => c.text === '天亮了。')
+      if (!proposed) answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
+        name: 'preview_canvas_structure', arguments: JSON.stringify({
+          change: { kind: 'chapter_scene', title: '初雨', card_id: current.id, excerpt: '天亮了。雨点打在玻璃上。',
+            shots: [{ description: '阿青望向窗外', participants: ['qing'] }] },
+        }),
+      } }] }
+    } else if (result && draftText === '追加初雨场次和一个空镜') {
+      if (!proposed) answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
+        name: 'preview_canvas_structure', arguments: JSON.stringify({
+          change: { kind: 'chapter_scene', title: '初雨', excerpt: '天亮了。', shots: [{ description: '远景看天边微光' }] },
+        }),
+      } }] }
+    } else if (draftText === '请确认要优化的镜头') {
       const choice = messages.find(item => item.tool_call_id === 'target-choice')
       answer = choice ? { role: 'assistant', content: '已收到目标选择' } : { role: 'assistant', tool_calls: [{
         id: 'target-choice', type: 'function', function: { name: 'ask_canvas_question', arguments: JSON.stringify({
@@ -640,6 +661,16 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
 })
 captureBackend(backend, output)
 let server, browser, worker
+function startWorker() {
+  worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', 'tests.worker_process', '--sqlite-root', output], {
+    cwd: join(root, '../backend'),
+    env: { ...process.env, DATABASE_URL: 'sqlite+aiosqlite:///' + join(output, 'browser.sqlite'),
+      CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
+      S3_PUBLIC_BASE_URL: api, S3_BUCKET_NAME: '', S3_ENDPOINT_URL: '', S3_ORPHAN_CLEANUP_SCOPE: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  captureBackend(worker, output)
+}
 const cleanup = browserCleanup(() => ({ browser, server, backend }))
 try {
   let ready = false
@@ -960,7 +991,75 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_CHAPTER_ONLY) {
+    startWorker()
+    const chapters = api + '/api/v1/studio/chapters'
+    const submit = async (url, body, method = 'POST') => {
+      const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      assert.ok(response.ok, await response.clone().text())
+      return (await response.json()).data
+    }
+    const raw = '天亮了。雨点打在玻璃上。'
+    await submit(chapters, { id: 'spring', project_id: 'canvas-project', index: 5, title: '春天', raw_text: raw })
+    const created = await submit(chapters + '/spring/canvases?project_id=canvas-project&request_id=' + crypto.randomUUID())
+    const inspect = async () => (await (await fetch(storyboardCanvasApi(canvasApi, created.id))).json()).data.document
+    await submit(storyboardCanvasApi(canvasApi, created.id, '/assistant/model'), { model_id: 'browser-tool-model' }, 'PATCH')
+    const enter = async () => {
+      await page.goto(base + '/projects/canvas-project?tab=chapters&canvases=spring')
+      await page.getByText(created.document.name, { exact: true }).first().click()
+      await page.waitForURL('**/canvases/' + created.id)
+      await open()
+    }
+    await enter()
+    const send = async text => {
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+    }
+    await send('追加初雨场次和一个空镜')
+    const review = activeDecision(approvalTitle)
+    await review.getByText(/远景看天边微光/).first().waitFor()
+    assert.equal((await inspect()).cards.length, 1)
+    await enter()
+    await review.getByRole('button', { name: '同意', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    const adopted = await inspect()
+    assert.deepEqual(adopted.fixed_source, created.document.fixed_source)
+    const [scene] = adopted.storyboard.scenes
+    assert.deepEqual([scene.title, scene.start, scene.end], ['初雨', 0, 4])
+    assert.deepEqual(scene.shot_ids, [adopted.storyboard.shots[0].shot_id])
+    assert.equal(adopted.cards.find(c => c.id === scene.card_id).text, '天亮了。')
+    assert.equal(adopted.cards.find(c => c.id === adopted.fixed_source.card_id).text, raw)
+    const saved = (await (await fetch(storyboardCanvasApi(canvasApi, created.id))).json()).data
+    saved.document.cards.push({ id: 'qing', type: 'content.character', name: '阿青', object_id: 'hero', text: '站在窗边' })
+    await submit(storyboardCanvasApi(canvasApi, created.id),
+      { expected_revision: saved.revision, request_id: crypto.randomUUID(), document: saved.document }, 'PUT')
+    await enter()
+    assert.deepEqual((await inspect()).storyboard, adopted.storyboard)
+    await send('扩大初雨场次并追加人物镜头')
+    await review.getByText(/阿青望向窗外/).first().waitFor()
+    await review.getByText('核对受影响的镜头').click()
+    await review.getByText(/初雨 · 镜头 01/).first().waitFor()
+    assert.deepEqual((await inspect()).storyboard, adopted.storyboard)
+    await review.getByRole('button', { name: '同意', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).filter({ hasText: '调整场次 · 初雨' }).last().waitFor()
+    await enter()
+    const updated = await inspect()
+    assert.equal(updated.storyboard.scenes.length, 1)
+    assert.equal(updated.storyboard.scenes[0].end, raw.length)
+    assert.equal(updated.storyboard.scenes[0].card_id, scene.card_id)
+    assert.deepEqual(updated.storyboard.shots[0], adopted.storyboard.shots[0])
+    assert.equal(updated.storyboard.shots.length, 2)
+    const [first, second] = updated.storyboard.shots
+    assert.deepEqual(updated.storyboard.scenes[0].shot_ids, [first.shot_id, second.shot_id])
+    assert.deepEqual(second.object_ids, ['hero'])
+    assert.equal(updated.cards.find(card => card.id === second.card_id).input_bindings[0].source.card_id, 'qing')
+    assert.deepEqual(updated.fixed_source, adopted.fixed_source)
+    await send('再加一个重复的场次')
+    await panel.getByText('无法重复划分', { exact: true }).waitFor()
+    assert.equal(await review.count(), 0)
+    assert.deepEqual((await inspect()).storyboard, updated.storyboard)
+    console.log('Chapter assistant approval and recovery passed')
+  } else if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {
     for (const [canvas, width] of [[free, 1440], [scene, 390]]) {
       const session = canvasChatApi + '/' + canvas.id
       const submitted = await fetch(session + '/turns', {
@@ -2663,14 +2762,7 @@ try {
   await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('生成两版')
   await panel.getByRole('button', { name: '发送消息' }).click()
   await panel.getByText('已授权生成版本数 2 · 已排队，等待提交', { exact: true }).waitFor()
-  worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', 'tests.worker_process', '--sqlite-root', output], {
-    cwd: join(root, '../backend'),
-    env: { ...process.env, DATABASE_URL: 'sqlite+aiosqlite:///' + join(output, 'browser.sqlite'),
-      CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
-      S3_PUBLIC_BASE_URL: api, S3_BUCKET_NAME: '', S3_ENDPOINT_URL: '', S3_ORPHAN_CLEANUP_SCOPE: '' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  captureBackend(worker, output)
+  startWorker()
   await panel.getByText('已授权生成版本数 2 · 已生成', { exact: true }).waitFor({ timeout: 15_000 })
   assert.equal(await panel.getByRole('button', { name: '查看运行', exact: true }).count(), 2)
   await page.screenshot({ path: join(output, 'assistant-generation.png') })

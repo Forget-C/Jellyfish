@@ -55,6 +55,8 @@ def storyboard_design_inputs(args: dict) -> dict:
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
             'subject_card_types': sorted(SUBJECT_PORTS), 'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
+    if args.get('continuity'):
+        inputs['continuity'] = args['continuity']
     capability = args.get('production_capability') or {}
     if capability.get('modality') == 'video':
         inputs['video_timing'] = video_timing(CanvasModelCapability.model_validate(capability))
@@ -238,10 +240,16 @@ class StoryboardAssembly:
         self.objects = {}
 
     def _id(self, key: str) -> str:
+        # 每场模型都可能从相同的镜头编号开始。场次范围区分同一画布内的局部身份。
+        if self.baseline.fixed_source.whole_chapter:
+            key = f"scene:{self.args['source_start']}:{key}"
         return _identity(self.baseline.id, key)
 
     def _source(self, excerpt: str, field_id: str | None = None, *, start: int | None = None) -> dict:
         start, end = source_span(self.args['script_text'], excerpt) if start is None else (start, start + len(excerpt))
+        if self.baseline.fixed_source.whole_chapter:
+            offset = self.args['source_start']
+            start, end = start + offset, end + offset
         return {'card_id': self.baseline.fixed_source.card_id, 'field_id': field_id,
                 'start': start, 'end': end, 'excerpt': excerpt, 'source_version': self.args['source_version']}
 
@@ -283,7 +291,10 @@ class StoryboardAssembly:
 
     def _stack_designs(self, name: str, members: list[str], shot_id: str | None = None) -> None:
         if members:
-            self.document['groups'].append({'id': storyboard_design_stack_id(shot_id), 'name': name,
+            group_id = storyboard_design_stack_id(shot_id)
+            if not shot_id and self.baseline.fixed_source.whole_chapter:
+                group_id = self._id(group_id)
+            self.document['groups'].append({'id': group_id, 'name': name,
                                             'kind': 'stack', 'card_ids': members})
 
     def _prepare_objects(self, missed_objects) -> None:
@@ -451,9 +462,10 @@ class StoryboardAssembly:
         return model
 
     def _story_cards(self, key, shot, shot_id, ordinal):
+        prefix = f"第{self.args['scene_number']}场 · " if self.args.get('scene_number') else ''
         visible = shot.visible_result or StoryboardField(state='fact', text=shot.excerpt, excerpt=shot.excerpt)
         source = self._source(visible.excerpt, 'visible_result') if visible.excerpt else self._source(shot.excerpt)
-        card = self._card(key, 'direction.shot', sources=[source], shot_id=shot_id, name=f'镜头 {ordinal:02d}',
+        card = self._card(key, 'direction.shot', sources=[source], shot_id=shot_id, name=f'{prefix}镜头 {ordinal:02d}',
                           visible_result=self._field(visible))
         for field in ('narrative_role', 'estimated_duration'):
             note = getattr(shot, field)
@@ -466,7 +478,7 @@ class StoryboardAssembly:
         cards = [card]
         if shot.beat:
             beat = self._card(key + ':beat', 'direction.beat', beat_id=self._id(key + ':beat:identity'),
-                              name=f'节拍 {ordinal:02d}', audience_must_see=self._field(shot.beat),
+                              name=f'{prefix}节拍 {ordinal:02d}', audience_must_see=self._field(shot.beat),
                               sources=[self._source(shot.beat.excerpt, 'audience_must_see')] if shot.beat.excerpt else [])
             self._adopt(beat, 'beat', card, 'covered_beat', object_id=beat['beat_id'])
             cards.append(beat)

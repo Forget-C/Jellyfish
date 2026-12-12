@@ -62,7 +62,7 @@ const describe = (reason: unknown) => reason instanceof ApiError
   ? `${reason.body?.data?.code || reason.status}: ${reason.body?.data?.message || reason.body?.message || '保存失败，请重试'}` : '请求结果未知，请重试核实原请求'
 
 /** 文档快照串行保存；原回执只推进基线，绝不替换仍在编辑的正文。 */
-export function useGenerationCanvasEditor(projectId: string, canvasId: string | null, refreshOnOwnership = true, sceneSave?: (projectId: string, canvas: CanvasRead, command: PendingSave) => Promise<CanvasRead>, freeDraft = false) {
+export function useGenerationCanvasEditor(projectId: string, canvasId: string | null, refreshOnOwnership = true, sceneSave?: (projectId: string, canvas: CanvasRead, command: PendingSave) => Promise<CanvasRead>, freeDraft = false, chapterId?: string) {
   const uiText = useUiText()
   const key = canvasRecoveryKey(projectId, canvasId)
   const ownership = useCanvasEditOwnership(generationCanvasEditScope(projectId, canvasId))
@@ -113,6 +113,11 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (canvasId) void readCanvas(canvasId, true).then(response => {
       if (!active || !response.data) return
       const server = response.data
+      const source = server.document.fixed_source
+      if (chapterId && (!source?.whole_chapter || source.chapter_id !== chapterId)) {
+        setError(uiText("此画布不属于当前章节"))
+        return
+      }
       state.current = { scope: key, current: server, document: server.document, conflict: false }
       const handoff = storyboardHandoffs.get(key)
       storyboardHandoffs.delete(key)
@@ -132,7 +137,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       } catch { setStorageError('本地恢复记录无法读取；未覆盖服务器内容') }
     }).catch(reason => { if (active) setError(reason instanceof ApiError && reason.status === 404 ? '此画布已不可用' : describe(reason)) })
     return () => { active = false }
-  }, [uiText, key, projectId, canvasId, readCanvas])
+  }, [uiText, key, projectId, chapterId, canvasId, readCanvas])
   const edit = (next: CanvasDocument | ((previous: CanvasDocument) => CanvasDocument), arrangement?: CanvasArrangementChange) => {
     const s = state.current
     if (!ownership.canEdit() || !s.document || s.recovery || s.initialBefore || s.scope !== key) return
@@ -498,7 +503,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     const s = state.current
     if (!await save() || s !== state.current || !s.current || s.initialBefore) return undefined
     return { revision: s.current.revision, appliedTaskId: s.current.document.storyboard?.continuity_check_task_id
-      ?? s.current.document.storyboard?.task_id }
+      ?? s.current.document.storyboard?.task_id ?? undefined }
   }
   const applyReviewedCandidate = (scene: StoryboardScope, choices: StoryboardApplication) => {
     const s = state.current

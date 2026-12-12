@@ -1,0 +1,140 @@
+"""逐场提取的候选与采用结果分离，不写入章节工作台。"""
+from hashlib import sha256
+
+from fastapi import HTTPException
+from pydantic import Field
+from sqlalchemy import select
+
+from app.core.contracts.directing.common import Contract
+from app.core.contracts.directing.scene_objects import SceneObjectCandidate, SceneObjectExtractionInput
+from app.core.contracts.directing.workspace import AssetSummary
+from app.models.task import Task
+from app.services.directing.workspace import WorkspaceService
+from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
+from app.services.one_shot_tasks import submit_one_shot_task
+
+
+class AdoptedObject(SceneObjectCandidate):
+    """经用户确认的项目主图身份。"""
+
+    image_file_id: str | None = None
+    story_id: str | None = None
+
+
+class ObjectOptions(Contract):
+    """当前场次最后一次提取进度及可供核对的项目资产。"""
+
+    task_id: str | None = None
+    status: str | None = None
+    error: str | None = None
+    candidates: list[SceneObjectCandidate] = Field(default_factory=list)
+    assets: list[AssetSummary] = Field(default_factory=list)
+
+
+def resolve_scene(draft, scene_id):
+    """对象任务只归本次划分和原文范围。"""
+    scene = next((item for item in draft.scenes if item.id == scene_id), None)
+    if not scene or draft.stage != 'configure':
+        raise HTTPException(409, '请刷新后核对当前场次')
+    return scene
+
+
+def scene_key(draft, scene):
+    """同章不同流程、不同范围不复用候选。"""
+    return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
+
+
+async def extract_objects(db, project_id, draft, scene_id, request_id):
+    """沿用对象提取 Worker，结果仅作为候选提供。"""
+    scene = resolve_scene(draft, scene_id)
+    key = scene_key(draft, scene)
+    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    inputs = SceneObjectExtractionInput(
+        sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
+        source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
+        source_explanations=[], explanation_version=sha256(b'[]').hexdigest(), preparation_revision=draft.revision,
+        existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
+                         for a in assets[:120]])
+    return await submit_one_shot_task(
+        db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
+        target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
+        title='提取场次对象', metadata={'draft_id': draft.id, 'scene_id': scene.id})
+
+
+async def last_extraction(db, project_id, draft, scene):
+    """仅当前场次同版本范围的提取可采用。"""
+    return await db.scalar(select(Task).where(
+        Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
+        Task.project_id == project_id, Task.target_id == scene_key(draft, scene))
+        .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+
+
+async def object_options(db, project_id, draft, scene_id):
+    """刷新时恢复本场提取任务，不覆盖已有选择。"""
+    task = await last_extraction(db, project_id, draft, resolve_scene(draft, scene_id))
+    options = ObjectOptions(assets=await WorkspaceService(db, project_id).assets(main_only=True))
+    if task:
+        options.task_id, options.status, options.error = task.id, task.status, task.error_message
+        if task.status == 'succeeded':
+            options.candidates = [SceneObjectCandidate.model_validate(item) for item in task.result['objects']]
+    return options
+
+
+async def adopt_objects(db, project_id, draft, edit, context):
+    """仅接受服务端候选及可访问、类型相符的项目资产。"""
+    options = await object_options(db, project_id, draft, edit.scene_id)
+    context.reviewed_task = options.task_id
+    if edit.object_action == 'skip':
+        return
+    if edit.object_action == 'saved':
+        previous = draft.contexts.get(edit.scene_id)
+        if not previous or not previous.objects:
+            raise HTTPException(409, '请等待对象提取或明确跳过')
+        context.objects = previous.objects
+        validate_assets(options.assets, context.objects)
+        return
+    if edit.object_task != options.task_id or options.status != 'succeeded':
+        raise HTTPException(409, '请刷新并核对最新对象候选')
+    candidates = {item.id: item for item in options.candidates}
+    # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
+    earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
+    available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
+                 for obj in draft.contexts[scene.id].objects}
+    used = set()
+    for identity, asset_id in edit.choices.items():
+        if identity not in candidates:
+            raise HTTPException(422, '该对象不属于本场候选')
+        item = AdoptedObject(**candidates[identity].model_dump())
+        if story_id := edit.story_ids.get(identity):
+            if (story_id, item.kind) not in available or story_id in used:
+                raise HTTPException(422, '请重新核对本场对象的故事身份')
+            used.add(story_id)
+            item.story_id = story_id
+        if asset_id:
+            asset = next((a for a in options.assets if a.id == asset_id and a.kind == item.kind), None)
+            if not asset or not asset.main_image_file_id:
+                raise HTTPException(409, '项目参考已失效，请更新对象参考')
+            item.asset_id, item.image_file_id = asset.id, asset.main_image_file_id
+        context.objects.append(item)
+
+
+async def expired_references(db, project_id, draft):
+    """核实当前勾选的每场共享参考，一次读取项目主图。"""
+    scoped = {scene.id: draft.contexts[scene.id].objects for scene in draft.scenes
+              if scene.selected and scene.id in draft.contexts and draft.contexts[scene.id].objects}
+    if not scoped:
+        return []
+    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    return [key for key, objects in scoped.items() if has_expired_asset(assets, objects)]
+
+
+def has_expired_asset(assets, objects):
+    """按资源与文件身份判断替换或移除。"""
+    valid = {(a.kind, a.id, a.main_image_file_id) for a in assets}
+    return any(o.asset_id and (o.kind, o.asset_id, o.image_file_id) not in valid for o in objects)
+
+
+def validate_assets(assets, objects):
+    """模型输入必须对应确认时的项目主图。"""
+    if has_expired_asset(assets, objects):
+        raise HTTPException(409, '项目参考已失效，请更新对象参考')

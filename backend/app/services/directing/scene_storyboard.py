@@ -1145,15 +1145,23 @@ class SceneStoryboardService(SceneObjectService):
     async def complete_storyboard(self, task: Task, result: SceneStoryboard, *, args: dict | None = None) -> StoryboardCandidate:
         """在冻结基线上校验真实共同文档，迟到结果仍可作为待应用候选。"""
         snapshot = task.input_snapshot
-        canvas = await CanvasStore(self.db, self.project_id).get(snapshot['canvas_id'], lock=True)
-        if canvas.sequence_id != task.target_id:
-            raise ValueError('目标画布已不属于原场次')
-        baseline = CanvasDocument.model_validate(snapshot['baseline']['document'])
+        if task.target_type == 'storyboard_draft':
+            canvas = await self.db.get(GenerationCanvas, snapshot['canvas_id'], with_for_update=True)
+            if not canvas or canvas.project_id != self.project_id or canvas.kind != 'creating':
+                raise ValueError('分镜目标画布已变化')
+            baseline = CanvasDocument.model_validate(canvas.document)
+            revision = snapshot['interactive_initial_revision']
+        else:
+            canvas = await CanvasStore(self.db, self.project_id).get(snapshot['canvas_id'], lock=True)
+            if canvas.sequence_id != task.target_id:
+                raise ValueError('目标画布已不属于原场次')
+            baseline = CanvasDocument.model_validate(snapshot['baseline']['document'])
+            revision = snapshot['baseline']['revision']
         assembled = StoryboardAssembly(args if args is not None else storyboard_run_args(task), task.id, baseline).build(result)
-        frozen_canvas = SimpleNamespace(id=canvas.id, kind=canvas.kind, document=baseline.model_dump(), detached_proofs=None,
+        frozen_canvas = SimpleNamespace(id=canvas.id, kind='scene', document=baseline.model_dump(), detached_proofs=None,
                                         card_types={card.id: card.type for card in baseline.cards})
         prepared = await prepare_document(self.db, self.project_id, frozen_canvas, assembled.model_dump())
-        return StoryboardCandidate(base_revision=snapshot['baseline']['revision'], document=prepared.document)
+        return StoryboardCandidate(base_revision=revision, document=prepared.document)
 
     async def storyboard_repair_protections(self, canvas_id: str, sequence_id: str, *, lock: bool = False) -> set[str]:
         """Track manually changed generated designs at admission and before applying any repair."""

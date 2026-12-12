@@ -1645,6 +1645,9 @@ class CanvasAssistant:
             if structure_tool and not planning:
                 tools.append(structure_tool)
                 guidance += '采用附图为首帧或修改所选镜头的运镜用 preview_canvas_structure。'
+                if edit_draft and (source := edit_draft.visible_document.fixed_source) and source.whole_chapter:
+                    guidance += ('章节画布用 preview_canvas_structure 的 chapter_scene 追加场次，或传入场次卡 ID 调整边界、追加分镜。'
+                                 '摘录必须逐字取自章节原文卡，可同时按顺序提供镜头描述。')
         if supports_tools and layout_draft and not planning:
             tools.append(layout_draft.tool())
             guidance += ('用户明确要求分组、移动或整理时，可使用 preview_canvas_layout 预览浏览器布局，'

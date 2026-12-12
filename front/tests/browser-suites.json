@@ -12,6 +12,9 @@
     "task-historical-results": { "file": "taskHistoricalResults.browser.mjs", "ports": [4890], "timeoutMs": 90000 },
     "task-center-locale": { "file": "taskCenterLocale.browser.mjs", "ports": [4889], "timeoutMs": 90000 },
     "shooting-preparation": {"file": "shootingPreparation.browser.mjs", "ports": [4386, 8386], "timeoutMs": 180000},
+    "chapter-canvas": { "file": "chapterCanvas.browser.mjs", "ports": [4591, 8591], "timeoutMs": 180000 },
+    "chapter-delivery": { "file": "chapterDelivery.browser.mjs", "ports": [4595, 8595], "timeoutMs": 180000 },
+    "storyboard-draft": { "file": "storyboardDraft.browser.mjs", "ports": [4593, 8593], "timeoutMs": 180000 },
     "independent-canvas": { "file": "independentCanvas.browser.mjs", "ports": [4471, 8471], "timeoutMs": 180000 },
 
     "generation-canvas-generated-prompt": { "file": "generationCanvasGeneratedPrompt.browser.mjs", "ports": [4279, 8279], "timeoutMs": 180000 },
@@ -189,6 +192,9 @@
     "workbench-ui": { "file": "workbenchUi.browser.mjs", "ports": [4195], "timeoutMs": 180000 }
   },
   "suites": {
+    "chapter-canvas": ["chapter-canvas"],
+    "chapter-delivery": ["chapter-delivery"],
+    "storyboard-draft": ["storyboard-draft"],
     "independent-canvas": ["independent-canvas"],
     "management-ui": ["resource-editor","image-source","asset-detail", "asset-analysis-tasks", "provider-management", "model-management", "runtime-settings", "management-assets", "prompt-management", "file-management", "agent-management"],
     "home-project-layout": ["appearance-preferences", "home-activity", "project-lobby", "project-overview", "project-chapters-ui", "project-actors", "project-roles", "project-resources", "project-files", "project-settings", "management-navigation", "lab-navigation", "legacy-labs"],

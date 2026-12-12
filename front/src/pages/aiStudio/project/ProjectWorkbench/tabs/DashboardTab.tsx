@@ -127,10 +127,11 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
                     <h3 title={selected.title}>{uiText("第 {{index}} 章 · {{title}}", { index: selected.index, title: selected.title })}</h3>
                     <p>
                       <span className="chapter-production-state" data-tone={production.tone}>{uiText(production.state)}</span>
-                      <span>{selected.sequenceCount === undefined ? uiText("场次数量待核对") : uiText("{{sequenceCount}} 个场次", { sequenceCount: selected.sequenceCount })}</span>
+                      <span>{selected.canvasCount === undefined ? uiText("画布数量待核对") : uiText("{{count}} 张画布", { count: selected.canvasCount })}</span>
                     </p>
                   </div>
-                  <Button type="primary" onClick={() => navigate(chapterActionLocation(projectId, selected.id, production.target))}>
+                  <Button type="primary" aria-label={uiText("画布")} onClick={() => navigate(chapterLocation(projectId) + '&canvases=' + encodeURIComponent(selected.id))}>{uiText("画布")}</Button>
+                  <Button onClick={() => navigate(chapterActionLocation(projectId, selected.id, production.target))}>
                     {uiText({ edit: '编辑原文', source: '划分场次', manage: '工作台管理' }[production.target])}
                   </Button>
                 </div>

@@ -70,6 +70,7 @@ export type WorkbenchModelMenuContext = CanvasModelCardMenuContext & {
 }
 
 interface GenerationCanvasWorkspaceProps {
+  chapterId?: string
   freeDraft?: boolean
   sceneSave?: (projectId: string, canvas: CanvasRead, command: PendingSave) => Promise<CanvasRead>
   renderFeedback?: (current?: CanvasRead) => ReactNode
@@ -98,7 +99,7 @@ interface GenerationCanvasWorkspaceProps {
 
 /** 按项目与画布身份承载编辑、保存和执行。宿主提供导航和画布管理。 */
 export function GenerationCanvasWorkspace({
-  freeDraft, sceneSave, renderFeedback, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
+  freeDraft, sceneSave, renderFeedback, chapterId, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
   targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
@@ -117,7 +118,7 @@ export function GenerationCanvasWorkspace({
   const [previewOpen, setPreviewOpen] = useState(false)
   const [inspectTarget, setInspectTarget] = useState<CanvasInspectTarget>()
   const pendingInspect = useRef<CanvasInspectTarget>()
-  const editor = useGenerationCanvasEditor(projectId, canvasId, true, sceneSave, freeDraft)
+  const editor = useGenerationCanvasEditor(projectId, canvasId, true, sceneSave, freeDraft, chapterId)
   const [promptEditors, setPromptEditors] = useState<Set<string>>(() => new Set())
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()

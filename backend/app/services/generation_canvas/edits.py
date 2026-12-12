@@ -10,11 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.directing.scene_storyboard import StoryboardApplication, StoryboardDiff, StoryboardRestore
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ConnectCardsTarget, VideoInputTarget,
+    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
 from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ReleaseBindingEdit
 from app.schemas.generation_canvas import (
-    CanvasCard, CanvasDiagnostic, CanvasDocument, CanvasRead, CanvasSave, GenerationCanvasEdge, GenerationCanvasGroup,
+    CanvasCard, CanvasDiagnostic, CanvasDocument, CanvasRead, CanvasSave, CanvasStoryboard, GenerationCanvasEdge, GenerationCanvasGroup,
 )
 from app.services.generation_canvas.editable_fields import apply_text, editable_text
 from app.services.generation_canvas.errors import CanvasDomainError, diagnostic
@@ -42,6 +42,7 @@ class CanvasEditGroup(BaseModel):
     remove_cards: set[Identity] = Field(default_factory=set)
     remove_edges: set[Identity] = Field(default_factory=set)
     remove_groups: set[Identity] = Field(default_factory=set)
+    storyboard: CanvasStoryboard | None = None
     display_titles: dict[str, str | None] = Field(default_factory=dict)
 
     @model_validator(mode='after')
@@ -349,6 +350,9 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
     edges = {edge.id: edge for edge in after.edges}
     sources = set()
     for edit in intents:
+        if isinstance(edit.target, ChapterSceneTarget):
+            sources.add(before.fixed_source.card_id)
+            sources.update(edit.target.affected_shots)
         if isinstance(edit.target, VideoInputTarget):
             sources.update((edit.target.use.source_card, edit.card_id))
         if isinstance(edit.target, AdoptFirstFrameTarget):
@@ -366,6 +370,8 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
         sources.update(new)
         pending.extend(new)
     return CanvasEditGroup(
+        groups=[item for item in after.groups if item not in before.groups],
+        storyboard=after.storyboard if before.storyboard != after.storyboard else None,
         id=group_id, source_card_ids=tuple(sorted(sources)), cards=changed_cards, remove_cards=old_cards.keys() - cards.keys(),
         edges=[edge for key, edge in edges.items() if old_edges.get(key) != edge], remove_edges=old_edges.keys() - edges.keys(),
         display_titles={key: after.display_titles.get(key) for key in before.display_titles.keys() | after.display_titles.keys()
@@ -393,7 +399,7 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             current = await check_video_input(store, canvas, document, change)
             if current is None:
                 continue
-        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ConnectCardsTarget)):
+        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget)):
             try:
                 if await apply_structural_change(store, canvas, document, change):
                     continue
@@ -544,7 +550,8 @@ class _CanvasEdits(CanvasStore):
         edges = group.remove_edges | {edge.id for edge in group.edges}
         visible_cards, current_cards = ({card.id: card for card in doc.cards} for doc in (visible, current))
         visible_edges, current_edges = ({edge.id: edge for edge in doc.edges} for doc in (visible, current))
-        if (any(visible_cards.get(key) != current_cards.get(key) for key in affected)
+        if (group.storyboard is not None and visible.storyboard != current.storyboard
+                or any(visible_cards.get(key) != current_cards.get(key) for key in affected)
                 or any(visible.display_titles.get(key) != current.display_titles.get(key) for key in group.display_titles)
                 or any(visible_edges.get(key) != current_edges.get(key) for key in edges)):
             raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请保存或重新读取后预演', {'group_id': group_id})
@@ -600,6 +607,8 @@ class _CanvasEdits(CanvasStore):
 
     @staticmethod
     def _change(document: CanvasDocument, group: CanvasEditGroup) -> None:
+        if group.storyboard is not None:
+            document.storyboard = group.storyboard
         for card_id in group.remove_cards:
             if any(card.id == card_id for card in document.cards):
                 remove_card(document, card_id)

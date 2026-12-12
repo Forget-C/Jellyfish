@@ -11,8 +11,8 @@ from app.core.contracts.generation_canvas import InputBinding, MovementDesignFie
 from app.schemas.canvas_assistant_edit import CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard, AdoptFirstFrame, AdoptFirstFrameTarget,
-    AdjustShotMovement, AdjustShotMovementTarget,
-    ConnectCards, ConnectCardsTarget, ProposedStructure, ReplaceFirstFrame,
+    AdjustShotMovement, AdjustShotMovementTarget, ChapterScene, ChapterSceneTarget, ChapterStructurePreview,
+    ConnectCards, ConnectCardsTarget, ProposedStructure, ReplaceFirstFrame, StructurePreview,
 )
 from app.schemas.canvas_edit_intents import CanvasEditIntent
 from app.schemas.generation_canvas import (
@@ -20,6 +20,7 @@ from app.schemas.generation_canvas import (
     PromptInstruction, PromptReference, PromptText, TextContentCard, TextModelCard, VideoModelCard,
 )
 from app.services.generation_canvas.graph_edit import append_edge
+from app.services.generation_canvas.assistant_scene import apply_scene, preview_scene
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.generation_canvas.assistant_movement import apply_shot_movement, preview_shot_movement
 from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
@@ -106,12 +107,17 @@ def _replaceable_first_frame(card: VideoModelCard):
 
 def structural_preview_tool(draft, kind: str, sources):
     """Expose one read-only preview over the catalog and attached reference files."""
-    @tool
-    def preview_canvas_structure(change: ProposedStructure) -> str:
+    source = draft.visible_document.fixed_source
+
+    @tool(args_schema=ChapterStructurePreview if source and source.whole_chapter else StructurePreview)
+    def preview_canvas_structure(change: ProposedStructure | ChapterScene) -> str:
         """Preview card creation, a candidate connection or first-frame use explicitly requested by the user."""
         if draft.proposal:
             raise ToolException('A preview has already been prepared for this turn')
-        if isinstance(change, AdjustShotMovement):
+        if isinstance(change, ChapterScene):
+            preview = preview_scene(draft, change)
+            title = preview.card_name
+        elif isinstance(change, AdjustShotMovement):
             if kind == 'free':
                 raise ToolException('当前画布不允许修改设计卡')
             preview = preview_shot_movement(draft, change)
@@ -193,6 +199,8 @@ def append_candidate_edge(document: CanvasDocument, edge: GenerationCanvasEdge) 
 async def apply_structural_change(store, canvas, document: CanvasDocument, edit: CanvasEditIntent) -> bool:
     """Apply a structural edit to a tentative document after checking its current basis."""
     change = edit.target
+    if isinstance(change, ChapterSceneTarget):
+        return apply_scene(document, edit.card_id, change)
     if isinstance(change, AdjustShotMovementTarget):
         return apply_shot_movement(canvas, document, edit, change)
     existing = {card.id: card for card in document.cards}
