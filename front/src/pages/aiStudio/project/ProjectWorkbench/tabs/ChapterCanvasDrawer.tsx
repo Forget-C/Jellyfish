@@ -12,6 +12,7 @@ import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivisionPage'
 import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { useStoryboardAutosave } from './useStoryboardAutosave'
 import './storyboard-flow.css'
 
 type Props = {
@@ -107,7 +108,21 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     setError('')
     setParams(next, { replace })
   }
+  const firstSave = useRef<string>()
+  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, value => {
+    setDraft(value)
+    if (draftId === 'new') {
+      firstSave.current = value.id
+      const next = new URLSearchParams(params)
+      next.set('draft', value.id)
+      setParams(next, { replace: true, state: { directingContextSync: true } })
+    }
+  }, () => setRefresh(value => value + 1))
   useEffect(() => {
+    if (draftId && draftId === firstSave.current) {
+      firstSave.current = undefined
+      return
+    }
     setDraft(undefined)
     if (!draftId) return
     let active = true
@@ -137,10 +152,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       setDrafts([])
       openDraft(null, undefined, undefined, true)
     }
-    const closeContext = () => {
+    const closeContext = (value?: DraftRead) => {
       restore.current = 'context-' + contextId
-      setDraft(undefined)
-      setRefresh(value => value + 1)
+      if (value) setDraft(value)
       openDraft(draftId, step, undefined, true)
     }
     const steps = [
@@ -150,9 +164,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     ]
     return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
-      titleExtra={draft && <strong title={draft.name}>{draft.name}</strong>}
+      titleExtra={autosave.heading}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
+      {autosave.feedback}
       {draft && <>
         <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
           {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
@@ -161,13 +176,13 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
         </nav>
         {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
           draft={draft} scene={context} onBack={closeContext} />
-          : step === 'division' ? <DivisionEditor initial={draft} projectId={projectId} chapterId={chapter.id}
+          : step === 'division' ? <DivisionEditor initial={draft} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
             onEditing={setEditingDivision} onSaved={(id, stage) => {
               if (stage === 'division') { back(id); return }
               if (id === draftId) setRefresh(value => value + 1)
               openDraft(id, stage, undefined, true)
             }} />
-          : <StoryboardGeneration key={step} draft={draft} projectId={projectId} chapterId={chapter.id}
+          : <StoryboardGeneration key={step} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
             onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
             onContext={id => leave(() => openDraft(draftId, step, id))}
             onUpdate={(value, started) => {

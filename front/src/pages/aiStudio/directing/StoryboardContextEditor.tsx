@@ -1,11 +1,13 @@
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { StudioChaptersService, StudioGenerationCanvasesService, type CanvasModelOption, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: () => void }
+type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
 
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
 export function StoryboardContextEditor({ projectId, chapterId, draft, scene, onBack }: Props) {
@@ -20,6 +22,14 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const [references, setReferences] = useState<ObjectOptions>()
   const [loading, setLoading] = useState(false)
   const [action, setAction] = useState<SceneContextEdit['object_action']>(initial?.objects?.length ? 'saved' : 'skip')
+  const [changedObjects, setChangedObjects] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  useWorkspaceDraft({
+    name: uiText("生成依据"), busy: !leaving && saving,
+    dirty: !leaving && (note !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null) ||
+      changedObjects || action === 'adopt' || (action === 'skip' && !!initial?.objects?.length)),
+    discard: () => setLeaving(true),
+  })
   const [choices, setChoices] = useState<Record<string, string | null>>({})
   const [storyIds, setStoryIds] = useState<Record<string, string>>({})
   const earlier = draft.scenes.slice(0, draft.scenes.findIndex(item => item.id === scene.id))
@@ -88,17 +98,19 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const save = async () => {
     setSaving(true)
     try {
-      await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
+      const { data } = await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
-      onBack()
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      flushSync(() => setLeaving(true))
+      onBack(data)
     } catch (cause) { setError(apiErrorMessage(cause)); setSaving(false) }
   }
   return <WorkspaceLayout className="management-workspace">
     <PageToolbar className="management-division-heading">
       <Space wrap>
-        <Button autoFocus disabled={saving} onClick={onBack}>{uiText("返回分镜配置")}</Button>
+        <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
         <strong>{draft.name} · {scene.title}</strong>
         <Button type="primary" disabled={!action || loading} loading={saving} onClick={() => void save()}>{uiText("保存生成依据")}</Button>
       </Space>
@@ -130,6 +142,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
                 const next = { ...choices }
                 if (event.target.checked) next[item.id] = null
                 else delete next[item.id]
+                setChangedObjects(true)
                 setChoices(next)
                 setAction(undefined)
               }}>{item.name}</Checkbox>
@@ -139,14 +152,14 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
                   aria-label={uiText("{{name}}的故事身份", { name: item.name })}
                   placeholder={uiText("沿用已确认的故事身份")} value={storyIds[item.id] || undefined}
                   options={earlier.filter(option => option.kind === item.kind)}
-                  onChange={value => { setStoryIds({ ...storyIds, [item.id]: value ?? '' }); setAction(undefined) }} />}
+                  onChange={value => { setChangedObjects(true); setStoryIds({ ...storyIds, [item.id]: value ?? '' }); setAction(undefined) }} />}
               <Select style={{ width: 210 }} allowClear disabled={!(item.id in choices)}
                 aria-label={uiText("{{name}}的项目参考", { name: item.name })} value={choices[item.id] || undefined}
                 placeholder={uiText("不关联项目图片")}
                 options={references.assets?.filter(asset => asset.kind === item.kind).map(asset => ({
                   label: asset.name, value: asset.id, disabled: !asset.main_image_file_id,
                 }))}
-                onChange={value => { setChoices({ ...choices, [item.id]: value ?? null }); setAction(undefined) }} />
+                onChange={value => { setChangedObjects(true); setChoices({ ...choices, [item.id]: value ?? null }); setAction(undefined) }} />
             </Space>
           </div>)}
           <Button type={action === 'adopt' ? 'primary' : 'default'} onClick={() => setAction('adopt')}>{uiText("采用本次对象")}</Button>

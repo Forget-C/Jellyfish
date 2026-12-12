@@ -50,6 +50,8 @@ try {
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
   assert.equal(await page.getByLabel('画布名称').inputValue(), '清晨 · 画布 01')
   await page.getByLabel('画布名称').fill('清晨分镜')
+  await page.getByLabel('画布名称').press('Enter')
+  await page.getByText('已保存', { exact: true }).waitFor()
   await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
   const input = page.getByLabel('键盘或触屏选择原文')
   await input.press('End')
@@ -74,7 +76,7 @@ try {
     await button('核对生成依据').waitFor()
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
-    await drawer.getByText('清晨分镜', { exact: true }).first().waitFor()
+    assert.equal(await drawer.getByLabel('画布名称').inputValue(), '清晨分镜')
     await drawer.getByText('viduq2').waitFor()
     await button('核对生成依据').click()
 
