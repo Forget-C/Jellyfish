@@ -28,7 +28,7 @@ export function VideoAudioBasis({ basis }: { basis: CanvasCheckBasis }) {
   const { native_audio_output: supported, audio } = basis.parameters
   if (supported === undefined) return null
   return <p>{uiText("原生声音输出：")}{uiText(supported === null ? '未声明' : supported ? '支持' : '不支持')}
-    {' · '}{uiText("生成请求")}{' '}{uiText(audio == null ? '音轨未指定' : audio ? '音轨开启' : '音轨关闭')}
+    {' · '}{uiText("生成请求")}{' '}{uiText(audio === null || audio === undefined ? '音轨未指定' : audio ? '音轨开启' : '音轨关闭')}
     {' · '}{uiText("音轨和声画同步未核验")}</p>
 }
 

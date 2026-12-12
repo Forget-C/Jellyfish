@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -37,6 +38,7 @@ execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi
   '-pix_fmt', 'yuv420p', clipPath])
 const clip = await readFile(clipPath)
 const videoRequests = []
+const reviewCalls = []
 const reviewInputs = []
 const prompts = []
 const observed = []
@@ -89,6 +91,16 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
+  if (process.env.CANVAS_ASSISTANT_CHECK_ONLY && !tools) {
+    const data = JSON.parse(feedbackText)
+    reviewCalls.push(data)
+    const content = JSON.stringify({ results: data.requirements.map(item => ({ item_id: item.item_id,
+      outcome: 'risk', message: '左手持伞需复核', submitted_excerpt: '左手持伞', suggestion: '核对换手时机' })) })
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ id: 'check', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }))
+    return
+  }
   if (messages.some(message => message.role === 'system' && typeof message.content === 'string'
     && message.content.startsWith('压缩较早的对话'))) {
     assert.equal(tools, undefined)
@@ -320,7 +332,13 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (result && draftText === '再加一个重复的场次') {
+    if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+      answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
+        : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
+          name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'target', focus: '换手',
+            check_model_id: 'browser-assistant-model' }),
+        } }] }
+    } else if (result && draftText === '再加一个重复的场次') {
       answer = proposed ? { role: 'assistant', content: '无法重复划分' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
           name: 'preview_canvas_structure', arguments: JSON.stringify({
@@ -996,7 +1014,48 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_CHAPTER_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+    const url = canvasApi + '/' + free.id
+    const headers = { 'Content-Type': 'application/json' }
+    const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
+      request_id: 'focus', expected_revision: free.revision, document: { ...free.document, cards: [{
+        id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
+        prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] },
+        acceptance_requirements: [{ id: 'permanent', content: '保持构图' }],
+      }] },
+    }) })
+    assert.ok(saved.ok, await saved.clone().text())
+    const model = await fetch(url + '/assistant/model', { method: 'PATCH', headers,
+      body: JSON.stringify({ model_id: 'browser-tool-model' }) })
+    assert.ok(model.ok, await model.clone().text())
+    await page.reload()
+    await open()
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只验收这次输入有没有换手')
+    await panel.getByRole('button', { name: '发送消息' }).click()
+    const question = panel.getByRole('form', { name: '创作问题' })
+    await question.getByText(/本次专项.*target.*换手.*browser-assistant-model.*预计调用 1 次/).waitFor()
+    assert.equal(reviewCalls.length, 0)
+    await question.getByRole('button', { name: '确认验收' }).click()
+    await panel.getByText(/已提交单次验收/).waitFor()
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    const reports = async () => (await (await fetch(url + '/checks/target/reports')).json()).data
+    const [queued] = await reports()
+    assert.equal(queued.executions[0].status, 'queued')
+    startWorker()
+    for (let n = 0; n < 120 && !(await reports())[0].results.length; n++) await delay(100)
+    assert.deepEqual(reviewCalls.map(call => call.requirements.map(item => item.text)), [['换手']])
+    await page.reload()
+    await open()
+    await panel.getByText(new RegExp(queued.id)).waitFor()
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    await openCanvasCard(page, 'target')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '生成检查' })
+    await dialog.getByRole('tab', { name: '检查记录' }).click()
+    await dialog.getByText('左手持伞需复核', { exact: true }).waitFor()
+    const next = (await (await fetch(url + '/checks/target')).json()).data
+    assert.deepEqual(next.items.filter(item => item.standard).map(item => item.requirement), ['保持构图'])
+  } else if (process.env.CANVAS_ASSISTANT_CHAPTER_ONLY) {
     startWorker()
     const chapters = api + '/api/v1/studio/chapters'
     const submit = async (url, body, method = 'POST') => {

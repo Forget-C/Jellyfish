@@ -98,6 +98,11 @@ class ControlledModel:
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         if response := video_prompt_response(messages):
+            intent = json.loads(messages[1].content)['prompt_unit'].get('shot_intent', {})
+            if intent.get('narrative_role', {}).get('text') == '固定机位':
+                content = json.loads(response.content)
+                content['segments'][0]['text'] = '固定机位，后门的阿同等待。'
+                return SimpleNamespace(content=json.dumps(content, ensure_ascii=False))
             return response
         if storyboard_planning_fixture:
             return SimpleNamespace(content=json.dumps(planned_storyboard(json.loads(messages[1].content)), ensure_ascii=False))
@@ -281,13 +286,10 @@ class ControlledModel:
                 'designs': [{'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': subject,
                              'fields': {'position': {'state': 'proposal', 'text': '保持原地等待'}}}]}]}))
         if args.get('approved_change', {}).get('direction') == '两个镜头都使用固定机位':
-            draft = args['prior_draft']
-            first = draft['shots'][0]
-            camera = next(design for design in first['designs'] if design['id'] == 'camera')
-            camera['fields']['viewpoint']['text'] = '固定机位'
-            draft['shots'][1]['designs'] = [{'id': 'fixed-camera-back', 'card_type': 'direction.camera',
-                'fields': {'viewpoint': {'state': 'proposal', 'text': '固定机位'}}}]
-            return SimpleNamespace(content=json.dumps(draft, ensure_ascii=False))
+            edits = [{'shot_id': 'front', 'design_id': 'camera', 'field_id': 'viewpoint'},
+                     {'shot_id': 'back', 'design_id': None, 'field_id': 'beat'}]
+            assert all(item in args['editable_fields'] for item in edits)
+            return SimpleNamespace(content=json.dumps({'edits': [{**item, 'text': '固定机位'} for item in edits]}))
         if retained := args.get('structure_resume'):
             draft = retained['draft']
             shared = next((design for design in draft['designs'] if design['id'] == 'shared-blocking'), None)
