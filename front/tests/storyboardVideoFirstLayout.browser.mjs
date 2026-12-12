@@ -292,11 +292,27 @@ try {
   await fetch('http://127.0.0.1:8724/test/runtime-controls', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add_storyboard_content: true }),
   })
-  const { diff, apply, restore } = await fixture.review(task.canvas_id, edited,
+  const transferred = await savedCanvas()
+  transferred.document.cards.find(card => card.id === shot.card_id).productions = []
+  await saveDocument(transferred)
+  const detached = await savedCanvas()
+  const { diff, apply, restore } = await fixture.review(task.canvas_id, detached,
     { mode: 'complete', pending_modality: 'video', production_model_id: 'story-video-model' })
   assert.equal(diff.added.filter(card => card.type === 'direction.shot').length, 1)
   assert.ok(!diff.added.some(card => card.type === 'direction.focus'))
+  const reviewPage = await newPage({ width: 1440, height: 960 })
+  await reviewPage.goto(url)
+  await reviewPage.getByRole('button', { name: '核对差异', exact: true }).click()
+  const overwrite = reviewPage.getByRole('checkbox', { name: '采用以上制作归属和顺序' })
+  await overwrite.waitFor()
+  assert.equal(await overwrite.isChecked(), false)
+  await overwrite.check()
+  await reviewPage.getByRole('button', { name: '审查当前方案' }).waitFor()
+  await reviewPage.getByRole('button', { name: '暂不应用' }).click()
+  await reviewPage.close()
+  assert.deepEqual((await savedCanvas()).document, detached.document)
   const applied = await apply()
+  assert.deepEqual(applied.document.cards.find(card => card.id === shot.card_id).productions || [], [])
   assert.deepEqual(await apply(), applied, 'replaying the same application returns the existing save')
   await desktop.goto(url)
   await desktop.locator(`[data-card-id="${ids[0]}"]`).waitFor()

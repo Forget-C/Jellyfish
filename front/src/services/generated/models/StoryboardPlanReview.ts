@@ -6,6 +6,7 @@
  * Select the exact saved canvas and overwrite choice to review.
  */
 export type StoryboardPlanReview = {
+    overwrite_productions?: boolean;
     expected_revision: number;
     overwrite_card_ids?: Array<string>;
 };

@@ -1,4 +1,7 @@
 {
+  "制作归属变化": "Production assignment changes",
+  "采用以上制作归属和顺序": "Apply these production assignments and order",
+  "不勾选将保留已有制作安排，包括已解除的归属。": "Leave unchecked to preserve current assignments, including detached cards.",
   "替换选中文字": "Replace selected text",
   "替换相同正文": "Replace matching text",
   "动态引用验收要求": "Reference a review criterion",

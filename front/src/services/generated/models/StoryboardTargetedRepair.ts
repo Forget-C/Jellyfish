@@ -6,6 +6,7 @@
  * Explicitly request a new attempt for one reviewed conflict.
  */
 export type StoryboardTargetedRepair = {
+    overwrite_productions?: boolean;
     expected_revision: number;
     overwrite_card_ids?: Array<string>;
     conflict_id: string;

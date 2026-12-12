@@ -42,7 +42,8 @@ def verify_productions(document, modality):
 
 
 @pytest.mark.asyncio
-async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch):
+@pytest.mark.parametrize('overwrite', [False, True])
+async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch, overwrite):
     calls = []
     outputs = []
 
@@ -159,6 +160,10 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             card['prompt'] = {'segments': [{'id': 'manual', 'kind': 'text', 'text': '人工调整的分段动作'}]}
             card['generated_prompt']['edit_confirmed'] = True
             ungrouped = first['model_card_ids'][0]
+            owners = {item['id']: item for item in data['cards'] if item['type'] == 'direction.shot'}
+            # 第一张明确解绑，另一个镜头的片段转到第一个镜头作备选。
+            owners[first['card_id']]['productions'] = [{'model_card_id': card['id'], 'role': 'alternative'}]
+            owners[second['card_id']]['productions'].pop()
             data['groups'] = [group for group in data['groups'] if group['kind'] != 'stack']
             for group in data['groups']:
                 group['card_ids'] = [key for key in group['card_ids'] if key not in (card['id'], ungrouped)]
@@ -176,7 +181,26 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             choice = {'expected_revision': before_reextract['revision']}
             diff = await read_data(client, 'POST', application + '/diff', choice)
             assert any(item['id'] == card['id'] and item['manually_edited'] for item in diff['modified'])
+            assert any(ungrouped in line and '未关联' in line for line in diff['production_changes'])
+            assert any(card['id'] in line and '备选拍法' in line for line in diff['production_changes'])
+            if overwrite:
+                choice['overwrite_productions'] = True
+                preview = await read_data(client, 'POST', application + '/diff', choice)
+                assert preview['production_changes'] == diff['production_changes']
+                assert preview['continuity_review']['stale']
+                assert (await client.post(application + '/apply', json=choice)).status_code == 409
+                recheck = await read_data(client, 'POST', application + '/retry',
+                                          {'request_id': 'review-production', 'review_plan': choice})
+                await work()
+                application = endpoint + '/storyboards/' + recheck['task_id']
+                checked = await read_data(client, 'GET', application)
+                assert checked['status'] == 'succeeded', checked
             merged = await read_data(client, 'POST', application + '/apply', choice)
+            assert await read_data(client, 'POST', application + '/apply', choice) == merged
+            for target in (first, second):
+                actual = next(item for item in merged['document']['cards'] if item['id'] == target['card_id'])
+                expected = [{'model_card_id': key, 'role': 'segment'} for key in target['model_card_ids']]
+                assert actual['productions'] == (expected if overwrite else owners[target['card_id']]['productions'])
             assert merged['document']['storyboard']['shots'][1]['segments'] == second['segments']
             groups = merged['document']['groups']
             assert [group['id'] for group in groups if card['id'] in group['card_ids']] == ['manual-model-group']
