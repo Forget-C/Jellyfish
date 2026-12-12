@@ -1,22 +1,19 @@
 import { Alert, Button, Input, Modal, Space } from 'antd'
-import { useSearchParams, useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
-import { useEffect, useRef, useState } from 'react'
+import { Navigate, useParams } from 'react-router-dom'
+import { flushSync } from 'react-dom'
+import { useWorkspaceDraft } from './WorkspaceDrafts'
+import { useEffect, useState } from 'react'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
-import { StoryboardContextEditor } from './StoryboardContextEditor'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
 import { chapterLocation } from './chapterNavigation'
 import './workspace.css'
 import './workbench-management.css'
 
-export function divisionLocation(projectId: string, chapterId: string, draftId = 'new') {
-  return `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/storyboards/${draftId}`
-}
-
 /** 新建时暂不持久化，首次保存仍由服务端核对所见版本。 */
-async function openDivision(projectId: string, chapterId: string, draftId: string): Promise<DraftRead> {
+export async function openDivision(projectId: string, chapterId: string, draftId: string): Promise<DraftRead> {
   if (draftId !== 'new') {
     const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
     if (!data) throw new Error('未找到分镜草稿')
@@ -32,29 +29,20 @@ async function openDivision(projectId: string, chapterId: string, draftId: strin
 
 export function StoryboardDivisionPage() {
   const { projectId = '', chapterId = '', draftId = '' } = useParams()
-  const [params] = useSearchParams()
-  const [refresh, setRefresh] = useState(0)
-  const [draft, setDraft] = useState<DraftRead>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let active = true
-    setDraft(undefined)
-    setError('')
-    void openDivision(projectId, chapterId, draftId).then(value => {
-      if (active) setDraft(value)
-    }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
-    return () => { active = false }
-  }, [projectId, chapterId, draftId, refresh])
-  if (error) return <Alert type="error" message={error} />
-  const scene = draft?.scenes.find(item => item.id === params.get('context'))
-  if (draft && scene) return <StoryboardContextEditor key={scene.id} projectId={projectId} chapterId={chapterId} draft={draft} scene={scene} />
-  return draft ? <DivisionEditor key={draft.id} initial={draft} reload={() => setRefresh(value => value + 1)} projectId={projectId} chapterId={chapterId} /> : null
+  return <Navigate replace to={chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&draft=' + encodeURIComponent(draftId)} />
+}
+
+type DivisionProps = {
+  initial: DraftRead
+  projectId: string
+  chapterId: string
+  onSaved: (id: string, stage?: DraftRead['stage']) => void
+  onEditing: (editing: boolean) => void
 }
 
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
-function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: DraftRead; reload: () => void; projectId: string; chapterId: string }) {
+export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditing }: DivisionProps) {
   const uiText = useUiText()
-  const navigate = useNavigate()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
   useEffect(() => {
@@ -72,7 +60,12 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [confirmStage, setConfirmStage] = useState<DraftRead['stage']>()
-  const leaving = useRef(false)
+  const [leaving, setLeaving] = useState(false)
+  // 已完成保存的内部导航先解除退出保护，避免同一修改被重复确认。
+  const saved = (id: string, stage?: DraftRead['stage']) => {
+    flushSync(() => setLeaving(true))
+    onSaved(id, stage)
+  }
   const [analysis, setAnalysis] = useState<DivisionAnalysis>()
   const [checking, setChecking] = useState(initial.stage === 'division' && initial.revision > 0)
   const running = checking || analysis?.status === 'queued' || analysis?.status === 'running'
@@ -111,9 +104,7 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
         // 提交结果未知时只重放同一草稿、同一修订的请求。
         await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
       }
-      leaving.current = true
-      if (!initial.revision) navigate(divisionLocation(projectId, chapterId, initial.id), { replace: true })
-      else reload()
+      saved(initial.id)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
@@ -123,11 +114,17 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
     start, end, text: chars.slice(start, end).join('').trim(),
   })).filter(gap => gap.text)
   const dirty = name !== initial.name || (scenes !== initial.scenes && scenes !== analysis?.candidates)
-  const blocker = useBlocker(() => !leaving.current && (saving || dirty || gaps.length > 0))
-  useBeforeUnload(event => {
-    if (!leaving.current && (dirty || gaps.length)) { event.preventDefault(); event.returnValue = '' }
+  useEffect(() => {
+    onEditing(saving || dirty || !!span)
+    return () => onEditing(false)
+  }, [saving, dirty, span, onEditing])
+  const warn = dirty || (scenes.length > 0 && gaps.length > 0 && initial.stage === 'division')
+  const uncovered = gaps.map(gap => `${gap.start + 1}–${gap.end} ${gap.text.slice(0, 24)}`).join('、')
+  useWorkspaceDraft({
+    name: uiText("场次划分"), dirty: !leaving && warn, busy: !leaving && saving,
+    saveWarning: scenes.length && uncovered ? uiText("未覆盖原文") + ' ' + uncovered : undefined,
+    discard: () => setLeaving(true),
   })
-  const back = chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId)
   const save = async (stage: DraftRead['stage']) => {
     setSaving(true)
     setError('')
@@ -135,8 +132,7 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
       const { data } = await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: initial.source_version, name, scenes, stage } })
       if (!data) throw new Error(uiText("草稿保存失败"))
-      leaving.current = true
-      navigate(back + (stage === 'configure' ? '&draft=' + data.id : ''), { replace: true })
+      saved(data.id, stage)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
@@ -146,7 +142,7 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
     try {
       await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
-      reload()
+      saved(initial.id)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false); setSwitching(false) }
   }
@@ -156,8 +152,6 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
   return <WorkspaceLayout className="management-workspace">
     <PageToolbar className="management-division-heading">
       <Space wrap>
-        <Button disabled={saving} onClick={() => navigate(back, { replace: true })}>{uiText("返回画布")}</Button>
-        <strong>{uiText("划分场次")}</strong>
         <Input maxLength={255} disabled={saving} aria-label={uiText("画布名称")} value={name} onChange={event => setName(event.target.value)} />
         <Button disabled={!valid || saving || running} onClick={() => void analyze()}>{uiText("智能划分")}</Button>
         <Button disabled={!valid || saving || running} onClick={() => submit('division')}>{uiText("保存进度")}</Button>
@@ -175,38 +169,40 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
       {analysis && <Alert type={running || analysis.status === 'succeeded' ? 'info' : 'warning'}
         message={running ? uiText("正在智能划分") : analysis.status === 'succeeded' ? uiText("待确认划分") : uiText("智能划分失败，请重新划分")}
         description={analysis.task_id} />}
-      <ChapterSourceSelection projectId={projectId} chapterId={chapterId} raw={initial.raw_text}
-        marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
-        onSelect={setSpan} onScene={setFocus} actions={<Button disabled={saving || running || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
-          onClick={() => {
-            if (!span) return
-            const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
-            setScenes([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
-            setSpan(undefined)
-            setFocus(scene.id)
-          }}>{uiText("添加场次")}</Button>} />
-      {overlap && <Alert type="warning" message={uiText("选区与已有场次重叠")} />}
-      {!scenes.length && <p>{uiText("还没有场次")}</p>}
-      {scenes.map((scene, i) => <div key={scene.id}>
-        <Space wrap>
-          <Input disabled={saving || running} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
-            onChange={event => setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))} />
-          <Button disabled={saving || running} onClick={() => setScenes(scenes.filter(item => item.id !== scene.id)
-            .map(item => item.predecessor_id === scene.id ? { ...item, predecessor_id: null, continuity_text: null } : item))}>{uiText("移除场次")}</Button>
-        </Space>
-        <p>{chars.slice(scene.span.start, scene.span.end).join('')}</p>
-      </div>)}
+      <div className="storyboard-division-columns">
+        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} raw={initial.raw_text}
+          marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
+          onSelect={setSpan} onScene={setFocus} actions={<Button disabled={saving || running || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
+            onClick={() => {
+              if (!span) return
+              const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
+              setScenes([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
+              setSpan(undefined)
+              setFocus(scene.id)
+            }}>{uiText("添加场次")}</Button>} />
+        <div className="storyboard-division-scenes">
+        {overlap && <Alert type="warning" message={uiText("选区与已有场次重叠")} />}
+        {!scenes.length && <p>{uiText("还没有场次")}</p>}
+        {scenes.map((scene, i) => <div key={scene.id}>
+          <Space wrap>
+            <Input disabled={saving || running} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
+              onChange={event => setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))} />
+            <Button disabled={saving || running} onClick={() => setScenes(scenes.filter(item => item.id !== scene.id)
+              .map(item => item.predecessor_id === scene.id ? { ...item, predecessor_id: null, continuity_text: null } : item))}>{uiText("移除场次")}</Button>
+          </Space>
+          <p>{chars.slice(scene.span.start, scene.span.end).join('')}</p>
+        </div>)}
+        </div>
+      </div>
     </WorkspaceScrollPanel>
-    <Modal open={!!confirmStage || blocker.state === 'blocked'} title={uiText("离开划分")} okText={uiText("确认离开")}
+    <Modal open={!!confirmStage} title={uiText("离开划分")} okText={uiText("确认离开")}
       cancelText={uiText("继续划分")} okButtonProps={{ disabled: saving }}
-      onCancel={() => { setConfirmStage(undefined); blocker.reset?.() }}
+      onCancel={() => setConfirmStage(undefined)}
       onOk={() => {
         setConfirmStage(undefined)
         if (confirmStage) void save(confirmStage)
-        else blocker.proceed?.()
       }}>
-      {!!gaps.length && <p>{uiText("未覆盖原文")} {gaps.map(gap => `${gap.start + 1}–${gap.end} ${gap.text.slice(0, 24)}`).join('、')}</p>}
-      {!confirmStage && dirty && <p>{uiText("离开将放弃未保存的修改")}</p>}
+      {!!gaps.length && <p>{uiText("未覆盖原文")} {uncovered}</p>}
     </Modal>
   </WorkspaceLayout>
 }

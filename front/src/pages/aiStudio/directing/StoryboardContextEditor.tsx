@@ -1,18 +1,15 @@
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { StudioChaptersService, StudioGenerationCanvasesService, type CanvasModelOption, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
-import { chapterLocation } from './chapterNavigation'
 
-type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene }
+type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: () => void }
 
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
-export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: Props) {
+export function StoryboardContextEditor({ projectId, chapterId, draft, scene, onBack }: Props) {
   const uiText = useUiText()
-  const navigate = useNavigate()
   const initial = draft.contexts?.[scene.id]
   const [note, setNote] = useState(initial?.note || '')
   const [model, setModel] = useState(initial?.model_id)
@@ -69,7 +66,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setLoading(false) }
   }
-  const back = () => navigate(chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&draft=' + draft.id, { replace: true })
+
   useEffect(() => {
     let active = true
     const load = async () => {
@@ -95,13 +92,13 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
         requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
-      back()
+      onBack()
     } catch (cause) { setError(apiErrorMessage(cause)); setSaving(false) }
   }
   return <WorkspaceLayout className="management-workspace">
     <PageToolbar className="management-division-heading">
       <Space wrap>
-        <Button disabled={saving} onClick={back}>{uiText("返回分镜配置")}</Button>
+        <Button autoFocus disabled={saving} onClick={onBack}>{uiText("返回分镜配置")}</Button>
         <strong>{draft.name} · {scene.title}</strong>
         <Button type="primary" disabled={!action || loading} loading={saving} onClick={() => void save()}>{uiText("保存生成依据")}</Button>
       </Space>
