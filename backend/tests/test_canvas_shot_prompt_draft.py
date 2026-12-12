@@ -82,8 +82,9 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
                         'kind': 'model_prompt_segment', 'segment_id': segment_id, **fields}}}
                     for segment_id, value, fields in [
                         ('body', '缓慢推近', {'match_text': '快速推近', 'basis_ids': ['shot']}),
-                        ('umbrella', '右手握伞', {'match_text': '右手撑伞', 'reference_card_id': 'group', 'requirement_id': 'hand'}),
+                        ('umbrella', '右手握伞', {'match_text': '右手撑伞', 'text_source_id': 'group', 'requirement_id': 'hand'}),
                         ('speed', '排除', {'exclude': True}),
+                        ('note', '伪造文本', {'text_source_id': 'shared-note'}),
                     ]]}]}
             message['tool_calls'] = [{'id': name + str(len(reads)), 'type': 'function',
                                       'function': {'name': name, 'arguments': json.dumps(args)}}]
@@ -120,8 +121,13 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
     one['prompt']['segments'].extend([
         {'id': 'umbrella', 'kind': 'text', 'text': '她右手撑伞。'},
         {'id': 'speed', 'kind': 'requirement', 'card_id': 'group', 'requirement_id': 'speed'},
+        {'id': 'note', 'kind': 'text', 'text': '细雨。'},
     ])
     one['acceptance_requirements'] = [{'id': 'local', 'content': '雨伞不变形'}]
+    reopened['cards'].append({'id': 'shared-note', 'type': 'content.text', 'text': '雨点落下。'})
+    reopened['edges'].append({'id': 'note-edge', 'source_card': 'shared-note', 'source_port': 'text',
+                              'target_card': 'one', 'target_port': 'text'})
+    reopened['input_order']['one']['text'] = ['note-edge']
     reopened['cards'].append({'id': 'group', 'type': 'direction.criterion', 'criterion_id': 'group', 'name': '共享要求',
                               'acceptance_requirements': [{'id': 'hand', 'content': '右手握伞'}, {'id': 'speed', 'content': '快速推近'}]})
     reopened['edges'].append({'id': 'criteria', 'source_card': 'group', 'source_port': 'criterion',
@@ -132,15 +138,17 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
         saved = (await client.get(url)).json()['data']
         turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
             'request_id': action, 'text': '只把这段快速推近改成缓慢推近，排除原速度引用，右手撑伞替换成共享握伞要求',
-            'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'selection', 'card_ids': ['one', 'group']}})
+            'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'selection', 'card_ids': ['one', 'shared-note']}})
         assert turn.detail.get('proposal'), str(turn.detail)[:1500]
         edits = turn.detail['proposal']['groups'][0]['edits']
         assert edits[0]['before'] == '快速推近' and edits[0]['after'] == '缓慢推近'
         assert edits[2]['before'] == '快速推近' and edits[2]['after'] == ''
+        assert edits[3]['after'] == '雨点落下。'
         assert edits[0]['prompt_preview']['shot_card_id'] == 'shot'
         assert edits[0]['prompt_preview']['segment_index'] == 1
         if action == 'local-stale':
-            saved['document']['cards'][next(i for i, c in enumerate(saved['document']['cards']) if c['id'] == 'one')]['prompt']['segments'][0]['text'] += '停步。'
+            changed = next(card for card in saved['document']['cards'] if card['id'] == 'one')
+            changed['prompt']['segments'][0]['text'] += '停步。'
             await save_canvas(client, url, saved['document'], saved['revision'])
         result = await client.post(canvas_chat_action_url(url, '/proposals/' + action), json={
             'action': 'reject' if action == 'local-reject' else 'approve', 'expected_revision': saved['revision']})
@@ -155,7 +163,7 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
     assert first['acceptance_requirements'][0]['id'] == 'local'
     assert next(part for part in first['prompt']['segments'] if part['kind'] == 'requirement')['requirement_id'] == 'hand'
     assert [c for c in reopened['cards'] if c['id'] != 'one'] == [c for c in saved['document']['cards'] if c['id'] != 'one']
-    plans['one'] = ('推门，缓慢推近。停步。她右手握伞。', 5)
+    plans['one'] = ('推门，缓慢推近。停步。她右手握伞。雨点落下。', 5)
     transport = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500)))
     worker = TaskWorker(runtime.sessions, client=transport)
     try:
@@ -221,7 +229,7 @@ async def test_chapter_reads_only_applicable_explanations_and_previous_shot(canv
         origins[key] = {'semantic_key': prefix + ':' + key, 'sources': [span],
                         'applicability': {'shot_ids': [shot], 'fields': [], 'phase': 'all', 'occurrence_ids': []}}
     draft['storyboard'] = {'mode': 'complete', 'source_version': fixed['chapter_version'], 'task_id': None,
-        'origins': origins, 'objects': [{'object_id': 'woman', 'description_card_id': 'actor', 'reference_card_id': 'portrait'}],
+        'origins': origins, 'objects': [{'object_id': 'woman', 'description_card_id': 'actor', 'text_source_id': 'portrait'}],
         'scenes': [{'card_id': 'scene', 'scene_id': 'rain', 'title': '雨中', 'start': 4, 'end': len(raw),
                     'task_id': None, 'shot_ids': ['shot']}],
         'shots': [{'shot_id': key, 'card_id': key, 'group_id': key, 'object_ids': ['woman'], 'model_card_ids': []}

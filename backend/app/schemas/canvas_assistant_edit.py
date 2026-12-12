@@ -26,6 +26,9 @@ class PromptDraftPreview(BaseModel):
     parameters: dict[str, str | int | bool]
     uses: dict[str, list[str]]
     diagnostics: list[str]
+    shot_card_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    segment_index: int | None = Field(None, exclude_if=lambda value: value is None)
+    segment_count: int | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantChange(BaseModel):

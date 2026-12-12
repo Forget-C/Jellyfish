@@ -12,7 +12,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
-from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ReleaseBindingEdit
+from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ModelPromptSegmentEdit, ReleaseBindingEdit
 from app.schemas.generation_canvas import (
     CanvasCard, CanvasDiagnostic, CanvasDocument, CanvasRead, CanvasSave, CanvasStoryboard, GenerationCanvasEdge, GenerationCanvasGroup,
 )
@@ -359,6 +359,17 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
             sources.add(edit.card_id)
         if isinstance(edit.target, ConnectCardsTarget):
             sources.update((edit.target.source_card, edit.target.target_card))
+        if isinstance(edit.target, ModelPromptSegmentEdit):
+            sources.update(edit.target.basis_ids or ())
+            if edit.target.text_source_id and edit.target.text_source_id != edit.card_id:
+                sources.add(edit.target.text_source_id)
+            previous = old_cards.get(edit.card_id)
+            if previous:
+                for part in previous.prompt.segments:
+                    if part.kind == 'requirement' and part.card_id != edit.card_id and part.card_id in old_cards:
+                        sources.add(part.card_id)
+                    if part.kind == 'reference' and part.id == edit.target.segment_id and part.source:
+                        sources.add(part.source.card_id)
         if edit.copy_of:
             sources.add(edit.copy_of)
     changed_cards = [card for key, card in cards.items() if old_cards.get(key) != card]
