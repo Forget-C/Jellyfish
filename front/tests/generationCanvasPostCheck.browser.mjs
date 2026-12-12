@@ -89,7 +89,7 @@ try {
     await page.locator('.ant-select-dropdown:visible').getByText(label).click()
   }
   await choose(/修订 1.*完整交付/)
-  await panel.getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
+  await editor.locator('footer').getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
   await panel.locator('summary').filter({ hasText: '保留红伞' }).click()
   await panel.getByText(/适用范围 第一段开头/).waitFor()
   const check = editor.getByRole('button', { name: '检查所选产物', exact: true })

@@ -111,7 +111,7 @@ try {
   await rows.last().getByRole('button', { name: '上移' }).click()
   const preview = dialog.getByRole('button', { name: '核对联合验收' })
   await preview.click()
-  await dialog.getByText(/qwen3-vl-plus.*预计调用 1 次/).waitFor()
+  await dialog.locator('footer').getByText(/qwen3-vl-plus.*预计调用 1 次/).waitFor()
   await dialog.getByRole('button', { name: '取消确认' }).click()
   assert.deepEqual(await controls(), [])
   await preview.click()
