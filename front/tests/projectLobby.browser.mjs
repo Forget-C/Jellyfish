@@ -11,6 +11,7 @@ const origin = `http://127.0.0.1:${port}`
 process.chdir(root)
 
 const longProjectName = '失联的项目' + '超长名称'.repeat(12)
+let canvasCount = 0
 const projects = [
   { id: 'p1', name: '长安夜行', description: '夜市调查', style: '真人古装', progress: 25, stats: { chapters: 1, updated_at: '2026-09-15 10:00' } },
   { id: 'p2', name: '雨停以前', description: '雨夜街景', style: '真人都市', progress: 50, stats: { chapters: 1, updated_at: '2026-09-14 11:00' } },
@@ -38,7 +39,7 @@ try {
   let releaseSave
   let holdSave = false
   const orderRequests = []
-  let failProjects = false, failChapter = true, failDelete = true, failSave = true
+  let failProjects = false, failDelete = true, failSave = true
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   await page.route('**/api/**', async route => {
@@ -72,7 +73,10 @@ try {
       const pageNumber = Number(url.searchParams.get('page'))
       const pageSize = Number(url.searchParams.get('page_size'))
       const start = (pageNumber - 1) * pageSize
-      return respond(list(ordered.slice(start, start + pageSize), ordered.length))
+      return respond(list(ordered.slice(start, start + pageSize).map(row => ({
+        ...row, facts: { chapters: counts[row.id] ?? 0, canvases: row.id === 'p1' ? canvasCount : 0,
+          drafts: 0, pending: 0, failed: 0, awaiting_answer: 0, missing_source: !chapters[row.id]?.raw_text?.trim() },
+      })), ordered.length))
     }
     const projectId = pathname.match(/\/studio\/projects\/([^/]+)$/)?.[1]
     if (projectId) {
@@ -94,7 +98,6 @@ try {
     }
     if (pathname.endsWith('/studio/chapters')) {
       const projectId = url.searchParams.get('project_id')
-      if (projectId === 'p4' && failChapter) return route.fulfill({ status: 503, json: { detail: 'fixture unavailable' } })
       const data = list(chapters[projectId] ? [chapters[projectId]] : [], projectId === 'p2' ? 4 : undefined)
       if (['p3', 'p4'].includes(projectId) && url.searchParams.get('page_size') === '100') delete data.pagination.total
       return respond(data)
@@ -113,18 +116,18 @@ try {
   await card.waitFor()
   await page.getByRole('button', { name: '用户与语言设置' }).click()
   await page.getByRole('menuitem', { name: 'English', exact: true }).click()
-  for (const sequenceCount of [0, undefined, 12]) {
-    chapters.p1.sequence_count = sequenceCount
+  for (const count of [0, 1, 12]) {
+    canvasCount = count
     await page.reload()
     const counts = card.locator('.project-lobby-count-item > span:last-child')
     await card.locator('.project-lobby-status').waitFor()
     assert.equal(await counts.count(), 2)
     for (const width of [375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
-      assert.ok(await counts.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)), `Full project counts for ${sequenceCount} at ${width}px`)
+      assert.ok(await counts.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)), `Full project counts for ${count} at ${width}px`)
     }
   }
-  chapters.p1.sequence_count = 0
+  canvasCount = 0
   await page.getByRole('button', { name: 'User and language settings' }).click()
   await page.getByRole('menuitem', { name: '简体中文', exact: true }).click()
   await page.goto(`${origin}/projects/p1?tab=settings`)
@@ -178,30 +181,17 @@ try {
   assert.deepEqual(deletes, [])
 
   const emptyCard = projectCard(longProjectName)
-  await emptyCard.getByText('读取失败', { exact: true }).first().waitFor()
-  assert.equal(await emptyCard.getByText('未创建章节', { exact: true }).count(), 0)
-  const retryChapter = emptyCard.getByRole('button', { name: '重试读取章节', exact: true })
-  const retryResponse = page.waitForResponse(response => response.url().includes('/studio/chapters?') && response.url().includes('project_id=p4'))
-  await retryChapter.press('Enter')
-  await retryResponse
-  await emptyCard.getByText('读取失败', { exact: true }).first().waitFor()
-  assert.ok(await retryChapter.evaluate(button => button === document.activeElement))
   const filterStage = async name => {
-    await page.getByRole('combobox', { name: '制作阶段筛选' }).press('Enter')
+    await page.getByRole('combobox', { name: '项目筛选' }).press('Enter')
     await page.getByRole('option', { name, exact: true }).click()
   }
   await filterStage('待补原文')
   await page.getByText('匹配 2 个项目', { exact: true }).waitFor()
-  await emptyCard.getByText('读取失败', { exact: true }).first().waitFor()
-  failChapter = false
-  await emptyCard.getByRole('button', { name: '重试读取章节', exact: true }).click()
-  await emptyCard.getByText('未创建章节', { exact: true }).waitFor()
-  await filterStage('全部状态')
-  await emptyCard.getByText('未设置类型', { exact: true }).waitFor()
-  await emptyCard.getByText('未创建场次', { exact: true }).waitFor()
   await emptyCard.getByText('共 0 章', { exact: true }).waitFor()
-  await projectCard('雨停以前').getByText('场次数未知', { exact: true }).waitFor()
-  await projectCard('轨道尽头').getByText('章节数未知', { exact: true }).waitFor()
+  await filterStage('全部项目')
+  await emptyCard.getByText('未设置类型', { exact: true }).waitFor()
+  await emptyCard.getByText('0 张画布', { exact: true }).waitFor()
+  await projectCard('雨停以前').getByText('共 4 章', { exact: true }).waitFor()
 
   const search = page.getByRole('textbox', { name: '搜索项目' })
   await search.fill('夜市调查')
@@ -218,6 +208,7 @@ try {
   const chooseDisplay = async name => {
     await displayOptions.click()
     await menu.getByRole('menuitem', { name, exact: true }).click()
+    await page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })
   }
   await chooseDisplay('升序')
@@ -247,9 +238,9 @@ try {
       return Math.abs(remainder) < 1
     }), 'project grid tracks fill the content area')
     await card.getByText('待补原文', { exact: true }).waitFor()
-    const scenes = await card.getByText('未创建场次', { exact: true }).boundingBox()
+    const canvases = await card.getByText('0 张画布', { exact: true }).boundingBox()
     const chapters = await card.getByText('共 1 章', { exact: true }).boundingBox()
-    assert.ok(Math.abs(scenes.y - chapters.y) <= 1, '场次和章节总数应同排')
+    assert.ok(Math.abs(canvases.y - chapters.y) <= 1, '画布和章节总数应同排')
     if (width >= 1366) {
       const rows = await page.getByRole('article').evaluateAll(cards => cards.map(article =>
         Array.from(article.querySelector('.project-lobby-card-body').children, row => row.getBoundingClientRect().top),
@@ -273,7 +264,7 @@ try {
     assert.ok(Math.abs(center(title) - center(count)) < 3, `${width}px 的标题和数量应在同一行`)
     assert.ok(Math.abs(center(title) - center(create)) < 3, `${width}px 的标题和新建应在同一行`)
     assert.equal(await createButton.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(36, 95, 197)')
-    const filter = page.getByRole('combobox', { name: '制作阶段筛选' })
+    const filter = page.getByRole('combobox', { name: '项目筛选' })
     if (width >= 1024) {
       assert.ok(Math.abs(center(create) - center(searchBox)) < 2)
       assert.ok(create.x > searchBox.x + searchBox.width)
@@ -305,12 +296,12 @@ try {
 
   await card.getByRole('link', { name: '长安夜行', exact: true }).press('Enter')
   await page.waitForURL(url => url.pathname === '/projects/p1')
-  await page.getByRole('heading', { name: '当前制作' }).waitFor()
+  await page.getByRole('heading', { name: '项目概览' }).waitFor()
   for (const [id, name] of [['p2', '雨停以前'], ['p3', '轨道尽头'], ['p4', longProjectName]]) {
     await visitProjects()
     await projectCard(name).getByRole('link', { name, exact: true }).click()
     await page.waitForURL(url => url.pathname === `/projects/${id}` && url.searchParams.get('tab') === 'dashboard')
-    await page.getByRole('heading', { name: '当前制作' }).waitFor()
+    await page.getByRole('heading', { name: '项目概览' }).waitFor()
   }
 
   failProjects = true

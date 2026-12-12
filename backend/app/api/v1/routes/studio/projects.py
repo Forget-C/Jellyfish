@@ -29,7 +29,7 @@ from app.services.common import (
 from app.services.studio.project_settings import (
     build_project_style_options, remove_project, save_project, validate_project_style_combo,
 )
-from app.services.studio.project_listing import list_project_page
+from app.services.studio.project_listing import list_project_page, project_summaries
 
 router = APIRouter()
 
@@ -61,17 +61,17 @@ async def get_project_style_options(
 async def list_projects(
     db: AsyncSession = Depends(get_db),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
-    stage: Literal["edit_raw"] | None = Query(None, description="待补原文：无章节，或至少一章原文为空"),
+    stage: Literal["edit_raw", "canvas", "draft", "pending"] | None = Query(None, description="按项目事实筛选"),
     order: str | None = Query(None, description="排序字段，支持 chapter_count（章节数量）"),
     is_desc: bool = Query(False, description="是否倒序"),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
 ) -> ApiResponse[PaginatedData[ProjectRead]]:
     items, total = await list_project_page(
-        db, q=q, order=order, is_desc=is_desc, missing_source=stage == "edit_raw",
+        db, q=q, order=order, is_desc=is_desc, stage=stage,
         page=page, page_size=page_size,
     )
-    return paginated_response([ProjectRead.model_validate(x) for x in items], page=page, page_size=page_size, total=total)
+    return paginated_response(await project_summaries(db, items), page=page, page_size=page_size, total=total)
 
 
 @router.post(
@@ -108,7 +108,7 @@ async def get_project(
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[ProjectRead]:
     obj = await get_or_404(db, Project, project_id, detail=entity_not_found("Project"))
-    return success_response(ProjectRead.model_validate(obj))
+    return success_response((await project_summaries(db, [obj]))[0])
 
 
 @router.patch(

@@ -19,6 +19,8 @@
 .home-sample-label { padding: 2px 7px; border-radius: 4px; background: #e7edf5; color: var(--app-muted); font-size: 12px; }
 .home-canvas-grid { display: grid; align-items: start; min-height: calc(var(--home-canvas-cover-height) + 36px); grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .home-canvas-card { container-type: inline-size; min-width: 0; overflow: hidden; border-radius: 12px; background: #fff; }
+.home-canvas-link { display: block; color: inherit; }
+.home-canvas-link:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .home-canvas-card:hover, .home-asset-card:hover { box-shadow: 0 2px 12px #2632441a; }
 .home-canvas-cover { position: relative; display: block; width: 100%; height: var(--home-canvas-cover-height); overflow: hidden; background: #edf1f7; }
 .home-canvas-cover img { position: relative; display: block; width: 100%; height: 100%; object-fit: contain; }

@@ -83,6 +83,19 @@ async def test_concurrent_direct_creation():
                 (await client.patch(url, params=query, json=payload)).raise_for_status()
                 assert (await client.patch(url, params=query, json={**payload, 'name': '过期'})).status_code == 409
             assert (await client.get(draft_path, params=query)).json()['data']['name'] == '同名'
+            current = (await client.get(draft_path, params=query)).json()['data']
+            autosave = {**edit, 'revision': current['revision'],
+                        'scenes': [{'id': 'door', 'title': '进门', 'span': {'start': 0, 'end': 6}}]}
+            first, duplicate = await asyncio.gather(*(client.put(draft_path, params=query, json=autosave)
+                                                       for _ in range(2)))
+            result = first.raise_for_status().json()['data']
+            assert result == duplicate.raise_for_status().json()['data']
+            assert result['revision'] == current['revision'] + 1
+            emptied = await client.put(draft_path, params=query, json={**edit, 'revision': result['revision']})
+            assert emptied.raise_for_status().json()['data']['scenes'] == []
+            late = await client.put(draft_path, params=query, json=autosave)
+            assert late.status_code == 409
+            assert (await client.get(draft_path, params=query)).json()['data']['scenes'] == []
             listing = (await client.get(path, params=query)).json()['data']['items']
             assert [item['id'] for item in listing if item['name'] == '同名'] == [created['id']]
     finally:

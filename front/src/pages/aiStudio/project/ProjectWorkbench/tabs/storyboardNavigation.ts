@@ -42,7 +42,8 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
     if (!context && run) return { step: 'progress', scene: run.scene_id }
     return
   }
-  if (context) return draft.stage === 'configure' ? { step: 'configure', context } : undefined
+  if (context) return draft.stage === 'configure'
+    ? { step: step === 'progress' && draft.canvas_id ? 'progress' : 'configure', context } : undefined
   if (!step && !scene && saved && (!saved.scene || exists(saved.scene)) && (!saved.context || exists(saved.context))) {
     if (saved.step === 'division' || saved.step === 'configure' && draft.stage === 'configure'
       || saved.step === 'progress' && draft.canvas_id && draft.stage === 'configure') return saved
@@ -50,12 +51,14 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
   if (step === 'division' || draft.stage === 'division') return { step: 'division', scene: scene ?? undefined }
   if (step === 'configure' || scene && !draft.canvas_id) return { step: 'configure', scene: scene ?? undefined }
   if (scene) return { step: 'progress', scene }
+  if (step === 'progress' && draft.canvas_id && saved?.step === 'progress') return saved
   return currentProgress(draft)
 }
 
 export function useStoryboardLocation(project: string, chapter: string, draft: DraftRead | undefined, params: URLSearchParams) {
   const key = 'storyboard-view:' + JSON.stringify([project, chapter, draft?.id])
-  const saved = useMemo(() => readView(key), [key, params])
+  // 仅地址变化时选取首次落点，后续任务轮询不会改变正在查看的场次。
+  const saved = useMemo(() => draft && resolveView(draft, params, readView(key)), [key, params])
   const view = draft && !draft.delivered ? resolveView(draft, params, saved) : undefined
   const step = view?.step
   const scene = view?.scene
@@ -70,7 +73,7 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
     if (!panel) return
     const scrollKey = JSON.stringify([key, step, context])
-    const target = scene && document.getElementById('storyboard-scene-' + scene)
+    const target = scene && (document.getElementById('storyboard-run-' + scene) ?? document.getElementById('storyboard-scene-' + scene))
     if (target) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'nearest' })

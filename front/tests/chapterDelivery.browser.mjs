@@ -50,6 +50,8 @@ try {
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
   assert.equal(await page.getByLabel('画布名称').inputValue(), '清晨 · 画布 01')
   await page.getByLabel('画布名称').fill('清晨分镜')
+  await page.getByLabel('画布名称').press('Enter')
+  await page.getByText('已保存', { exact: true }).waitFor()
   await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
   const input = page.getByLabel('键盘或触屏选择原文')
   await input.press('End')
@@ -74,7 +76,7 @@ try {
     await button('核对生成依据').waitFor()
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
-    await drawer.getByText('清晨分镜', { exact: true }).first().waitFor()
+    assert.equal(await drawer.getByLabel('画布名称').inputValue(), '清晨分镜')
     await drawer.getByText('viduq2').waitFor()
     await button('核对生成依据').click()
 
@@ -150,6 +152,31 @@ try {
   taskUrl.searchParams.set('question', question.id)
   await page.goto(taskUrl.href)
   await button('拒绝建议').waitFor()
+  const origin = new URL(page.url()).origin
+  const studio = api + '/api/v1/studio'
+  const overview = await browser.newPage()
+  overview.setDefaultTimeout(12000)
+  await overview.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  await request(chapters, 'POST', { id: 'unfinished', project_id: 'canvas-project', index: 2, title: '待补章' })
+  await request(chapters, 'POST', { id: 'direct', project_id: 'canvas-project', index: 3, title: '黄昏', raw_text: '夕阳。' })
+  const directCanvas = await request(chapters + '/direct/canvases' + query + '&request_id=' + crypto.randomUUID(), 'POST')
+  const freeCanvas = await request(studio + '/generation-canvases', 'POST', { name: '自由设计' })
+  const recent = overview.getByRole('region', { name: '最近更新的画布' })
+  await overview.goto(origin)
+  await overview.getByText('3 章 · 1 张画布 · 1 创建中 · 1 待办', { exact: true }).waitFor()
+  await recent.getByRole('link', { name: '黄昏 · 画布 01' }).waitFor()
+  assert.equal(await recent.getByRole('link').count(), 2)
+  await overview.goto(origin + '/projects')
+  for (const [label, stage] of [['待补原文', 'edit_raw'], ['已有画布', 'canvas'], ['有创建中方案', 'draft'], ['有待处理任务', 'pending']]) {
+    await overview.getByRole('combobox', { name: '项目筛选' }).press('Enter')
+    const response = overview.waitForResponse(res => res.url().includes('/studio/projects?') && new URL(res.url()).searchParams.get('stage') === stage)
+    await overview.getByRole('option', { name: label, exact: true }).click()
+    const rows = (await (await response).json()).data.items
+    assert.deepEqual(rows.map(row => row.id), ['canvas-project'])
+    await overview.getByRole('article').filter({ hasText: '文本流画布项目' }).getByText('1 张画布').waitFor()
+  }
+  await overview.getByRole('link', { name: '文本流画布项目' }).click()
+  await overview.getByText(/1 待答复 · 0 失败/).waitFor()
   await button('返回').click()
   await page.reload()
   await button('更多 · 清晨分镜').click()
@@ -189,6 +216,14 @@ try {
   assert.equal(receipt.revision, 1)
   const { document } = await request(canvas)
   assert.equal(document.name, '雨夜分镜')
+  for (const [id, name] of [[draft.canvas_id, '雨夜分镜'], [directCanvas.id, '黄昏 · 画布 01'], [freeCanvas.id, '自由设计']]) {
+    await overview.goto(origin)
+    await overview.getByText('3 章 · 2 张画布 · 0 创建中 · 0 待办', { exact: true }).waitFor()
+    await recent.getByRole('link', { name, exact: true }).click()
+    await overview.waitForURL('**/canvases/' + id)
+    await overview.getByRole('heading', { name: '最近更新的画布' }).waitFor({ state: 'hidden' })
+  }
+  await overview.close()
   assert.equal(document.cards.filter(c => c.type === 'content.basis' && c.text === raw).length, 1)
   const [scene] = document.storyboard.scenes
   assert.equal(scene.title, '雨夜')
