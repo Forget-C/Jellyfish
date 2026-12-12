@@ -14,6 +14,15 @@ const parameterLabels: Record<string, string> = {
   seconds: '时长（秒）', ratio: '画幅', target_ratio: '画幅', count: '数量', seed: '种子', resolution_profile: '分辨率',
 }
 
+export function StandardScope({ item }: { item: CanvasCheckItem }) {
+  const uiText = useUiText()
+  const standard = item.standard
+  if (!standard) return null
+  return <p>{uiText(standard.stage === 'pre' ? '生成前' : standard.stage === 'post' ? '生成后' : '生成前后')}
+    {standard.scope && <> · {uiText("适用范围")} {standard.scope}</>}
+    {standard.source && <> · {uiText("来源")} {standard.source}</>}</p>
+}
+
 export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label: string }) {
   const uiText = useUiText()
   return <details className="generation-check-basis"><summary>{label}</summary>
@@ -45,10 +54,15 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
 }) {
   const uiText = useUiText()
   const selected = itemId && report.items.find(item => item.id === itemId)
+  const standards = report.items.filter(item => item.standard)
+  const uncovered = standards.filter(item => !report.results.some(result => result.item_id === item.id && result.outcome !== 'indeterminate'))
   return <>
     {showContext && <p>{report.scope === 'item' ? uiText("单项检查") : uiText("整卡检查")} {uiText("· 本轮已有")} {report.results.length} {uiText("项结论")}
       {report.enabled_item_ids !== null && report.enabled_item_ids !== undefined && uiText(" · 执行时启用 {{length}} 项", { length: report.enabled_item_ids.length })}
       {report.check_model_id && uiText(" · 检查模型 {{value1}}", { value1: models?.find(model => model.id === report.check_model_id)?.name || report.check_model_id })}</p>}
+    {showContext && standards.length > 0 && <p>{uiText("必须")} {standards.filter(item => item.standard?.importance !== 'advisory').length}
+      {' · '}{uiText("建议")} {standards.filter(item => item.standard?.importance === 'advisory').length}
+      {' · '}{uiText("尚无明确判断")} {uncovered.length}</p>}
     {report.recheck && <details>
       <summary>{uiText("原报告复核 ·")} {report.recheck.report_id}</summary>
       <p>{uiText("原结论")} {uiText(outcomes[report.recheck.original_result.outcome])} · {report.recheck.original_result.message}</p>
@@ -75,9 +89,11 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       const item = report.items.find(row => row.id === result.item_id)
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
         {report.product ? <p>{uiText("此结论仅适用于固定历史产物")}</p> : applicability && <p role="status">{uiText(applicability(item))}</p>}
-        {item && <><p>{uiText("本报告要求 ·")} {item.label} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{sourceAction?.(item)}</>}
+        {item && <><p>{uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
+        {item?.standard && <StandardScope item={item} />}
         <p>{result.message}</p>
+        {result.suggestion && <p>{result.suggestion}</p>}
         {!!result.text_evidence?.length && <ul aria-label={uiText("要求证据")}>
           {result.text_evidence.map(evidence => <li key={`${evidence.source.card_id}:${evidence.field_id}`}>
             <details><summary>{uiText("证据来源")}</summary><p>{evidence.source.card_id} / {evidence.field_id}</p></details>

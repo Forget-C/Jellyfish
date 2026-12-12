@@ -11,7 +11,7 @@ import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchM
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
 import { PostCheckPanel } from './PostCheckPanel'
-import { BasisDetails, CheckReportDetails } from './CheckReportDetails'
+import { BasisDetails, CheckReportDetails, StandardScope } from './CheckReportDetails'
 import { checkApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import './checkCard.css'
 
@@ -156,7 +156,7 @@ export function CheckCardEditor() {
               </div>
               <div className="generation-check-item-body" hidden={!expanded.includes(item.id)}>
                 <p className="generation-check-requirement">{item.requirement}</p>
-                {sourceAction(item)}
+                {item.standard ? <StandardScope item={item} /> : sourceAction(item)}
                 {!enabled || !included(item.id) ? <p>{uiText("未纳入整卡检查，仍可明确执行单项检查。")}</p> : null}
                 {item.availability === 'unavailable' && <p>{item.reason}</p>}
                 {!direct && item.scope_editable && <label>{uiText("检查范围说明")}<Input.TextArea rows={2} maxLength={500} disabled={disabled || running} value={card.scope_notes?.[item.id] || ''} onChange={event => updateScope(item.id, event.currentTarget.value)} /></label>}
