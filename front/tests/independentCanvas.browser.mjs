@@ -110,8 +110,8 @@ try {
   const shotUrl = api + '/api/v1/studio/generation-canvases/' + canvasId
   const state = (await (await fetch(shotUrl)).json()).data
   const [shot, other] = state.document.cards
-  const names = ['开场', '收尾', '停步', '回头', '另一种拍法']
-  const models = names.map((_, index) => ({ id: 'model-' + index, type: index < 2 ? 'model.image' : 'model.video' }))
+  const names = ['开场', '收尾', '停步', '回头', '另一种拍法', '开场候选', '收尾候选', '对白']
+  const models = names.map((_, index) => ({ id: 'model-' + index, type: index === 7 ? 'model.text' : [0, 1, 5, 6].includes(index) ? 'model.image' : 'model.video' }))
   const seed = await fetch(shotUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     expected_revision: state.revision, request_id: 'production-options', document: { ...state.document, cards: [...state.document.cards, ...models],
       display_titles: Object.fromEntries(models.map((card, index) => ['card:' + card.id, names[index]])) },
@@ -119,11 +119,29 @@ try {
   assert.ok(seed.ok, await seed.text())
   await page.reload()
   const detail = await openCanvasCard(page, shot.id)
-  const add = detail.getByRole('combobox', { name: '关联制作' })
-  for (const title of ['开场 · 起始图', '收尾 · 结束图', '停步 · 制作片段', '回头 · 制作片段', '另一种拍法 · 备选拍法']) {
-    await add.click()
-    await page.getByText(title, { exact: true }).click()
+  const add = detail.getByRole('button', { name: '关联制作', exact: true })
+  const search = detail.getByRole('combobox', { name: '搜索生成卡' })
+  assert.equal(await search.count(), 0)
+  await add.press('Enter')
+  await search.fill('开场候选')
+  await search.press('Enter')
+  await detail.getByRole('button', { name: '取消', exact: true }).click()
+  for (const [name, role] of [['开场', '起始图'], ['开场候选', '起始图'], ['收尾', '结束图'], ['收尾候选', '结束图'], ['停步'], ['对白'], ['回头'], ['另一种拍法', '备选拍法']]) {
+    await add.press('Enter')
+    await search.fill(name)
+    await page.getByRole('option', { name, exact: true }).click()
+    if (name === '对白') continue
+    if (role) {
+      await detail.getByRole('combobox', { name: '制作用途', exact: true }).click()
+      await page.getByRole('option', { name: role, exact: true }).click()
+    }
+    await detail.getByRole('button', { name: '确认关联' }).click()
   }
+  await detail.getByRole('combobox', { name: '开场的制作用途' }).click()
+  await page.getByRole('option', { name: '画面制作', exact: true }).click()
+  await detail.getByRole('button', { name: '撤销', exact: true }).click()
+  await detail.getByRole('button', { name: '解除制作归属 对白' }).click()
+  await detail.getByRole('button', { name: '撤销', exact: true }).click()
   await detail.getByRole('button', { name: '上移回头', exact: true }).click()
   await closeCanvasDetails(page)
   await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
@@ -133,8 +151,9 @@ try {
   await detail.getByText('2. 停步', { exact: true }).waitFor()
   const reloaded = (await (await fetch(shotUrl)).json()).data.document
   const roles = reloaded.cards.find(card => card.id === shot.id).productions
-  assert.deepEqual(roles.map(item => item.role), ['start_frame', 'end_frame', 'segment', 'segment', 'alternative'])
-  assert.deepEqual(roles.map(item => item.model_card_id), ['model-0', 'model-1', 'model-3', 'model-2', 'model-4'])
+  assert.deepEqual(roles.map(item => item.role), ['start_frame', 'start_frame', 'end_frame', 'end_frame', 'segment', 'text', 'segment', 'alternative'])
+  assert.deepEqual(roles.map(item => item.model_card_id), ['model-0', 'model-5', 'model-1', 'model-6', 'model-3', 'model-7', 'model-2', 'model-4'])
+  assert.equal(reloaded.edges?.length || 0, 0)
   await openCanvasCard(page, other.id)
   assert.ok(await add.isDisabled())
   await closeCanvasDetails(page)
