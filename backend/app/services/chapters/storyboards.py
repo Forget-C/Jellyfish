@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_consolidation import ObjectConflict, conflicts
@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
-from app.services.chapters.storyboard_context import SceneContext
+from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.models.task import Task
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
@@ -63,6 +63,8 @@ class DraftRead(DivisionEdit):
     canvas_id: str | None = None
     delivered: bool = False
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
+    expired_reference_ids: list[str] = Field(default_factory=list)
+    stale_scene_ids: list[str] = Field(default_factory=list)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
 
@@ -88,6 +90,9 @@ async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                         edit: DivisionEdit) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == project_id)
+                         .values(updated_at=Chapter.updated_at))
     chapter = await db.scalar(select(Chapter).where(Chapter.id == chapter_id,
                                                     Chapter.project_id == project_id).with_for_update())
     if not chapter:
@@ -97,8 +102,13 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         raise HTTPException(404, '未找到该分镜草稿')
     if not row:
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
-    if row.canvas_id:
-        raise HTTPException(409, '分镜已在生成，请刷新后继续')
+    if row.stage == 'delivered':
+        raise HTTPException(409, '画布已经交付')
+    # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
+    if (row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+            and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
+            and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
+        row.raw_text = chapter.raw_text
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
@@ -128,6 +138,16 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
     row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
                     and previous.get(scene.id) == scene.span.model_dump()}
+    if row.task_ids:
+        old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
+        chosen = {item.id for item in scenes if item.selected}
+        affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
+                    or item.predecessor_id != old[item.id].predecessor_id
+                    or (item.predecessor_id and (
+                        old[item.predecessor_id].selected != (item.predecessor_id in chosen)
+                        or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
+        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
+        invalidate_runs(row, scenes, affected)
     row.revision += 1
     row.name, row.scenes, row.stage = edit.name, content, edit.stage
     db.add(row)

@@ -20,6 +20,8 @@ export type DraftRead = {
     canvas_id?: (string | null);
     delivered?: boolean;
     contexts?: Record<string, SceneContext>;
+    expired_reference_ids?: Array<string>;
+    stale_scene_ids?: Array<string>;
     conflicts?: Array<ObjectConflict>;
     runs?: Array<SceneRun>;
 };

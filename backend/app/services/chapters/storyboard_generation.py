@@ -14,6 +14,7 @@ from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
 from app.services.chapters.storyboard_context import SceneContext, execution_inputs
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
@@ -46,11 +47,12 @@ async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
     return row
 
 
-async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
+async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
     """任务记录是运行状态与待办的唯一来源。"""
     draft = read_draft(row)
     if draft.delivered:
         return draft
+    draft.expired_reference_ids = await expired_references(db, project_id, draft)
     runs = []
     task_ids = row.task_ids or {}
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(
@@ -69,6 +71,12 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
             issues=candidate['review']['issues'] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
         ))
+    missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}
+    if missing and draft.canvas_id:
+        # 仅查询缺少当前结果的场次历史身份，不加载旧候选或正文。
+        identity = Task.input_snapshot['scene_id'].as_string()
+        draft.stale_scene_ids = list((await db.scalars(select(identity).distinct().where(
+            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, identity.in_(missing)))).all())
     if len(runs) > 1 and len(runs) == sum(scene.selected for scene in draft.scenes) and all(
             run.status == 'succeeded' for run in runs):
         draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
@@ -133,7 +141,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if not body.scene_id or body.scene_id not in tasks:
             raise HTTPException(409, '请指定需要重试的场次任务')
         if tasks[body.scene_id] != body.retry_task_id:
-            return await progress(db, row)
+            return await progress(db, row, project_id)
         previous = await db.get(Task, body.retry_task_id)
         if not previous or previous.status not in ('failed', 'cancelled'):
             raise HTTPException(409, '只能重试失败或已取消的场次')
@@ -164,7 +172,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             tasks[scene.id] = task.id
         row.task_ids = tasks
         await db.flush()
-    return await progress(db, row)
+    return await progress(db, row, project_id)
 
 
 async def generation_target(db: AsyncSession, project_id: str, chapter_id: str, row: StoryboardDraft,
@@ -174,7 +182,16 @@ async def generation_target(db: AsyncSession, project_id: str, chapter_id: str, 
         canvas = await db.get(GenerationCanvas, row.canvas_id)
         if not canvas or canvas.kind != 'creating' or canvas.project_id != project_id:
             raise HTTPException(409, '目标画布已变化')
-        return CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
+        target = CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
+        source = target.document.fixed_source
+        if source.chapter_version != draft.source_version:
+            # 仅对尚未交付的预建目标更新固定卡，保持目标与卡片身份不变。
+            basis = CreativeBasisCard(id=source.card_id, text=row.raw_text, selection_start=0,
+                                      selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
+            target.document.cards = [basis]
+            source.chapter_version = draft.source_version
+            canvas.document = target.document.model_dump(mode='json')
+        return target
     basis = CreativeBasisCard(id=uuid4().hex, text=row.raw_text, selection_start=0,
                               selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter_id,
@@ -192,4 +209,4 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
         raise HTTPException(409, '问题已变化，请刷新后继续')
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
-    return await progress(db, row)
+    return await progress(db, row, project_id)

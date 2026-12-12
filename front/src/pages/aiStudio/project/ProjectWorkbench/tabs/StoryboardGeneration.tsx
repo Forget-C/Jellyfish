@@ -41,7 +41,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
     setError('')
     try {
       const { data } = await send()
-      if (data) setDraft(data)
+      if (data) { setDraft(data); setAccepted(false); setRetrySave(false); setChoices({}) }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -88,23 +88,25 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   return <>
     <h3>{draft.name}</h3>
     {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
-    <Button disabled={busy || !!draft.canvas_id} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id))}>{uiText("调整划分")}</Button>
-    {!draft.canvas_id && draft.scenes.length > 1 && <Checkbox disabled={busy}
+    <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id))}>{uiText("调整划分")}</Button>
+    {draft.scenes.length > 1 && <Checkbox disabled={busy}
       checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
       onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
     {draft.scenes.map((scene, index) => {
       const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
       const prior = draft.runs?.find(run => run.scene_id === previous?.id)
       return <section key={scene.id}>
-      {draft.canvas_id ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
+      {draft.canvas_id && draft.scenes.length === 1 ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
         onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
+      {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
+      {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
       <p>{draft.contexts?.[scene.id]?.note}</p>
       <p>{draft.contexts?.[scene.id]?.model_name}</p>
       {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
-      {!draft.canvas_id && <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
-        + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>}
+      <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
+        + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
-      {!draft.canvas_id && index > 0 && <Select disabled={busy} allowClear
+      {index > 0 && <Select disabled={busy} allowClear
         aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
         value={scene.predecessor_id ?? undefined}
         options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
@@ -112,9 +114,9 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
           ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
       {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
         (previous.selected === false ? <Space wrap>
-          {!draft.canvas_id && <Button disabled={busy} onClick={() => select(true, previous.id)}>
+          <Button disabled={busy} onClick={() => select(true, previous.id)}>
             {uiText("补选「{{scene}}」", { scene: previous.title })}
-          </Button>}
+          </Button>
           {scene.continuity_text ? <span>{scene.continuity_text}</span> : <>
             <Input aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
               placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
@@ -198,7 +200,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
         {uiText("已核对以上问题，仍采用本次分镜")}
       </Checkbox>}
-      <Button type="primary" loading={busy} disabled={draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+      <Button type="primary" loading={busy} disabled={!!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
         onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
     </Space>}
   </>

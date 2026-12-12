@@ -107,8 +107,23 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.objects.append(item)
 
 
+async def expired_references(db, project_id, draft):
+    """核实当前勾选的每场共享参考，一次读取项目主图。"""
+    scoped = {scene.id: draft.contexts[scene.id].objects for scene in draft.scenes
+              if scene.selected and scene.id in draft.contexts and draft.contexts[scene.id].objects}
+    if not scoped:
+        return []
+    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    return [key for key, objects in scoped.items() if has_expired_asset(assets, objects)]
+
+
+def has_expired_asset(assets, objects):
+    """按资源与文件身份判断替换或移除。"""
+    valid = {(a.kind, a.id, a.main_image_file_id) for a in assets}
+    return any(o.asset_id and (o.kind, o.asset_id, o.image_file_id) not in valid for o in objects)
+
+
 def validate_assets(assets, objects):
     """模型输入必须对应确认时的项目主图。"""
-    valid = {(a.kind, a.id, a.main_image_file_id) for a in assets}
-    if any(o.asset_id and (o.kind, o.asset_id, o.image_file_id) not in valid for o in objects):
+    if has_expired_asset(assets, objects):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')

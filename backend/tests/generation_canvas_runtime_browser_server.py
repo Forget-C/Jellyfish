@@ -234,6 +234,9 @@ class ControlledModel:
                 'missed_objects': [{'id': 'qing', 'kind': 'character', 'name': '阿青', 'excerpt': text}],
                 'shots': [{'id': 'enter', 'excerpt': text, 'object_ids': ['qing']}]}))
         if args.get('script_text') == '窗外大雨。' and 'mode' not in args:
+            deadline = monotonic() + 45
+            while control.get('hold_reference_update') and monotonic() < deadline:
+                sleep(.03)
             return SimpleNamespace(content=json.dumps({'objects': [{'name': '小雨', 'kind': 'character', 'excerpt': '窗外'}]}))
         if args.get('script_text') == '窗外大雨。' and args.get('objects'):
             assert args['shooting_notes'][0]['text'] == '雨景使用低机位'
@@ -471,7 +474,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

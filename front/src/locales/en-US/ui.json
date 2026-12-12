@@ -1,5 +1,11 @@
 {
   "核对受影响的镜头": "Review affected shots",
+  "项目参考已失效，请更新对象参考": "Project reference changed. Update the object reference.",
+  "章节原文已更新，当前仍沿用原版本": "Chapter text has changed. This draft still uses the earlier version.",
+  "改用最新原文": "Use latest chapter text",
+  "确认切换并重新划分": "Switch and divide again",
+  "切换后将清空本次划分、参考选择和生成结果。原任务仍保留。": "Switching clears this division, selected references and generated results. Task history is retained.",
+  "依据已变化，请重新生成": "Inputs changed. Generate this scene again.",
   "补选「{{scene}}」": "Include “{{scene}}”",
   "确认承接说明": "Confirm continuity notes",
   "{{scene}}承接说明": "Continuity notes for {{scene}}",

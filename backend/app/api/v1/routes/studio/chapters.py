@@ -218,7 +218,7 @@ async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
                            db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboards.DraftRead]:
     """读取同章指定的独立分镜草稿。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
-    return success_response(await storyboard_generation.progress(db, row))
+    return success_response(await storyboard_generation.progress(db, row, project_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
@@ -233,7 +233,9 @@ async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id
 async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
     """保存划分进度或确认本次划分。"""
-    return success_response(await storyboards.save_division(db, project_id, chapter_id, draft_id, body))
+    await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_generation.progress(db, row, project_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts', operation_id='list_storyboard_drafts')
@@ -279,7 +281,7 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
     """确认本场拍摄解释、对象与模型。"""
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     await storyboard_context.prepare_context(db, project_id, row, storyboards.read_draft(row), body)
-    return success_response(await storyboard_generation.progress(db, row))
+    return success_response(await storyboard_generation.progress(db, row, project_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_scene_notes')
