@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import partial
+from uuid import uuid4
 
 from sqlalchemy import MetaData, Table, select
 from sqlalchemy.engine import Connection
@@ -362,6 +363,29 @@ def _convert_criteria(document: dict, card_types: dict) -> bool:
     return True
 
 
+def _move_local_requirements(document: dict, card_types: dict) -> bool:
+    """每组局部要求只归属原生成目标，已有验收卡和其他关联保持不变。"""
+    changed = False
+    cards = document['cards']
+    for model in list(cards):
+        if not model['type'].startswith('model.') or 'acceptance_requirements' not in model:
+            continue
+        changed = True
+        items = model.pop('acceptance_requirements')
+        if not items:
+            continue
+        target = model['id']
+        check_id, edge_id = uuid4().hex, uuid4().hex
+        title = document.get('display_titles', {}).get(f'card:{target}') or target
+        cards.append({'id': check_id, 'type': 'review.check', 'name': f'{title} · 局部要求',
+                      'acceptance_requirements': items, 'enabled_categories': ['requirements']})
+        card_types[check_id] = 'review.check'
+        document.setdefault('edges', []).append({'id': edge_id, 'source_card': target, 'source_port': 'check_basis',
+                                                 'target_card': check_id, 'target_port': 'check_basis'})
+        document.setdefault('input_order', {})[check_id] = {'check_basis': [edge_id]}
+    return changed
+
+
 def upgrade_manual_acceptance(connection: Connection) -> None:
     """同一停写事务内展开旧要求引用、转换要求卡并清除自动检查配置，保留历史任务、快照和报告。"""
     protect_manual_acceptance_writes(connection)
@@ -370,6 +394,7 @@ def upgrade_manual_acceptance(connection: Connection) -> None:
     for key, document, card_types in connection.execute(rows):
         changed = _expand_prompt_requirements(document['cards'])
         changed |= _convert_criteria(document, card_types)
+        changed |= _move_local_requirements(document, card_types)
         for card in document['cards']:
             field = 'auto_post_check' if card['type'] == 'review.check' else 'automatic_check'
             if field in card:
