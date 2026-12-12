@@ -1,7 +1,7 @@
 import { StoryboardSecondary } from './StoryboardSecondary'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space } from 'antd'
 import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
@@ -153,9 +153,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const confirmImpact = useStoryboardImpact(initial)
   const persist = (values: DraftRead['scenes']) => {
     setScenes(values)
-    if (candidate || initial.runs?.length && initial.scenes.some(old =>
-      !values.some(item => item.id === old.id && sameSpan(item.span, old.span)))) return
     setChecking(false)
+    if (candidate || initial.stage === 'configure') return
     if (!values.length || !invalidDivision(values, chars)) {
       setAnalysis(undefined)
       void autosave(values, 'division')
@@ -180,15 +179,28 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     },
     discard: () => setLeaving(true),
   })
-  const save = async (stage: DraftRead['stage'], values = scenes) => {
-    const changed = initial.scenes.filter(old => !values.some(item => item.id === old.id &&
+  const [mergeChoices, setMergeChoices] = useState<Record<string, string>>()
+  const conflicts = (values: DraftRead['scenes']) => values.flatMap(scene => {
+    const sources = initial.scenes.filter(item => item.span.start < scene.span.end && scene.span.start < item.span.end)
+    const models = new Set(sources.map(item => initial.contexts?.[item.id]?.model_id ?? null))
+    return models.size > 1 ? [{ scene, sources }] : []
+  })
+  const merges = mergeChoices ? conflicts(scenes) : []
+  const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>) => {
+    if (stage === 'configure' && !choices && conflicts(values).length) {
+      setMergeChoices({})
+      return
+    }
+    setMergeChoices(undefined)
+    const changed = initial.scenes.filter(old => !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
     if (!await confirmImpact(changed.map(item => item.id))) return
     setSaving(true)
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
-        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, stage } })
+        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, stage,
+          merge_model_sources: choices } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       if (stage === 'division') {
         setAnalysis(undefined)
@@ -220,7 +232,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     const review = new Set<string>()
     const reusable: string[] = []
     for (const old of initial.scenes) {
-      const match = proposal.find(scene => scene.id === old.id && sameSpan(scene.span, old.span))
+      const match = proposal.find(scene => sameSpan(scene.span, old.span))
       if (match && old.predecessor_id === match.predecessor_id && (!old.predecessor_id || kept.has(old.predecessor_id))) {
         reusable.push(old.title)
         kept.add(old.id)
@@ -229,7 +241,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         if (initial.runs?.some(run => run.scene_id === old.id)) repeat.push(old.title)
       }
     }
-    for (const scene of proposal) if (!kept.has(scene.id)) review.add(scene.title)
+    for (const scene of proposal) if (!initial.scenes.some(old => kept.has(old.id) && sameSpan(scene.span, old.span))) review.add(scene.title)
     return <div className="storyboard-impact">
       <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
       <p>{uiText("需重新核对")} · {[...review].join('、') || uiText("无")}</p>
@@ -357,6 +369,23 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           setFocus(values[edit.index]?.id)
         }} />}
     </WorkspaceScrollPanel>
+    {mergeChoices && <Modal open title={uiText("选择合并后的目标视频模型")} zIndex={2000}
+      cancelText={uiText("取消合并")} okText={uiText("采用所选模型")}
+      okButtonProps={{ disabled: locked || merges.some(({ scene }) => !mergeChoices[scene.id]) }}
+      onCancel={() => { setMergeChoices(undefined); setScenes(initial.scenes) }}
+      onOk={() => void save('configure', scenes, mergeChoices)}>
+      {merges.map(({ scene, sources }) => <section key={scene.id}>
+        <h4>{scene.title}</h4>
+        <Radio.Group aria-label={scene.title} value={mergeChoices[scene.id]}
+          onChange={event => setMergeChoices({ ...mergeChoices, [scene.id]: event.target.value })}>
+          <Space direction="vertical">
+            {sources.map(item => <Radio key={item.id} value={item.id}>
+              {item.title} · {initial.contexts?.[item.id]?.model_name || uiText("仅生成分镜设计")}
+            </Radio>)}
+          </Space>
+        </Radio.Group>
+      </section>)}
+    </Modal>}
     <Modal open={!!confirmStage} title={uiText("离开划分")} okText={uiText("确认离开")}
       cancelText={uiText("继续划分")} okButtonProps={{ disabled: saving || readOnly }}
       onCancel={() => setConfirmStage(undefined)}

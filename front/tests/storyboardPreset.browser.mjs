@@ -101,6 +101,10 @@ try {
   await button('创建画布').waitFor()
   const generated = await read()
   assert.deepEqual(generated.runs.map(run => run.context.model_id), [null, 'story-video-model'])
+  const renamed = await request(path + query, 'PUT', { ...configure, revision: generated.revision,
+    scenes: [{ ...scenes[0], id: 'replacement', title: '静候' }, both[1]] })
+  assert.deepEqual(renamed.runs.map(run => run.task_id), generated.runs.map(run => run.task_id))
+  await page.reload()
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + generated.canvas_id)
   const { document } = await request(api + '/api/v1/studio/generation-canvases/' + generated.canvas_id + query)
@@ -129,6 +133,86 @@ try {
   await selectDefault('story-video-model')
   const kept = await request(design, 'PUT', { ...configure, revision: (await request(design)).revision })
   assert.equal(kept.contexts.rain?.model_id ?? null, null)
+  const redivideId = crypto.randomUUID()
+  const redivide = chapters + '/queue/storyboard-drafts/' + redivideId
+  const readDivision = () => request(redivide + query)
+  const revise = async (scenes, fields = {}) => request(redivide + query, 'PUT', {
+    ...configure, scenes, revision: (await readDivision()).revision, ...fields,
+  })
+  const first = await request(redivide + query, 'PUT', { ...configure, scenes, revision: 0 })
+  await request(redivide + '/video-model' + query, 'PUT', { revision: first.revision, model_id: 'alternate', overwrite: true })
+  await selectDefault('alternate')
+  const expanded = await revise(both)
+  assert.equal(expanded.contexts.opening.model_id, 'alternate')
+  assert.equal(expanded.contexts.rain.model_id, 'story-video-model')
+  const combined = [{ ...scenes[0], span: { start: 0, end: 10 } }]
+  await assert.rejects(revise(combined), /目标视频模型/)
+  await request(redivide + '/context' + query, 'PUT', {
+    revision: expanded.revision, scene_id: 'opening', model_id: null, model_changed: true,
+  })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + redivideId)
+  const adjust = async action => {
+    await button('场次划分').click()
+    await button('场次 1 操作').click()
+    await page.getByRole('menuitem', { name: action }).click()
+    await button('确认应用').click()
+    await button('确认本次划分').click()
+  }
+  await adjust('拆分场次')
+  await button('核对生成依据').waitFor()
+  const split = await readDivision()
+  assert.equal(split.scenes.length, 3)
+  for (const scene of split.scenes.slice(0, 2)) {
+    assert.equal(split.contexts[scene.id].model_id, null)
+    assert.equal(split.contexts[scene.id].individual_model, true)
+  }
+  await adjust('与后场合并')
+  await button('核对生成依据').waitFor()
+  const joined = await readDivision()
+  assert.equal(joined.contexts.opening.model_id, null)
+  assert.equal(joined.contexts.opening.individual_model, true)
+  for (const merge_model_sources of [{}, { opening: 'unrelated' }]) {
+    await assert.rejects(revise(combined, { merge_model_sources }), /目标视频模型/)
+  }
+  await adjust('与后场合并')
+  const pick = page.getByRole('dialog', { name: '选择合并后的目标视频模型' })
+  await pick.getByText(/开场.*仅生成分镜设计/).waitFor()
+  await pick.getByText(/雨景.*viduq2/).waitFor()
+  assert.ok(await button('采用所选模型').isDisabled())
+  await button('取消合并').click()
+  assert.deepEqual((await readDivision()).scenes, joined.scenes)
+  assert.deepEqual((await readDivision()).contexts, joined.contexts)
+  await adjust('与后场合并')
+  await pick.getByText(/雨景.*viduq2/).click()
+  await button('采用所选模型').click()
+  await button('核对生成依据').waitFor()
+  await page.reload()
+  await page.getByText('viduq2', { exact: true }).waitFor()
+  const merged = await readDivision()
+  assert.equal(merged.scenes.length, 1)
+  assert.equal(merged.contexts.opening.model_id, 'story-video-model')
+  assert.equal(merged.contexts.opening.individual_model, true)
+
+  await revise([scenes[0], { ...both[1], predecessor_id: 'opening' }])
+  await page.reload()
+  await button('开始生成（2 场）').click()
+  await page.getByLabel('雨景承接说明').fill('静候结束后看向窗外。')
+  await button('确认承接并生成').click()
+  await button('创建画布').waitFor()
+  const runs = (await readDivision()).runs
+  assert.equal(runs.length, 2)
+  await adjust('拆分场次')
+  const impact = page.getByRole('dialog', { name: '核对改稿影响' })
+  await impact.getByText('直接影响 · 开场').waitFor()
+  await impact.getByText('依赖后场 · 雨景').waitFor()
+  await button('确认改稿').click()
+  await button('核对生成依据').waitFor()
+  const changed = await readDivision()
+  assert.equal(changed.runs.length, 0)
+  assert.deepEqual(changed.scenes.map(scene => changed.contexts[scene.id].model_id),
+    ['story-video-model', 'story-video-model', 'story-video-model'])
+
+  await selectDefault('story-video-model')
   await request(llm + '/providers/story-video-provider', 'PATCH', { status: 'disabled' })
   assert.equal((await request(llm + '/model-settings')).default_video_model_id, 'story-video-model')
   await confirmAnother('仅生成分镜设计')

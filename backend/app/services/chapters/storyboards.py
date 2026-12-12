@@ -60,7 +60,7 @@ class DraftScene(Contract):
     continuity_text: Text | None = Field(default=None, max_length=2000)
 
 
-class DivisionEdit(Contract):
+class DivisionFields(Contract):
     """仅提交用户可编辑的字段，正文由服务端按版本确定。"""
 
     revision: int = Field(ge=0)
@@ -68,6 +68,12 @@ class DivisionEdit(Contract):
     name: Text | None = Field(default=None, max_length=255)
     scenes: list[DraftScene]
     stage: Literal['division', 'configure']
+
+
+class DivisionEdit(DivisionFields):
+    """合并时按新场次指定沿用哪个原场次的目标视频模型，服务端核对原范围和选择。"""
+
+    merge_model_sources: dict[str, Identity] = Field(default_factory=dict)
 
 
 def candidate_revision(task):
@@ -134,7 +140,7 @@ class TemporarySave(Contract):
     inputs: TemporaryInputs
 
 
-class DraftRead(DivisionEdit):
+class DraftRead(DivisionFields):
     """本次流程采用的整章正文与场次范围。"""
 
     id: str
@@ -209,6 +215,38 @@ async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
     return row
 
 
+def _division_contexts(row, scenes, previous, choices):
+    """同范围保留完整依据。范围变化只继承目标模型，不能复制原场的对象和拍摄解释。"""
+    contexts = {}
+    saved = row.contexts or {}
+    for scene in scenes:
+        if previous.get(scene.id) == scene.span.model_dump():
+            if scene.id in saved:
+                contexts[scene.id] = saved[scene.id]
+            continue
+        if row.initial_video_model is None and row.stage != 'configure':
+            continue
+        sources = {key: saved.get(key, {}) for key, span in previous.items()
+                   if span['start'] < scene.span.end and scene.span.start < span['end']}
+        if not sources:
+            if row.initial_video_model:
+                contexts[scene.id] = dict(row.initial_video_model)
+            continue
+        conflict = len({item.get('model_id') for item in sources.values()}) > 1
+        if conflict:
+            selected = choices.pop(scene.id, None)
+            if selected not in sources:
+                raise HTTPException(422, '请为合并场次选择目标视频模型')
+            model = sources[selected]
+        else:
+            model = next(iter(sources.values()))
+        contexts[scene.id] = {'model_id': model.get('model_id'), 'model_name': model.get('model_name'),
+                              'individual_model': conflict or any(item.get('individual_model') for item in sources.values())}
+    if choices:
+        raise HTTPException(422, '目标视频模型选择与合并范围不符')
+    return contexts
+
+
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                         edit: DivisionEdit, *, analyzing: bool = False) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
@@ -259,6 +297,15 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
         end = span.end
+    # 同版同范围重新划分时沿用原身份，确保任务、引用和后场承接仍指向同一场。
+    by_span = {(item['span']['start'], item['span']['end']): item['id'] for item in row.scenes or []}
+    identities = {item.id: by_span.get((item.span.start, item.span.end), item.id) for item in scenes}
+    if len(set(identities.values())) != len(scenes):
+        raise HTTPException(422, '场次身份重复')
+    for item in scenes:
+        item.id = identities[item.id]
+        if item.predecessor_id:
+            item.predecessor_id = identities[item.predecessor_id]
     content = [item.model_dump(mode='json') for item in scenes]
     stage = edit.stage
     if analyzing and row.stage == 'configure':
@@ -278,13 +325,11 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
-    contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
-                and previous.get(scene.id) == scene.span.model_dump()}
-    if stage == 'configure' and not analyzing:
+    contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())
+    if stage == 'configure' and not analyzing and row.initial_video_model is None:
         # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
-        if row.initial_video_model is None:
-            option = await default_video_option(db) if row.stage != 'configure' else None
-            row.initial_video_model = {'model_id': option.id, 'model_name': option.name} if option else {}
+        option = await default_video_option(db) if row.stage != 'configure' else None
+        row.initial_video_model = {'model_id': option.id, 'model_name': option.name} if option else {}
         if row.initial_video_model:
             for scene in scenes:
                 contexts.setdefault(scene.id, dict(row.initial_video_model))
