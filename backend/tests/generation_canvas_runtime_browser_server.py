@@ -104,6 +104,17 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text') == '大雨。' and 'approved_change' in args:
+            change = args['approved_change']
+            if change['kind'] == 'split':
+                assert change['excerpts'] == ['大', '雨。']
+                shots = [{'id': 'first', 'excerpt': '大'}, {'id': 'second', 'excerpt': '雨。'}]
+            elif change['kind'] == 'reorder':
+                shots = list(reversed(args['prior_draft']['shots']))
+            else:
+                assert change['kind'] == 'merge'
+                shots = [{'id': 'joined', 'excerpt': '大雨。'}]
+            return SimpleNamespace(content=json.dumps({'shots': shots}))
         if 'identity_options' in args:
             evidence = args['creator_evidence']
             choice = 'undecided'

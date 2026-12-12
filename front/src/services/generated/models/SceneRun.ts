@@ -19,4 +19,5 @@ export type SceneRun = {
     question?: (StoryboardQuestion | null);
     issues?: Array<StoryboardReviewIssue>;
     shots?: Array<string>;
+    descriptions?: Array<string>;
 };

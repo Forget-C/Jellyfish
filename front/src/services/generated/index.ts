@@ -162,6 +162,7 @@ export type { Body_update_project_with_cover_upload_api_v1_studio_projects__proj
 export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './models/Body_upload_file_api_api_v1_studio_files_upload_post';
 export type { CameraCard } from './models/CameraCard';
 export type { CameraDesignFields } from './models/CameraDesignFields';
+export type { CandidateRevision } from './models/CandidateRevision';
 export type { CanvasAssistantApprovalAudit } from './models/CanvasAssistantApprovalAudit';
 export type { CanvasAssistantApprovalSetting } from './models/CanvasAssistantApprovalSetting';
 export type { CanvasAssistantAttachment } from './models/CanvasAssistantAttachment';

@@ -1,8 +1,8 @@
-import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DraftRead, type ObjectChoice, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { divisionLocation } from '../../../directing/StoryboardDivisionPage'
 
@@ -167,7 +167,10 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       </>}
       {run.status === 'succeeded' && <>
         <h4>{uiText("待核对")}</h4>
-        {run.shots?.map((shot, i) => <p key={i}>{uiText("镜头")} {i + 1} · {shot}</p>)}
+        <CandidateShots run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
+          onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
+            ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
+          }))} />
         {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
       </>}
     </section>)}
@@ -203,5 +206,59 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       <Button type="primary" loading={busy} disabled={!!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
         onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
     </Space>}
+  </>
+}
+
+
+function CandidateShots({ run, title, busy, onRevise }: {
+  run: SceneRun
+  title: string
+  busy: boolean
+  onRevise: (change: Omit<CandidateRevision, 'revision' | 'task_id'>) => void
+}) {
+  const uiText = useUiText()
+  const [edited, setEdited] = useState<Record<number, string>>({})
+  const [operation, setOperation] = useState<{ index: number; action: 'split' | 'merge' | 'reorder' }>()
+  const [cut, setCut] = useState(2)
+  const [redo, setRedo] = useState(false)
+  return <>{run.shots?.map((shot, i) => {
+    const chars = Array.from(shot)
+    const next = run.shots?.[i + 1]
+    const description = run.descriptions?.[i] ?? shot
+    const value = edited[i] ?? description
+    return <div key={i}>
+      <p>{uiText("镜头")} {i + 1} · {shot}</p>
+      <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
+        disabled={busy} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
+        onChange={event => setEdited({ ...edited, [i]: event.target.value })} />
+      {value !== description && <Button disabled={busy || !value.trim()}
+        onClick={() => onRevise({ action: 'describe', number: i + 1, description: value.trim() })}>{uiText("保存镜头描述")}</Button>}
+      {!operation && !redo && <Space wrap>
+        {chars.length > 1 && <Button aria-label={uiText("拆镜")} disabled={busy} onClick={() => { setCut(2); setOperation({ index: i, action: 'split' }) }}>
+          {uiText("拆镜")}
+        </Button>}
+        {next && <>
+          <Button disabled={busy} onClick={() => setOperation({ index: i, action: 'merge' })}>{uiText("与下一镜合并")}</Button>
+          <Button disabled={busy} onClick={() => setOperation({ index: i, action: 'reorder' })}>{uiText("与下一镜换序")}</Button>
+        </>}
+      </Space>}
+      {operation?.index === i && <Alert type="info" message={uiText("核对受影响的镜头及承接")} description={<>
+        {operation.action === 'split' && <label>{uiText("后一个镜头从第几个字开始")}
+          <InputNumber min={2} max={chars.length} precision={0} value={cut} onChange={value => setCut(value ?? 2)} />
+        </label>}
+        <p>{operation.action === 'split' ? chars.slice(0, cut - 1).join('') + ' → ' + chars.slice(cut - 1).join('')
+          : operation.action === 'merge' ? shot + ' + ' + next : next + ' → ' + shot}</p>
+        <Space>
+          <Button disabled={busy} onClick={() => setOperation(undefined)}>{uiText("取消")}</Button>
+          <Button disabled={busy} onClick={() => onRevise({ number: i + 1, action: operation.action,
+            split_at: operation.action === 'split' ? cut - 1 : undefined })}>{uiText("确认定向重做")}</Button>
+        </Space>
+      </>} />}
+    </div>
+  })}
+    {redo ? <Alert type="warning" message={uiText("无法限定到单个镜头时，重新生成本场全部镜头。")} action={<Space>
+      <Button disabled={busy} onClick={() => setRedo(false)}>{uiText("取消")}</Button>
+      <Button disabled={busy} onClick={() => onRevise({ action: 'scene' })}>{uiText("确认重做本场")}</Button>
+    </Space>} /> : <Button disabled={busy || !!operation} onClick={() => setRedo(true)}>{uiText("重做本场")}</Button>}
   </>
 }

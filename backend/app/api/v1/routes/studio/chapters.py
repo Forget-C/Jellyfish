@@ -221,6 +221,14 @@ async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
     return success_response(await storyboard_generation.progress(db, row, project_id))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/revise', operation_id='revise_chapter_storyboard')
+async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                    body: storyboard_generation.CandidateRevision,
+                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """修订本次分镜候选，重新检查受影响的场次。"""
+    return success_response(await storyboard_generation.revise(db, project_id, chapter_id, draft_id, body))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,

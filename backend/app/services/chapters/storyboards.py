@@ -53,6 +53,7 @@ class SceneRun(Contract):
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
+    descriptions: list[str] = Field(default_factory=list)
 
 
 class DraftRead(DivisionEdit):

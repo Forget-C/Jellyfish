@@ -61,6 +61,13 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
+    descriptions = snapshot.get('chapter_descriptions', {})
+    for card in document.cards:
+        if card.type == 'direction.shot' and (origin := index.origins.get(card.id)):
+            key = origin.semantic_key.removeprefix('shot:')
+            if key in descriptions and card.visible_result.text == descriptions[key]:
+                card.visible_result.authorship = 'user'
+                origin.manually_edited = True
     source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
                                excerpt=excerpt, source_version=draft.source_version)
     for note in args.get('shooting_notes', []):

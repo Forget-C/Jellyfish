@@ -886,6 +886,15 @@ class TaskWorker:
             if prior.get('review_production'):
                 generated.attach_production(StoryboardOrganization.model_validate({'shots': prior['review_production']}))
             return generated
+        if candidate := task.input_snapshot.get('chapter_candidate'):
+            if change := task.input_snapshot.get('chapter_change'):
+                generated = await self._run_script(task, harness, {
+                    **args, 'prior_draft': candidate, 'approved_change': change,
+                }, stopped, execute=replan_storyboard)
+            else:
+                # 已验证的局部修订直接复用结构，仅重新建卡、检查和核对制作依据。
+                generated = SceneStoryboard.model_validate(candidate)
+            return generated
         if source_task_id := task.input_snapshot.get('production_plan_source'):
             async with self.sessions() as db:
                 source = await db.get(Task, source_task_id)

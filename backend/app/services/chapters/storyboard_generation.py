@@ -1,12 +1,14 @@
 """章节分镜从草稿提交任务，继续使用现有分镜 Worker 和检查流程。"""
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_consolidation import conflicts
-from app.core.contracts.directing.common import Contract, Identity
+from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft
 from app.models.generation_canvas import GenerationCanvas
@@ -16,9 +18,11 @@ from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
-from app.services.chapters.storyboard_context import SceneContext, execution_inputs
+from app.services.chapters.storyboard_context import SceneContext, execution_inputs, invalidate_runs
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
-from app.services.directing.storyboard_assembly import STORYBOARD_KIND
+from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
+from app.services.directing.storyboard_replan import StoryboardChangeProposal
+from app.services.directing.storyboard_assembly import STORYBOARD_KIND, validate_storyboard
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -69,6 +73,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             continuity=task.input_snapshot['run_args'].get('continuity'),
             question=task.storyboard_interaction['pending'] if pending else None,
             issues=candidate['review']['issues'] if candidate else [],
+            descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
+                          for item in candidate['review_draft']['shots']] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
         ))
     missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}
@@ -85,7 +91,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
 
 
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
-                       continuity: SceneContinuity | None = None) -> Task:
+                       continuity: SceneContinuity | None = None, *, revision: dict | None = None) -> Task:
     """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
@@ -97,6 +103,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
         'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
+    if revision and revision.get('chapter_reordered'):
+        args['allow_shot_reorder'] = True
     if continuity:
         args['continuity'] = continuity.model_dump(mode='json')
     production = None
@@ -114,7 +122,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
-        snapshot={'production_execution_basis': production, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+        snapshot={**(revision or {}), 'production_execution_basis': production, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
                   'storyboard_request': {'interactive': True},
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
@@ -136,6 +144,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     link = body.continuity
     if link and (not body.scene_id or body.retry_task_id or selected[0].predecessor_id != link.scene_id):
         raise HTTPException(409, '承接场次已变化')
+    retry_revision = None
     if body.retry_task_id:
         # 以失败任务身份区分本次重试与重放，迟到的请求不得重试下一次失败。
         if not body.scene_id or body.scene_id not in tasks:
@@ -145,6 +154,11 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         previous = await db.get(Task, body.retry_task_id)
         if not previous or previous.status not in ('failed', 'cancelled'):
             raise HTTPException(409, '只能重试失败或已取消的场次')
+        if previous.input_snapshot.get('chapter_revision_from'):
+            # 重试定向任务沿用用户核对过的范围，不能意外重做整个场次。
+            retry_revision = {key: value for key, value in previous.input_snapshot.items()
+                              if key in ('chapter_revision_from', 'chapter_candidate', 'chapter_change',
+                                         'chapter_reordered', 'chapter_descriptions', 'review_exact_plan')}
         previous_link = previous.input_snapshot['run_args'].get('continuity')
         if previous_link and previous_link.get('task_id'):
             link = SceneContinuity.model_validate(previous_link)
@@ -168,7 +182,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             basis = link
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
-            task = await submit_scene(db, draft, scene, target, basis)
+            task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
             tasks[scene.id] = task.id
         row.task_ids = tasks
         await db.flush()
@@ -209,4 +223,89 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
         raise HTTPException(409, '问题已变化，请刷新后继续')
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
+    return await progress(db, row, project_id)
+
+
+class CandidateRevision(Contract):
+    """修改指定候选，镜头序号按核对时所见的顺序从 1 开始。"""
+
+    revision: int
+    task_id: Identity
+    number: int = Field(default=1, ge=1, le=30)
+    action: Literal['describe', 'split', 'merge', 'reorder', 'scene']
+    description: Text | None = Field(default=None, max_length=4000)
+    split_at: int | None = Field(default=None, ge=1, lt=4000)
+
+
+def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
+    """只从服务端已核对的镜头生成变更指令，客户端不能替换引用或原文。"""
+    if body.action == 'scene':
+        if body.description or body.split_at:
+            raise HTTPException(422, '整场重做不能附带镜头修订')
+        return {'chapter_revision_from': task.id}
+    args = task.input_snapshot['run_args']
+    prior = SceneStoryboard.model_validate(task.result['review_draft'])
+    index = body.number - 1
+    if index >= len(prior.shots):
+        raise HTTPException(422, '镜头序号超出当前候选')
+    shot = prior.shots[index]
+    revision = {'chapter_revision_from': task.id, 'review_exact_plan': True}
+    if (body.action == 'describe') != bool(body.description) or (body.action == 'split') != bool(body.split_at):
+        raise HTTPException(422, '请核对修改范围及输入')
+    descriptions = dict(task.input_snapshot.get('chapter_descriptions', {}))
+    try:
+        if body.action == 'describe':
+            shot.visible_result = StoryboardField(state='proposal', text=body.description, excerpt=shot.excerpt)
+            descriptions[shot.id] = body.description
+            validate_storyboard(prior, args)
+        else:
+            ids = [shot.id]
+            parts = []
+            if body.action == 'split':
+                parts = [shot.excerpt[:body.split_at], shot.excerpt[body.split_at:]]
+            else:
+                if index + 1 >= len(prior.shots):
+                    raise ValueError('请选择相邻镜头')
+                following = prior.shots[index + 1]
+                ids.append(following.id)
+                if body.action == 'reorder':
+                    ids.reverse()
+                else:
+                    start = args['script_text'].index(shot.excerpt)
+                    end = args['script_text'].index(following.excerpt) + len(following.excerpt)
+                    if start >= end or any(item.excerpt in args['script_text'][start:end]
+                                           for item in prior.shots if item.id not in ids):
+                        raise ValueError('请先恢复原文顺序再合镜')
+                    parts = [args['script_text'][start:end]]
+            proposal = StoryboardChangeProposal(kind=body.action, shot_ids=ids, excerpts=parts)
+            proposal.describe(task.result['review_draft']['shots'], args)
+            revision['chapter_change'] = proposal.model_dump(mode='json')
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {**revision, 'chapter_candidate': prior.model_dump(mode='json'),
+            'chapter_descriptions': descriptions, 'chapter_reordered': bool(
+                args.get('allow_shot_reorder') or body.action == 'reorder')}
+
+
+async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                 body: CandidateRevision) -> DraftRead:
+    """任务和草稿双重核对，保留原任务，仅更新候选和依赖它的后场。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    draft = read_draft(row)
+    scene = next((item for item in draft.scenes if item.selected
+                  and (row.task_ids or {}).get(item.id) == body.task_id), None)
+    if row.stage != 'configure' or draft.revision != body.revision or not scene:
+        raise HTTPException(409, '请刷新后核对当前候选')
+    task = await db.get(Task, body.task_id)
+    if not task or task.status != 'succeeded' or task.target_id != draft.id:
+        raise HTTPException(409, '该场候选尚未就绪')
+    args = task.input_snapshot['run_args']
+    revision = _revision_inputs(task, body)
+    continuity = SceneContinuity.model_validate(args['continuity']) if args.get('continuity') else None
+    canvas = await generation_target(db, project_id, chapter_id, row, draft)
+    updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)
+    invalidate_runs(row, draft.scenes, {scene.id})
+    row.task_ids = {**row.task_ids, scene.id: updated.id}
+    row.revision += 1
+    await db.flush()
     return await progress(db, row, project_id)
