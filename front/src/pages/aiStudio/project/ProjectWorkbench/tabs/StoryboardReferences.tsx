@@ -75,11 +75,11 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const mixed = adopted.length > 0 && candidates.length > 0
   const saved = mixed ? tab !== 'pending' : adopted.length > 0
   const objects: AdoptedObject[] = saved ? adopted : candidates
-  const reasons = new Map(review?.map(row => [row.candidate.id, row.reason]))
+  const reasons = new Map(review?.map(row => [row.candidate.id, row]))
   const { rows, page, visible } = objectPage(view, objects.map(item => {
-    const reason = reasons.get(item.id)
-    const image = reason === '参考图已变化' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
-    return { item, reason, image, association: item.asset_id ? 'linked' : 'unlinked' }
+    const row = reasons.get(item.id)
+    const image = row?.reason_code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
+    return { item, reason: row?.reason, image, association: item.asset_id ? 'linked' : 'unlinked' }
   }))
   const restore = useRef(true)
   useLayoutEffect(() => {
@@ -94,7 +94,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
         document.getElementById('object-' + id)?.scrollIntoView({ block: 'nearest' })
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
-  }, [browseKey, pending, review, visible])
+  }, [browseKey, pending, review, visible, lastCard])
   if (!objects.length && !error) return uiText(pending && !review ? "待采用对象" : "未指定")
   return <section className="storyboard-references" aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}

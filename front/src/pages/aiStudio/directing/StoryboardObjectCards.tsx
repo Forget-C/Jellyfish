@@ -14,6 +14,7 @@ type Props = {
   focusId?: string
   browseKey: string
   review?: CrossSceneItem[]
+  adopted?: Candidate[]
   candidates: Candidate[]
   assets: AssetSummary[]
   identities: { kind: string; label: string; value: string }[]
@@ -70,8 +71,17 @@ export function ObjectFilters({ view, setView, count, showCount }: {
   </>
 }
 
+/** 更新项只在对象详情中逐项处理，批量选择不能覆盖已采用的描述。 */
+export function ObjectUpdateComparison({ previous, item }: { previous: Candidate; item: Candidate }) {
+  const uiText = useUiText()
+  return <Alert type="warning" message={uiText("请在待采用对象详情中核对新旧描述")} description={<>
+    <p>{uiText("当前描述")} · {previous.description}</p>
+    <p>{uiText("新描述")} · {item.description}</p>
+  </>} />
+}
+
 /** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
-export function StoryboardObjectCards({ focusId, projectId, candidates, review, assets, identities, storyIds, choices, onChoices,
+export function StoryboardObjectCards({ focusId, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChoices,
   onStoryIds, browseKey, reloadAssets }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
@@ -82,9 +92,10 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   useEffect(() => {
     try { localStorage.setItem(browseKey, JSON.stringify(view)) } catch { /* 禁用存储不影响选择。 */ }
   }, [view, browseKey])
-  const pending = review?.filter(row => row.reason && !storyIds[row.candidate.id]) ?? []
+  const pending = review?.filter(row => adopted?.some(obj => obj.id === row.candidate.id) ||
+    (row.reason_code && !storyIds[row.candidate.id])) ?? []
   const ready = review?.filter(row => !pending.includes(row)) ?? []
-  const defaultAsset = (row?: CrossSceneItem) => row?.reason === '参考图已变化' ? null : row?.asset_id ?? null
+  const defaultAsset = (row?: CrossSceneItem) => row?.reason_code === 'image_changed' ? null : row?.asset_id ?? null
   const selectedCount = Object.keys(choices).length
   const [locating, locate] = useState('')
   useEffect(() => {
@@ -119,7 +130,8 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
     {visible.map(({ item, asset, image }) => {
       const selected = item.id in choices
       const conflict = pending.find(row => row.candidate.id === item.id)
-      const resolveLabel = uiText(conflict?.reason === '参考图已变化' ? "仅用文字" : conflict?.story_id ? "沿用身份" : "独立身份")
+      const previous = adopted?.find(obj => obj.id === item.id)
+      const resolveLabel = uiText(conflict?.reason_code === 'image_changed' ? "仅用文字" : conflict?.story_id ? "沿用身份" : "独立身份")
       return <Card size="small" key={item.id}>
         <div className="storyboard-object-summary">
           {asset?.main_image_file_id && <Image width={84} height={84} style={{ objectFit: 'contain' }}
@@ -138,13 +150,15 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
             <small>{item.excerpt ? <>{uiText("原文依据")} · {item.excerpt}</> : uiText("未关联原文")}</small>
           </div>
         </div>
-        {conflict && <Alert type="warning" message={uiText(conflict.reason!)} action={
+        {previous ? <div id={'review-' + item.id} tabIndex={-1}>
+          <ObjectUpdateComparison previous={previous} item={item} />
+        </div> : conflict && <Alert type="warning" message={uiText(conflict.reason!)} action={
           <Button id={'review-' + item.id} aria-label={item.name + resolveLabel}
             onClick={() => onStoryIds({ ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
         } />}
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
         <Space wrap>
-          {identities.some(option => option.kind === item.kind) &&
+          {!previous && identities.some(option => option.kind === item.kind) &&
             <Select allowClear disabled={!selected && !conflict} aria-label={uiText("{{name}}的故事身份", { name: item.name })}
               placeholder={uiText("沿用已确认的故事身份")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
               options={identities.filter(option => option.kind === item.kind)}
@@ -165,7 +179,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   assets: AssetSummary[]
   assetId?: string | null
   disabled: boolean
-  onChoose: (id: string | null) => void
+  onChoose: (id: string | null, resource?: AssetSummary) => void
   reloadAssets: Props['reloadAssets']
 }) {
   const uiText = useUiText()
@@ -175,6 +189,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   const trigger = useRef<HTMLElement>()
   const [same, setSame] = useState(false)
   useEffect(() => {
+    if (!item.name.trim()) { setSame(false); return }
     const lookup = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
       entityType: item.kind === 'character' ? 'actor' : item.kind, exactName: item.name, pageSize: 1,
     })
@@ -196,15 +211,16 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   }
   const attach = async (id: string) => {
     const fresh = await reloadAssets()
-    if (!fresh.some(row => row.id === id && row.kind === item.kind)) return false
-    onChoose(id)
+    const resource = fresh.find(row => row.id === id && row.kind === item.kind)
+    if (!resource) return false
+    onChoose(id, resource)
     return true
   }
   return <Space wrap>
     <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
       value={assetId || undefined} placeholder={uiText("不关联项目图片")}
       options={related.map(row => ({ label: row.name, value: row.id }))}
-      onChange={value => onChoose(value ?? null)} />
+      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />
     {hasSame && !asset && <Button disabled={disabled} onClick={() => open('same')}>{uiText("选用同名")}</Button>}
     <Button disabled={disabled} onClick={() => open('all')}>{asset ? uiText("重新选用") : uiText("选用资源")}</Button>
     <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}

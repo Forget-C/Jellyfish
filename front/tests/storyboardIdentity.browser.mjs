@@ -39,6 +39,13 @@ try {
     await delay(150)
   }
   assert.equal(rows.items.length, 5)
+  const pending = rows.items.find(row => row.candidate.name === '青衣')
+  const target = rows.items.find(row => row.candidate.excerpt === '前门的阿同')
+  await request(path + '/candidate-edits' + query, 'PUT', { revision: rows.revision, changes: {
+    s1: { task_id: pending.task_id, items: { [pending.candidate.id]: { story_id: target.candidate.id } } },
+  } })
+  rows = await request(review)
+  assert.equal(rows.items.find(row => row.candidate.id === pending.candidate.id).story_id, target.candidate.id)
   const chosen = rows.items.filter(row => row.candidate.excerpt !== '后门的阿同')
   await request(review, 'POST', { revision: rows.revision, decisions: Object.fromEntries(chosen.map(({ task_id, candidate }) =>
     [candidate.id, { task_id, story_id: candidate.id, asset_id: candidate.name === '阿同' ? 'object-browser-character' : null,

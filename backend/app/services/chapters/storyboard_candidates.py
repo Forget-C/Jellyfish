@@ -66,11 +66,16 @@ def apply_text(candidate, change):
             candidate.description = change.description
 
 
+def story_ids(items):
+    """当前批次可供暂存关联的身份，正式采用时仍须核对所选范围。"""
+    return {(item.candidate.kind, item.story_id or item.candidate.id) for item in items}
+
+
 def save(row, draft, review, body: CandidateSave):
     """行锁内按草稿修订、场次及候选来源增量合并。仅调整勾选不改变业务修订。"""
     edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
     items = {item.candidate.id: item for item in review.items}
-    stories = {(item.candidate.kind, item.story_id or item.candidate.id) for item in review.items}
+    stories = story_ids(review.items)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     changed = False
     for scene, batch in body.changes.items():

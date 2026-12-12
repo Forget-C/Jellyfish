@@ -77,7 +77,7 @@ function extractionStatus(draft: DraftRead, scene: DraftScene) {
   const context = draft.contexts?.[scene.id]
   if (status === 'queued' || status === 'running') return '提取中'
   if (context?.skipped_objects && (draft.object_task_ids?.[scene.id] ?? null) === context.reviewed_task) return '已跳过'
-  if (!status) return ''
+  if (!status) return context?.objects?.length ? '已采用' : ''
   if (status === 'cancelled') return '对象提取已取消'
   if (status !== 'succeeded') return '提取失败'
   if (draft.object_review_states?.[scene.id] === 'pending') return '待采用'

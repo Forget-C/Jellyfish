@@ -1,7 +1,7 @@
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
 import { createPortal } from 'react-dom'
-import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
+import { ObjectUpdateComparison } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -34,13 +34,16 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const [refresh, retry] = useState(0)
   const draftId = draft.id
   const tasks = JSON.stringify(draft.object_task_statuses)
+  const previous = (row: CrossSceneItem) => row.adopted ? undefined :
+    draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
   useEffect(() => {
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     setError('')
     void request.then(({ data }) => {
       if (data) {
         setReview(data)
-        select(data.items.filter(row => row.selected).map(row => row.candidate.id))
+        select(data.items.filter(row => !row.read_only && !row.adopted &&
+          (row.selected ?? (!row.reason_code && row.story_id))).map(row => row.candidate.id))
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
@@ -52,10 +55,12 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const story = (item: CrossSceneItem) => stories[id(item)] ?? item.story_id ?? id(item)
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
-  const chosen = items.filter(item => !item.read_only && selected.includes(id(item)))
-  const unresolved = (item: CrossSceneItem) => item.reason && (item.reason === '参考图已变化'
+  const chosen = items.filter(item => !item.read_only && !previous(item) && selected.includes(id(item)))
+  const unresolved = (item: CrossSceneItem) => item.reason_code && (item.reason_code === 'image_changed'
     ? !(id(item) in assets) : !(id(item) in stories))
-  const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason && item.story_id)
+  const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
+  const allSafe = ready.length === chosen.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
+    !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
@@ -117,14 +122,10 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   }
   return <WorkspaceScrollPanel className="storyboard-cross-scene">
     {actions && createPortal(<>
-      {!!chosen.length && <StoryboardSecondary actions={[{
-        label: uiText("采用全部无冲突对象（{{count}}）", { count: ready.length }),
-        disabled: blocked || saving || !ready.length, onClick: () => prepare(ready, true),
-      }]} />}
-      <Button type="primary" disabled={blocked || saving || !!duplicate || chosen.some(unresolved) || (!chosen.length && !ready.length)}
-        onClick={() => chosen.length ? prepare(chosen, false) : prepare(ready, true)}>
-        {chosen.length ? uiText("采用所选对象（{{count}}）", { count: chosen.length })
-          : uiText("采用全部无冲突对象（{{count}}）", { count: ready.length })}
+      <Button type="primary" disabled={blocked || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
+        onClick={() => prepare(chosen, allSafe)}>
+        {allSafe ? uiText("采用全部无冲突对象（{{count}}）", { count: chosen.length })
+          : uiText("采用所选对象（{{count}}）", { count: chosen.length })}
       </Button>
     </>, actions)}
     <Space wrap>
@@ -155,10 +156,11 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     </Space>}
     {[...items].sort((a, b) => Number(a.adopted) - Number(b.adopted) || a.candidate.name.localeCompare(b.candidate.name)).map(item => {
       const value = id(item)
+      const old = previous(item)
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
       return <section key={value}>
-        <Checkbox id={'identity-' + value} disabled={item.read_only} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={selected.includes(value)}
+        <Checkbox id={'identity-' + value} disabled={item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
             if (!item.adopted) candidates.select([item], () => checked)
@@ -170,14 +172,15 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         {item.adopted && <Tag color="success">{uiText("已采用")}</Tag>}
         {unresolved(item) && <Tag color="warning">{uiText(item.reason!)}</Tag>}
         <p>{item.candidate.description} · {item.candidate.excerpt || uiText("未关联原文")}</p>
+        {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
-        {!item.read_only && selected.includes(value) && <Space wrap>
+        {chosen.includes(item) && <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
-            value={unresolved(item) && item.reason !== '参考图已变化' ? undefined : story(item)}
-            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || selected.includes(id(row))) && row.scene_id !== item.scene_id &&
+            value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
+            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
-          {unresolved(item) && item.reason === '参考图已变化' && <Button
+          {unresolved(item) && item.reason_code === 'image_changed' && <Button
             onClick={() => setAssets({ ...assets, [value]: null })}>{uiText("仅用文字")}</Button>}
           <Select allowClear aria-label={uiText("{{name}}的本场参考", { name: name(item) })} placeholder={uiText("纯文字")}
             value={asset(item) ?? undefined} options={options(item)}

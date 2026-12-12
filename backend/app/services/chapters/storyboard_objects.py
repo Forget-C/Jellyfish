@@ -311,6 +311,9 @@ async def adopt_objects(db, project_id, draft, edit, context):
                  if key != edit.scene_id for obj in other.objects}
     used = set()
     for identity, asset_id in edit.choices.items():
+        if edit.object_action == 'adopt' and identity in objects and (
+                edit.scope != 'object' or edit.object_id != identity or edit.object_description is None):
+            raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))

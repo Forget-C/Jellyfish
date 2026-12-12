@@ -1,5 +1,6 @@
 """对比各场已确认身份与待采用候选。故事身份与本场图片分别处理。"""
 from collections import Counter, defaultdict
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -41,6 +42,7 @@ class CrossSceneItem(Contract):
     story_id: str | None = None
     asset_id: str | None = None
     image_file_id: str | None = None
+    reason_code: Literal['image_changed', 'updated', 'shared_image', 'identity_unconfirmed'] | None = None
     reason: str | None = None
 
 
@@ -89,22 +91,23 @@ async def overview(db, project_id, draft):
         obj = item.candidate
         key = obj.kind, obj.name
         if item.asset_id and (not item.image_file_id or item.image_file_id != images.get((obj.kind, item.asset_id))):
-            item.reason = '参考图已变化'
-        if item.adopted or item.reason:
+            item.reason_code = 'image_changed'
+        if item.adopted or item.reason_code:
             continue
         if item.story_id:
-            item.reason = '有更新'
+            item.reason_code = 'updated'
             continue
         hint = obj.suggested_story_id
         if files[item.image_file_id] > 1:
-            item.reason = '共用参考图待核对'
+            item.reason_code = 'shared_image'
         elif hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
             item.story_id = hint
         elif names[key] > 1 or confirmed[key] or hint:
-            item.reason = '同名或身份待核对'
+            item.reason_code = 'identity_unconfirmed'
         else:
             item.story_id = obj.id
-    identities = {(item.candidate.kind, item.story_id) for item in items if item.adopted}
+    # 与暂存时一致，尚未采用的其他场次候选也可以作为身份来源。
+    identities = storyboard_candidates.story_ids(items)
     for item in items:
         batch = draft.candidate_edits.get(item.scene_id)
         change = batch.items.get(item.candidate.id) if batch and not item.adopted else None
@@ -115,17 +118,21 @@ async def overview(db, project_id, draft):
         if change.story_id:
             if change.story_id == item.candidate.id or (item.candidate.kind, change.story_id) in identities:
                 item.story_id = change.story_id
-                if item.reason not in ('有更新', '参考图已变化'):
-                    item.reason = None
+                if item.reason_code not in ('updated', 'image_changed'):
+                    item.reason_code = None
             else:
                 item.story_id = None
-                item.reason = '同名或身份待核对'
+                item.reason_code = 'identity_unconfirmed'
         if change.reference_changed:
             item.asset_id, item.image_file_id = change.asset_id, change.image_file_id
             if change.asset_id and images.get((item.candidate.kind, change.asset_id)) != change.image_file_id:
-                item.reason = '参考图已变化'
-            elif item.reason == '参考图已变化':
-                item.reason = None if item.story_id else '同名或身份待核对'
+                item.reason_code = 'image_changed'
+            elif item.reason_code == 'image_changed':
+                item.reason_code = None if item.story_id else 'identity_unconfirmed'
+    labels = {'image_changed': '参考图已变化', 'updated': '有更新',
+              'shared_image': '共用参考图待核对', 'identity_unconfirmed': '同名或身份待核对'}
+    for item in items:
+        item.reason = labels.get(item.reason_code)
     return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)
 
 
@@ -152,7 +159,9 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             choice = decisions[obj.id]
             if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
-            if body.safe_only and (entry.adopted or entry.reason or choice.story_id != entry.story_id
+            if not entry.adopted and obj.id in objects:
+                raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
+            if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id
                                    or choice.asset_id != entry.asset_id):
                 raise HTTPException(409, '请逐项核对存在冲突的对象')
             if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):

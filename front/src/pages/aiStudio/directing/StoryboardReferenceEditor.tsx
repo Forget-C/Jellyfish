@@ -71,7 +71,7 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
           if (!active) return
           const items = result.data?.items.filter(item => item.scene_id === scene.id && !item.adopted && item.task_id === data.candidate_task_id) || []
           if (items.length !== data.candidates.length) throw new Error(uiText("请刷新并核对最新对象候选"))
-          const safe = items.filter(item => !item.reason && item.story_id)
+          const safe = items.filter(item => !item.reason_code && item.story_id && !initial?.objects?.some(obj => obj.id === item.candidate.id))
           setReview(items)
           setStoryIds(Object.fromEntries(safe.flatMap(item => item.story_id === item.candidate.id ? [] : [[item.candidate.id, item.story_id!]])))
           setChoices(Object.fromEntries(safe.filter(item => item.selected !== false).map(item => [item.candidate.id, item.asset_id ?? null])))
@@ -86,7 +86,7 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, onStaged])
+  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, onStaged, uiText])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -268,7 +268,7 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
           <StoryboardObjectCards projectId={projectId} focusId={focusId}
             browseKey={'storyboard-objects:' + JSON.stringify([projectId, chapterId, draft.id, scene.id])}
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
-            review={editingSaved ? undefined : review}
+            review={editingSaved ? undefined : review} adopted={editingSaved ? undefined : initial?.objects}
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             onChoices={(value, edit) => {
               if (!edit && !editingSaved) candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)

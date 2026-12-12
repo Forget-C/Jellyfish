@@ -117,7 +117,7 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
   const current = draft.contexts?.[scene.id]
   const shared = basis.shooting_notes?.filter(note => note.id !== scene.id)
   const supplement = basis.shooting_notes?.find(note => note.id === scene.id)?.text ?? context?.note
-  const explanations = draft.current_explanations?.filter(item => item.start == null ||
+  const explanations = draft.current_explanations?.filter(item => item.start === null || item.start === undefined ||
     (item.start < scene.span.end && scene.span.start < item.end!))
   const changedExplanations = basis.source_explanations && explanations &&
     JSON.stringify(basis.source_explanations) !== JSON.stringify(explanations)

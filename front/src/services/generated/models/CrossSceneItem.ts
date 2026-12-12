@@ -14,5 +14,6 @@ export type CrossSceneItem = {
     story_id?: (string | null);
     asset_id?: (string | null);
     image_file_id?: (string | null);
+    reason_code?: ('image_changed' | 'updated' | 'shared_image' | 'identity_unconfirmed' | null);
     reason?: (string | null);
 };

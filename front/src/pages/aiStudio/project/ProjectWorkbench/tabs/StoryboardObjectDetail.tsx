@@ -210,19 +210,15 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
     {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
-    {review?.reason && review.reason !== '参考图已变化' && <Alert type="warning" message={uiText(review.reason)} />}
+    {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
     {image && <Image width={100} height={100} style={{ objectFit: 'contain' }}
       src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
-    {assets && adding && <Select allowClear aria-label={uiText("项目参考")} disabled={busy} value={assetId ?? undefined}
-      style={{ width: '100%' }} placeholder={uiText("不关联项目图片")}
-      options={assets.filter(row => row.kind === kind && row.main_image_file_id).map(row => ({ label: row.name, value: row.id }))}
-      onChange={value => {
-        choose(value ?? null)
-        if (!name.trim() && value) setName(assets.find(row => row.id === value)?.name ?? '')
-      }} />}
-    {assets && !adding && <Space wrap>
-      <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={assetId} disabled={busy}
-        onChoose={choose} reloadAssets={reloadAssets} />
+    {assets && <Space wrap>
+      <ObjectResourceControls projectId={projectId} item={adding ? { ...item, name, description } : item}
+        assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
+          choose(id)
+          if (adding && !name.trim() && resource) setName(resource.name)
+        }} reloadAssets={reloadAssets} />
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}

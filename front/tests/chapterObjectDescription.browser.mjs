@@ -95,6 +95,28 @@ try {
     await page.reload()
     await page.getByRole('tab', { name: '待采用 2' }).click()
     await card('小张 · 待采用').getByText('有更新').waitFor()
+    const overview = await send(cross)
+    const row = overview.items.find(item => item.candidate.id === original.id)
+    assert.equal(row.reason_code, 'updated')
+    const headers = { 'X-Storyboard-Window': windowId }
+    const bulk = await page.request.post(cross, { headers, data: { revision: overview.revision,
+      decisions: { [original.id]: { task_id: row.task_id, story_id: row.story_id } } } })
+    assert.equal(bulk.status(), 409)
+    const local = await page.request.put(path + '/context' + query, { headers, data: {
+      revision: overview.revision, scene_id: 'b', scope: 'references', object_action: 'adopt',
+      object_task: row.task_id, choices: { [original.id]: null },
+    } })
+    assert.equal(local.status(), 409)
+    await button('管理本场对象').click()
+    await page.getByRole('checkbox', { name: '小张', exact: true }).waitFor()
+    await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
+    await page.getByText('新描述 · ' + value, { exact: true }).waitFor()
+    assert.ok(await page.getByRole('checkbox', { name: '小张', exact: true }).isDisabled())
+    await button('返回分镜配置').click()
+    await button('跨场对象').click()
+    await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
+    assert.ok(await page.getByLabel('选择乙组 · 小张').isDisabled())
+    await button('本场对象').click()
     await open('小张 · 待采用')
     assert.equal(await name.inputValue(), '小张替身')
     assert.equal(await description.inputValue(), '暗红外套')

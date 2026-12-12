@@ -397,7 +397,7 @@ try {
     const image = images + '/' + (await request(images)).items[0].id
     await request(image, 'PATCH', { file_id: 'costume-image' })
     await page.reload()
-    const expired = page.getByText('项目参考已失效，请更新对象参考', { exact: true }).first()
+    const expired = page.getByRole('article', { name: options.candidates[0].name + ' · 已采用' }).getByText('参考图已变化', { exact: true })
     await expired.waitFor()
     await editNote.click()
     await note.fill('推门特写')

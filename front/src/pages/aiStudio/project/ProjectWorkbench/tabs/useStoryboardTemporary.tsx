@@ -56,7 +56,7 @@ export function useStoryboardTemporary(projectId: string, chapterId: string, dra
     if (!pending || readOnly || saving || failure) return
     const timer = setTimeout(() => void save(), 300)
     return () => clearTimeout(timer)
-  }, [pending, readOnly, saving, failure, draft?.id, draft?.revision])
+  }, [pending, readOnly, saving, failure, draft?.id, draft?.revision, uiText])
   useWorkspaceDraft({ name: uiText("分镜临时编辑"), busy: saving, dirty: !!pending, discard,
     save: readOnly ? undefined : save, saveWarning: failure })
   const status = failure ? uiText("临时编辑保存失败")
