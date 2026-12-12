@@ -272,3 +272,100 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert context['recheck']['clarification'] == '请复看原画面的红色区域'
         finally:
             worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('modality', ['image', 'video'])
+async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, image_storage, tmp_path, modality):
+    from app.api.v1.routes.studio.files import router
+    runtime.app.include_router(router, prefix="/files")
+    client, url, document = runtime.client, runtime.url, runtime.document
+    if modality == 'video' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+        pytest.skip('ffmpeg and ffprobe required')
+    async with runtime.sessions.begin() as db:
+        db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='secret',
+                        base_url='https://vision.test/compatible-mode/v1'))
+        await db.flush()
+        db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))
+    files = []
+    for color in ['red', 'blue']:
+        if modality == 'image':
+            data = solid_png((255, 0, 0) if color == 'red' else (0, 0, 255))
+            upload = (color + '.png', data, 'image/png')
+        else:
+            path = tmp_path / (color + '.mp4')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color={color}:s=64x64:r=10:d=2',
+                            '-c:v', 'libx264', str(path)], check=True)
+            upload = (path.name, path.read_bytes(), 'video/mp4')
+        result = await client.post('/files/upload', files={'file': upload},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        files.append(result.raise_for_status().json()['data']['id'])
+    source = {'id': 'asset', 'type': f'content.{modality}', 'file_id': files[0]}
+    document.update(cards=[source, {'id': 'check', 'type': 'review.check', 'check_model_id': 'vision',
+        'acceptance_requirements': [{'id': 'red', 'content': '画面可见红色区域'}]}], edges=[], input_order={})
+    connect_check(document, 'asset')
+    await save_canvas(client, url, document, 1)
+    checks = url + '/checks/check'
+    inspect = checks + '/contents/asset'
+    calls = []
+
+    def provider(request):
+        content = json.loads(request.content)['messages'][1]['content']
+        calls.append(content[1])
+        requirement, = json.loads(content[0]['text'])['requirements']
+        evidence = {'evidence_start_ms': 500, 'evidence_end_ms': 1500} if modality == 'video' else {}
+        answer = {'item_id': requirement['item_id'], 'outcome': 'conforming', 'message': '已观察画面',
+                  'visible_evidence': '左上角有红色区域', **evidence}
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': json.dumps({'results': [answer]})}}]})
+
+    async def submit():
+        preview = (await client.get(inspect)).raise_for_status().json()['data']
+        assert preview['estimated_calls'] == 1, preview
+        assert preview['content']['file_id'] == source['file_id']
+        return {'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1}
+
+    blocked = (await client.get(inspect + f'&check_model_id={runtime.model_id}')).json()['data']
+    assert blocked['estimated_calls'] == 0 and blocked['reason']
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
+            source['file_id'] = files[1]
+            await save_canvas(client, url, document, 2)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            new, old = (await client.get(checks + '/reports')).json()['data']
+            assert [row['content']['file_id'] for row in (old, new)] == files
+            assert len(calls) == 2 and calls[0] != calls[1]
+            assert calls[0]['type'] == modality + '_url'
+            media, = old['results'][0]['observed_media']
+            assert media['file_id'] == files[0] and not old.get('product')
+            if modality == 'video':
+                assert media['evidence_range'] == {'start_ms': 500, 'end_ms': 1500}
+            else:
+                assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
+            admission = await submit()
+            async with runtime.sessions.begin() as db:
+                key = (await db.get(FileItem, files[1])).storage_key
+            original = image_storage.pop(key)
+            lost = (await client.get(inspect)).raise_for_status().json()['data']
+            assert lost['estimated_calls'] == 0 and '素材' in lost['reason']
+            assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
+            image_storage[key] = (b'invalid', 'application/octet-stream', {})
+            invalid = (await client.get(inspect)).raise_for_status().json()['data']
+            assert invalid['estimated_calls'] == 0 and invalid['reason']
+            image_storage[key] = original
+            from sqlalchemy import delete
+            from app.models.studio import FileUsage
+            async with runtime.sessions.begin() as db:
+                await db.execute(delete(FileUsage).where(FileUsage.file_id == files[1], FileUsage.usage_kind == 'canvas_content'))
+            revoked = (await client.get(inspect)).raise_for_status().json()['data']
+            assert revoked['estimated_calls'] == 0 and revoked['reason']
+            assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
+            assert len(calls) == 2
+        finally:
+            worker.text_pool.shutdown(wait=False)

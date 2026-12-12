@@ -11,6 +11,7 @@ import type { CanvasCheckItem } from './CanvasCheckItem';
 export type CanvasContentCheckPreview = {
     revision: number;
     content: CanvasCheckContent;
+    observation_method?: 'text' | 'image' | 'video_frame' | 'video_sequence' | 'video_mixed';
     basis: CanvasCheckBasis;
     items: Array<CanvasCheckItem>;
     check_model_id?: (string | null);

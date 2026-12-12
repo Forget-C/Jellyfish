@@ -475,13 +475,13 @@ class ImageContentCard(MediaContentCard):
     """图片内容卡只有一个图片输出位置。"""
     type: Literal['content.image'] = 'content.image'
     frame_origin: CanvasVideoFrameOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
 class VideoContentCard(MediaContentCard):
     """视频内容保留完整文件及自带音轨。"""
     type: Literal['content.video'] = 'content.video'
-    output_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
 
 class AudioContentCard(MediaContentCard):
