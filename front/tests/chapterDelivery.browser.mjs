@@ -138,7 +138,7 @@ try {
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
     assert.equal(await drawer.getByLabel('画布名称').inputValue(), '清晨分镜')
-    await drawer.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
+    await drawer.getByRole('region', { name: '目标视频模型' }).getByText('viduq2', { exact: true }).waitFor()
     await button('核对生成依据').click()
 
     await button('提取对象').click()

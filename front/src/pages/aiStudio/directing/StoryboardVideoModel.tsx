@@ -40,7 +40,7 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
   </>
 }
 
-export function VideoModelInfo({ model }: { model?: string | null }) {
+export function VideoModelInfo({ model, compact }: { model?: string | null; compact?: boolean }) {
   const uiText = useUiText()
   const { details, read } = useCanvasModelDetails()
   useEffect(() => { if (model) void read(model) }, [model, read])
@@ -49,22 +49,32 @@ export function VideoModelInfo({ model }: { model?: string | null }) {
   const modes = VIDEO_MODES.filter(([key]) => capability?.video_modes?.[key]?.supported)
   const ratios = [...new Set([...(capability?.ratios ?? []), ...modes.flatMap(([key]) => capability?.video_modes?.[key]?.ratios ?? [])])]
   if (!model) return <p>{uiText("保留镜头和预计时长，不创建视频生成卡。")}</p>
+  const duration = capability?.min_seconds != null && capability.max_seconds != null
+    ? `${capability.min_seconds}–${capability.max_seconds} ${uiText("秒")}` : ''
+  const timings = modes.flatMap(([key, label]) => {
+    const values = Object.entries(capability?.video_modes?.[key]?.duration_by_resolution ?? {}).map(([resolution, value]) => {
+      const seconds = Array.isArray(value) ? value.join('、') : value.min_seconds + '–' + value.max_seconds
+      return resolution + ' ' + seconds + ' ' + uiText("秒")
+    })
+    return values.length ? [<div key={key}>{uiText(label)} · {values.join(' / ')}</div>] : []
+  })
+  const parameters = <>
+    <div>{uiText("支持比例")} {ratios.join('、') || uiText("未声明")}</div>
+    <div>{modes.map(([, label]) => uiText(label)).join('、')}</div>
+  </>
+  if (compact && capability) return <>
+    {duration ? <div>{duration}</div> : timings}
+    <details>
+      <summary>{uiText("更多能力")}</summary>
+      {parameters}
+      {duration && timings}
+      <p>{uiText("按目标模型规划分镜并预设视频生成卡，本步不会生成视频。")}</p>
+    </details>
+  </>
   return <>
     <p>{uiText("按目标模型规划分镜并预设视频生成卡，本步不会生成视频。")}</p>
     {detail && !capability && <Alert type="warning" message={uiText("模型能力不可用，请重新选择")} />}
-    {capability && <>
-      <div>{uiText("支持比例")} {ratios.join('、') || uiText("未声明")}</div>
-      <div>{modes.map(([, label]) => uiText(label)).join('、')}
-        {capability.min_seconds != null && capability.max_seconds != null && <> · {capability.min_seconds}–{capability.max_seconds} {uiText("秒")}</>}
-      </div>
-      {modes.map(([key, label]) => {
-        const timings = Object.entries(capability.video_modes?.[key]?.duration_by_resolution ?? {}).map(([resolution, duration]) => {
-          const seconds = Array.isArray(duration) ? duration.join('、') : duration.min_seconds + '–' + duration.max_seconds
-          return resolution + ' ' + seconds + ' ' + uiText("秒")
-        })
-        return timings.length ? <div key={key}>{uiText(label)} · {timings.join(' / ')}</div> : null
-      })}
-    </>}
+    {capability && <>{parameters}{duration}{timings}</>}
   </>
 }
 

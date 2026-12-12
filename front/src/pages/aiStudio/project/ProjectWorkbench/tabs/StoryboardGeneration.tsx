@@ -287,8 +287,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           !note.excluded?.includes(scene.id) && (note.choice === 'adopt' || note.choice === 'delegate'))
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
-        return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
-          <strong>{scene.title}</strong>
+        return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
+          <header>
+            <h3>{scene.title}</h3>
+            {draft.scenes.length > 1 && pending.includes(scene) &&
+              <Button disabled={!!unknown || busy || noteChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>}
+          </header>
           {draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
           {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&
@@ -302,15 +306,49 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </details>}
           </>}
           {(!progress || !run) && <>
-          <dl>
-            <dt>{uiText("场次原文")}</dt>
-            <dd><CanvasTextPreview lines={3} label={uiText("场次原文")} text={Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')} /></dd>
-            <dt>{uiText("拍摄解释")}</dt>
-            {shared?.map(note => <dd key={note.id}><CanvasTextPreview lines={2} label={uiText("拍摄解释")}
-              text={(note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")) + ' · ' + note.text} /></dd>)}
-            {!shared?.length && <dd>{uiText("未指定")}</dd>}
-            <dt>{uiText("本场补充")}</dt>
-            <dd>
+            <div className="storyboard-scene-settings">
+              <section aria-label={uiText("目标视频模型")}>
+                <h4>{uiText("目标视频模型")}</h4>
+                <Space wrap>
+                  <span>{context?.model_name || uiText("仅生成分镜设计")}</span>
+                  <small>{context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")}</small>
+                  {!progress && <Button type="link" disabled={busy} onClick={() => setModelTarget(scene)}>{uiText("更换模型")}</Button>}
+                </Space>
+                {!progress && draft.video_model_issues?.[scene.id] === 'unavailable' && <Alert type="warning" message={uiText("模型不可用")} />}
+                <VideoModelInfo compact model={context?.model_id} />
+              </section>
+              {index > 0 && (!progress || previous) && <section>
+                <h4>{uiText("场次承接")}</h4>
+                {!progress && <Select disabled={busy} allowClear
+                  aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
+                  value={scene.predecessor_id ?? undefined}
+                  options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
+                  onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
+                    ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
+                {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
+                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || noteChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
+                    note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
+                    onInclude={() => select(true, previous.id)} onConfirm={text => {
+                      if (previous.selected === false) {
+                        saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
+                      } else if (prior) {
+                        generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
+                      }
+                    }} />}
+              </section>}
+            </div>
+            <section>
+              <h4>{uiText("场次原文")}</h4>
+              <CanvasTextPreview lines={3} label={uiText("场次原文")} text={Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')} />
+            </section>
+            <section>
+              <h4>{uiText("拍摄解释")}</h4>
+              {shared?.map(note => <div key={note.id}>
+                <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
+                <CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={note.text} />
+              </div>)}
+              {!shared?.length && <div>{uiText("未指定")}</div>}
+              <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
                 {!progress && <Button ref={noteTrigger} type="link" disabled={busy} onClick={() => setSupplement(context?.note ?? '')}>
@@ -328,38 +366,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   </Button>
                 </Space>
               </>}
-            </dd>
-            <dt>{uiText("对象参考")}</dt>
-            <dd><StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} /></dd>
-            <dt>{uiText("目标视频模型")}</dt><dd>
-              {context?.model_name || uiText("仅生成分镜设计")}
-              {!progress && <Button type="link" disabled={busy} onClick={() => setModelTarget(scene)}>{uiText("更换模型")}</Button>}
-            </dd>
-            <dd><VideoModelInfo model={context?.model_id} /></dd>
-            {context?.individual_model && <dd>{uiText("已单独配置")}</dd>}
-          </dl>
+            </section>
+            <section>
+              <h4>{uiText("对象参考")}</h4>
+              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} />
+            </section>
+            {contextButton(scene)}
           </>}
-          {(!progress || !run) && contextButton(scene)}
-          {!progress && index > 0 && <h4>{uiText("场次承接")}</h4>}
-          {!progress && index > 0 && <Select disabled={busy} allowClear
-            aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
-            value={scene.predecessor_id ?? undefined}
-            options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
-            onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
-              ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
-          {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-            <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || noteChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
-              note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
-              onInclude={() => select(true, previous.id)} onConfirm={text => {
-                if (previous.selected === false) {
-                  saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
-                } else if (prior) {
-                  generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
-                }
-              }} />}
-          {draft.scenes.length > 1 && pending.includes(scene) && <Space>
-            <Button disabled={!!unknown || busy || noteChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>
-          </Space>}
       </section>})}
       {progress && <>
         {run && <section key={run.task_id} id={"storyboard-run-" + run.scene_id} tabIndex={-1}>
