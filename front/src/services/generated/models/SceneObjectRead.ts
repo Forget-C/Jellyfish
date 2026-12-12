@@ -14,6 +14,7 @@ export type SceneObjectRead = {
     excerpt: string;
     span: SourceSpan;
     suggested_asset_id?: (string | null);
+    suggested_story_id?: (string | null);
     asset_id?: (string | null);
     image_file_id?: (string | null);
     reference_state: 'unassociated' | 'missing' | 'ready' | 'unavailable';

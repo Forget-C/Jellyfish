@@ -5,6 +5,7 @@
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
+import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
@@ -21,6 +22,7 @@ import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CanvasRename } from '../models/CanvasRename';
 import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
+import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { EditorCommand } from '../models/EditorCommand';
@@ -1058,6 +1060,75 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-batch',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Cross Scene Objects
+     * 核对本方案已选场次的对象和参考。
+     * @returns ApiResponse_CrossSceneOverview_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardCrossSceneObjects({
+        chapterId,
+        draftId,
+        projectId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_CrossSceneOverview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Adopt Cross Scene Objects
+     * 只采用核对后的本批对象。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static adoptCrossSceneObjects({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: CrossSceneAdoption,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects',
             path: {
                 'chapter_id': chapterId,
                 'draft_id': draftId,

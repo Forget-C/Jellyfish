@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters import storyboard_context, storyboard_objects, storyboards
+from app.services.chapters import storyboard_context, storyboard_identity, storyboard_objects, storyboards
 from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
@@ -132,6 +132,22 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
     return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
+
+
+async def cross_scene_objects(db, project_id, chapter_id, draft_id):
+    """按当前草稿获取跨场候选。"""
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return await storyboard_identity.overview(db, project_id, read_draft(row))
+
+
+async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
+    """锁内核对所有候选，统一采用用户确认的跨场对象。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    draft = read_draft(row)
+    review = await storyboard_identity.overview(db, project_id, draft)
+    storyboard_identity.adopt(row, draft, review, body)
+    await db.flush()
+    return await progress(db, row, project_id)
 
 
 async def extract_batch(db, project_id, chapter_id, draft_id, body):

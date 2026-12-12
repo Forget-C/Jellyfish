@@ -59,10 +59,14 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     key = scene_key(draft, scene)
     if assets is None:
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    known = {obj.story_id or obj.id: obj for key, context in draft.contexts.items() if key != scene_id
+             for obj in context.objects}
     inputs = SceneObjectExtractionInput(
         sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
         source_explanations=[], explanation_version=sha256(b'[]').hexdigest(), preparation_revision=draft.revision,
+        confirmed_stories=[{'id': key, 'kind': obj.kind, 'name': obj.name, 'description': obj.description[:800]}
+                           for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
                          for a in assets[:120]])
     return await submit_one_shot_task(
