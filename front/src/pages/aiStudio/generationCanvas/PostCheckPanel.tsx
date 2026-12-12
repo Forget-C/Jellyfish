@@ -46,8 +46,7 @@ type Props = {
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, automaticCheckRunId, onRefreshReports, automaticWaitExpired, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
   const { direct, document } = useCheckCard()
-  const footerHost = useContext(CanvasEditorFooter)
-  const footer = direct ? null : footerHost
+  const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const [selected, setSelected] = useState<string>()
   const [preview, setPreview] = useState<CanvasPostCheckPreview>()
@@ -158,6 +157,6 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       <p>{uiText("最近一次")}{report.scope === 'item' ? uiText("单项") : uiText("整份产物")}{uiText("检查 ·")} {report.results.length} {uiText("项结论，仅适用于所选固定产物")}</p>
       <Button variant="quiet" onClick={() => onOpenReport(report.id)}>{uiText("查看对应报告")}</Button>
     </section>}
-    {active && (footer ? createPortal(action, footer) : action)}
+    {active && footer && createPortal(action, footer)}
   </section>
 }

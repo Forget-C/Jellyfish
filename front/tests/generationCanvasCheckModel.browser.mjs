@@ -34,7 +34,7 @@ try {
     server: { host: '127.0.0.1', port: 4311, strictPort: true, open: false, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 1440, height: 1000 } })
   page = await context.newPage()
   page.setDefaultTimeout(12000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -47,10 +47,38 @@ try {
   assert.ok(saved.ok, await saved.text())
   await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
   const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
+  async function checkTabLayout(dialog, direct) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      const tabs = dialog.getByRole('tablist')
+      const title = dialog.locator(direct ? '.ant-modal-title' : 'h2').first()
+      const regions = [dialog, title, tabs, dialog.locator('footer')]
+      const measure = async () => Promise.all(regions.map(region => region.boundingBox()))
+      const labels = ['生成前检查', '检查记录', '生成后检查', '联合验收', ...(direct ? ['自动验收'] : []), '生成前检查']
+      let initial
+      for (const name of labels) {
+        const tab = dialog.getByRole('tab', { name, exact: true })
+        if (width === 390) await tab.tap()
+        else await tab.click()
+        await dialog.getByRole('tabpanel', { name }).waitFor()
+        await dialog.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
+        const boxes = await measure()
+        initial ??= boxes
+        assert.deepEqual(boxes, initial, width + ' ' + name + ' keeps dialog, tabs and footer fixed')
+        if (name === '联合验收') {
+          assert.ok(boxes[3] && boxes[3].y + boxes[3].height <= page.viewportSize().height)
+          await dialog.locator('footer').getByRole('button', { name: '核对联合验收' }).waitFor()
+          await page.keyboard.press('Tab')
+          assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)))
+        }
+      }
+    }
+  }
   for (const first of [true, false]) {
     await openCanvasCard(page, 'direct')
     await page.getByRole('button', { name: '生成检查', exact: true }).click()
     if (first) {
+      await checkTabLayout(directDialog, true)
       await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
       await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
       await directDialog.getByText(/预计调用 0 次/).waitFor()
@@ -72,6 +100,7 @@ try {
       await openCanvasCard(page, 'optional')
       const observer = page.getByRole('dialog', { name: '检查卡', exact: true })
       await observer.getByRole('combobox', { name: '文字检查模型' }).waitFor()
+      await checkTabLayout(observer, false)
       await observer.getByRole('tab', { name: '检查记录' }).click()
       await observer.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
       await update('detach', before.revision + 1, before.document)
