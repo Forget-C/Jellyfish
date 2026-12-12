@@ -1,13 +1,14 @@
+import { prepareMediaScene } from './sceneMediaFixture.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { omitMissingStoryboardImages, closePrecheck, enterStoryboardCanvas } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { omitMissingStoryboardImages, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -63,21 +64,11 @@ try {
   page.setDefaultTimeout(16000)
   const projectUrl = `http://127.0.0.1:4733/projects/${project}`
 
-  const sequence = await request(chapterApi + '/sequences', 'POST', { title: '两人等候', position: 0,
-    source_version: createHash('sha256').update(text).digest('hex'), span: { start: 0, end: text.length } })
-  const scene = `${chapterApi}/sequences/${sequence.id}`
-  await page.goto(`${projectUrl}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=objects`)
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  await page.getByRole('region', { name: '阿同 · 后门的阿同', exact: true }).waitFor()
-  const task = await request(scene + '/storyboards', 'POST', { request_id: randomUUID(), name: '视觉承接',
-    mode: 'faithful', production_model_id: 'story-video-model', pending_modality: 'video' })
-  const ready = await poll(() => request(scene + '/storyboards/' + task.task_id),
-    item => ['succeeded', 'failed'].includes(item.status), 'storyboard did not finish')
-  assert.equal(ready.status, 'succeeded', JSON.stringify(ready))
+  const { generate, url } = await prepareMediaScene(request, poll, chapterApi, projectUrl, chapter, text)
+  const task = await generate({ name: '视觉承接', mode: 'faithful', production_model_id: 'story-video-model', pending_modality: 'video' })
   const canvas = task.canvas_id
-  await page.goto(`${projectUrl}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${task.canvas_id}&storyboardTask=${task.task_id}`)
-  await enterStoryboardCanvas(page)
+  await page.goto(url(canvas))
+  await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
   const state = await poll(() => request(canvasUrl(canvas)), item => item.document.storyboard, 'storyboard was not saved')
   const [first, later] = state.document.storyboard.shots.map(item => item.model_card_ids[0])
   assert.ok(first && later)

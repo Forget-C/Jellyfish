@@ -1,7 +1,7 @@
-import { enterStoryboardCanvas, openStoryboardReview } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { prepareMediaScene } from './sceneMediaFixture.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -65,21 +65,11 @@ try {
   page.setDefaultTimeout(16000)
   const projectUrl = `http://127.0.0.1:4732/projects/${project}`
 
-  const sequence = await request(chapterApi + '/sequences', 'POST', { title: '两人等候', position: 0,
-    source_version: createHash('sha256').update(text).digest('hex'), span: { start: 0, end: text.length } })
-  const scene = `${chapterApi}/sequences/${sequence.id}`
-  await page.goto(`${projectUrl}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=objects`)
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  await page.getByRole('region', { name: '阿同 · 后门的阿同', exact: true }).waitFor()
-  const task = await request(scene + '/storyboards', 'POST', { request_id: randomUUID(), name: '视觉承接',
-    mode: 'faithful', production_model_id: 'story-video-model', pending_modality: 'video' })
-  const ready = await poll(() => request(scene + '/storyboards/' + task.task_id),
-    item => ['succeeded', 'failed'].includes(item.status), 'storyboard did not finish')
-  assert.equal(ready.status, 'succeeded', JSON.stringify(ready))
+  const { scene, generate, url, review } = await prepareMediaScene(request, poll, chapterApi, projectUrl, chapter, text)
+  const task = await generate({ name: '视觉承接', mode: 'faithful', production_model_id: 'story-video-model', pending_modality: 'video' })
   const canvas = task.canvas_id
-  await page.goto(`${projectUrl}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${task.canvas_id}&storyboardTask=${task.task_id}`)
-  await enterStoryboardCanvas(page)
+  await page.goto(url(canvas))
+  await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
   const state = await poll(() => request(canvasUrl(canvas)), item => item.document.storyboard, 'storyboard was not saved')
   const [first, later] = state.document.storyboard.shots.map(item => item.model_card_ids[0])
   assert.ok(first && later)
@@ -218,9 +208,9 @@ try {
   assert.equal(newFrame.frame_origin.at_ms, 100)
   assert.ok(replaced.document.cards.some(card => card.id === frame.id), 'the old still remains available')
   assert.equal((await request(controls)).media_calls.length, callsBeforeReplacement, 'replacement starts no runs')
-  const stale = (await request(canvasUrl(canvas, '/runtime'))).current_outputs[later][0]
-  assert.equal(stale.file_id, originalVideo)
-  assert.equal(stale.basis_current, false)
+  const published = (await request(canvasUrl(canvas, '/runtime'))).current_outputs[later][0]
+  assert.equal(published.file_id, originalVideo)
+  assert.equal(published.basis_current, true, '更换下一次生成的参考不撤销已发布的视频结果')
   await run(later)
   const newBytes = Buffer.from(await (await fetch(studio + '/files/' + newFrame.file_id + '/download')).arrayBuffer())
   assert.notDeepEqual(newBytes, fixedBytes)
@@ -231,47 +221,23 @@ try {
     input.id === relation.binding_id && input.source.card_id === frame.id), 'undo did not restore the old fixed frame')
   await page.reload()
   await updateNotice.waitFor()
-  const acceptFixtureModelUpdates = async (drawer, diff, modelIds) => {
-    for (const [heading, cards] of [['修改', diff.modified], ['移除', diff.removed]]) {
-      const section = drawer.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^${heading} \\d+ 张$`) }) })
-      for (const [index, card] of cards.entries()) {
-        if (card.manually_edited && modelIds.includes(card.id)) {
-          await section.getByRole('listitem').nth(index).getByRole('checkbox', { name: `覆盖${card.name}` }).check()
-        }
-      }
-    }
-  }
-  let latestDiff
   const openReextract = async (revision, targetCanvas = canvas, manuallyEdited = [first, later]) => {
     await request(controls, 'POST', { visual_continuity_revision: revision })
     assert.equal(await page.getByRole('button', { name: '重新提取', exact: true }).count(), 0)
-    // Seed a legacy operation through the public API; the canvas offers no new extraction action.
-    const resumed = await request(`${scene}/canvases/${targetCanvas}/storyboards`, 'POST', {
-      request_id: randomUUID(), production_model_id: 'story-video-model', pending_modality: 'video', mode: 'faithful',
-    })
-    const finished = await poll(() => request(scene + '/storyboards/' + resumed.task_id),
-      item => ['succeeded', 'failed'].includes(item.status), 'legacy extraction did not finish')
-    assert.equal(finished.status, 'succeeded', JSON.stringify(finished))
-    const reviewed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/storyboards/${resumed.task_id}/diff`))
-    await page.goto(`${projectUrl}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard&canvas=${targetCanvas}&storyboardTask=${resumed.task_id}`)
-    await openStoryboardReview(page)
-    const diff = page.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
-    await diff.getByText('人工新增的卡片会保留。', { exact: false }).waitFor()
-    latestDiff = (await (await reviewed).json()).data
-    // Precheck setup explicitly unadopts empty subjects, so review treats those model cards as manual edits.
-    await acceptFixtureModelUpdates(diff, latestDiff, manuallyEdited)
-    return diff
+    return review(targetCanvas, await request(canvasUrl(targetCanvas)),
+      { production_model_id: 'story-video-model', pending_modality: 'video', mode: 'faithful' }, manuallyEdited)
   }
-  const applyReextract = async (diff, targetCanvas = canvas) => {
-    const before = await request(canvasUrl(targetCanvas))
-    const apply = diff.getByRole('button', { name: '应用并进入画布', exact: true }).and(page.locator(':enabled'))
-    const reviewPlan = diff.getByRole('button', { name: '审查当前方案', exact: true }).and(page.locator(':enabled'))
-    if (await Promise.race([apply.waitFor().then(() => false), reviewPlan.waitFor().then(() => true)])) {
-      await reviewPlan.click()
-    }
-    await apply.click()
-    await diff.waitFor({ state: 'hidden' })
-    return poll(() => request(canvasUrl(targetCanvas)), item => item.revision > before.revision, 're-extraction was not saved')
+  const applyReextract = async operation => {
+    const applied = await operation.apply()
+    await page.reload()
+    await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
+    return applied
+  }
+  const undo = async (operation, target = canvas) => {
+    const current = await request(canvasUrl(target))
+    await operation.restore(current.revision)
+    await page.reload()
+    await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
   }
   const checkAdoption = async () => {
     const current = await request(canvasUrl(canvas))
@@ -280,14 +246,10 @@ try {
     await run(later)
     assert.equal((await request(controls)).media_calls.at(-1).body.images[0], 'data:image/png;base64,' + fixedBytes.toString('base64'))
   }
-  const changed = await openReextract('design')
-  await changed.getByText(/设计变化.*人工承接/).waitFor()
   const unchanged = await request(canvasUrl(canvas))
-  await changed.getByRole('button', { name: '暂不处理', exact: true }).click()
-  await changed.waitFor({ state: 'hidden' })
-  assert.deepEqual(await request(canvasUrl(canvas)), unchanged, 'cancelling the review leaves the saved adoption unchanged')
-  await openStoryboardReview(page)
-  await acceptFixtureModelUpdates(changed, latestDiff, [first, later])
+  const changed = await openReextract('design')
+  assert.match(changed.diff.visual_continuity_impacts.join(), /设计变化.*人工承接/)
+  assert.deepEqual(await request(canvasUrl(canvas)), unchanged, 'preview leaves the saved adoption unchanged')
   const redesigned = await applyReextract(changed)
   const usesRearPerformance = ({ document }, target) => document.cards.find(card => card.id === target).input_bindings.some(input =>
     document.cards.some(card => card.id === input.source.card_id && card.type === 'direction.performance' &&
@@ -295,7 +257,7 @@ try {
   assert.ok(usesRearPerformance(redesigned, later), 'the target model takes the newly extracted design')
   await checkAdoption()
   const removedSource = await openReextract('source')
-  await removedSource.getByText(/来源镜头已移除/).waitFor()
+  assert.match(removedSource.diff.visual_continuity_impacts.join(), /来源镜头已移除/)
   const withoutSource = await applyReextract(removedSource)
   assert.ok(!withoutSource.document.storyboard.shots.some(shot => shot.model_card_ids.includes(first)))
   await checkAdoption()
@@ -324,7 +286,7 @@ try {
   await poll(() => request(canvasUrl(canvas)), item => item.document.storyboard.visual_continuity?.[later]?.binding_id === relation.binding_id,
     'undo must restore the exact saved frame even though the source shot no longer exists')
   await checkAdoption()
-  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+  await undo(removedSource)
   await poll(() => request(canvasUrl(canvas)), item => item.document.storyboard.shots.some(shot => shot.model_card_ids.includes(first)), 'source shot undo did not save')
   await checkAdoption()
   const sourceVideo = studio + '/files/' + frame.frame_origin.source_file_id
@@ -347,12 +309,12 @@ try {
   await checkAdoption()
   await request(controls, 'POST', { unavailable_media_key: null })
   const removedTarget = await openReextract('target')
-  await removedTarget.getByText(/接收镜头已移除/).waitFor()
+  assert.match(removedTarget.diff.visual_continuity_impacts.join(), /接收镜头已移除/)
   const withoutTarget = await applyReextract(removedTarget)
   assert.ok(!withoutTarget.document.storyboard.visual_continuity?.[later])
   assert.ok(!withoutTarget.document.cards.some(card => card.id === later), 'the adopted binding alone does not pin an obsolete model card')
   assert.ok(withoutTarget.document.cards.some(card => card.id === frame.id))
-  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+  await undo(removedTarget)
   await poll(() => request(canvasUrl(canvas)), item => item.document.storyboard.visual_continuity?.[later], 'target shot undo did not save')
   await page.reload()
   await checkAdoption()
@@ -364,11 +326,11 @@ try {
   const rear = objects.objects.find(item => item.excerpt === '后门的阿同')
   await request(`${scene}/objects/${rear.id}`, 'PUT', { expected_revision: objects.revision,
     asset_id: 'object-browser-character' })
-  const second = await request(scene + '/storyboards', 'POST', { request_id: randomUUID(), name: '带主体参考的视觉承接',
+  const second = await generate({ name: '带主体参考的视觉承接',
     mode: 'faithful', production_model_id: 'story-video-model', pending_modality: 'video' })
   const secondCanvas = second.canvas_id
-  await page.goto(`${projectUrl}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${second.canvas_id}&storyboardTask=${second.task_id}`)
-  await enterStoryboardCanvas(page)
+  await page.goto(url(secondCanvas))
+  await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
   const prepared = await poll(() => request(canvasUrl(secondCanvas)), item => item.document.storyboard, 'second storyboard was not saved')
   const [beforeId, afterId] = prepared.document.storyboard.shots.map(item => item.model_card_ids[0])
   assert.equal((await request(canvasUrl(secondCanvas, '/cards/' + afterId + '/compile'))).video_media.subjects.length, 1)
@@ -400,15 +362,15 @@ try {
   const newAdoption = reselected.document.cards.find(card => card.id === afterId).input_bindings.find(input => input.id === switched.binding_id)
   assert.equal(reselected.document.cards.find(card => card.id === newAdoption.source.card_id).frame_origin.result_set_id, freshSource.result_set_id)
 
-  const updated = await applyReextract(await openReextract('design', secondCanvas, [beforeId]), secondCanvas)
+  const updated = await applyReextract(await openReextract('design', secondCanvas, [beforeId]))
   assert.deepEqual(updated.document.storyboard.visual_continuity[afterId], switched)
   const actual = await request(canvasUrl(secondCanvas, '/cards/' + afterId + '/compile'))
   assert.equal(actual.video_media.subjects.length, 0)
   assert.ok(actual.video_media.frames.first.file_id)
   assert.ok(usesRearPerformance(updated, afterId), 'switching generated subject references does not freeze the extracted design')
   const removal = await openReextract('target', secondCanvas)
-  await removal.getByText(/接收镜头已移除/).waitFor()
-  const noSwitchedTarget = await applyReextract(removal, secondCanvas)
+  assert.match(removal.diff.visual_continuity_impacts.join(), /接收镜头已移除/)
+  const noSwitchedTarget = await applyReextract(removal)
   assert.ok(!noSwitchedTarget.document.storyboard.visual_continuity?.[afterId])
   const tampered = structuredClone(updated.document)
   Object.values(tampered.storyboard.visual_continuity[afterId].suspended.input_bindings)[0].subject_name = '与回执不一致'
@@ -419,10 +381,7 @@ try {
   })
   assert.equal(rejectedRestore.status, 422)
   assert.equal((await rejectedRestore.json()).data.code, 'INVALID_STORYBOARD_RESTORE')
-  const restoreResponse = page.waitForResponse(response => response.url().endsWith('/restore') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
-  const response = await restoreResponse
-  assert.ok(response.ok(), await response.text())
+  await undo(removal, secondCanvas)
   const restored = await poll(() => request(canvasUrl(secondCanvas)), item => item.document.storyboard.visual_continuity?.[afterId],
     'undo did not restore switched continuity')
   assert.deepEqual(restored.document.storyboard.visual_continuity[afterId], switched)
@@ -433,15 +392,15 @@ try {
   await dialog.waitFor({ state: 'hidden' })
   const paused = (await request(canvasUrl(secondCanvas))).document.storyboard.visual_continuity[afterId]
   assert.equal(paused.binding_id, null)
-  const pausedAfterReextract = await applyReextract(await openReextract('design', secondCanvas), secondCanvas)
+  const pausedAfterReextract = await applyReextract(await openReextract('design', secondCanvas))
   assert.deepEqual(pausedAfterReextract.document.storyboard.visual_continuity[afterId], paused)
   const afterPause = await request(canvasUrl(secondCanvas, '/cards/' + afterId + '/compile'))
   assert.equal(afterPause.video_media.frames.first, null)
   assert.equal(afterPause.video_media.subjects.length, 0)
   const deletePausedTarget = await openReextract('target', secondCanvas)
-  await deletePausedTarget.getByText(/接收镜头已移除.*暂停参考/).waitFor()
-  await applyReextract(deletePausedTarget, secondCanvas)
-  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+  assert.match(deletePausedTarget.diff.visual_continuity_impacts.join(), /接收镜头已移除.*暂停参考/)
+  await applyReextract(deletePausedTarget)
+  await undo(deletePausedTarget, secondCanvas)
   const restoredPause = await poll(() => request(canvasUrl(secondCanvas)), item => item.document.storyboard.visual_continuity?.[afterId]?.binding_id === null,
     'undo did not restore the exact inactive suspension')
   assert.deepEqual(restoredPause.document.storyboard.visual_continuity[afterId], paused)
