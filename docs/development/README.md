@@ -77,6 +77,7 @@
 - [画布验收独立于生成输入与助手会话（目标决策）](adr/0034-canvas-acceptance.md)
 - [章节画布按已确认的故事身份自动整合（已实施）](adr/0035-storyboard-identity-consolidation.md)
 - [章节分镜在首次确认划分时保留视频模型的初始选择（已实施）](adr/0036-storyboard-target-video-model.md)
+- [分镜流程草稿按创作者的操作分别保存生成依据（已确认，待实施）](adr/0037-storyboard-input-ownership.md)
 
 ## 开发与维护指南
 
