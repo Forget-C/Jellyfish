@@ -31,6 +31,7 @@ export type CanvasCheckReportRead = {
      */
     enabled_item_ids?: (Array<string> | null);
     product?: (CanvasCheckProduct | null);
+    joint_products?: Array<CanvasCheckProduct>;
     recheck?: (CanvasCheckRecheck | null);
     automatic?: boolean;
 };

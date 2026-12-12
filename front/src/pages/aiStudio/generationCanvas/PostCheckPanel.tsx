@@ -108,8 +108,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     }
   }
 
-  const report = reports.find(row => row.product && productKey(row.product) === selected)
-  const pending = reports.find(row => row.product && productKey(row.product) === selected && reportPending(row))
+  const report = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected)
+  const pending = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && reportPending(row))
   const selectedCategories = card.post_check_categories ?? postCategories.map(item => item.id)
   const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{pending ? uiText("正在检查所选产物") : fixed ? uiText("产物 1 份 · {{value1}} · 预计调用 {{estimated_calls}} 次", { value1: uiText(observationLabels[fixed.observation_method ?? 'text']), estimated_calls: fixed.estimated_calls }) : uiText("请选择具体产物")}{fixed?.reason && <small>{fixed.reason}</small>}</div>}>
       {pending ? <Button loading={cancelling} disabled={configDisabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void onCancel(pending.id)}>{uiText("取消本轮检查")}</Button>
@@ -144,7 +144,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
           onChange={checked => updateCard({ ...card, disabled_items: checked ? (card.disabled_items || []).filter(id => id !== item.id) : [...(card.disabled_items || []), item.id] })} />}<span>{item.label}</span></div>
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
-          const latest = reports.find(row => row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
+          const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
           return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={{ projectId, canvasId, disabled: configDisabled || cancelling, onReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}

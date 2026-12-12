@@ -42,7 +42,7 @@ export function CheckCardFace({ onOpen }: { onOpen: (trigger: HTMLElement) => vo
         : <Button variant="primary" loading={state.running} disabled={blocked || !ready} onClick={() => void state.run()}>{reports.some(report => !report.product) ? uiText("重新检查") : uiText("检查")}</Button>}
     </div>
     <Button variant="quiet" className="generation-check-post-link" onClick={event => {
-      if (post && post.basis.target_card_id !== state.targetId) state.openReport(post.id)
+      if (post && (post.joint_products?.length || post.basis.target_card_id !== state.targetId)) state.openReport(post.id)
       else { state.setTab('post'); if (post) state.setPostTarget({ reportId: post.id, serial: Date.now() }) }
       onOpen(event.currentTarget)
     }}>{uiText("生成后检查")}{state.automaticWaitExpired ? uiText(" · 自动报告待刷新") : ''}{post ? uiText(" · {{value1}}产物 {{value2}}：{{postStatus}}", { value1: post.basis.target_card_id !== state.targetId ? '原目标' : '', value2: post.product!.position + 1, postStatus: uiText(postStatus || '') }) : ''}</Button>

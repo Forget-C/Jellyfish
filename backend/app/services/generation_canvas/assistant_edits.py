@@ -30,7 +30,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.editable_fields import apply_text, editable_text, normalize_text
-from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
+from app.services.generation_canvas.allowed_cards import ALLOWED_CARD_TYPES
 from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
 from app.services.generation_canvas.assistant_structure import (
     append_candidate_edge, assistant_card_configuration, assistant_card_copy, preview_assistant_connection,
@@ -486,7 +486,7 @@ class CanvasAssistantEditDraft:
                 source = self.saved_cards.get(copy_of)
                 if source is None or source.type != card.type:
                     raise ToolException('请选择当前范围内同类型的原卡来新建副本。')
-            if not local.visible_document.project_id and card.type not in FREE_CARD_TYPES:
+            if card.type not in ALLOWED_CARD_TYPES:
                 raise ToolException(f'当前画布不允许创建 {CARD_TITLES[card.type]}')
             if copy_of:
                 source = type(source).model_validate(self.cards[source.id])

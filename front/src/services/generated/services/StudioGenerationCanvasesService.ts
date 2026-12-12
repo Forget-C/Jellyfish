@@ -13,6 +13,8 @@ import type { ApiResponse_CanvasDraftSaved_ } from '../models/ApiResponse_Canvas
 import type { ApiResponse_CanvasFileExportReady_ } from '../models/ApiResponse_CanvasFileExportReady_';
 import type { ApiResponse_CanvasFilePage_ } from '../models/ApiResponse_CanvasFilePage_';
 import type { ApiResponse_CanvasFileSelection_ } from '../models/ApiResponse_CanvasFileSelection_';
+import type { ApiResponse_CanvasJointChoices_ } from '../models/ApiResponse_CanvasJointChoices_';
+import type { ApiResponse_CanvasJointPreview_ } from '../models/ApiResponse_CanvasJointPreview_';
 import type { ApiResponse_CanvasModelCapability_ } from '../models/ApiResponse_CanvasModelCapability_';
 import type { ApiResponse_CanvasModelOptionDetail_ } from '../models/ApiResponse_CanvasModelOptionDetail_';
 import type { ApiResponse_CanvasModelOptionPage_ } from '../models/ApiResponse_CanvasModelOptionPage_';
@@ -39,6 +41,8 @@ import type { CanvasCreate } from '../models/CanvasCreate';
 import type { CanvasDraftSave } from '../models/CanvasDraftSave';
 import type { CanvasFileExportRequest } from '../models/CanvasFileExportRequest';
 import type { CanvasFrameConfirm } from '../models/CanvasFrameConfirm';
+import type { CanvasJointRequest } from '../models/CanvasJointRequest';
+import type { CanvasJointRun } from '../models/CanvasJointRun';
 import type { CanvasPostCheckRequest } from '../models/CanvasPostCheckRequest';
 import type { CanvasPrecheckRequest } from '../models/CanvasPrecheckRequest';
 import type { CanvasProcessingRetry } from '../models/CanvasProcessingRetry';
@@ -984,6 +988,104 @@ export class StudioGenerationCanvasesService {
             query: {
                 'project_id': projectId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Joint Choices
+     * 读取联合验收可选产物与当前镜头的连续制作顺序。
+     * @returns ApiResponse_CanvasJointChoices_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasJointChoices({
+        canvasId,
+        cardId,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasJointChoices_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/joint',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Joint Preview
+     * 仅核对用户选择的产物顺序、观察范围和预计调用。
+     * @returns ApiResponse_CanvasJointPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasJointPreview({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasJointRequest,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasJointPreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/joint/preview',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Joint Run
+     * 按确认的联合范围受理独立报告。
+     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasJointRun({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasJointRun,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/joint/runs',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
