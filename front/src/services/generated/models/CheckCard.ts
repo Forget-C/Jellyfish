@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { AcceptanceRequirement } from './AcceptanceRequirement';
 /**
- * 观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。
+ * 通过专用连线观察多张直连的生成卡和内容卡，报告不属于编辑文档。
  */
 export type CheckCard = {
     id: string;

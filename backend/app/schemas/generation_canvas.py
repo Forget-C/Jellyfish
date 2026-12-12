@@ -557,7 +557,7 @@ class ShotDesignCard(DesignCard):
 
 
 class CheckCard(CardDefinition):
-    """观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。"""
+    """通过专用连线观察多张直连的生成卡和内容卡，报告不属于编辑文档。"""
     type: Literal['review.check'] = 'review.check'
     name: str = ''
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)

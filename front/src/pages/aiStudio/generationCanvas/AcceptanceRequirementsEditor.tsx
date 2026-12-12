@@ -1,3 +1,4 @@
+import { AcceptanceCandidates, AcceptanceTargetCount } from './AcceptanceCandidates'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreOutlined } from '@ant-design/icons'
@@ -20,6 +21,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const [shotId, setShotId] = useState<string>()
   const review = card.type === 'review.check'
   const items = card.acceptance_requirements || []
+  const active = items.filter(item => item.enabled !== false && item.content.trim())
   const groups = document.cards?.filter((group): group is AcceptanceCriterionCard => group.type === 'direction.criterion') || []
   const save = (next: AcceptanceRequirement[]) => onChange({ ...card, acceptance_requirements: next })
   const list = useRef<HTMLDivElement>(null)
@@ -60,6 +62,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const shot = shots.find(item => item.id === shotId)
   const missing = shot?.productions?.some(item => !linked.has(item.model_card_id))
   const editor = <Flex ref={list} vertical gap="middle" data-design-field="acceptance_requirements">
+    {review && <AcceptanceCandidates used={active.length > 0} />}
     {review && <label>{uiText('验收卡名称')}<Input aria-label={uiText('验收卡名称')} disabled={disabled}
       value={(card as CheckCard).name} onChange={event => onChange({ ...card as CheckCard, name: event.target.value })} /></label>}
     {card.type === 'direction.criterion' && <details>
@@ -120,10 +123,9 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     {review && footer && createPortal(<div className="check-requirement-actions">
       <div>
         <span>{uiText('启用 {{enabled}} 条 · 共 {{total}} 条', {
-          enabled: items.filter(item => item.enabled !== false && item.content.trim()).length, total: items.length,
+          enabled: active.length, total: items.length,
         })}</span>
-        <span>{uiText('关联目标 {{count}} 张', { count: new Set(document.edges?.filter(edge =>
-          edge.target_card === card.id && edge.target_port === 'check_basis').map(edge => edge.source_card)).size })}</span>
+        <AcceptanceTargetCount />
       </div>
       <WorkbenchButton variant="quiet" disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
       <WorkbenchButton variant="primary" disabled={disabled} onClick={add}>{uiText('添加要求')}</WorkbenchButton>
