@@ -238,12 +238,13 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         prior = await db.execute(select(identity, Task.status, Task.result['review_draft']['shots']).where(
             Task.target_type == 'storyboard_draft', Task.target_id == draft.id, Task.status != 'cancelled', identity.in_(missing))
             .order_by(Task.created_at.desc(), Task.id.desc()))
+        stale = {}
         for scene_id, status, shots in prior:
-            if scene_id not in draft.stale_scene_ids:
-                draft.stale_scene_ids.append(scene_id)
+            stale[scene_id] = None
             if status == 'succeeded' and shots and scene_id not in draft.comparison_shots:
                 draft.comparison_shots[scene_id] = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
                                                      for shot in shots]
+        draft.stale_scene_ids = list(stale)
     if len(runs) > 1 and len(runs) == sum(scene.selected for scene in draft.scenes) and all(
             run.status == 'succeeded' for run in runs):
         draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
@@ -472,8 +473,9 @@ async def start_waiting(db, project_id, row):
     waiting = []
     suspended = storyboards.missing_continuity(row.scenes)
     for scene in draft.scenes:
-        if (scene.id not in row.waiting_authorizations or scene.id in tasks or not scene.selected
-                or scene.id in suspended or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes):
+        if scene.id not in row.waiting_authorizations or scene.id in tasks or not scene.selected:
+            continue
+        if scene.id in suspended or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes:
             continue
         previous = tasks.get(scene.predecessor_id)
         prior = await db.get(Task, previous) if previous else None
