@@ -25,6 +25,9 @@ from app.models.studio import Chapter
 from app.services.generation_canvas.model_options import default_video_option
 
 
+DELIVERY_STAGES = ('delivering', 'verifying')
+
+
 class EditorCommand(Contract):
     """打开及接管可改变编辑者，刷新只做核对。"""
 
@@ -42,7 +45,7 @@ class EditorAccess(Contract):
 
 def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
     """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
-    if row.stage == 'delivering':
+    if row.stage in DELIVERY_STAGES:
         raise HTTPException(409, '正在创建画布，草稿只读')
     if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
             and row.editor_window != db.info['storyboard_window']):
@@ -142,6 +145,8 @@ class DraftRead(DivisionEdit):
     raw_text: str
     canvas_id: str | None = None
     delivering: bool = False
+    verifying_delivery: bool = False
+    delivery_failed: bool = False
     delivered: bool = False
     delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
@@ -187,6 +192,15 @@ def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str
     return result
 
 
+def delivery_failed(row) -> bool:
+    """仅在交付范围及候选仍然相同时恢复重试入口。"""
+    request = row.delivery_request or {}
+    if row.stage != 'configure' or not request.get('failed'):
+        return False
+    selected = [(row.task_ids or {}).get(scene['id']) for scene in row.scenes if scene.get('selected', True)]
+    return set(selected) == set(request['task_ids'])
+
+
 def read_draft(row: StoryboardDraft) -> DraftRead:
     """版本只取决于本份草稿采用的正文。"""
     if row.stage == 'delivered':
@@ -196,8 +210,9 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      waiting_scene_ids=row.waiting_authorizations or [],
-                     revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage == 'delivering',
-                     stage='configure' if row.stage == 'delivering' else row.stage)
+                     revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
+                     verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
+                     stage='configure' if row.stage in DELIVERY_STAGES else row.stage)
 
 
 async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -331,6 +346,8 @@ class StoryboardDraftSummary(Contract):
     revision: int
     stage: Literal['division', 'configure']
     delivering: bool = False
+    verifying_delivery: bool = False
+    delivery_failed: bool = False
     progress: str | None = None
 
     analysis_status: str | None = None
@@ -340,7 +357,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
                                    StoryboardDraft.revision, StoryboardDraft.analysis_revision,
-                                   StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.scenes, StoryboardDraft.task_ids, StoryboardDraft.delivery_request).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
@@ -355,11 +372,13 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     summaries = []
     assets = None
     for row in drafts:
-        if row.stage == 'delivering':
+        if row.stage in DELIVERY_STAGES:
             summaries.append(StoryboardDraftSummary(id=row.id, name=row.name, stage='configure',
-                revision=row.revision, delivering=True, progress='正在创建画布…'))
+                revision=row.revision, delivering=True, verifying_delivery=row.stage == 'verifying',
+                progress='正在确认画布创建结果' if row.stage == 'verifying' else '正在创建画布…'))
             continue
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
+                                      delivery_failed=delivery_failed(row),
                                       analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
         suspended = missing_continuity(row.scenes)
@@ -384,6 +403,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                         assets = await WorkspaceService(db, project_id).assets(main_only=True)
                     if any(has_expired_asset(assets, objects) for objects in references):
                         stage = '参考已失效'
+            if item.delivery_failed and stage == '待创建画布':
+                stage = '重试创建'
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

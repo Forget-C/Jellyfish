@@ -245,17 +245,36 @@ async def test_storyboard_first_delivery(monkeypatch):
                         continue
                     wrong = {**accepted, 'canvas_id': uuid4().hex}
                     assert (await client.post(target, params=query, json=wrong)).status_code == 409
-                    (await client.post(target, params=query, json=accepted)).raise_for_status()
+                    # 两个窗口交错提交，受理响应丢失后只能核实该次请求。
+                    statuses = await asyncio.gather(*(client.post(target, params=query, json=accepted,
+                        headers={'X-Storyboard-Window': str(uuid4())}) for _ in range(2)))
+                    assert sorted(response.status_code for response in statuses) == [200, 409]
+                    check = path + '/delivery-check'
+                    assert (await client.post(check, params=query, json=wrong)).status_code == 409
+                    pending = (await client.post(check, params=query, json=accepted)).raise_for_status().json()['data']
+                    assert pending['verifying_delivery']
                     pending = (await client.get(path, params=query)).json()['data']
                     assert pending['delivering'] and not pending['delivered']
                     assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
                     assert (await client.post(target, params=query, json=accepted)).status_code == 409
                     await worker.tick()
-                    latest = (await client.get(path, params=query)).json()['data']
+                    latest = (await client.post(check, params=query, json=accepted)).raise_for_status().json()['data']
+                    assert not latest['verifying_delivery']
+                    # 已落库的首次回执即使响应未读，也能通过原请求重放。
+                    await client.post(target, params=query, json=accepted)
+                    receipts = [(await client.post(target, params=query, json=accepted)).raise_for_status().json()['data']
+                                for _ in range(2)]
+                    assert receipts[0] == receipts[1]
+                    assert receipts[0]['canvas_id'] == state['canvas_id'] and receipts[0]['revision'] == 1
+                    assert latest['delivered_tasks'] == {'rain': run['task_id']}
                     assert latest['delivered'] and latest['canvas_id'] == state['canvas_id']
                     doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
                     assert doc['storyboard']['scenes'][0]['task_id'] == run['task_id']
                     assert not any(card.get('text') == '迟到修改' for card in doc['cards'])
+                    assert [card['text'] for card in doc['cards'] if card['type'] == 'content.basis'] == [raw]
+                    assert set(doc['storyboard']['scenes'][0]['shot_ids']) == {
+                        shot['shot_id'] for shot in doc['storyboard']['shots']}
+                    assert len(doc['storyboard']['shots']) == 1
                     total += 1
                     continue
                 if not index:

@@ -10,7 +10,7 @@ import { buildFileDownloadUrl } from '../../../assets/utils'
 import { Alert, Button, Image, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type GenerationRequest, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -28,7 +28,7 @@ type Props = {
   chapterId: string
   draft: DraftRead
   progress: boolean
-  onDelivering: (pending: boolean) => void
+  onDeliver: (requestBody: DeliveryRequest) => Promise<void>
   onDirty: (dirty: boolean) => void
   onUpdate: (value: DraftRead, started?: boolean) => void
   cross?: boolean
@@ -37,7 +37,7 @@ type Props = {
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDelivering, onDirty, onUpdate, onContext, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
@@ -56,7 +56,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const dirty = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
-  const [retrySave, setRetrySave] = useState(false)
+  const retrySave = !!draft.delivery_failed && ready
   const draftId = draft.id
   const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
@@ -76,7 +76,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     try {
       const { data } = await send()
-      if (data) { onUpdate(data, started); setRetrySave(false); return true }
+      if (data) { onUpdate(data, started); return true }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -125,32 +125,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const select = (checked: boolean, sceneId?: string) => {
     saveScenes(draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene))
   }
-  const mounted = useRef(false)
-  useLayoutEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [draftId])
   const deliver = async () => {
     if (busy || !draft.runs) return
     setBusy(true)
     setError('')
     setDiscardOpen(false)
-    onDelivering(true)
     try {
-      const { data } = await StudioChaptersService.deliverChapterStoryboard({
-        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), choices,
-          defer: true, canvas_id: draft.canvas_id, discard_edits_version: discardOpen ? temporary.inputs.version : undefined },
-      })
-      if (mounted.current) onUpdate(data ? { ...draft, delivered: true, canvas_id: data.canvas_id }
-        : { ...draft, delivering: true })
+      await onDeliver({ revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), choices,
+        defer: true, canvas_id: draft.canvas_id, discard_edits_version: discardOpen ? temporary.inputs.version : undefined })
     } catch (cause) {
-      const { data } = await StudioChaptersService.storyboardDraft(location).catch(() => ({ data: null }))
-      if (!mounted.current || !data) return
-      onUpdate(data)
-      if (data.delivering || data.delivered) return
-      setRetrySave(true)
       setError(apiErrorMessage(cause))
-    } finally { onDelivering(false); setBusy(false) }
+    } finally { setBusy(false) }
   }
   const answer = (run: SceneRun, action: StoryboardAnswer['action']) => {
     const question = run.question
@@ -178,11 +163,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {generateLabel}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
-        {ready && !draft.delivering && <span role="status">{uiText("待创建画布")}</span>}
-        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : uiText("创建画布")}
+        {ready && !retrySave && !draft.delivering && <span role="status">{uiText("待创建画布")}</span>}
+        <Button type="primary" aria-label={retrySave ? uiText("重试创建") : uiText("创建画布")}
           loading={submitting || draft.delivering} disabled={busy || !ready}
           onClick={() => unsavedShots.length ? setDiscardOpen(true) : void deliver()}>
-          {retrySave ? uiText("重试保存") : uiText("创建画布")}
+          {retrySave ? uiText("重试创建") : uiText("创建画布")}
         </Button>
       </Space>}
     </>, actions)}

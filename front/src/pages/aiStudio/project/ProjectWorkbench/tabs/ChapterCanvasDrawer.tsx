@@ -251,8 +251,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDelivering={editor.setPosting} temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
-              onDirty={setDirty} progress={step === 'progress'} actions={actions}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
+              onDirty={setDirty} progress={step === 'progress'} actions={editor.verifying ? null : actions}
               cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {

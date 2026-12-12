@@ -534,6 +534,14 @@ async def read_control():
 async def set_control(body: dict = Body(...)):
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
+    if 'reject_canvas_receipts' in body and not database_url:
+        # 让隔离存储在最后一次写入时拒绝回执，应用和 Worker 仍走真实事务与回滚。
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('DROP TRIGGER IF EXISTS reject_canvas_receipts')
+            if body['reject_canvas_receipts']:
+                await connection.exec_driver_sql('''
+                    CREATE TRIGGER reject_canvas_receipts BEFORE INSERT ON generation_canvas_save_receipts
+                    BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END''')
     if body.get('expire_events'):
         from sqlalchemy import delete
         from app.models.generation_canvas import CanvasEvent

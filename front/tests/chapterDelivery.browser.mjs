@@ -287,13 +287,15 @@ try {
   await drawer.getByText('待创建画布', { exact: true }).waitFor()
   await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
   await button('创建画布').click()
-  await button('重试保存').waitFor()
-  assert.equal((await request(address + query)).runs[0].task_id, draft.runs[0].task_id)
+  await button('重试创建').waitFor()
+  const retryDraft = await request(address + query)
+  assert.equal(retryDraft.runs[0].task_id, draft.runs[0].task_id)
+  body.revision = retryDraft.revision
   await page.route('**/storyboard-drafts/*/deliver?*', async route => {
     assert.ok((await route.fetch()).ok())
     await route.abort()
   }, { times: 1 })
-  await button('重试保存').click()
+  await button('重试创建').click()
   await page.waitForURL('**/canvases/' + draft.canvas_id)
   await page.getByText('章节原文', { exact: true }).first().waitFor()
   taskUrl.searchParams.set('step', 'division')
