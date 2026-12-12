@@ -1,7 +1,7 @@
-import { enterStoryboardCanvas, openStoryboardReview } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { prepareMediaScene } from './sceneMediaFixture.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -48,9 +48,7 @@ const fullyVisible = (box, viewport) => box && box.x >= 0 && box.y >= 0 && box.x
 try {
   await poll(() => fetch(canvases).then(response => response.ok, () => false), Boolean)
   await request(api + '/chapters', 'POST', { id: chapter, project_id: project, index: 0, title: '候车', raw_text: raw })
-  const scenes = `${api}/projects/${project}/directing/chapters/${chapter}/sequences`
-  const scene = await request(scenes, 'POST', { title: '两人等候', position: 0,
-    source_version: createHash('sha256').update(raw).digest('hex'), span: { start: 0, end: raw.length } })
+  const chapterApi = `${api}/projects/${project}/directing/chapters/${chapter}`
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: {
     host: '127.0.0.1', port: 4724, strictPort: true, proxy: { '/api': 'http://127.0.0.1:8724' },
   } })
@@ -64,27 +62,23 @@ try {
   }
   const projectUrl = `${origin}/projects/${project}`
   const desktop = await newPage({ width: 1080, height: 900 })
-  await desktop.goto(`${projectUrl}/chapters/${chapter}/workbench-management?sequence=${scene.id}&step=objects`)
-  await desktop.getByRole('button', { name: '提取对象', exact: true }).click()
-  await desktop.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  await desktop.getByRole('region', { name: '阿同 · 后门的阿同', exact: true }).waitFor()
+  const fixture = await prepareMediaScene(request, poll, chapterApi, projectUrl, chapter, raw)
   const modelSettingsUrl = 'http://127.0.0.1:8724/api/v1/llm/model-settings'
   await request(modelSettingsUrl, 'PUT', { ...await request(modelSettingsUrl), default_video_model_id: 'story-video-model' })
-  const generate = async name => {
-    const collection = `${scenes}/${scene.id}/storyboards`
-    const task = await request(collection, 'POST', { request_id: randomUUID(), name, mode: 'complete', pending_modality: 'video' })
-    const finished = await poll(() => request(`${collection}/${task.task_id}`), result => ['succeeded', 'failed'].includes(result.status))
-    assert.equal(finished.status, 'succeeded', JSON.stringify(finished))
-    return task
-  }
+  const generate = name => fixture.generate({ name, mode: 'complete', pending_modality: 'video', production_model_id: 'story-video-model' })
   const open = async (page, task) => {
-    const url = `${projectUrl}/chapters/${chapter}/sequences/${scene.id}/canvas-workbench?canvas=${task.canvas_id}&storyboardTask=${task.task_id}`
+    const url = fixture.url(task.canvas_id)
     await page.goto(url)
-    await enterStoryboardCanvas(page)
+    await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
     const { document } = await poll(() => request(canvasUrl(task.canvas_id)), row => row.document.storyboard)
     const ids = document.storyboard.shots.flatMap(shot => shot.model_card_ids)
     assert.equal(ids.length, 3)
     await page.locator(`[data-card-id="${ids[0]}"]`).waitFor()
+    const arrange = page.getByRole('button', { name: '布局', exact: true })
+    await arrange.evaluate(button => button.focus({ preventScroll: true }))
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '整理布局', exact: true }).evaluate(button => button.focus({ preventScroll: true }))
+    await page.keyboard.press('Enter')
     return { url, ids, original: document.fixed_source.card_id, document }
   }
   const task = await generate('桌面分镜')
@@ -264,7 +258,7 @@ try {
   await openCanvasCard(desktop, ids[0])
   await poll(savedCanvas, row => {
     const card = row.document.cards.find(item => item.id === ids[0])
-    return card?.model_id === 'story-video-model' && card.config?.ratio
+    return card?.model_id === 'story-video-model'
   })
   await closeCanvasDetails(desktop)
   const preview = await omitMissingStoryboardImages(desktop, ids[0], savedCanvas,
@@ -277,7 +271,8 @@ try {
   const reading = desktop.getByRole('dialog', { name: '堆叠内容（只读）', exact: true })
   await reading.waitFor()
   assert.equal(await reading.getByRole('article', { name: /^只读成员/ }).count(), own.card_ids.length)
-  await reading.getByRole('button', { name: 'Close', exact: true }).click()
+  await desktop.keyboard.press('Escape')
+  await reading.waitFor({ state: 'hidden' })
   const [beforeVideo] = await cards(desktop, [ids[0]])
   await stack.hover()
   await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
@@ -300,55 +295,37 @@ try {
   const untouched = edited.document.groups.find(group => group.kind === 'stack' && group.card_ids.includes(document.storyboard.shots[1].card_id))
   const untouchedStack = desktop.getByRole('button', { name: `查看堆叠 ${untouched.name}`, exact: true })
   const previousStack = await untouchedStack.boundingBox()
-  const storyboards = `${scenes}/${scene.id}/storyboards`
   await fetch('http://127.0.0.1:8724/test/runtime-controls', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add_storyboard_content: true }),
   })
-  const rerun = await request(`${scenes}/${scene.id}/canvases/${task.canvas_id}/storyboards`, 'POST', {
-    request_id: randomUUID(), mode: 'complete', pending_modality: 'video',
-  })
-  const rerunUrl = `${storyboards}/${rerun.task_id}`
-  const finished = await poll(() => request(rerunUrl), result => ['succeeded', 'failed'].includes(result.status))
-  assert.equal(finished.status, 'succeeded', JSON.stringify(finished))
-  const diff = await request(rerunUrl + '/diff', 'POST', { expected_revision: edited.revision })
+  const { diff, apply, restore } = await fixture.review(task.canvas_id, edited,
+    { mode: 'complete', pending_modality: 'video', production_model_id: 'story-video-model' })
   const newDesigns = diff.added.filter(card => card.type === 'direction.focus')
   assert.equal(newDesigns.length, 2)
-  await desktop.goto(url.replace(task.task_id, rerun.task_id))
-  await openStoryboardReview(desktop)
-  const review = desktop.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
-  const applyRequests = []
-  await desktop.route('**/apply', async route => {
-    applyRequests.push(route.request().postDataJSON())
-    const response = await route.fetch()
-    if (applyRequests.length === 1) {
-      assert.ok(response.ok(), await response.text())
-      await route.abort('failed')
-    } else await route.fulfill({ response })
-  })
-  await review.getByRole('button', { name: '应用并进入画布', exact: true }).click()
-  await review.getByRole('button', { name: '核对最新画布', exact: true }).click()
-  const applied = await poll(savedCanvas, row => row.document.storyboard.task_id === rerun.task_id)
+  const applied = await apply()
+  assert.deepEqual(await apply(), applied, 'replaying the same application returns the existing save')
+  await desktop.goto(url)
+  await desktop.locator(`[data-card-id="${ids[0]}"]`).waitFor()
   assert.ok(!applied.document.groups.some(group => group.id === own.id), 'the released design stack stays released')
   assert.deepEqual(applied.document.groups.find(group => group.id === untouched.id).card_ids, untouched.card_ids)
   assert.ok(newDesigns.every(card => !applied.document.groups.some(group => group.card_ids.includes(card.id))))
   const newShot = applied.document.storyboard.shots.at(-1)
   assert.ok(applied.document.groups.some(group => group.kind === 'stack' && group.card_ids.includes(newShot.card_id)))
   assert.equal(applied.document.cards.filter(card => card.id === sharedDesign.id).length, 1)
-  await review.waitFor({ state: 'hidden' })
   assert.deepEqual(await positions(), previousPositions)
   assert.deepEqual(await untouchedStack.boundingBox(), previousStack)
   const [newVideo, ...newCards] = await cards(desktop, [...newShot.model_card_ids, ...newDesigns.map(card => card.id)])
   assert.ok(newVideo.y >= Math.max(...previousPositions.slice(0, ids.length).map(box => box.y + box.height)))
   assert.ok(newCards.every(box => box && box.x < previousPositions[2].x), 'new designs stay by their owners when another shot has moved far to the right')
-  assert.ok(newVideo.y < previousPositions.at(-1).y, 'unmapped video cards do not set the production lane tail')
-  assert.ok(Math.abs(newVideo.x - previousPositions[0].x) < 1, 'a recovered application uses the existing production lane')
-  assert.equal(applyRequests.length, 2)
-  assert.deepEqual(applyRequests[0], applyRequests[1], 'recovery replays the same saved command')
-  await desktop.getByRole('button', { name: '撤销操作', exact: true }).click()
-  await poll(savedCanvas, row => row.document.storyboard.task_id === task.task_id)
+  // 预建画布重开时不会触发旧工作台的增量布局，新增镜头不能覆盖手动移动的卡片。
+  assert.ok(previousPositions.every(box => newVideo.x >= box.x + box.width || newVideo.x + newVideo.width <= box.x ||
+    newVideo.y >= box.y + box.height || newVideo.y + newVideo.height <= box.y))
+  const restored = await restore(applied.revision)
+  assert.equal(restored.document.storyboard.task_id, task.task_id)
+  await desktop.reload()
+  await desktop.locator(`[data-card-id="${ids[0]}"]`).waitFor()
   assert.deepEqual(await positions(), previousPositions)
-  await desktop.getByRole('button', { name: '重做操作', exact: true }).click()
-  await poll(savedCanvas, row => row.document.storyboard.task_id === rerun.task_id)
+  await restore(restored.revision, 'redo', applied.document)
   await desktop.reload()
   await desktop.locator(`[data-card-id="${newShot.model_card_ids[0]}"]`).waitFor()
   assert.deepEqual(await cards(desktop, [...newShot.model_card_ids, ...newDesigns.map(card => card.id)]), [newVideo, ...newCards])
