@@ -121,6 +121,13 @@ try {
   assert.equal(await report.getByText('验收标准已变化，原结论待复核', { exact: true }).count(), 0)
   const history = await request(storyboardCanvasApi(base, canvas.id, `/checks/check/reports`))
   assert.equal(history[0].product.run_id, original.run_id)
+  await editor.getByText('检查模型 · controlled-text', { exact: true }).waitFor()
+  const filter = report.getByRole('combobox', { name: '检查记录筛选' })
+  for (const label of ['生成前', '生成后']) {
+    await filter.click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: label }).click()
+    if (label === '生成前') await report.getByText('暂无此范围的检查记录').waitFor()
+  }
   const tasks = await request(`${api}/api/v1/film/tasks?project_id=canvas-project`)
   const sources = tasks.items.map(task => task.source).filter(source => source?.canvas_id === canvas.id)
   assert.equal(sources.find(source => source.run_id === original.run_id)?.chapter_id, chapter.id)
@@ -131,6 +138,8 @@ try {
   assert.deepEqual((await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs, currentBefore)
   assert.equal((await request(controlUrl)).check_calls.length, 1, 'changing selection does not call the model')
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
+  await report.getByText('生成后', { exact: true }).waitFor()
+  await report.getByText('第一段第二段第三段', { exact: true }).filter({ visible: true }).waitFor()
   await report.getByRole('button', { name: '补充说明后重新检查', exact: true }).click()
   const lead = report.getByRole('textbox', { name: '本次复核说明', exact: true })
   await lead.fill('请重新核对原产物第三段')
