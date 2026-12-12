@@ -29,5 +29,15 @@
     "skills/productivity/to-questionnaire",
     "skills/productivity/wait-what",
     "skills/productivity/writing-for-agents"
-  ]
+  ],
+  "pathRefs": {
+    "skills/engineering/code-review": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/codebase-design": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/domain-modeling": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/prototype": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/research": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/tdd": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/wizard": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/productivity/grilling": "26fa27ad68141638ee4bc87a99b37dbca79a13da"
+  }
 }
