@@ -1,3 +1,4 @@
+import { WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
@@ -276,9 +277,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const generateLabel = !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余分镜（{{count}} 场）", { count: starting.length })
       : uiText("生成分镜（{{count}} 场）", { count: starting.length })
-  const blockers = (label: string, primary = false) =>
-    <Dropdown trigger={['click']} disabled={!blockedScenes.length} menu={{
-      'aria-label': label, className: 'storyboard-blockers', items: blockedScenes.flatMap(scene => Object.entries(draft.scene_blockers?.[scene.id] ?? {}).map(([kind, reason]) => {
+  const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false) =>
+    <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
+      'aria-label': label, className: 'storyboard-blockers', items: scenes.flatMap(scene => Object.entries(draft.scene_blockers?.[scene.id] ?? {}).map(([kind, reason]) => {
         const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
         const target = previous || scene
         const control = previous ? 'storyboard-scene' : kind === 'references' ? 'context' : kind
@@ -286,7 +287,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           onClick: () => leaveNote(target.id, control + '-' + target.id) }
       })),
     }}>
-      <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!blockedScenes.length} aria-label={label}>{label}</Button>
+      <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={label}>
+        {compact ? <WarningOutlined /> : label}
+      </Button>
     </Dropdown>
   const group = (label: string, scenes: DraftScene[], reason?: (scene: DraftScene) => string, name = label) =>
     <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
@@ -374,7 +377,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
+        <StoryboardRange warning={scene => draft.blocked_scenes?.[scene.id] &&
+          blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
             {group(uiText("立即") + ' ' + pending.length, pending, undefined, uiText("立即生成") + ' ' + pending.length)}
