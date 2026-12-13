@@ -87,7 +87,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         current['document']['cards'][0]['prompt']['segments'][0]['text'] = '本地刚修改的内容'
     if mode == 'incomplete':
         args['run_id'] = 'not-enough'
-    sent, calls = [], []
+    sent, calls, history = [], [], []
     original = httpx.AsyncClient.send
 
     async def respond(transport, request, **kwargs):
@@ -99,6 +99,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         seen = [item for item in body['messages'] if item['role'] == 'tool']
         if seen and 'keys' in args:
             review = next(card for card in json.loads(seen[0]['content'])['cards'] if card['id'] == 'check')
+            history.extend(review.get('recent_reports', []))
             observed_keys = [entry['key'] for entry in review.get('check_plans', []) if entry['stage'] == args['stage']]
             if not all(key in observed_keys for key in args['keys']):
                 args['keys'] = []
@@ -250,6 +251,19 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         assert len(calls) == sum(entry['estimated_calls'] for entry in plan if not entry.get('reason'))
         if mode in ('materials', 'partial', 'cancel_partial'):
             assert [row['text'] for row in calls[0]['materials']] == ['动作second', '动作first']
+        if mode == 'batch':
+            before = (await client.get(url + '/checks/check/reports')).json()['data']
+            args['keys'] = args['keys'][:1]
+            again = await observe_canvas_turn(client, url, json={'request_id': 'again', 'text': '按当前材料和要求重验第一份',
+                'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['check']}})
+            assert {item['report_id'] for item in history} == {report['id'] for report in before}
+            assert again.event['type'] == 'question.asked' and '预计调用 1 次' in again.detail['question']['text']
+            assert (await client.get(url + '/checks/check/reports')).json()['data'] == before
+            answer = {'question_id': again.detail['question']['id'], 'answer': '确认验收'}
+            assert (await client.post(session + '/turns/again/answer', json=answer)).status_code == 202
+            await wait_for_chat_event(client, session, 'again', 'turn.completed')
+            fresh, *retained = (await client.get(url + '/checks/check/reports')).json()['data']
+            assert retained == before and fresh['id'] not in {row['id'] for row in before}
         if mode == 'after':
             assert calls[0]['output_text'] == '固定文字产物'
         return
@@ -272,7 +286,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         worker.text_pool.shutdown(wait=False)
         return
     queued, = (await client.get(url + '/checks/check/reports')).json()['data']
-    assert queued['scope'] == 'item' and queued['executions'][0]['status'] == 'queued'
+    assert queued['scope'] == ('all' if mode == 'quality' else 'item') and queued['executions'][0]['status'] == 'queued'
     assert queued['id'] in done['detail']['reply']
     assert (await client.post(session + '/reset', json={'conversation_generation': 0})).is_success
     try:
