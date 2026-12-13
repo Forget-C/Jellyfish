@@ -675,6 +675,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
               <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} disabled={busy || supplement !== undefined}
+                onUpdate={onUpdate} setBusy={setBusy}
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
