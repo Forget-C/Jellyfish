@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-object-filters-', port: 4924, apiPort: 8924, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  const capture = name => page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
   const id = crypto.randomUUID()
   const path = studio + '/chapters/filters/storyboard-drafts/' + id
   const query = '?project_id=canvas-project'
@@ -28,6 +30,7 @@ try {
   const cards = section.getByRole('article')
   await cards.first().waitFor()
   assert.equal(await cards.count(), 12)
+  await capture('full-page')
   const pager = section.getByRole('navigation', { name: '本场对象分页' })
   const frame = await pager.boundingBox()
   const firstCard = await cards.first().boundingBox()
@@ -35,6 +38,7 @@ try {
   assert.ok(lastCard.y + lastCard.height < frame.y)
   await button('下一页').click()
   assert.equal(await cards.count(), 8)
+  await capture('last-page')
   assert.deepEqual(await cards.first().boundingBox(), firstCard)
   assert.deepEqual(await pager.boundingBox(), frame)
   await button('上一页').click()
@@ -102,6 +106,7 @@ try {
   assert.equal(await section.getByRole('article').count(), 5)
   await saved(() => all.check())
   for (const n of [3, 4]) await saved(() => section.getByLabel('选择人物' + n).uncheck())
+  const filteredFrame = await section.boundingBox()
   await button('筛选（1）').click()
   const sheet = page.getByRole('group', { name: '筛选', exact: true })
   await sheet.getByRole('combobox', { name: '全部关联' }).click()
@@ -111,6 +116,8 @@ try {
   await page.getByText('有参考图', { exact: true }).last().click()
   await button('筛选（3）').click()
   await section.getByText('没有匹配的对象').waitFor()
+  assert.deepEqual(await section.boundingBox(), filteredFrame)
+  await capture('no-matches')
   assert.equal(await adopt.innerText(), '确认采用（3）')
   assert.ok(await adopt.isEnabled())
   await button('清除筛选').click()
@@ -180,10 +187,15 @@ try {
   assert.deepEqual((await request(path + query)).contexts.all.objects.map(item => item.name), ['人物0', '人物1', '人物2', '道具12', '道具13'])
   await page.setViewportSize({ width: 375, height: 768 })
   await button('跨场对象').waitFor({ state: 'hidden' })
+  await cards.nth(1).waitFor({ state: 'hidden' })
+  const onlyCard = await cards.first().boundingBox()
+  assert.ok(onlyCard.y + onlyCard.height < (await pager.boundingBox()).y)
+  await capture('mixed-tabs')
   const adoptedTab = await section.getByRole('tab', { name: '已采用 5' }).boundingBox()
   const menu = await button('更多操作').boundingBox()
   assert.ok(Math.abs(adoptedTab.y + adoptedTab.height / 2 - menu.y - menu.height / 2) < 3, JSON.stringify({ adoptedTab, menu }))
   await page.setViewportSize({ width: 1280, height: 800 })
+  await cards.nth(5).waitFor()
   await originCard.focus()
   await button('跨场对象').click()
   const globalButton = name => page.getByRole('button', { name, exact: true })
@@ -215,6 +227,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 680 })
   await pager.getByText('6 / 6').waitFor()
   assert.equal(await cards.count(), 1)
+  await capture('single-card')
   await button('更多操作：新人物').click()
   await page.getByRole('menuitem', { name: '移除对象' }).click()
   await globalButton('确认移除').click()

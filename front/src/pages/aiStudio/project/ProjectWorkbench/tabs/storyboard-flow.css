@@ -30,6 +30,14 @@
   #storyboard-config .resource-editor-page-actions { flex-basis: calc(50% + 132px); }
   .storyboard-steps { margin-right: auto; }
 }
+@container (max-width: 1439px) {
+  .storyboard-steps:lang(en) > .ant-btn:not(.storyboard-step-menu) { display: none; }
+  .storyboard-steps:lang(en) > span { display: inline-flex; }
+  .storyboard-steps:lang(en) { margin-right: auto; }
+}
+@container (max-width: 479px) {
+  .storyboard-step-menu:lang(en) .storyboard-step-title { display: none; }
+}
 @container (max-width: 1039px) {
   .storyboard-steps > .ant-btn:not(.storyboard-step-menu) { display: none; }
   .storyboard-steps > span { display: inline-flex; }

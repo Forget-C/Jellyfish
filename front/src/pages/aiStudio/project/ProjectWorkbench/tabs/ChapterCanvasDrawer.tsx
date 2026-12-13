@@ -236,7 +236,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onClick: ({ key }) => chooseStep(key),
         }}>
           <Button className="storyboard-step-menu" aria-label={`${current + 1}/3 ${steps[current].label}`}>
-            {current + 1}/3 {steps[current].label}
+            {current + 1}/3 <span className="storyboard-step-title">{steps[current].label}</span>
           </Button>
         </StoryboardMenu>
       </nav>}
