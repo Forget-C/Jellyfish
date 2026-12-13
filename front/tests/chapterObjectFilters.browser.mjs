@@ -6,7 +6,7 @@ const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-object-filters-', port: 4924, apiPort: 8924, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
-  const page = await device()
+  const page = await device({ viewport: { width: 1440, height: 900 } })
   const id = crypto.randomUUID()
   const path = studio + '/chapters/filters/storyboard-drafts/' + id
   const query = '?project_id=canvas-project'
@@ -25,6 +25,38 @@ try {
   const button = name => section.getByRole('button', { name, exact: true })
   await button('提取对象').click()
   await section.getByText('待采用 20', { exact: true }).waitFor()
+  const cards = section.getByRole('article')
+  await cards.first().waitFor()
+  assert.equal(await cards.count(), 12)
+  const pager = section.getByRole('navigation', { name: '本场对象分页' })
+  const frame = await pager.boundingBox()
+  const firstCard = await cards.first().boundingBox()
+  const lastCard = await cards.last().boundingBox()
+  assert.ok(lastCard.y + lastCard.height < frame.y)
+  await button('下一页').click()
+  assert.equal(await cards.count(), 8)
+  assert.deepEqual(await cards.first().boundingBox(), firstCard)
+  assert.deepEqual(await pager.boundingBox(), frame)
+  await button('上一页').click()
+  for (const [target, columns] of [[521, 1], [535, 2], [789, 2], [807, 3]]) {
+    for (let i = 0; i < 6; i++) {
+      const difference = target - (await section.boundingBox()).width
+      if (Math.abs(difference) < 0.5) break
+      await page.setViewportSize({ width: Math.round(page.viewportSize().width + difference), height: 900 })
+    }
+    const width = (await section.boundingBox()).width
+    assert.ok(Math.abs(width - target) <= 10, JSON.stringify({ target, width }))
+    assert.equal(width < 528 ? 1 : width < 798 ? 2 : 3, columns)
+    const positions = await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x))
+    assert.equal(new Set(positions).size, columns)
+  }
+  await page.setViewportSize({ width: 1024, height: 440 })
+  await cards.nth(1).waitFor({ state: 'hidden' })
+  await cards.first().scrollIntoViewIfNeeded()
+  assert.ok(await cards.first().evaluate(node => node.getBoundingClientRect().bottom <= innerHeight))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await cards.nth(5).waitFor()
+  await cards.nth(6).waitFor({ state: 'hidden' })
   const all = section.getByRole('checkbox', { name: '全选可采用对象' })
   const adopt = button('确认采用')
   const filter = async (n, kind) => {
