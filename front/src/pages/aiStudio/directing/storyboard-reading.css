@@ -13,7 +13,7 @@
 .storyboard-reading article[data-excluded=true] { color: var(--app-text-secondary); }
 .storyboard-reading article small { display: block; }
 .storyboard-reading article p { white-space: pre-wrap; margin: 4px 0; }
-.storyboard-reading article button {
+.storyboard-reading article > button:not(.ant-btn) {
   display: block;
   width: 100%;
   text-align: start;

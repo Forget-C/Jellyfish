@@ -21,8 +21,8 @@ export function notesChanged(before: DraftShootingNote[], after: DraftShootingNo
   return applied(before) !== applied(after)
 }
 
-export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onChange }: {
-  projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene
+export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange, onAdd, changed }: {
+  projectId: string; chapterId: string; draft: DraftRead; changed: boolean; onAdd: (note: DraftShootingNote) => void
   notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
 }) {
   const uiText = useUiText()
@@ -71,7 +71,7 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
     } catch (cause) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
   }
   const add = (scope?: DraftShootingNote['scope']) => {
-    onChange([...notes, { id: crypto.randomUUID(), choice: 'adopt', source: 'user', text: '', scope }])
+    onAdd({ id: crypto.randomUUID(), choice: 'adopt', source: 'user', text: '', scope })
   }
   const select = () => {
     const input = source.current
@@ -125,8 +125,7 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
   return <>
     <Space wrap>
       <Button loading={busy} onClick={() => void analyze()}>{uiText("分析全章解释")}</Button>
-      <Button onClick={() => add()}>{uiText("添加全章解释")}</Button>
-      <Button onClick={event => read(event.currentTarget, 'select')}>{uiText("添加选段解释")}</Button>
+      <Button disabled={changed} onClick={event => read(event.currentTarget, 'select')}>{uiText("添加选段解释")}</Button>
       <span>{uiText("可跳过")}</span>
     </Space>
     {(error || analysis?.error) && <Alert type="error" message={error || analysis?.error} />}
@@ -172,29 +171,9 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
         {uiText("已忽略")} · {note.text}
         <Button type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
       </p>
-      const update = (change: Partial<DraftShootingNote>) => onChange(notes.map(item => item === note ? { ...item, ...change } : item))
-      const excluded = note.excluded || []
-      const omit = excluded.includes(scene.id)
-      const applies = draft.scenes.filter(item => intersects(note, item) && !excluded.includes(item.id))
-      return <div key={note.id} style={{ marginBlock: 12 }}>
+      return <div key={note.id}>
         {note.source === 'check' && note.excerpt && !note.scope && <p>{uiText("原文依据")} · {note.excerpt}</p>}
-        <p>{uiText("适用场次")} · {applies.map(item => item.title).join('、') || uiText("无")}</p>
-        <Space wrap>
-          {note.scope ? Array.from(draft.raw_text).slice(note.scope.start, note.scope.end).join('') : uiText("全章")}
-          <Button type="link" onClick={event => locate(event.currentTarget, note.scope)}>{uiText("定位原文")}</Button>
-          <Button type="text" danger onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("移除解释")}</Button>
-        </Space>
-        <Input.TextArea aria-label={uiText("解释内容")} rows={2} maxLength={10000} value={note.text}
-          onChange={event => update({ text: event.target.value })} />
-        <Space wrap>
-          {(['adopt', 'delegate', 'skip'] as const).map(choice =>
-            <Button key={choice} type={note.choice === choice ? 'primary' : 'default'} onClick={() => update({ choice })}>
-              {{ adopt: uiText("采用解释"), delegate: uiText("交由生成设计"), skip: uiText("忽略") }[choice]}
-            </Button>)}
-          {intersects(note, scene) ? <Button disabled={note.choice === 'skip'} onClick={() =>
-            update({ excluded: omit ? excluded.filter(id => id !== scene.id) : [...excluded, scene.id] })}>
-            {omit ? uiText("恢复本场") : uiText("本场排除")}</Button> : uiText("不适用于本场")}
-        </Space>
+        <Input.TextArea readOnly aria-label={uiText("解释内容")} rows={2} value={note.text} />
       </div>
     })}
   </>
