@@ -13,7 +13,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Select, Space } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -226,7 +226,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const changed = scenes.filter((scene, i) => scene.predecessor_id !== draft.scenes[i].predecessor_id ||
       scene.continuity_text !== draft.scenes[i].continuity_text ||
       (scene.predecessor_id && scene.continuity_text && toggled.has(scene.predecessor_id)))
-    if (!await confirmImpact(changed.map(item => item.id), toggled)) return false
+    if (!await confirmImpact(changed.map(item => item.id), toggled, undefined, scenes)) return false
     return autosave(scenes, 'configure')
   }
   const saveContinuity = async (scene: DraftScene, text: string) => {
@@ -377,7 +377,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange warning={scene => draft.blocked_scenes?.[scene.id] &&
+        <StoryboardRange saveScenes={saveScenes} warning={scene => draft.blocked_scenes?.[scene.id] &&
           blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
@@ -462,14 +462,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 {!progress && draft.video_model_issues?.[scene.id] === 'unavailable' && <Alert type="warning" message={uiText("模型不可用")} />}
                 <VideoModelInfo compact model={context?.model_id} />
               </section>
-              {index > 0 && (!progress || previous) && <section>
+              {index > 0 && previous && <section>
                 <h4>{uiText("场次承接")}</h4>
-                {!progress && <Select disabled={busy} allowClear
-                  aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
-                  value={scene.predecessor_id ?? undefined}
-                  options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
-                  onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
-                    ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
                 {continuityScene === scene && <p role="status">{uiText("切换前请确认承接说明。")}</p>}
                 {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
                   <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || detailChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}

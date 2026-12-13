@@ -614,8 +614,10 @@ try {
   await request(continuity + query, 'PUT', { ...division, name: '承接测试' })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + continuityId)
   await showScene('雨景').click()
-  await drawer.getByRole('combobox', { name: '雨景承接场次' }).click()
-  await page.getByText('开场', { exact: true }).last().click()
+  await drawer.getByRole('button', { name: '场次承接 · 3' }).click()
+  await page.getByRole('combobox', { name: '雨景承接场次' }).click()
+  await page.getByText('01 · 开场', { exact: true }).last().click()
+  await page.getByRole('button', { name: '确认承接关系' }).click()
   await drawer.getByText('等待「开场」确认承接').waitFor()
   await request(api + '/test/runtime-controls', 'POST', { storyboard_review_release: 0 })
   // 保存承接关系后 Ant 的加载图标仍可能短暂参与按钮的无障碍名称。

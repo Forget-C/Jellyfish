@@ -1,14 +1,16 @@
+import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
-import { Button, Checkbox, Modal, Radio, Select, Space, Tooltip } from 'antd'
-import { VideoCameraOutlined } from '@ant-design/icons'
+import { Button, Checkbox, Dropdown, Modal, Radio, Select, Space, Tooltip } from 'antd'
+import { MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, choose, select, extract, changeModel, warning, summary, children }: {
+export function StoryboardRange({ draft, current, busy, saveScenes, choose, select, extract, changeModel, warning, summary, children }: {
   changeModel: (scene: DraftScene) => void
+  saveScenes: (scenes: DraftScene[]) => Promise<boolean>
   warning: (scene: DraftScene) => ReactNode
   summary: ReactNode
   children: ReactNode
@@ -36,6 +38,7 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
       cancelText: uiText("取消"), onOk: () => extract([scene.id]) })
   }
   const scenes = draft.scenes
+  const continuity = useSceneContinuity(scenes, busy, saveScenes)
   const count = scenes.filter(scene => scene.selected !== false).length
   return <nav className="storyboard-range" aria-label={uiText("场次范围")}>
     {summary}
@@ -65,10 +68,11 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
           data-active={current === scene} role="group" aria-label={uiText("场次 {{n}}", { n: index + 1 })}>
         <Checkbox disabled={busy} checked={scene.selected !== false} aria-label={scene.title}
           onChange={event => select(event.target.checked, scene.id)} />
+        {continuity.node(scene, index)}
         <Tooltip title={info} styles={{ root: { pointerEvents: 'none' } }} trigger={['hover', 'focus']}>
           <Button className="storyboard-range-view" type="text" aria-current={current === scene}
             aria-label={uiText("查看场次 · {{title}}", { title: scene.title })} onClick={() => choose(scene.id)}>
-            <span>{index + 1}</span><strong>{scene.title}</strong><small>{uiText(status || "未提取")}</small>
+            <strong>{scene.title}</strong><small>{uiText(status || "未提取")}</small>
             <small>{position}</small>
           </Button>
         </Tooltip>
@@ -77,11 +81,15 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
           <Button className="storyboard-model-choice" type="link" disabled={busy} onClick={() => changeModel(scene)}
             data-individual={!!context?.individual_model} icon={<VideoCameraOutlined />}
             aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model} />
+          <Dropdown trigger={['click']} menu={{ items: [continuity.menu(scene)] }}>
+            <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: index + 1 })} icon={<MoreOutlined />} />
+          </Dropdown>
         </div>
         {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => retry(scene)}>{uiText("重试")}</Button>}
       </div>})}
     </div>
+    {continuity.panel}
   </nav>
 }
 
