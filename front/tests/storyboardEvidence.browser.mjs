@@ -35,11 +35,17 @@ try {
   const cup = crypto.randomUUID()
   await save({ scope: 'object', object_id: cup, object_action: 'add', object_name: '杯子',
     object_kind: 'prop', choices: { [cup]: null } })
+  for (let index = 0; index < 5; index++) {
+    const id = crypto.randomUUID()
+    await save({ scope: 'object', object_id: id, object_action: 'add', object_name: '道具' + index,
+      object_kind: 'prop', object_description: '布景', choices: { [id]: null } })
+  }
   const key = crypto.randomUUID()
   const added = await save({ scope: 'object', object_id: key, object_action: 'add', object_name: '小玉',
     object_kind: 'character', object_description: '暗红外套', choices: { [key]: 'object-browser-character' },
     expected_images: { [key]: 'object-browser-image' } })
-  const [prop, actor] = added.contexts.b.objects
+  const [prop] = added.contexts.b.objects
+  const actor = added.contexts.b.objects.at(-1)
   const url = origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id
   await page.goto(url + '&step=configure&scene=b')
   const button = name => page.getByRole('button', { name, exact: true })
@@ -52,8 +58,8 @@ try {
   }
   assert.equal(run?.review_status, 'passed', run?.error)
   const model = (await (await page.request.get(control)).json()).group_designs.find(item => item.script_text === '乙组。窗。')
-  assert.equal(model.objects[1].description, '暗红外套')
-  assert.equal(model.objects[1].manual_scene_id, 'b')
+  assert.equal(model.objects.at(-1).description, '暗红外套')
+  assert.equal(model.objects.at(-1).manual_scene_id, 'b')
   assert.deepEqual(run.source_explanations, model.source_explanations)
   assert.deepEqual(run.shooting_notes, model.shooting_notes)
   assert.equal(model.shooting_notes.find(item => item.id === 'window').choice, 'delegate')
@@ -98,6 +104,29 @@ try {
     await page.waitForFunction(id => document.activeElement?.id === id, id, { timeout: 4000 })
     await button('分镜生成').click()
     await check()
+  }
+  await button('修改配置 · 对象参考').click()
+  await button('筛选（0）').click()
+  await page.getByLabel('全部类型').click()
+  await page.getByText('道具', { exact: true }).last().click()
+  await button('筛选（1）').click()
+  await button('查看杯子详情').focus()
+  await button('分镜生成').click()
+  await check()
+  await button('定位对象 · 小玉').click({ timeout: 4000 })
+  const focused = name => button(name).and(page.locator(':focus')).waitFor({ timeout: 4000 })
+  await focused('查看小玉详情')
+  await button('返回原列表').click()
+  await focused('查看杯子详情')
+  await button('筛选（1）').waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [name, target] of [['定位解释 · 全程低机位', 'edit-note-chapter'], ['定位解释 · 逆光', 'notes-b'], ['修改配置 · 本场补充', 'supplement-b']]) {
+    await button('2/3 分镜配置').click()
+    await page.getByRole('menuitem', { name: '分镜生成' }).click()
+    await check()
+    await button(name).click({ timeout: 4000 })
+    await page.waitForFunction(id => document.activeElement?.id === id, target, { timeout: 4000 })
+    if (target === 'notes-b') await page.getByText('该解释已不在本场，请核对当前拍摄解释').waitFor({ timeout: 4000 })
   }
   console.log('Task evidence passed')
 } catch (error) {

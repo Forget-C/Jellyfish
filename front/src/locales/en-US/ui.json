@@ -1,4 +1,10 @@
 {
+  "返回原列表": "Return to previous list",
+  "该对象已不在本场，请核对当前对象参考": "This object is no longer in this scene. Check the current references.",
+  "已临时切换到目标对象所在页": "Temporarily showing the page containing this object",
+  "该解释已不在本场，请核对当前拍摄解释": "This note no longer applies to this scene. Check the current shooting notes.",
+  "定位解释 · {{name}}": "Locate note · {{name}}",
+  "定位对象 · {{name}}": "Locate object · {{name}}",
   "材料版本": "Material version",
   "选择验收要求": "Select review requirement",
   "全部要求": "All requirements",

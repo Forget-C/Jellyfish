@@ -30,6 +30,7 @@ type Props = {
   temporary: ReturnType<typeof useStoryboardTemporary>
   sceneId?: string
   initialNotes?: boolean
+  destination: { current: string | undefined }
   readingDraft: React.MutableRefObject<string | undefined>
   onScene: (id: string, configure?: boolean, control?: string) => void
   autosave: SaveDraftScenes
@@ -50,11 +51,12 @@ type Props = {
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, readingDraft, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, destination, readingDraft, onScene }: Props) {
   const uiText = useUiText()
   const compactObjects = Grid.useBreakpoint().xs
   const [fullSource, setFullSource] = useState(false)
-  const [reading, setReading] = useState(!!initialNotes)
+  const [target, setTarget] = useState(progress ? undefined : destination.current)
+  const [reading, setReading] = useState(target ? /^(notes|edit-note|supplement)-/.test(target) : !!initialNotes)
   useLayoutEffect(() => {
     if (!progress) readingDraft.current = reading ? draft.id : undefined
   }, [progress, draft.id, reading, readingDraft])
@@ -247,13 +249,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       }
       if (object) closeObject()
       else closeNote()
+      setTarget(undefined)
       if (control) setReading(control.startsWith('notes-'))
       if (id) onScene(id, !!control, control)
-      if (id && control === 'continuity-' + id) {
+      if (!progress && id && control === 'continuity-' + id) {
         const scene = draft.scenes.find(item => item.id === id)
         if (scene) continuity.open(scene)
       }
-      if (control) requestAnimationFrame(() => document.getElementById(control)?.focus())
+      if (!progress && control) requestAnimationFrame(() => document.getElementById(control)?.focus())
     }
     transition(leave)
   }
@@ -306,6 +309,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       }} />
   }
   const continuity = useSceneContinuity(draft.scenes, busy || localChanged, saveScenes, draft.scenes, continuityEditor, transition)
+  useLayoutEffect(() => {
+    if (!target || !destination.current || busy) return
+    destination.current = undefined
+    if (target === 'continuity-' + configured.id) {
+      continuity.open(configured)
+      return
+    }
+    requestAnimationFrame(() => {
+      const fallback = (reading ? 'notes-' : 'references-') + configured.id
+      const control = document.getElementById(target) ?? document.getElementById(fallback)
+      control?.focus()
+    })
+  }, [busy, configured, continuity, destination, reading, target])
   const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, task_id: taskId },
   }))
@@ -498,7 +514,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       onSaved={onUpdate} onClose={() => setModelTarget(undefined)} />}
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
-      {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
+      {progress ? <><Space wrap>{summary}
+        {!!blockedScenes.length && blockers(uiText("受阻") + ' ' + blockedScenes.length)}
+      </Space>{navigation}</> :
         <StoryboardRange continuity={continuity} warning={scene => draft.blocked_scenes?.[scene.id] &&
           blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
@@ -624,7 +642,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
             </section>
             </>}
-            {!progress && reading && <StoryboardReading draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
+            {!progress && reading && <StoryboardReading initialNotes={!!target} draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
               editId={editingNote} value={updatedNote} onEdit={openNote} disabled={busy || supplement !== undefined}
               error={noteError} save={saveNote} cancel={closeNote} field={noteField}
               change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
@@ -648,10 +666,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")}</Button>}
                 {report.error && <Alert type="error" message={report.error} />}
               </>}>
+              {target?.startsWith('edit-note-') && !shared.some(note => 'edit-note-' + note.id === target) &&
+                <Alert type="info" message={uiText("该解释已不在本场，请核对当前拍摄解释")} />}
               <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
-                <Button ref={noteTrigger} type="link" disabled={busy || !!editingNote} onClick={() => {
+                <Button id={'supplement-' + scene.id} ref={noteTrigger} type="link" disabled={busy || !!editingNote} onClick={() => {
                   noteRevision.current = draft.revision
                   setSupplement(context?.note ?? '')
                 }}>
@@ -673,7 +693,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {(progress || !reading) && <section>
               {!progress && draft.scene_blockers?.[scene.id]?.references &&
                 <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
-              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
+              <StoryboardReferences locate={target?.startsWith('view-object-') ? target.slice('view-object-'.length) : undefined}
+                projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} disabled={busy || supplement !== undefined}
                 onUpdate={onUpdate} setBusy={setBusy}
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}

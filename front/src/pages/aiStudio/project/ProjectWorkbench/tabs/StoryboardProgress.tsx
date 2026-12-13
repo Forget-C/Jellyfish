@@ -59,7 +59,9 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
   return { current, summary, navigation, completed, nextTodo, todoCount: todos.length }
 }
 
-function EvidenceCards({ items, basis }: { items: AdoptedObject[]; basis?: SceneTaskEvidence }) {
+type Locate = (id: string, label: string) => React.ReactNode
+
+function EvidenceCards({ items, basis, locate }: { locate?: Locate; items: AdoptedObject[]; basis?: SceneTaskEvidence }) {
   const uiText = useUiText()
   if (!items.length) return <p>{uiText("未指定")}</p>
   return <div className="storyboard-references">
@@ -68,6 +70,7 @@ function EvidenceCards({ items, basis }: { items: AdoptedObject[]; basis?: Scene
         <ReferencePreview item={item} />
         <div>
           <strong>{item.name}</strong> · {uiText(objectKinds[item.kind])}
+          {locate?.('view-object-' + item.id, uiText("定位对象 · {{name}}", { name: item.name }))}
           {item.manual_scene_id && <Tag>{uiText("手动添加")}</Tag>}
           <CanvasTextPreview text={item.excerpt || uiText("未关联原文")} label={uiText("原文依据")} lines={2} />
           <small>{basis?.description_ids?.includes(item.id) ? uiText("分镜设计采用的描述") : uiText("本场描述")}</small>
@@ -94,12 +97,13 @@ function EvidenceExplanations({ notes }: { notes?: SourceExplanation[] | null })
   </>
 }
 
-function EvidenceNotes({ notes, supplement }: { notes?: ShootingNote[]; supplement?: string }) {
+function EvidenceNotes({ notes, supplement, locate }: { locate?: Locate; notes?: ShootingNote[]; supplement?: string }) {
   const uiText = useUiText()
   return <>
     {!notes && <p>{uiText("历史未记录")}</p>}
     {notes?.length === 0 && <p>{uiText("未指定")}</p>}
     {notes?.map(note => <div key={note.id}>
+      {locate?.('edit-note-' + note.id, uiText("定位解释 · {{name}}", { name: note.text }))}
       <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
       {note.scope && note.excerpt && <CanvasTextPreview lines={2} text={note.excerpt} label={uiText("选段")} />}
       <CanvasTextPreview lines={2} text={note.text} label={uiText("拍摄解释")} />
@@ -126,6 +130,8 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
   const changedObjects = context && JSON.stringify(context.objects ?? []) !== JSON.stringify(current?.objects ?? [])
   const changedModel = context && (context.model_id ?? null) !== (current?.model_id ?? null)
   const text = Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')
+  const locate: Locate = (id, label) => <Button type="link" disabled={disabled}
+    aria-label={label} onClick={() => configure(id)}>{uiText("定位")}</Button>
   const change = (id: string, label: string) => <Button type="link" disabled={disabled}
     aria-label={uiText("修改配置 · {{module}}", { module: label })} onClick={() => configure(id + '-' + scene.id)}>
     {uiText("修改配置")}
@@ -140,11 +146,13 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
       <CanvasTextPreview lines={3} label={uiText("场次原文")} text={basis.source_text || uiText("历史未记录")} />
       <EvidenceExplanations notes={basis.source_explanations} />
       <h4>{uiText("承接")}</h4>
+      {basis.continuity && change('continuity', uiText("场次承接"))}
       <p>{basis.continuity ? (basis.predecessor_title || uiText("历史未记录")) + ' · ' + basis.continuity.text : uiText("独立生成")}</p>
       <Space><h4>{uiText("拍摄解释")}</h4>{change('notes', uiText("拍摄解释"))}</Space>
-      <EvidenceNotes notes={shared} supplement={supplement} />
+      {change('supplement', uiText("本场补充"))}
+      <EvidenceNotes locate={locate} notes={shared} supplement={supplement} />
       <Space><h4>{uiText("对象参考")}</h4>{change('references', uiText("对象参考"))}</Space>
-      {context ? <EvidenceCards items={context.objects ?? []} basis={basis} /> : <p>{uiText("历史未记录")}</p>}
+      {context ? <EvidenceCards items={context.objects ?? []} basis={basis} locate={locate} /> : <p>{uiText("历史未记录")}</p>}
       <Space><h4>{uiText("目标视频模型")}</h4>{change('model', uiText("目标视频模型"))}</Space>
       {basis.prepared_reference_ids && <small>{uiText("已提供视频时长与参考能力供分镜规划")}</small>}
       <p>{!context || context.model_id && !context.model_name ? uiText("历史未记录") : context.model_name || uiText("仅生成分镜设计")}</p>
