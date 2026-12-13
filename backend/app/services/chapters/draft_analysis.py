@@ -79,6 +79,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
         cursor = 0
         suggestions = DivisionResult.model_validate(task.result).scenes
         invalid = _invalid_links(suggestions)
+        retained = set()
         for index, scene in enumerate(suggestions):
             start = draft.raw_text.index(scene.excerpt, cursor)
             cursor = start + len(scene.excerpt)
@@ -89,9 +90,16 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                 candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
                                              span=SourceSpan(start=start, end=cursor)))
             candidate = candidates[-1]
+            # 同范围沿用身份。旧草稿的实际前场也保留，但不推测其来源。
+            manual = candidate.continuity_source == 'manual' or (
+                candidate.predecessor_id and candidate.continuity_source is None)
+            if manual and (not candidate.predecessor_id or candidate.predecessor_id in retained):
+                retained.add(candidate.id)
+                continue
+            retained.add(candidate.id)
             reason = (scene.continuity_reason or '').strip()
             parent = scene.predecessor_number
-            if index + 1 in invalid or (parent is not None and not reason):
+            if manual or index + 1 in invalid or (parent is not None and not reason):
                 review.append(candidate.id)
                 parent = None
             predecessor = candidates[parent - 1].id if parent else None

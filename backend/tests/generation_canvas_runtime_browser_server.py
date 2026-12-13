@@ -118,10 +118,19 @@ class ControlledModel:
             assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'
             titles = ['开门', '插叙', '进门', '门口', '早', '晚', '星', '夜', '明']
             links = [None, None, 1, 1, 5, 99, 8, 7, None]
+            excerpts = args['script_text'][:-1].split('。')
+            if control.get('division_change') == 'renumber':
+                titles[:3] = ['往事', '跨过门槛']
+                excerpts[:2] = ['。'.join(excerpts[:2])]
+                links = [None, 1, 1, None, None, None, None, None]
+            elif control.get('division_change') == 'remove':
+                titles[:3] = ['回忆与跨门']
+                excerpts[:3] = ['。'.join(excerpts[:3])]
+                links = [None, 1, None, None, None, None, None]
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': title, 'excerpt': text + '。', 'purpose': '场次',
                  **({'predecessor_number': link, 'continuity_reason': '延续开门后的动作'} if link else {})}
-                for title, text, link in zip(titles, args['script_text'][:-1].split('。'), links, strict=True)
+                for title, text, link in zip(titles, excerpts, links, strict=True)
             ]}, ensure_ascii=False))
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
@@ -621,7 +630,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
