@@ -24,12 +24,13 @@ export function useSceneContinuity(scenes: DraftScene[], disabled: boolean,
       const old = original.find(item => item.id === scene.id)
       const note = old?.predecessor_id === previous ? old.continuity_text : null
       if (await apply(scenes.map(item => item.id === scene.id
-        ? { ...item, predecessor_id: previous, continuity_text: note } : item)) === false) return
+        ? { ...item, predecessor_id: previous, continuity_text: note, continuity_source: 'manual', continuity_reason: null } : item)) === false) return
     }
     close()
   }
   const next = scenes.flatMap((item, i) => item.predecessor_id === scene?.id && scene ? [title(item, i)] : [])
   return {
+    open, title,
     node: (item: DraftScene, i: number) => <Button className="storyboard-continuity-node" type="text"
       id={'continuity-node-' + item.id} aria-label={label + ' · ' + (i + 1)} onKeyDown={event => {
         if (editing && event.key === 'Escape') { event.stopPropagation(); close() }
@@ -46,6 +47,8 @@ export function useSceneContinuity(scenes: DraftScene[], disabled: boolean,
           options={[{ value: '', label: uiText("无承接") },
             ...scenes.slice(0, index).map((item, i) => ({ value: item.id, label: title(item, i) }))]}
           onChange={previous => setEditing({ ...editing, previous })} />
+        {scene.continuity_source === 'smart' && scene.continuity_reason && <p>{uiText("智能识别")} · {scene.continuity_reason}</p>}
+        {scene.continuity_source === 'manual' && <p>{uiText("手动设置")}</p>}
         {scene.continuity_text && <p>{uiText("承接说明")} · {scene.continuity_text}</p>}
       </>}
       <h4>{uiText("后续场次")}</h4>

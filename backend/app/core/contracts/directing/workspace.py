@@ -111,6 +111,8 @@ class DivisionSuggestion(Contract):
     title: Text
     excerpt: Text
     purpose: Text
+    predecessor_number: int | None = None
+    continuity_reason: str | None = None
 
 
 class DivisionResult(Contract):
