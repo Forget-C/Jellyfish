@@ -10,4 +10,5 @@ export type DivisionAnalysis = {
     task_id: string;
     status: string;
     candidates: Array<DraftScene>;
+    review_scene_ids: Array<string>;
 };

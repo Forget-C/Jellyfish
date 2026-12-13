@@ -250,6 +250,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
   const locked = saving || readOnly
   const continuity = useSceneContinuity(scenes, locked || !valid, setScenes, initial.scenes)
+  const review = scenes.flatMap((scene, i) => candidate && analysis.review_scene_ids.includes(scene.id) && !scene.continuity_source
+    ? [{ key: scene.id, label: continuity.title(scene, i), onClick: () => {
+      showScene(scene.id)
+      continuity.open(scene)
+    } }] : [])
   const impact = (proposal: DraftRead['scenes']) => {
     const kept = new Set<string>()
     const dependent: string[] = []
@@ -376,6 +381,9 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">
             <span role="status">{summary()}</span>
+            {!!review.length && <Dropdown trigger={['click']} menu={{ items: review }}>
+              <Button type="link">{uiText("{{count}} 场承接需核对", { count: review.length })}</Button>
+            </Dropdown>}
             <Button className="storyboard-division-toggle" onClick={() => showList(false)}>{uiText("查看原文")}</Button>
             {reason && !!scenes.length && <span role="status">{reason}</span>}
             {initial.stage === 'configure' && changed.size > 0 && <>

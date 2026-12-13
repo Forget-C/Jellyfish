@@ -114,6 +114,15 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text', '').startswith('阿青推门。') and 'division_baseline' in args:
+            assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'
+            titles = ['开门', '插叙', '进门', '门口', '早', '晚', '星', '夜', '明']
+            links = [None, None, 1, 1, 5, 99, 8, 7, None]
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': title, 'excerpt': text + '。', 'purpose': '场次',
+                 **({'predecessor_number': link, 'continuity_reason': '延续开门后的动作'} if link else {})}
+                for title, text, link in zip(titles, args['script_text'][:-1].split('。'), links, strict=True)
+            ]}, ensure_ascii=False))
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))

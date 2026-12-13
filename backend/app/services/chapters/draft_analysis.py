@@ -21,6 +21,7 @@ class DivisionAnalysis(Contract):
     task_id: str
     status: str
     candidates: list[DraftScene]
+    review_scene_ids: list[str]
 
 
 async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, edit: DivisionEdit):
@@ -33,11 +34,32 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     draft = await save_division(db, project_id, chapter_id, draft_id, edit, analyzing=True)
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
-                               division_baseline={}, instruction='按原文顺序划分场次，完整覆盖整章正文。')
+                               division_baseline={}, instruction=(
+                                   '按原文顺序划分场次，完整覆盖整章正文。仅在原文明示动作延续、时间连续或结束状态依赖时，'
+                                   '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
+                                   '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))
     return await submit_one_shot_task(
         db, operation=CHAPTER_DIVISION, inputs=inputs, request_id=target, target_type='storyboard_division',
         target_id=target, project_id=project_id, reject_active=True, title='智能划分场次',
         metadata={'chapter_id': chapter_id, 'draft_id': draft.id, 'revision': draft.revision})
+
+
+def _invalid_links(suggestions):
+    """场次从 1 编号。循环中看似指向更早场次的边也要提示核对。"""
+    links = {i: scene.predecessor_number for i, scene in enumerate(suggestions, 1)
+             if scene.predecessor_number is not None}
+    invalid = {i for i, parent in links.items() if not 1 <= parent < i}
+    visited = set()
+    for start in links:
+        path = {}
+        current = start
+        while current in links and current not in visited and current not in path:
+            path[current] = len(path)
+            current = links[current]
+        if current in path:
+            invalid.update(list(path)[path[current]:])
+        visited.update(path)
+    return invalid
 
 
 async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> DivisionAnalysis | None:
@@ -51,10 +73,13 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
     if not task:
         return None
     candidates = []
+    review = []
     if task.status == 'succeeded':
         current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
-        for index, scene in enumerate(DivisionResult.model_validate(task.result).scenes):
+        suggestions = DivisionResult.model_validate(task.result).scenes
+        invalid = _invalid_links(suggestions)
+        for index, scene in enumerate(suggestions):
             start = draft.raw_text.index(scene.excerpt, cursor)
             cursor = start + len(scene.excerpt)
             previous = current.get((start, cursor))
@@ -63,9 +88,16 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             else:
                 candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
                                              span=SourceSpan(start=start, end=cursor)))
-        retained = {scene.id for scene in candidates}
-        for scene in candidates:
-            if scene.predecessor_id and scene.predecessor_id not in retained:
-                scene.predecessor_id = None
-                scene.continuity_text = None
-    return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates)
+            candidate = candidates[-1]
+            reason = (scene.continuity_reason or '').strip()
+            parent = scene.predecessor_number
+            if index + 1 in invalid or (parent is not None and not reason):
+                review.append(candidate.id)
+                parent = None
+            predecessor = candidates[parent - 1].id if parent else None
+            if predecessor != candidate.predecessor_id:
+                candidate.continuity_text = None
+            candidate.predecessor_id = predecessor
+            candidate.continuity_source = 'smart' if predecessor else None
+            candidate.continuity_reason = reason[:255] if predecessor else None
+    return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review)

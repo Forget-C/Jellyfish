@@ -62,6 +62,8 @@ class DraftScene(Contract):
     span: SourceSpan
     selected: bool = True
     predecessor_id: Identity | None = None
+    continuity_source: Literal['smart', 'manual'] | None = None
+    continuity_reason: Text | None = Field(default=None, max_length=255)
     continuity_text: Text | None = Field(default=None, max_length=2000)
 
 
@@ -348,6 +350,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             raise HTTPException(422, '承接场次必须在当前场次之前')
         if not item.predecessor_id:
             item.continuity_text = None
+            if item.continuity_source == 'smart':
+                item.continuity_source = None
+        if item.continuity_source != 'smart':
+            item.continuity_reason = None
         earlier.add(item.id)
         span = item.span
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
@@ -366,7 +372,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     stage = edit.stage
     if analyzing and row.stage == 'configure':
         # 重划只提交分析，不通过分析请求改变已确认的划分和任务。
-        if row.scenes != content:
+        if [DraftScene.model_validate(scene) for scene in row.scenes] != scenes:
             raise HTTPException(409, '场次已变更，请先保存本次划分')
         stage = row.stage
     if row.revision != edit.revision:
