@@ -42,6 +42,7 @@ type Props = {
   sceneId: string
   focusId?: string
   lastCard: { current: CardPosition | undefined }
+  addedCard: { current: string | undefined }
   disabled: boolean
   tools: (candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
@@ -50,7 +51,7 @@ type Props = {
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit, tools, adopt, remove }: Props) {
+export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -105,6 +106,24 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   useEffect(() => {
     if (objects.length && view.page !== page) setView({ ...view, page })
   }, [objects.length, view, page])
+  useLayoutEffect(() => {
+    const id = addedCard.current
+    if (!id || disabled) return
+    const index = adopted.findIndex(item => item.id === id)
+    if (index === -1) return
+    if (tab !== 'adopted') {
+      setTab('adopted')
+      try { localStorage.setItem(browseKey + ':tab', 'adopted') } catch { /* 本次定位仍然有效。 */ }
+      return
+    }
+    const match = rows.findIndex(row => row.item.id === id)
+    if (!visible.some(row => row.item.id === id)) {
+      setView({ ...(match < 0 ? defaultObjectFilters : view), page: Math.floor((match < 0 ? index : match) / pageSize) + 1 })
+      return
+    }
+    addedCard.current = undefined
+    requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
+  }, [addedCard, adopted, browseKey, disabled, rows, tab, view, visible])
   const restore = useRef(true)
   useLayoutEffect(() => {
     if (!restore.current || (pending && !review)) return
