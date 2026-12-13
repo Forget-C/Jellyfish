@@ -95,13 +95,23 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
   const adding = value && !notes.some(item => item.id === editId)
   if (adding) visible.unshift(value)
   const update = (patch: Partial<DraftShootingNote>) => value && change({ ...value, ...patch })
+  const key = 'storyboard-reading:' + draft.id + ':'
+  const textKey = key + (full ? 'chapter' : 'scene:' + scene.id)
+  const notesKey = key + 'notes:' + scene.id
+  const remember = (key: string, top: number) => {
+    try { localStorage.setItem(key, String(top)) } catch { /* 仍可阅读。 */ }
+  }
+  const position = (key: string) => {
+    try { return Number(localStorage.getItem(key)) || 0 } catch { return 0 }
+  }
   useLayoutEffect(() => {
-    if (list.current) list.current.scrollTop = 0
-  }, [filter, scene.id, all])
+    if (list.current) list.current.scrollTop = filter || all ? 0 : position(notesKey)
+  }, [filter, notesKey, all])
   useLayoutEffect(() => {
-    if (full || focus) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: 'nearest' })
-    else if (source.current) source.current.scrollTop = 0
-  }, [full, focus, scene.id])
+    const top = position(textKey)
+    if (focus || (full && !top)) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: 'nearest' })
+    else if (source.current) source.current.scrollTop = top
+  }, [full, focus, textKey])
   const locate = (span: SourceSpan) => {
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     setPane('source')
@@ -150,7 +160,9 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
         }} onClick={() => confirm(pending.current)}>{uiText("确定选段")}</Button>
           <Button onClick={() => close()}>{uiText("取消选段")}</Button></Space>
       </div>}
-      <div hidden={selecting} ref={source} onPointerDown={() => { dragging.current = true }} role="region" aria-label={uiText("原文正文")} className="chapter-source-text" style={{ fontSize: size }}>
+      <div hidden={selecting} ref={source}
+        onScroll={event => { if (!focus) remember(textKey, event.currentTarget.scrollTop) }}
+        onPointerDown={() => { dragging.current = true }} role="region" aria-label={uiText("原文正文")} className="chapter-source-text" style={{ fontSize: size }}>
         {cuts.slice(1).map((end, i) => {
           const span = { start: cuts[i], end }
           const text = chars.slice(span.start, end).join('')
@@ -179,7 +191,8 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
         <Button disabled={disabled || !!editId} onClick={event => choose(event.currentTarget)}>{uiText("添加选段解释")}</Button>
         {actions}
       </Space>
-      <div ref={list} role="region" aria-label={uiText("解释列表")}>
+      <div ref={list} onScroll={event => { if (!filter && !all) remember(notesKey, event.currentTarget.scrollTop) }}
+        role="region" aria-label={uiText("解释列表")}>
         {visible.map(note => {
           const editing = note.id === editId
           const current = editing && value ? value : note

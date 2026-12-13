@@ -105,7 +105,17 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   useEffect(() => {
     if (objects.length && view.page !== page) setView({ ...view, page })
   }, [objects.length, view, page])
+  const section = useRef<HTMLElement>(null)
   const restore = useRef(true)
+  useEffect(() => {
+    const panel = section.current?.closest('.app-workspace-scroll')
+    if (!panel) return
+    const remember = () => {
+      try { localStorage.setItem(browseKey + ':top', String(panel.scrollTop)) } catch { /* 禁用存储时只保留当前页。 */ }
+    }
+    panel.addEventListener('scroll', remember)
+    return () => panel.removeEventListener('scroll', remember)
+  }, [browseKey])
   useLayoutEffect(() => {
     if (!restore.current || (pending && !review)) return
     restore.current = false
@@ -124,13 +134,20 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       return
     }
     try {
+      if (focusId) return
+      const panel = section.current?.closest('.app-workspace-scroll')
+      const top = localStorage.getItem(browseKey + ':top')
+      if (panel && top != null) {
+        panel.scrollTop = Number(top) || 0
+        return
+      }
       const id = localStorage.getItem(browseKey + ':card')
       if (id && visible.some(row => row.item.id === id)) {
         document.getElementById('object-' + id)?.scrollIntoView({ block: 'nearest' })
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
-  }, [browseKey, pending, review, visible, lastCard, sceneId])
-  return <section className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
+  }, [browseKey, pending, review, visible, lastCard, sceneId, focusId])
+  return <section ref={section} className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
     {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
     {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&

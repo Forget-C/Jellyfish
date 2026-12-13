@@ -17,7 +17,7 @@ export function currentProgress(draft: DraftRead): View {
   if (!draft.canvas_id) {
     const pending = draft.scenes.find(({ id }) => draft.expired_reference_ids?.includes(id) ||
       draft.object_task_ids?.[id] && !['empty', 'reviewed'].includes(draft.object_review_states?.[id] ?? ''))
-    return { step: 'configure', context: pending?.id }
+    return { step: 'configure', scene: pending?.id }
   }
   const pending = draft.runs?.find(run => run.question || run.error || run.review_status === 'pending' || run.review_status === 'blocked')
   return { step: 'progress', scene: pending?.scene_id ?? draft.scenes.find(item => draft.stale_scene_ids?.includes(item.id))?.id }
@@ -51,7 +51,8 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
   if (context) return draft.stage === 'configure'
     ? { step: step === 'progress' && draft.canvas_id ? 'progress' : 'configure', context } : undefined
   if (!step && !scene && saved && (!saved.scene || exists(saved.scene)) && (!saved.context || exists(saved.context))) {
-    if (saved.step === 'division' || saved.step === 'configure' && draft.stage === 'configure'
+    if (saved.step === 'configure' && draft.stage === 'configure') return { step: 'configure', scene: saved.context ?? saved.scene }
+    if (saved.step === 'division'
       || saved.step === 'progress' && draft.canvas_id && draft.stage === 'configure') return saved
   }
   if (step === 'division' || draft.stage === 'division') return { step: 'division', scene: scene ?? undefined }
@@ -79,6 +80,10 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
   }, [key, persisted, step, scene, context, cross])
   useLayoutEffect(() => {
     if (!step) return
+    if (step === 'configure' && !context && !cross) {
+      if (scene && !wasDetail.current) document.getElementById('storyboard-scene-' + scene)?.focus({ preventScroll: true })
+      return
+    }
     const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
     if (!panel) return
     const scrollKey = JSON.stringify([key, step, context, cross])
