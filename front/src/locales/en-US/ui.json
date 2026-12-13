@@ -5342,6 +5342,8 @@
   "关联为同一身份": "Link as one identity",
   "各自新建身份": "Create separate identities",
   "共享项目参考": "Shared project reference",
+  "身份操作": "Identity actions",
+  "共享参考": "Share reference",
   "应用共享参考": "Apply shared reference",
   "同一身份": "Same identity",
   "可采用 {{ready}} · 已选 {{selected}} · 待核对 {{pending}}": "{{ready}} available · {{selected}} selected · {{pending}} to review",
