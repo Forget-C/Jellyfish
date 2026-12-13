@@ -194,6 +194,7 @@
   "搜索视频模型": "Search video models",
   "查看能力 · {{name}}": "View capabilities · {{name}}",
   "仅生成分镜设计": "Design storyboard only",
+  "核对身份与参考": "Review identities and references",
   "管理本场对象": "Manage scene objects",
   "请先核对本场名称、身份和参考。": "Check the scene name, identity and reference first.",
   "保存只暂存候选修改，不会确认采用。": "Saving keeps these candidate changes pending until you approve them.",

@@ -396,6 +396,17 @@
 .storyboard-cross-scene > section p { margin-block: 6px; }
 
 .storyboard-references { container-type: inline-size; }
+.storyboard-object-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.storyboard-object-tools .ant-tabs-nav { margin-bottom: 0; }
+.storyboard-references article > .ant-checkbox-wrapper {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 2;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--app-background, white);
+}
 .storyboard-reference-grid {
   display: grid;
   gap: 12px;

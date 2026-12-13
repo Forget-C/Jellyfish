@@ -150,5 +150,5 @@ try {
   await button('查看场次 · 门边').click()
   assert.equal(await source.textContent(), text)
   await button('返回对象').click()
-  await button('管理本场对象').waitFor()
+  await button('核对身份与参考').waitFor()
 } finally { await cleanup() }

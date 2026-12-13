@@ -64,7 +64,7 @@ try {
     await verify('批量提取对象', protectedDraft)
     assert.equal(await dialog('批量提取对象').getByRole('checkbox').count(), 0)
     await cancel('批量提取对象')
-    await button('管理本场对象').click()
+    await button('核对身份与参考').click()
     await button('放弃候选').click()
     if (protectedDraft) {
       await verify('放弃候选', true)
@@ -110,7 +110,7 @@ try {
   await page.reload()
   await page.getByText('手改衣着', { exact: true }).waitFor()
   await request(control, { fail_object_text: '' })
-  await button('管理本场对象').click()
+  await button('核对身份与参考').click()
   await button('更新对象').click()
   await verify('更新对象', true)
   await dialog('更新对象').getByRole('button', { name: '确认提取' }).click()

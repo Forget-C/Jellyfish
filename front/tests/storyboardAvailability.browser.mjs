@@ -135,7 +135,7 @@ try {
     await button('仅生成分镜设计').click()
     await blocked.click()
     await item(/雨景.*请核对对象参考/).click()
-    await button('管理本场对象').and(page.locator(':focus')).click()
+    await button('核对身份与参考').and(page.locator(':focus')).click()
     await button('跳过对象参考').click()
     await button('保存对象参考').click()
     await button('生成剩余分镜（2 场）').waitFor()
