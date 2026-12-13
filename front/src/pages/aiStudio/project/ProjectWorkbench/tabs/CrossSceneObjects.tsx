@@ -1,5 +1,6 @@
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
+import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
+import { Alert, Popover, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
 import { ObjectUpdateComparison } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -25,6 +26,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
+  const [sharing, setSharing] = useState(false)
   const [shared, setShared] = useState<string>()
   const [confirmation, confirm] = useState<CrossSceneAdoption>()
   const editing = useRef<CrossSceneItem[]>([])
@@ -70,6 +72,12 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
+  // 已采用的身份可以直接引用。候选来源必须在本次决定中以自身身份一并采用。
+  const sources = new Set([
+    ...items.filter(item => item.adopted).map(item => item.story_id),
+    ...chosen.filter(item => id(item) === story(item)).map(id),
+  ])
+  const missingSource = (item: CrossSceneItem) => chosen.includes(item) && !sources.has(story(item))
   const duplicate = chosen.find(item => items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (other.adopted || chosen.includes(other)) && story(other) === story(item)))
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
@@ -139,15 +147,37 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       <strong>{uiText("跨场对象")}</strong>
       {!!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
+      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || chosen.some(missingSource) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
         {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
     </header>
-    <WorkspaceScrollPanel className="storyboard-cross-scene">
-    <Space wrap>
+    <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-    </Space>
+      <Space size={8}>
+        {common && <>
+          <StoryboardMenu menu={{ items: [
+            { key: 'link', label: uiText("关联为同一身份"), disabled: sameScene,
+              onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) }) },
+            { key: 'separate', label: uiText("各自新建身份"),
+              onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), id(item)])) }) },
+          ] }}>
+            <Button disabled={blocked || expired || saving}>{uiText("身份操作")}</Button>
+          </StoryboardMenu>
+          <Popover trigger="click" open={sharing} onOpenChange={setSharing} content={<Space wrap>
+            <Select aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
+              style={{ width: 160 }} options={options(chosen[0])} onChange={setShared} />
+            <Button disabled={!shared || blocked || expired || saving} onClick={() => {
+              setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })
+              setSharing(false)
+            }}>{uiText("应用共享参考")}</Button>
+          </Space>}>
+            <Button disabled={blocked || expired || saving}>{uiText("共享参考")}</Button>
+          </Popover>
+        </>}
+      </Space>
+    </div>
+    <WorkspaceScrollPanel className="storyboard-cross-scene">
     {adoptedChanges && <Alert type="info" message={uiText("已采用对象有未提交修改，不能暂存。")} />}
     {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
@@ -157,19 +187,6 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       action={<Button onClick={() => document.getElementById('identity-' + id(duplicate))?.focus()}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
-    {common && <Space wrap>
-      <Button disabled={sameScene} onClick={() => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) })}>
-        {uiText("关联为同一身份")}
-      </Button>
-      <Button onClick={() => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), id(item)])) })}>
-        {uiText("各自新建身份")}
-      </Button>
-      <Select aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
-        options={options(chosen[0])} onChange={setShared} />
-      <Button disabled={!shared} onClick={() => setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })}>
-        {uiText("应用共享参考")}
-      </Button>
-    </Space>}
     {[...items].sort((a, b) => Number(!!b.reason_code) - Number(!!a.reason_code) || Number(a.adopted) - Number(b.adopted)).map(item => {
       const value = id(item)
       const old = previous(item)
@@ -193,13 +210,19 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
           <summary>{item.candidate.description || uiText("暂无描述")}</summary>
           {item.candidate.excerpt || uiText("未关联原文")}
         </details>
+        {missingSource(item) && <div role="alert">
+          {uiText("请同时勾选身份来源，或调整本对象的故事身份。")}
+          <Button type="link" onClick={() => document.getElementById('identity-' + story(item))?.focus()}>
+            {uiText("定位身份来源")}
+          </Button>
+        </div>}
         {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         </div>
         {chosen.includes(item) ? <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
-            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row)) && row.scene_id !== item.scene_id &&
+            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
           {unresolved(item) && item.reason_code === 'image_changed' && <Button
