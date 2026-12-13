@@ -2,7 +2,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Checkbox, Drawer, Grid, Popover, Tabs, Tooltip } from 'antd'
-import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, LockOutlined, UserOutlined } from '@ant-design/icons'
+import { EditOutlined, EyeOutlined, FilterOutlined, EnvironmentOutlined, InboxOutlined, LockOutlined, UserOutlined } from '@ant-design/icons'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
@@ -55,7 +55,7 @@ type Props = {
   disabled: boolean
   onUpdate: (data: DraftRead) => void
   setBusy: (busy: boolean) => void
-  tools: (compact: boolean, candidateTask?: string) => ReactNode
+  tools: (compact: false | 'menu' | 'narrow', candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
   skip?: () => void
   adopt?: (items: CrossSceneItem[]) => void
@@ -192,9 +192,11 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     filterTrigger.current?.focus({ preventScroll: true })
   }
   const filterLabel = filterCount ? uiText("筛选（{{count}}）", { count: filterCount }) : uiText("筛选")
-  const trigger = <Button aria-label={filterLabel} ref={filterTrigger} aria-expanded={filtering} aria-pressed={!!filterCount}
+  const [compact, setCompact] = useState<false | 'menu' | 'narrow'>('menu')
+  const narrow = compact === 'narrow'
+  const trigger = <Button icon={narrow ? <FilterOutlined /> : undefined} title={narrow ? filterLabel : undefined} aria-label={filterLabel} ref={filterTrigger} aria-expanded={filtering} aria-pressed={!!filterCount}
     onClick={mobile ? () => setFiltering(true) : undefined}>
-    {filterLabel}
+    {!narrow && filterLabel}
   </Button>
   const filters = <div role="group" aria-label={uiText("筛选")} style={{ maxWidth: 360 }}>
     <ObjectFilters view={view} setView={setView} count={rows.length} showCount showEmpty={false} />
@@ -225,10 +227,9 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     control?.focus()
   }, [adopted, disabled])
   const section = useRef<HTMLElement>(null)
-  const [compact, setCompact] = useState(true)
   useLayoutEffect(() => {
     const panel = section.current!
-    const measure = () => setCompact(panel.clientWidth < 670)
+    const measure = () => setCompact(panel.clientWidth < 480 ? 'narrow' : panel.clientWidth < 670 && 'menu')
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(panel)

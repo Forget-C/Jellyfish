@@ -501,6 +501,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (data?.cancel_requested) setCancelState({ task: taskId, requested: true })
     return StudioChaptersService.storyboardDraft(location)
   })
+  const addObject = (trigger: HTMLElement | null) => setObject({
+    adding: true, saved: false, trigger,
+    item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
+  })
   const removeObject = async (scene: DraftScene, id: string, name: string) => {
     if (!await confirmImpact([scene.id], undefined, uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
       undefined, { title: uiText("移除对象 · {{name}}", { name }), okText: uiText("确认移除") })) return
@@ -828,17 +832,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                       aria-label={uiText(extractionLabel)}>{uiText(extractionLabel)}</Button>
                   </StoryboardMenu> : <Button className="storyboard-extract" disabled={busy}
                     onClick={() => extractScene(scene.id)}>{uiText(extractionLabel)}</Button>)}
-                  {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
-                    adding: true, saved: false, trigger: event.currentTarget,
-                    item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
-                  })}>{uiText("添加对象")}</Button>}
+                  {!progress && compactObjects !== 'narrow' && <Button disabled={busy || supplement !== undefined}
+                    onClick={event => addObject(event.currentTarget)}>{uiText("添加对象")}</Button>}
                   {!compactObjects && !progress && <Button id="storyboard-cross-trigger" disabled={busy && !browsing} onClick={() => onCross(true)}>
                     {uiText("跨场对象")}
                   </Button>}
                   {progress && <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
                     onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>}
                   {!progress && <StoryboardMenu menu={{ items: [
-                    ...(compactObjects ? [{ key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) }] : []),
+                    ...(compactObjects === 'narrow' ? [{ key: 'add', label: uiText("添加对象"), disabled: busy || supplement !== undefined,
+                      onClick: () => addObject(document.getElementById('context-' + scene.id)) }] : []),
+                    ...(compactObjects ? [{ key: 'cross', label: uiText("跨场对象"), onClick: () => { lastCard.current = undefined; onCross(true) } }] : []),
                     { key: 'references', disabled: browsing, label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
                     ...(candidateTask || !context?.skipped_objects ? [{ type: 'divider' as const }] : []),
                     ...(!browsing && candidateTask ? [{ key: 'discard', label: uiText("放弃剩余候选"), disabled: extracting,
