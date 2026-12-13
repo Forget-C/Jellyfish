@@ -5374,6 +5374,8 @@
   "已确认身份": "Confirmed identity",
   "加入生成队列（{{count}} 场）": "Add to generation queue ({{count}} scenes)",
   "生成剩余（{{count}} 场）": "Generate remaining scenes ({{count}})",
+  "已采用对象有未提交修改，不能暂存。": "Changes to adopted objects cannot be staged.",
+  "对象批次已变化，请核对旧输入后返回。": "The batch changed. Review the previous input before returning.",
   "暂存修改": "Stage changes",
   "确认采用（{{count}}）": "Confirm adoption ({{count}})",
   "当前草稿暂无对象，请先提取或添加对象": "Extract or add objects to this draft first",
