@@ -103,7 +103,7 @@ export function useWorkspaceDraft(draft: Draft) {
   const changed = context?.changed
   useEffect(() => register?.(id, latest), [register, id])
   useEffect(() => { changed?.() }, [changed, draft.dirty, draft.name, draft.busy, draft.saveBlockedReason])
-  return (action: () => void) => context ? context.request({ action }) : action()
+  return (action: () => void, cancel?: () => void) => context ? context.request({ action, cancel }) : action()
 }
 
 /** 写入期间锁定当前编辑区；inert 同时阻止自定义选择、拖动和原生输入。 */

@@ -282,16 +282,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       }
       if (object) closeObject()
       else closeNote()
-      setTarget(undefined)
+      const resolving = control?.startsWith('resolve-')
+      setTarget(resolving ? control : undefined)
       if (control) setReading(control.startsWith('notes-'))
       if (id) onScene(id, !!control, control)
       if (!progress && id && control === 'continuity-' + id) {
         const scene = draft.scenes.find(item => item.id === id)
         if (scene) continuity.open(scene)
       }
-      if (!progress && control) requestAnimationFrame(() => document.getElementById(control)?.focus())
+      if (!progress && control && !resolving) requestAnimationFrame(() => document.getElementById(control)?.focus())
     }
-    transition(leave)
+    transition(leave, () => requestAnimationFrame(() => noteField.current?.focus()))
   }
   const switchView = () => transition(() => {
     closeNote()
@@ -343,7 +344,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }
   const continuity = useSceneContinuity(draft.scenes, busy || localChanged, saveScenes, draft.scenes, continuityEditor, transition)
   useLayoutEffect(() => {
-    if (!target || !destination.current || busy) return
+    if (!target || target.startsWith('resolve-') || !destination.current || busy) return
     destination.current = undefined
     if (target === 'continuity-' + configured.id) {
       continuity.open(configured)
@@ -426,27 +427,34 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     return uiText(status === 'failed' ? "对象提取失败" : status === 'cancelled' ? "对象提取已取消" : "提取中")
   }
   const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false, heading = false) => {
-    const scene = scenes[0]
-    const reasons = compact && scene && draft.scene_blockers?.[scene.id]
-    if (reasons && reasons.continuity && Object.keys(reasons).length === 1) {
-      return <Button size="small" type="link" aria-label={label} onClick={() => leaveNote(scene.id, 'continuity-' + scene.id)}>
-        <WarningOutlined />
-      </Button>
-    }
-    return <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
-      'aria-label': label, className: 'storyboard-blockers', items: scenes.flatMap(scene => Object.entries(issuesFor(scene)).map(([kind, reason]) => {
-        const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
-        const target = previous || scene
-        const control = previous ? 'storyboard-scene' : kind === 'references' ? 'context' : kind
-        return { key: scene.id + '-' + kind, label: scene.title + ' · ' + (previous ? uiText("请先核对「{{scene}}」", { scene: previous.title }) : uiText(reason)),
-          onClick: () => leaveNote(target.id, control + '-' + target.id) }
-      })),
-    }}>
-      <Button className={heading ? 'storyboard-heading-warning' : undefined} icon={heading ? <WarningOutlined /> : undefined}
-        size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={label}>
-        {compact ? <WarningOutlined /> : label}
-      </Button>
-    </Dropdown>
+    const entries = scenes.flatMap(scene => Object.entries(issuesFor(scene)).map(([kind, reason]) => {
+      const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
+      const target = previous || scene
+      const control = previous ? 'storyboard-scene' : kind === 'model' ? 'resolve-model' : kind === 'references' ? 'context' : kind
+      const key = scene.id + '-' + kind
+      const description = scene.title + ' · ' + (previous ? uiText("请先核对「{{scene}}」", { scene: previous.title }) : uiText(reason))
+      if (kind === 'references' && !draft.expired_reference_ids?.includes(scene.id)) {
+        const retry = ['failed', 'cancelled'].includes(draft.object_task_statuses?.[scene.id] ?? '')
+        const pending = draft.object_review_states?.[scene.id] === 'pending'
+        const children = [
+          { key: key + '-view', label: uiText(pending ? "查看候选" : "对象参考"), onClick: () => leaveNote(scene.id, 'references-' + scene.id) },
+          ...(!browsing && retry ? [{ key: key + '-retry', label: uiText("重试提取"), onClick: () => leaveNote(scene.id, 'resolve-retry-' + scene.id) }] : []),
+          ...(!browsing ? [{ key: key + '-skip', label: uiText("跳过对象参考"), onClick: () => leaveNote(scene.id, 'resolve-skip-' + scene.id) }] : []),
+        ]
+        return { key, label: description, children }
+      }
+      return { key, label: description, onClick: () => leaveNote(target.id, control + '-' + target.id) }
+    }))
+    const only = entries.length === 1 ? entries[0] : undefined
+    const button = <Button className={heading ? 'storyboard-heading-warning' : undefined} icon={heading ? <WarningOutlined /> : undefined}
+      size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!entries.length} aria-label={label}
+      onClick={only?.onClick}>
+      {compact ? <WarningOutlined /> : label}
+    </Button>
+    if (!entries.length || only?.onClick) return button
+    return <Dropdown trigger={['click']} menu={{
+      'aria-label': label, className: 'storyboard-blockers', triggerSubMenuAction: 'click', items: only?.children ?? entries,
+    }}>{button}</Dropdown>
   }
   const group = (label: string, scenes: DraftScene[], reason?: (scene: DraftScene) => string, name = label) =>
     <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
@@ -491,6 +499,22 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: action, object_task: task,
     } }))
   }
+  // 保存解释后按最新草稿重新检查目标，避免沿用确认前的任务或修订。
+  useLayoutEffect(() => {
+    if (progress || !target?.startsWith('resolve-') || submitting) return
+    destination.current = undefined
+    setTarget(undefined)
+    const issues = issuesFor(configured)
+    if (target === 'resolve-model-' + configured.id && issues.model) {
+      if (browsing) document.getElementById('capability-' + configured.id)?.focus()
+      else if (!busy) setModelTarget(configured)
+    }
+    if (!issues.references || busy || browsing) return
+    if (target === 'resolve-skip-' + configured.id) void clearReferences(configured, 'skip')
+    if (target === 'resolve-retry-' + configured.id && ['failed', 'cancelled'].includes(draft.object_task_statuses?.[configured.id] ?? '')) {
+      extractScene(configured.id)
+    }
+  }, [progress, target, submitting, configured, draft, busy, browsing])
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (rows.length && !await confirmImpact([scene.id])) return
     await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
@@ -653,7 +677,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 <small>{context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")}</small>
                 <VideoModelInfo model={context?.model_id} />
               </>}>
-                <span><Button type="text" aria-label={uiText("更多能力")} icon={<InfoCircleOutlined />} /></span>
+                <span><Button type="text" id={'capability-' + scene.id} aria-label={uiText("更多能力")} icon={<InfoCircleOutlined />} /></span>
               </Popover>
             </section>
             <Button className="storyboard-scene-toggle" aria-label={uiText(reading ? "返回对象" : "原文与解释")}
