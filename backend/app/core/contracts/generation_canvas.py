@@ -260,6 +260,33 @@ class DesignScope(BaseModel):
     condition: str = ''
 
 
+def move_shot_scope(card: dict) -> dict:
+    """将旧镜头范围转成可编辑的可见结果，保留引用位置及来源。"""
+    if 'scope' not in card:
+        return card
+    updated = card.copy()
+    scope = DesignScope.model_validate(updated.pop('scope'))
+    lines = [f'{label}：{value.strip()}' for label, value in (
+        ('适用范围', scope.description), ('制作阶段', scope.phase), ('适用条件', scope.condition)
+    ) if value and value.strip()]
+    if not lines:
+        return updated
+    field = ReferenceDesignField.model_validate(card.get('visible_result', {})).model_copy(deep=True)
+    suffix = '\n'.join(lines)
+    if field.document is not None:
+        segments = field.document.segments
+        existing = {part.id for part in segments}
+        key = 'shot-scope'
+        while key in existing:
+            key += '-1'
+        segments.append(DesignFieldText(kind='text', id=key, text=('\n' if segments else '') + suffix, literal=True))
+    field.text = '\n'.join(filter(None, (field.text, suffix)))
+    if field.state in ('empty', 'not_applicable', 'absent'):
+        field.state = 'fact'
+    updated['visible_result'] = field.model_dump(mode='json')
+    return updated
+
+
 class CriterionReferencePayload(BaseModel):
     """验收依据只提供稳定要求身份与名称，不包含标准正文或示例。"""
     model_config = ConfigDict(extra='forbid')

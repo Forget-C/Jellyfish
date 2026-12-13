@@ -1,11 +1,11 @@
 """叙事设计只发布本卡内容；故事对象引用与全文输出分开。"""
 from app.core.contracts.generation_canvas import (
-    DesignField, DesignTextPayload,
+    DesignField, DesignTextPayload, DesignScope,
     ShotDesignFields, NarrativeReferencePayload,
     NarrativeDesignRelation, ObjectReferencePayload, OutputIdentity,
 )
 from app.schemas.generation_canvas import ShotDesignCard, CanvasResolvedOutput
-from app.services.generation_canvas.formatting import scope_source_lines, design_field_line
+from app.services.generation_canvas.formatting import design_field_line
 from app.services.generation_canvas.errors import diagnostic
 
 
@@ -36,11 +36,12 @@ def publish_narrative(canvas_id, card, adopted_inputs):
     lines.extend(relation_lines(relations))
     lines.extend(design_field_line(FIELD_LABELS[key], field)
                  for key in field_type.model_fields if isinstance((field := getattr(fields, key)), DesignField) and field.state not in ('empty', 'not_applicable') and (field.text or field.state == 'absent'))
-    lines.extend(scope_source_lines(card.scope, card.source_locator))
+    if card.source_locator:
+        lines.append('来源：' + card.source_locator)
     outputs = []
     if lines:
         outputs.append(CanvasResolvedOutput(source=OutputIdentity(canvas_id=canvas_id, card_id=card.id, port_id='text', position=0), modality='text',
-            payload=DesignTextPayload(design_type=card.type, text='\n'.join(lines), fields=fields, scope=card.scope,
+            payload=DesignTextPayload(design_type=card.type, text='\n'.join(lines), fields=fields, scope=DesignScope(),
                 objects=[row.reference for row in relations if isinstance(row.reference, ObjectReferencePayload)],
                 narrative_relations=relations, source_locator=card.source_locator)))
     category = card.type.removeprefix('direction.')

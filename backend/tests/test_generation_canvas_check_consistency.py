@@ -62,7 +62,7 @@ async def check_category(runtime, checks, category, *, recheck=False, source_car
 
 
 @pytest.mark.parametrize(('difference', 'outcome'), [
-    (None, 'nonconforming'), ('phase', 'indeterminate'), ('condition', 'indeterminate'),
+    (None, 'risk'), ('phase', 'risk'), ('condition', 'risk'),
     ('proposal', 'risk'), ('undecided', 'risk'), ('invented', 'indeterminate'),
 ])
 @pytest.mark.asyncio
@@ -85,8 +85,9 @@ async def test_consistency_requires_two_real_requirements_with_common_scope(runt
 
         async def ainvoke(self, messages):
             body = json.loads(messages[1].content)
-            assert body['requirements'][0]['text'] == '固定机位，不移动'
-            assert body['requirements'][1]['scope']['description'] == scope['description']
+            assert body['requirements'][0]['text'].startswith('固定机位，不移动')
+            assert body['requirements'][1]['scope'] == {}
+            assert scope['description'] in body['requirements'][1]['text']
             return SimpleNamespace(content=json.dumps({
                 'outcome': 'nonconforming', 'message': '固定机位与持续绕行无法同时执行',
                 'left': {'index': 0, 'excerpt': '固定机位，不移动'},
@@ -101,7 +102,7 @@ async def test_consistency_requires_two_real_requirements_with_common_scope(runt
         assert [(entry['source']['card_id'], entry['field_id'], entry['excerpt']) for entry in result['text_evidence']] == [
             ('camera', 'visible_result', '固定机位，不移动'), ('movement', 'visible_result', '机位持续绕人物移动'),
         ]
-        assert scope['description'] in result['message']
+        assert '共同范围或要求状态不足' in result['message']
 
 
 @pytest.mark.parametrize(('standard', 'reply', 'outcome'), [

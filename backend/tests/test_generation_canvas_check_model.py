@@ -234,7 +234,7 @@ async def test_check_uses_current_key_and_report_is_read_only(runtime):
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             original = (await client.get(append_canvas_path(checks, '/reports'))).json()['data'][0]
-            assert original['results'][0]['outcome'] == 'nonconforming', original
+            assert original['results'][0]['outcome'] == 'risk', original
             reviewed = await client.post(append_canvas_path(checks, f"/reports/{original['id']}/recheck"), json={
                 'request_id': uuid4().hex,
                 'item_id': item['id'], 'clarification': '再核对机位',

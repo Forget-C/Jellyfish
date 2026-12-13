@@ -922,7 +922,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     if (readonly || !catalog.cards.some(card => card.type === type)) return
     const card = (type === 'content.text' || type === 'content.basis') ? { id: crypto.randomUUID(), type, type_version: 1, text: '' }
       : ['content.character', 'content.prop', 'content.costume', 'content.place'].includes(type) ? { id: crypto.randomUUID(), type, type_version: 1, object_id: null, name: '', category: type.split('.')[1], text: '', source_locator: '' }
-      : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [], scope: {} }
+      : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [] }
       : type.startsWith('reference.') ? { id: crypto.randomUUID(), type, type_version: 2, name: '', angle: '正面' }
       : type.startsWith('processor.') ? { id: crypto.randomUUID(), type, type_version: 1 }
       : type === 'review.check' ? { id: crypto.randomUUID(), type, type_version: 1, disabled_items: [] }
@@ -1526,9 +1526,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const targetPort = key === 'video' && card.type === 'model.video' ? 'base_video' : key
     const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: targetPort }
     if (connectDocument(next, edge, capability(card))) setUploadSource(source.id)
-  } }}>{card.type === 'direction.shot'
-    ? <Button variant="quiet" className="shot-add-reference" disabled={readonly}>{uiText("添加参考")}</Button>
-    : <WorkbenchIconButton label={isReferenceDesign(card) ? uiText("添加设计来源") : uiText("添加模型来源")} icon={<PlusOutlined />} disabled={readonly} />}</Dropdown>
+  } }}><WorkbenchIconButton label={isReferenceDesign(card) ? uiText("添加参考") : uiText("添加模型来源")} icon={<PlusOutlined />} disabled={readonly} /></Dropdown>
   const resultSource = openedResult && cards.find(card => card.id === openedResult.output.source.card_id)
   const resultDetail = openedResult && openedResult.id === detailId && resultSource && 'show_result_cards' in resultSource
     && resultSource.show_result_cards && !hidden.has(resultSource.id)
