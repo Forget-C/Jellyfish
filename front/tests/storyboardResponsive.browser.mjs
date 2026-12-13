@@ -52,20 +52,37 @@ try {
   assert.deepEqual(await measure('原文与解释'), [28, '13px', '8px'])
   assert.deepEqual(await measure('分镜配置'), [32, '13px', '12px'])
   assert.deepEqual(await measure('批量提取对象'), [24, '12px', '6px'])
-  for (const width of [1920, 1440, 1366, 1024, 390, 375]) {
-    await desktop.setViewportSize({ width, height: width === 1920 ? 1080 : 768 })
-    await desktop.screenshot({ path: join(output, 'scene-' + width + '.png'), animations: 'disabled' })
-    const number = tools.getByText('1', { exact: true })
-    assert.ok(await number.isVisible(), '场次序号 ' + width)
-    const buttons = tools.getByRole('button')
-    for (const box of await buttons.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))) {
-      const frame = await tools.boundingBox()
-      assert.ok(Math.abs(box.y + box.height / 2 - frame.y - frame.height / 2) <= 1, JSON.stringify({ box, frame, width }))
-    }
-    if (width <= 390) {
-      await tools.getByRole('button', { name: '本场操作' }).press('Enter')
-      await desktop.getByRole('menuitem', { name: '生成本场分镜' }).waitFor()
-      await desktop.keyboard.press('Escape')
+  const matrix = [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [1024, 440], [390, 844], [375, 768]]
+  for (const locale of ['zh-CN', 'en-US']) for (const theme of ['solid', 'gradient']) {
+    await desktop.evaluate(({ locale, theme }) => {
+      localStorage.setItem('jellyfish_language', locale)
+      localStorage.setItem('jellyfish_appearance', theme)
+    }, { locale, theme })
+    await desktop.reload()
+    const en = locale === 'en-US'
+    const heading = desktop.getByRole('toolbar', { name: en ? 'Scene actions' : '本场操作' })
+    await heading.waitFor()
+    for (const [width, height] of matrix) {
+      await desktop.setViewportSize({ width, height })
+      await desktop.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const name = [locale, theme, width, height].join('-')
+      await desktop.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
+      assert.ok(await heading.getByText('1', { exact: true }).isVisible(), name)
+      const frame = await heading.boundingBox()
+      const boxes = await heading.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
+      for (const box of boxes) {
+        assert.ok(Math.abs(box.y + box.height / 2 - frame.y - frame.height / 2) <= 1, JSON.stringify({ box, frame, name }))
+        assert.ok(box.x >= frame.x - 1 && box.right <= frame.x + frame.width + 1, JSON.stringify({ box, frame, name }))
+      }
+      const overflow = await desktop.getByRole('dialog').last().evaluate(node => [node, ...node.querySelectorAll('section, nav, button')]
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => [el.innerText.slice(0, 50), el.scrollWidth, el.clientWidth]))
+      assert.deepEqual(overflow, [], name + JSON.stringify(overflow))
+      if (!en && width <= 390) {
+        await heading.getByRole('button', { name: '本场操作' }).press('Enter')
+        await desktop.getByRole('menuitem', { name: '生成本场分镜' }).waitFor()
+        await desktop.keyboard.press('Escape')
+        await desktop.getByRole('menuitem', { name: '生成本场分镜' }).waitFor({ state: 'hidden' })
+      }
     }
   }
   await desktop.close()
