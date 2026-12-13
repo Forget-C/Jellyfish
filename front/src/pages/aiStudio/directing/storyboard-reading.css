@@ -1,10 +1,18 @@
+.storyboard-scene-overview:has(> .storyboard-reading) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 320px;
+}
 .storyboard-reading {
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
   gap: 16px;
 }
-.storyboard-reading > section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.storyboard-reading [role=region] { height: max(210px, calc(100dvh - 360px)); min-height: 0; overflow-y: auto; }
+.storyboard-reading > section { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.storyboard-reading [role=region] { flex: 1; min-height: 0; overflow-y: auto; }
 .storyboard-reading .chapter-source-text { padding: 8px 4px; }
 .storyboard-reading mark { background: #e1edfc; color: inherit; cursor: text; user-select: text; }
 .storyboard-reading mark[aria-pressed=true] { background: #ffe4a3; }
@@ -28,9 +36,22 @@
 }
 .storyboard-reading-switch { display: none; }
 @container scene-tools (width < 760px) {
-  .storyboard-reading { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .storyboard-reading { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
   .storyboard-reading-switch { display: flex; gap: 8px; }
   .storyboard-reading[data-pane=notes] > .storyboard-source-pane,
   .storyboard-reading[data-pane=source] > section:not(.storyboard-source-pane) { display: none; }
-  .storyboard-reading [role=region] { height: auto; max-height: 46dvh; }
+}
+.storyboard-reading [role=region] { overflow-wrap: anywhere; scrollbar-gutter: stable; }
+
+.storyboard-selection-actions {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 16px);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--app-surface, Canvas);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
 }

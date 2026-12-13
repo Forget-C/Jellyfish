@@ -35,6 +35,32 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const { start, end } = full ? { start: 0, end: chars.length } : scene.span
   const [selection, setSelection] = useState<SourceSpan>()
   const [selecting, setSelecting] = useState(false)
+  const selectionTools = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const tools = selectionTools.current
+    if (!tools || !selection) return
+    const position = () => {
+      const selected = document.getSelection()
+      if (!selected?.rangeCount || !source.current) return
+      const text = selected.getRangeAt(0).getBoundingClientRect()
+      const panel = source.current.getBoundingClientRect()
+      const touch = window.matchMedia('(pointer: coarse)').matches
+      const left = touch ? panel.left : text.left
+      const top = touch || text.height > panel.height - tools.offsetHeight ? panel.bottom - tools.offsetHeight : text.bottom + 8 + tools.offsetHeight < innerHeight
+        ? text.bottom + 8 : text.top - tools.offsetHeight - 8
+      Object.assign(tools.style, {
+        left: Math.max(8, Math.min(left, innerWidth - tools.offsetWidth - 8)) + 'px',
+        top: Math.max(8, Math.min(top, innerHeight - tools.offsetHeight - 8)) + 'px',
+      })
+    }
+    position()
+    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', position)
+    return () => {
+      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', position)
+    }
+  }, [selection, selecting])
   const [message, setMessage] = useState('')
   const keyboard = useRef<HTMLTextAreaElement>(null)
   const trigger = useRef<HTMLElement>()
@@ -140,18 +166,28 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     </div>
     <section className="storyboard-source-pane">
       <Space wrap>
-        <h4>{uiText("场次原文")}</h4>
-        <Button disabled={selecting} onClick={() => { setSelection(undefined); setFull(!full); setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText(full ? "本场原文" : "全章原文")}</Button>
+        <Select aria-label={uiText("原文范围")} disabled={selecting} value={full ? 'chapter' : 'scene'}
+          options={[{ label: uiText("本场原文"), value: 'scene' }, { label: uiText("全章原文"), value: 'chapter' }]}
+          onChange={value => {
+            setSelection(undefined)
+            setFull(value === 'chapter')
+            setFocus(undefined)
+            if (!suggestions) setFilter(undefined)
+          }} />
         <Select aria-label={uiText("原文字号")} value={size} onChange={setSize}
           options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
         {focus && <Button onClick={() => { setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText("清除定位")}</Button>}
-        {selection && !selecting && <>
-          <Button onMouseDown={event => event.preventDefault()} onClick={() => void navigator.clipboard.writeText(sourceSlice(raw, selection))
-            .catch(() => setMessage(uiText("复制失败，可选中正文手动复制")))}>{uiText("复制选区")}</Button>
-          <Button onMouseDown={event => event.preventDefault()} disabled={disabled || !!suggestions || (!!editId && !value)} onClick={() => confirm(selection)}>
-            {uiText(value ? "用选区设依据" : "添加解释")}
-          </Button>
-        </>}
+        {selection && !selecting &&
+          <div className="storyboard-selection-actions" role="toolbar" aria-label={uiText("选区操作")}
+            ref={selectionTools} onMouseDown={event => event.preventDefault()}>
+            <Button onClick={() => void navigator.clipboard.writeText(sourceSlice(raw, selection))
+              .catch(() => setMessage(uiText("复制失败，可选中正文手动复制")))}>{uiText("复制选区")}</Button>
+            {!suggestions && !disabled && (!editId || value) &&
+              <Button onClick={() => confirm(selection)}>{uiText(value ? "确定选段" : "添加解释")}</Button>}
+            <Button onClick={() => { document.getSelection()?.removeAllRanges(); setSelection(undefined) }}>
+              {uiText(value ? "取消选段" : "取消选区")}
+            </Button>
+          </div>}
       </Space>
       {message && <Alert type="warning" message={message} />}
       {selecting && <div onKeyDown={event => {
@@ -190,8 +226,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     {suggestions && <section>{suggestions(locate)}</section>}
     <section style={suggestions ? { display: 'none' } : undefined}>
       <Space wrap>
-        <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
-        <Button onClick={() => { setFocus(undefined); setFilter(undefined); setAll(!all) }}>{uiText(all ? "本场解释" : "全部解释")}</Button>
+        <Select id={'notes-' + scene.id} aria-label={uiText("解释范围")} value={all ? 'all' : 'scene'}
+          options={[{ label: uiText("本场解释"), value: 'scene' }, { label: uiText("全部解释"), value: 'all' }]}
+          onChange={value => { setFocus(undefined); setFilter(undefined); setAll(value === 'all') }} />
         <Button disabled={disabled || !!editId || selecting} onClick={() => add()}>{uiText("添加全章解释")}</Button>
         <Button disabled={disabled || !!editId} onClick={event => choose(event.currentTarget)}>{uiText("添加选段解释")}</Button>
         {actions}

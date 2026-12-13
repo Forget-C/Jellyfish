@@ -83,7 +83,8 @@ try {
   const saveShared = button('保存共享解释')
   const explanation = page.getByRole('textbox', { name: '解释内容', exact: true })
   const originalNotes = await read()
-  await button('全章原文').click()
+  await page.getByRole('combobox', { name: '原文范围' }).click()
+  await page.getByText('全章原文', { exact: true }).last().click()
   await range.getByText('已选 5/5').waitFor()
   await button('添加选段解释').click()
   const passage = page.getByRole('textbox', { name: '解释范围原文' })
@@ -413,7 +414,7 @@ try {
     const image = images + '/' + (await request(images)).items[0].id
     await request(image, 'PATCH', { file_id: 'costume-image' })
     await page.reload()
-    const expired = page.getByRole('article', { name: options.candidates[0].name + ' · 已采用' }).getByText('参考图已变化', { exact: true })
+    const expired = page.getByRole('article', { name: options.candidates[0].name + ' · 已采用' }).getByText('参考图失效', { exact: true })
     await expired.waitFor()
     await button('原文与解释').click()
     await editLighting('自然光偏暖')
