@@ -127,12 +127,18 @@ class CanvasPlanningTools:
                     if snapshot and options.include_history and card['id'] in self.context.target_card_ids:
                         runs = canvas_check_runs(db, self.project_id)
                         plans = []
+                        unavailable = []
                         for stage in ('pre', 'post'):
                             entries = await runs.preview_batch(self.canvas_id, card['id'], stage, None)
                             plans.extend({'stage': stage, **row.model_dump(mode='json', exclude={'basis', 'items'}),
                                           'requirements': [item.requirement for item in row.items if item.enabled]}
                                          for row in entries if not row.reason and row.basis)
+                            unavailable.extend({'stage': stage, 'target_card_id': row.target_card_id,
+                                                'reason': row.reason, 'materials': [item.token for item in row.materials]}
+                                               for row in entries if row.reason)
                         card['check_plans'] = plans
+                        if unavailable:
+                            card['check_unavailable'] = unavailable
                 if snapshot and options.include_history and card['type'].startswith('model.') and card['id'] in self.context.target_card_ids:
                     runs = [{'run_id': run.id, 'node_id': node.id, 'status': node.status, 'result_set_id': node.result_set_id,
                              'outputs': [dict(position=index, **output.model_dump(

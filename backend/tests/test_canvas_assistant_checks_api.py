@@ -2,21 +2,28 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from app.models.llm import Model, ModelSettings
 from app.task_worker import TaskWorker
+from tests.canvas_urls import canvas_params, canvas_url
 from tests.chat_events import read_chat_events, canvas_chat_url, read_canvas_chat_snapshot, observe_canvas_turn, wait_for_chat_event
 from tests.test_generation_canvas_checks import duration_canvas, connect_check, save_canvas
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('mode', ['input', 'product', 'quality', 'decline', 'stale', 'outside', 'incomplete', 'batch', 'materials', 'direct', 'rules', 'after_materials', 'advice', 'after', 'choose', 'draft'])
-async def test_one_time_assistant_check(runtime, monkeypatch, mode):
+@pytest.mark.parametrize(('runtime', 'chapter', 'mode'), [
+    (kind, chapter, mode)
+    for kind, chapter in [('independent', False), ('scene', False), ('scene', True)]
+    for mode in (['input', 'product', 'quality', 'decline', 'stale', 'outside', 'incomplete', 'batch',
+                  'materials', 'partial', 'cancel_partial', 'direct', 'rules', 'after_materials', 'advice', 'after', 'choose', 'draft'] if not chapter
+                 else ['materials', 'partial', 'cancel_partial', 'stale', 'after_materials'])
+], indirect=['runtime'])
+async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
@@ -25,14 +32,28 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         db.add(ModelSettings(id=1, default_text_model_id=model.id, default_check_model_id=None if mode == 'rules' else model.id))
 
     client, url, doc = runtime.client, runtime.url, runtime.document
+    if chapter:
+        from app.api.v1.routes.studio.chapters import router as chapters_router
+        runtime.app.include_router(chapters_router, prefix='/chapters')
+        project = runtime.project_id
+        (await client.post('/chapters', json={'id': 'chapter', 'project_id': project, 'title': '落日',
+                                             'index': 1, 'raw_text': '她关上门。'})).raise_for_status()
+        canvas = (await client.post('/chapters/chapter/canvases',
+                                    params={'project_id': project, 'request_id': str(uuid4())})).raise_for_status().json()['data']
+        url = canvas_url(f"/canvases/{project}/{canvas['id']}")
+        canvas['document'].setdefault('cards', []).extend(doc['cards'])
+        doc = canvas['document']
+        runtime.canvas_id = canvas['id']
+        runtime.url = url
+        await save_canvas(client, url, doc, canvas['revision'])
     requirements = [] if mode == 'quality' else [{'id': 'saved', 'content': '长期要求'}]
     doc['cards'].append({'id': 'check', 'type': 'review.check', 'acceptance_requirements': requirements,
                          'check_model_id': runtime.model_id})
-    if mode in ('batch', 'materials'):
+    if mode in ('batch', 'materials', 'partial', 'cancel_partial'):
         for key in ['first', 'second']:
             doc['cards'].append({'id': key, 'type': 'content.text', 'text': '动作' + key})
             connect_check(doc, key, edge_id=key)
-        if mode == 'materials':
+        if mode in ('materials', 'partial', 'cancel_partial'):
             requirements[0]['document'] = {'segments': [
                 *[{'id': key, 'kind': 'reference', 'source': {'canvas_id': runtime.canvas_id, 'card_id': key,
                   'port_id': 'text', 'position': 0}} for key in ['second', 'first']],
@@ -51,10 +72,11 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     current = (await client.get(url)).json()['data']
     session = canvas_chat_url(url)
     args = {'card_id': 'check', 'focus': '核对换手'}
-    if mode in ('batch', 'materials', 'direct', 'rules', 'choose'):
+    if mode in ('batch', 'materials', 'partial', 'cancel_partial', 'direct', 'rules', 'choose'):
         args = {'card_id': 'check', 'stage': 'pre' if mode in ('direct', 'rules', 'choose') else 'post'}
-        plan = (await client.get(url + '/checks/check/batch', params={key: value for key, value in args.items()
-                                                                    if key != 'card_id'})).json()['data']
+        plan = (await client.get(url + '/checks/check/batch', params={**canvas_params(url), 'stage': args['stage']})).json()['data']
+        if mode in ('partial', 'cancel_partial'):
+            args['material_tokens'] = [next(row for row in plan if row.get('materials'))['materials'][0]['token']]
         if mode == 'choose':
             args['check_model_id'] = 'alt'
         args['keys'] = [entry['key'] for entry in plan if not entry.get('reason')]
@@ -144,14 +166,19 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         runs = (await client.get(url + '/runtime')).json()['data']['runs']
         results = generation['review']['results']
         assert len(results) == len(runs) == (2 if mode == 'after_materials' else 1)
+        if mode == 'after_materials':
+            assert sum('已替换' in item['reply'] for item in results) == 1, results
         for result in results:
+            if mode == 'after_materials' and '已替换' in result['reply']:
+                assert '已替换' in result['reply'] and '预计调用' not in result['reply']
+                continue
             assert all(word in result['reply'] for word in ['固定文字产物', 'check', '长期要求', '确认', '预计调用 1 次'])
             if mode == 'after_materials':
                 node = next(run for run in runs if run['id'] == result['run_id'])['nodes'][0]
-                assert node['result_set_id'] in result['reply'] and '动作参考' in result['reply']
+                assert node['result_set_id'] in result['reply'] and '动作参考' in result['reply'], results
         worker = TaskWorker(runtime.sessions)
         text = '请验收刚才的生成结果'
-        plan = (await client.get(url + '/checks/check/batch?stage=post')).json()['data']
+        plan = (await client.get(url + '/checks/check/batch', params={**canvas_params(url), 'stage': 'post'})).json()['data']
         args = {'card_id': 'check', 'stage': 'post', 'keys': [row['key'] for row in plan if not row.get('reason')]}
     paused = await observe_canvas_turn(client, url, json={'request_id': 'once', 'text': text,
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['model' if mode == 'rules' else 'm', 'check']}})
@@ -175,7 +202,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         assert not calls
         worker.text_pool.shutdown(wait=False)
         return
-    if mode in ('batch', 'materials', 'direct', 'rules', 'after', 'after_materials'):
+    if mode in ('batch', 'materials', 'partial', 'cancel_partial', 'direct', 'rules', 'after', 'after_materials'):
         if mode in ('direct', 'rules'):
             assert paused.event['type'] == 'turn.completed', paused.detail
             events = await read_chat_events(client, session)
@@ -185,6 +212,18 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         else:
             assert paused.event['type'] == 'question.asked', paused.detail
             question = paused.detail['question']
+            if mode in ('partial', 'cancel_partial'):
+                assert '缺少' in question['text'] and 'first' in question['text']
+                assert not calls
+                answer = {'question_id': question['id'], 'answer': '补齐所需材料' if mode == 'partial' else '本次取消该条'}
+                assert (await client.post(session + '/turns/once/answer', json=answer)).status_code == 202
+                event = await wait_for_chat_event(client, session, 'once', 'turn.completed', 'question.asked', after=paused.event['cursor'])
+                if mode == 'cancel_partial':
+                    assert event['type'] == 'turn.completed' and not calls
+                    assert not (await client.get(url + '/checks/check/reports')).json()['data']
+                    worker.text_pool.shutdown(wait=False)
+                    return
+                question = event['detail']['question']
             materials = {'after': ['固定文字产物'], 'after_materials': ['固定文字产物', '动作参考']}.get(mode, ['first', 'second'])
             assert all(word in question['text'] for word in [*materials, '长期要求', 'frozen-model',
                 '预计调用 2 次' if mode == 'batch' else '预计调用 1 次'])
@@ -196,13 +235,13 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         reports = (await client.get(url + '/checks/check/reports')).json()['data']
         assert len(reports) == len(args['keys']), done
         assert all(row['id'] in done['detail']['reply'] for row in reports)
-        if mode == 'materials':
+        if mode in ('materials', 'partial', 'cancel_partial'):
             assert [item['source']['card_id'] for item in reports[0]['materials']] == ['second', 'first']
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
         assert len(calls) == sum(entry['estimated_calls'] for entry in plan if not entry.get('reason'))
-        if mode == 'materials':
+        if mode in ('materials', 'partial', 'cancel_partial'):
             assert [row['text'] for row in calls[0]['materials']] == ['动作second', '动作first']
         if mode == 'after':
             assert calls[0]['output_text'] == '固定文字产物'

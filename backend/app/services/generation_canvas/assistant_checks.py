@@ -54,8 +54,9 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                                    quality: bool = False, run_id: str | None = None, node_id: str | None = None,
                                    position: int | None = None, joint: bool = False,
                                    check_model_id: str | None = None, target_card_id: str | None = None,
-                                   stage: Literal['pre', 'post'] = 'pre', keys: list[str] | None = None) -> str:
-        """选择真实验收卡。常规检查传 stage 和 check_plans 中按顺序选择的 keys。专项填 focus 和 target_card_id，产物需运行、节点、位置。专业审看用 quality，衔接用 joint。"""
+                                   stage: Literal['pre', 'post'] = 'pre', keys: list[str] | None = None,
+                                   material_tokens: list[str] | None = None) -> str:
+        """选择真实验收卡。常规检查传 stage 和 check_plans 中按顺序选择的 keys。限定多材料要求的范围时用 material_tokens 传所选材料 token。专项填 focus 和 target_card_id，产物需运行、节点、位置。专业审看用 quality，衔接用 joint。"""
         user = planning.planner.user_request.strip()
         context = planning.context
         if reason := _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
@@ -91,7 +92,7 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                     result = await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
                                            run_id, node_id, position, check_model_id, target_card_id)
                 else:
-                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint)
+                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens)
                 await db.commit()
                 return result
             except CanvasDomainError as error:
@@ -210,16 +211,37 @@ def describe_entry(row):
     else:
         target = _describe_input(row.basis)
     items = '、'.join(item.requirement or item.label for item in row.items if item.enabled and item.availability == 'ready')
-    return ' · '.join(filter(None, (target, _METHODS.get(row.observation_method), items)))
+    method = _METHODS.get(row.observation_method)
+    if any(item.modality == 'video' for item in row.materials):
+        method = '按顺序联合观察，视频不含音轨'
+    return ' · '.join(filter(None, (target, method, items)))
 
 
-async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user, session, checkpoint):
+async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens):
     runs = canvas_check_runs(checks.db, checks.project_id)
     available = await runs.preview_batch(canvas.id, card_id, stage, check_model_id)
     by_key = {row.key: row for row in available if not row.reason and row.basis}
     if not keys or len(set(keys)) != len(keys) or not set(keys).issubset(by_key):
         return '请选择当前验收卡可用的验收计划，材料或配置变化后需重新核对。'
     rows = [by_key[key] for key in keys]
+    if material_tokens is not None:
+        complete = []
+        for row in rows:
+            missing = [f'{item.token} {item.source.card_id}' for item in row.materials if item.token not in material_tokens]
+            if missing:
+                signature = digest([keys, row.key, missing])
+                answer = interrupt({'text': f'{describe_entry(row)} 缺少：{"、".join(missing)}',
+                                    'options': ['补齐所需材料', '本次取消该条'], 'check_signature': signature})
+                if answer == {'answer': '本次取消该条', 'check_signature': signature}:
+                    continue
+                if answer != {'answer': '补齐所需材料', 'check_signature': signature}:
+                    complete.clear()
+                    break
+            complete.append(row)
+        if not complete:
+            return '本次已取消，未提交验收。'
+        rows = complete
+        keys = [row.key for row in rows]
     card = CheckCard.model_validate(next(card for card in canvas.document['cards'] if card['id'] == card_id))
     model, reason = await checks.check_model(card, check_model_id)
     calls = sum(row.estimated_calls for row in rows)

@@ -1,4 +1,7 @@
 {
+  "材料已更换": "Material changed",
+  "材料未更换": "Material unchanged",
+  "确认当前组合并发起新验收": "Confirm current materials and start a new review",
   "材料版本": "Material version",
   "选择验收要求": "Select review requirement",
   "全部要求": "All requirements",
