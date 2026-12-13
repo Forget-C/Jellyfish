@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
+from app.models.generation_canvas import CanvasCurrentOutput, CanvasRun, CanvasRunNode, GenerationCanvas
 from app.schemas.canvas_checks import (
     CanvasCheckContent, CanvasContentCheckPreview, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
     CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory,
@@ -41,7 +41,6 @@ _QUALITY_TOPICS = {
     'motion': (('video',), '动作自然度：根据视频中的连续动作检查姿态、重心与运动轨迹。'),
     'consistency': (('text',), '文字一致性：检查人物、事件顺序与叙述是否前后矛盾。'),
 }
-_RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
 
 
 def _quality_scope(card, modality, quality):
@@ -226,16 +225,18 @@ class CanvasPostChecks:
         return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
     async def products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
-        """列出直连生成目标的历史产物，包括保留的部分输出。"""
+        """仅列出直连生成目标当前正式发布的完整结果。"""
         canvas = await self.checks.store.get(canvas_id)
         _, targets = check_targets(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
         return await self.retained_products(canvas_id, targets) if targets else []
 
     async def retained_products(self, canvas_id, target_ids):
-        """在一个已授权的画布内查询指定生成目标的历史产物。"""
+        """按当前输出指向取正式结果，预览和未交付片段不改变指向。"""
         rows = await self.db.execute(select(CanvasRunNode.id, CanvasRunNode.run_id, CanvasRunNode.status,
             CanvasRunNode.result_set_id, CanvasRunNode.outputs, CanvasRun.revision).join(CanvasRun, CanvasRun.id == CanvasRunNode.run_id)
-            .where(CanvasRunNode.canvas_id == canvas_id, CanvasRunNode.card_id.in_(target_ids), CanvasRunNode.status.in_(_RETAINED_STATUSES))
+            .join(CanvasCurrentOutput, CanvasCurrentOutput.result_set_id == CanvasRunNode.result_set_id)
+            .where(CanvasRunNode.canvas_id == canvas_id, CanvasRunNode.card_id.in_(target_ids),
+                   CanvasCurrentOutput.canvas_id == canvas_id, CanvasCurrentOutput.card_id == CanvasRunNode.card_id)
             .order_by(CanvasRun.created_at.desc(), CanvasRun.revision.desc(), CanvasRun.id.desc()))
         return [_product(row, output, index, row.revision) for row in rows
                 for index, output in enumerate(row.outputs) if is_check_product(output)]
@@ -246,8 +247,11 @@ class CanvasPostChecks:
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
         card, target_id = check_target(context, card_id, node.card_id)
         output = node.outputs[position]
-        if (node.card_id != target_id or node.status not in _RETAINED_STATUSES
-                or not is_check_product(output)):
+        pointer = await self.db.get(CanvasCurrentOutput, (canvas.id, target_id))
+        if not pointer or node.result_set_id != pointer.result_set_id:
+            raise diagnostic('CHECK_BASIS_CHANGED', '请选择当前输出并重新确认',
+                             {'card_id': card_id, 'node_id': node_id, 'position': position}, status=409, blocks=['check'])
+        if node.status != 'succeeded' or not is_check_product(output):
             raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择当前连接目标的固定产物',
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
         if quality:
@@ -330,21 +334,21 @@ class CanvasPostChecks:
         for item in ready:
             reference = requirements[item.id]['reference_file_id']
             if not product_file or product_file.type != product.modality:
-                item.availability, item.reason = 'unavailable', '历史产物文件不可用，无法判断画面'
+                item.availability, item.reason = 'unavailable', '当前产物文件不可用，无法判断画面'
             elif reference and (reference not in files or files[reference].type != 'image'):
                 item.availability, item.reason = 'unavailable', '该项采用的对照图片不可用，无法判断外观'
         return items, requirements, reason
 
     async def preview(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
                       check_model_id: str | None = None, quality: CanvasQualityCategory | None = None) -> CanvasPostCheckPreview:
-        """Show the pinned historical product and estimated calls without executing a model."""
+        """Show the current product and estimated calls without executing a model."""
         canvas = await self.checks.store.get(canvas_id)
         _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id, quality=quality)
         return preview
 
     async def run(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
                   request: CanvasPostCheckRequest) -> CanvasCheckReportRead:
-        """Freeze one selected historical product and admit grouped observations."""
+        """Freeze one selected current product and admit grouped observations."""
         canvas = await self.checks.store.get(canvas_id, lock=True)
         target = {'card_id': card_id, 'node_id': node_id, 'position': position}
         if canvas.revision != request.expected_revision:

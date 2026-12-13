@@ -62,7 +62,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
     client, url = runtime.client, runtime.url
     document = runtime.document
     model = document['cards'][0]
-    model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1 if with_reference else 2})
+    model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1 if with_reference else 4})
     document['cards'] += [
         {'id': 'coat', 'type': 'content.costume', 'object_id': 'coat', 'name': '外套', 'text': '红色外套'},
         {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model',
@@ -115,7 +115,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 ]}),
             }}]})
         if modality == 'image':
-            images = [media] if with_reference else [green, media]
+            images = [media] if with_reference else [green, media, green, green]
             return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(image).decode()} for image in images]})
         if request.method == 'POST':
             return httpx.Response(200, json={'id': 'remote-video'})
@@ -143,8 +143,9 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             await advance()
             products = url + '/checks/check/products'
             outputs = (await client.get(products)).json()['data']
-            product = outputs[-1]
+            product = outputs[1] if len(outputs) > 1 else outputs[0]
             if modality == 'image' and not with_reference:
+                assert [row['position'] for row in outputs] == [0, 1, 2, 3]
                 assert product['position'] == 1 and outputs[0]['file_id'] != product['file_id']
             assert product['modality'] == modality and product['generation_status'] == 'succeeded'
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
@@ -197,7 +198,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 document['cards'][2]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
             if modality == 'image' and not with_reference:
                 candidates = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates']
-                assert [output['source']['position'] for output in candidates] == [0, 1]
+                assert [output['source']['position'] for output in candidates] == [0, 1, 2, 3]
                 document['cards'][2]['acceptance_requirements'][0].update(content='@图片2 红色背景', document={'segments': [
                     {'kind': 'reference', 'id': 'image', 'source': candidates[1]['source']},
                     {'kind': 'text', 'id': 'body', 'text': ' 红色背景'},

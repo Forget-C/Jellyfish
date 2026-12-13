@@ -13,7 +13,7 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-async def test_text_product_check_retains_original_basis_and_allows_partial(runtime, monkeypatch):
+async def test_text_product_check_retains_original_basis_and_rejects_partial(runtime, monkeypatch):
     client, url = runtime.client, runtime.url
     document = runtime.document
     document['cards'][0]['input_bindings'] = [shot_binding(document), shot_binding(document, 'fact')]
@@ -103,36 +103,26 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         await submit(old_url, prepared, 409)
         partial_run, _ = await accept(runtime, 'second')
         await advance()
-        partial, still_old = await get(products)
-        assert still_old == old
-        assert partial['run_id'] == partial_run['run_id'] and partial['generation_status'] == 'failed'
-        assert partial['result_set_id'] is None
-        partial_url = append_canvas_path(products, f"/{partial['run_id']}/{partial['node_id']}/{partial['position']}")
-        assert (await client.get(old_url.replace(old['node_id'], partial['node_id']))).status_code == 422
+        assert await get(products) == [old]
         assert (await client.get(old_url.replace(runtime.project_id, 'different-project'))).status_code == 404
         fixed = await get(old_url)
         assert fixed['revision'] == 3 and fixed['basis']['revision'] == 2
         assert '红伞' in fixed['basis']['input']['text'] and '蓝伞' not in fixed['basis']['input']['text']
-        partial_preview = await get(partial_url)
-        await submit(old_url, fixed, 409, basis_hash=partial_preview['basis']['basis_hash'])
+        await submit(old_url, fixed, 409, basis_hash='0' * 64)
         await submit(old_url, fixed, 409, expected_calls=0)
         assert await get(checks + '/reports') == []
 
         submitted = await submit(old_url, fixed)
-        incomplete = await submit(partial_url, partial_preview)
         assert submitted['product']['result_set_id'] == old['result_set_id']
-        assert incomplete['product']['generation_status'] == 'failed'
         await advance()
-        latest, historical = await get(checks + '/reports')
-        assert len(calls) == 2
+        historical, = await get(checks + '/reports')
+        assert len(calls) == 1
         complete_call = next(call for call in calls if not call['incomplete'])
         assert {item['text'] for item in complete_call['requirements']} == {'红伞留在门边', '有一把伞'}
         assert complete_call['output_text'] == '门边放着一把红伞。'
-        assert next(call for call in calls if call['incomplete'])['output_text'] == '保留片段。'
         assert historical['id'] == submitted['id'] and historical['basis'] == fixed['basis']
         assert len(historical['results']) == 2
         assert {item['submitted_excerpt'] for item in historical['results']} == {'门边放着一把红伞。'}
-        assert latest['results'][0]['outcome'] == 'indeterminate'
         assert 'private-secret' not in str(historical)
         original = next(item for item in historical['results'] if item['item_id'].endswith(':visible_result'))
         response = await client.post(append_canvas_path(checks, f"/reports/{historical['id']}/recheck"), json={
@@ -153,13 +143,13 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         fail_check = True
         failed_check = await submit(old_url, fixed)
         await advance()
-        failure, rechecked, old_partial, old_complete = await get(checks + '/reports')
+        failure, rechecked, old_complete = await get(checks + '/reports')
         assert rechecked == reviewed and 'recheck' not in calls[-1]
-        assert old_partial == latest and old_complete == historical
+        assert old_complete == historical
         assert failure['id'] == failed_check['id'] and failure['results'] == []
         assert failure['executions'][0]['status'] == 'failed'
         assert failure['executions'][0]['reason'] == '检查模型返回无法解析'
-        assert len(calls) == 4
+        assert len(calls) == 3
         fail_check, malformed_item = False, True
         mixed = await submit(old_url, fixed)
         await advance()
@@ -167,7 +157,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert mixed_report['id'] == mixed['id']
         assert len(mixed_report['results']) == 1
         assert {entry['status'] for entry in mixed_report['executions']} == {'succeeded', 'failed'}
-        assert len(calls) == 5
+        assert len(calls) == 4
         generations = {run['id']: run['nodes'][0]['status'] for run in (await get(url + '/runtime'))['runs']}
         assert generations == {old_run['run_id']: 'succeeded', partial_run['run_id']: 'failed'}
 
@@ -182,13 +172,15 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         current = (await get(url + '/runtime'))['current_outputs']['m'][0]
         assert current['result_set_id'] == product['result_set_id'] and current['text'] == '一份新正文。'
         empty_url = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
+        assert (await client.get(old_url)).status_code == 409
+        await submit(old_url, fixed, 409, expected_revision=4)
         empty = await get(empty_url)
         assert empty['items'] == [] and empty['estimated_calls'] == 0
         unavailable = await submit(empty_url, empty)
         assert unavailable['results'] == [] and unavailable['executions'] == []
         assert '依据缺失' in unavailable['omitted'][0]['reason']
         await advance()
-        assert len(calls) == 5
+        assert len(calls) == 4
 
         document = (await get(url))['document']
         document['cards'][2]['acceptance_requirements'] = [
