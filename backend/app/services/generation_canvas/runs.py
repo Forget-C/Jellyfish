@@ -15,7 +15,7 @@ from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.schemas.canvas_checks import CanvasRepairReview, CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 from app.services.generation_canvas.batch_checks import CanvasBatchChecks
-from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasQualityCategory, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
@@ -76,7 +76,7 @@ class CanvasCheckRuns(Protocol):
     """在画布当前生成依据或历史成果上明确执行检查。"""
 
     async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
-                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
+                            version_keys: list[str] | None = None, quality: CanvasQualityCategory | None = None) -> list[CanvasBatchEntry]:
         ...
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
@@ -233,8 +233,8 @@ class _ScopedCanvasCheckRuns:
         return result
 
     async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
-                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
-        return await self.batch.preview(canvas_id, card_id, stage, check_model_id, version_keys=version_keys)
+                            version_keys: list[str] | None = None, quality: CanvasQualityCategory | None = None) -> list[CanvasBatchEntry]:
+        return await self.batch.preview(canvas_id, card_id, stage, check_model_id, version_keys=version_keys, quality=quality)
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
         return await self._submit(self.batch.run, canvas_id, card_id, body)

@@ -196,7 +196,10 @@ function useCheckSession(props: CheckSessionProps) {
         : await submitCheck(Canvases.canvasCheckRun, { projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
-        if (contentTarget) openReport(response.data.id)
+        if (contentTarget) {
+          updateSelection({ quality: undefined })
+          openReport(response.data.id)
+        }
       }
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据已变，请核对更新后的内容再重查") : uiText("本次检查未完成，历史报告保留"))

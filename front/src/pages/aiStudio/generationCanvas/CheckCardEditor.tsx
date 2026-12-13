@@ -263,12 +263,9 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
-              {contentTarget.type !== 'content.text' && <fieldset className="generation-check-post-scope">
-                <legend>{uiText("专业质量审看")}</legend>
-                <QualityChoices modality={contentTarget.type === 'content.video' ? 'video' : 'image'} running={running}
-                  quality={state.postSelection.quality} chooseMode={quality => state.updateSelection({ quality })} />
-                {state.postSelection.quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
-              </fieldset>}
+              <QualityChoices modalities={[contentTarget.type === 'content.video' ? 'video' : contentTarget.type === 'content.image' ? 'image' : 'text']}
+                running={running} quality={state.postSelection.quality} chooseMode={quality => state.updateSelection({ quality })} />
+              {state.postSelection.quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
               {state.preview?.content?.file_id
                 ? <FixedContent content={state.preview.content} active={visible && tab === 'post'} />
                 : <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>}
