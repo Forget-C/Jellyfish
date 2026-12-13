@@ -305,7 +305,9 @@ class ControlledModel:
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' in args:
             control.setdefault('group_designs', []).append(args)
             shot = {'id': 'group', 'excerpt': args['script_text'], 'object_ids': [obj['id'] for obj in args['objects'][:1]]}
-            if 'video_timing' in args:
+            if args['script_text'] == '甲组。阿玉。小春。起身。':
+                shot['visible_result'] = {'state': 'fact', 'text': '起身。', 'excerpt': '起身。'}
+            if 'video_timing' in args or args['script_text'] in ('甲组。阿玉。小春。起身。', '乙组。门边。'):
                 shot['estimated_seconds'] = 5
             return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         if args.get('script_text', '').startswith('戊组。') and 'mode' not in args:
