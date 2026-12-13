@@ -7,18 +7,21 @@ import { readSourceSelection, sourceSlice, textareaSpan } from './sourceSelectio
 import './storyboard-reading.css'
 
 /** 在原始字符边界上切段，同一段可命中多条解释。装饰和操作不写入正文。 */
-export function StoryboardReading({ draft, scene, full, setFull, actions, children,
+export function StoryboardReading({ draft, scene, full, setFull, actions, suggestions, children,
   editId, value, onEdit, disabled, change, save, cancel, error, field }: {
   editId?: string; value?: DraftShootingNote; onEdit: (note: DraftShootingNote) => void
   disabled: boolean; change: (value?: DraftShootingNote) => void; save: () => Promise<boolean>
   cancel: () => void; error: string; field: MutableRefObject<HTMLElement | undefined>
   draft: DraftRead; scene: DraftScene; full: boolean; setFull: (full: boolean) => void
+  suggestions?: (locate: (span: SourceSpan) => void) => ReactNode
   actions: ReactNode; children: ReactNode
 }) {
   const uiText = useUiText()
   const [size, setSize] = useState(16)
   const [all, setAll] = useState(false)
-  const [focus, setFocus] = useState<SourceSpan>()
+  const normalFocus = useState<SourceSpan>()
+  const suggestionFocus = useState<SourceSpan>()
+  const [focus, setFocus] = suggestions ? suggestionFocus : normalFocus
   const source = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const chars = Array.from(draft.raw_text)
@@ -76,7 +79,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, childr
     if (value) update({ scope })
     else add(scope)
   }
-  const cuts = [...new Set([start, end, scene.span.start, ...notes.flatMap(note =>
+  const cuts = [...new Set([start, end, scene.span.start, ...(focus ? [focus.start, focus.end] : []), ...notes.flatMap(note =>
     note.scope ? [note.scope.start, note.scope.end] : [])])].filter(n => n >= start && n <= end).sort((a, b) => a - b)
   const related = (span: SourceSpan, range: SourceSpan) => span.start < range.end && span.end > range.start
   const visible = notes.filter(note => note.id === editId || (focus ? note.scope && related(note.scope, focus) : all || intersects(note, scene)))
@@ -85,9 +88,11 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, childr
   const update = (patch: Partial<DraftShootingNote>) => value && change({ ...value, ...patch })
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0
+  }, [normalFocus[0], scene.id, all])
+  useLayoutEffect(() => {
     if (full || focus) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: 'nearest' })
     else if (source.current) source.current.scrollTop = 0
-  }, [full, focus, scene.id, all])
+  }, [full, focus, scene.id])
   const locate = (span: SourceSpan) => {
     if (span.start < start || span.end > end) setFull(true)
     setFocus(span)
@@ -103,7 +108,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, childr
         {selection && !selecting && <>
           <Button onMouseDown={event => event.preventDefault()} onClick={() => void navigator.clipboard.writeText(sourceSlice(raw, selection))
             .catch(() => setMessage(uiText("复制失败，可选中正文手动复制")))}>{uiText("复制选区")}</Button>
-          <Button onMouseDown={event => event.preventDefault()} disabled={disabled || (!!editId && !value)} onClick={() => confirm(selection)}>
+          <Button onMouseDown={event => event.preventDefault()} disabled={disabled || !!suggestions || (!!editId && !value)} onClick={() => confirm(selection)}>
             {uiText(value ? "用选区设依据" : "添加解释")}
           </Button>
         </>}
@@ -126,7 +131,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, childr
           const text = chars.slice(span.start, end).join('')
           const active = focus ? related(span, focus) : false
           const target = span.start === (focus?.start ?? scene.span.start)
-          if (!notes.some(note => note.scope && related(note.scope, span))) return <span key={end} data-locate={target}>{text}</span>
+          if (!active && !notes.some(note => note.scope && related(note.scope, span))) return <span key={end} data-locate={target}>{text}</span>
           return <mark role="button" tabIndex={0} onPointerDown={event => {
             // Chrome 在可聚焦元素上会阻止原生拖选，释放指针后恢复键盘入口。
             pressed.current = event.currentTarget
@@ -140,7 +145,8 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, childr
         })}
       </div>
     </section>
-    <section>
+    {suggestions && <section>{suggestions(locate)}</section>}
+    <section style={suggestions ? { display: 'none' } : undefined}>
       <Space wrap>
         <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
         <Button onClick={() => { setFocus(undefined); setAll(!all) }}>{uiText(all ? "本场解释" : "全部解释")}</Button>

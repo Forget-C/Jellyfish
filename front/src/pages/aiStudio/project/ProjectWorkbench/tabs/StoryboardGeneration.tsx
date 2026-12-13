@@ -10,7 +10,7 @@ import { StoryboardReferences, type ReferenceTarget } from './StoryboardReferenc
 import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
-import { appliedNotes, notesChanged, StoryboardNotes } from '../../../directing/StoryboardNotes'
+import { appliedNotes, notesChanged, StoryboardNotes, useStoryboardAnalysis } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
@@ -83,6 +83,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       else document.getElementById('references-' + configured.id)?.focus()
     })
   }
+  const report = useStoryboardAnalysis(projectId, chapterId, draft, reading && !progress)
   const manageTrigger = useRef<HTMLButtonElement>(null)
   const [editingNote, setEditingNote] = useState<string>()
   const noteRevision = useRef<number>()
@@ -169,28 +170,34 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       scene_ids: sceneId ? undefined : starting.map(scene => scene.id), retry_task_id: retryTaskId, continuity })
   }
   const confirmImpact = useStoryboardImpact(draft)
+  const focusAfterEdit = useRef<string>()
+  useLayoutEffect(() => {
+    if (busy || sharedNotes || supplement !== undefined || !focusAfterEdit.current) return
+    const key = focusAfterEdit.current
+    focusAfterEdit.current = undefined
+    const trigger = key === 'supplement' ? noteTrigger.current
+      : document.getElementById(key) ?? manageTrigger.current
+    trigger?.focus({ preventScroll: key !== 'supplement' })
+  }, [busy, sharedNotes, supplement])
   const closeNote = () => {
-    if (supplement !== undefined) requestAnimationFrame(() => noteTrigger.current?.focus())
-    if (sharedNotes) requestAnimationFrame(() => {
-      const trigger = (editingNote && document.getElementById('edit-note-' + editingNote)) || manageTrigger.current
-      trigger?.focus({ preventScroll: true })
-    })
+    if (supplement !== undefined) focusAfterEdit.current = 'supplement'
+    else if (sharedNotes) focusAfterEdit.current = editingNote ? 'edit-note-' + editingNote : 'suggestions'
     setEditingNote(undefined)
     noteRevision.current = undefined
     setSharedNotes(undefined)
     setSupplement(undefined)
     setNoteError('')
   }
-  const saveNote = async () => {
-    if (!noteChanged) { closeNote(); return true }
+  const saveNote = async (items = sharedNotes) => {
+    if (!noteChanged && items === sharedNotes) { closeNote(); return true }
     setBusy(true)
     setNoteError('')
     try {
-      const affected = sharedNotes ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], sharedNotes, item)) : [configured]
+      const affected = items ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], items, item)) : [configured]
       if (!await confirmImpact(affected.map(item => item.id))) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         ...location, requestBody: { revision: noteRevision.current ?? draft.revision, scene_id: configured.id,
-          scope: sharedNotes ? 'shared_notes' : 'note', note: supplement, shooting_notes: sharedNotes },
+          scope: items ? 'shared_notes' : 'note', note: supplement, shooting_notes: items },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onUpdate(data)
@@ -451,29 +458,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         </StoryboardRange>}
     </div>
     {referencePanel}
-    {sharedNotes && !editingNote && <WorkspaceScrollPanel>
-      <section aria-label={uiText("管理解释")} onFocusCapture={event => {
-        if (event.target.matches('input,textarea')) noteField.current = event.target
-      }}>
-        <Space wrap>
-          <Button autoFocus disabled={submitting} onClick={() => leaveNote()}>{uiText("返回分镜配置")}</Button>
-          <strong>{uiText("管理解释")} · {configured.title}</strong>
-          <Button type="primary" aria-label={uiText("保存共享解释")} loading={submitting} disabled={busy || sharedNotes.some(item => !item.text.trim())}
-            onClick={() => void saveNote()}>{uiText("保存共享解释")}</Button>
-        </Space>
-        {noteChanged && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
-        {noteError && <Alert type="error" message={noteError} />}
-        <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
-          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} notes={sharedNotes} onChange={setSharedNotes} />
-        </fieldset>
-      </section>
-    </WorkspaceScrollPanel>}
     {object && <WorkspaceScrollPanel>
       <StoryboardObjectDetail key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
         busy={busy} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject}
         onSaved={data => { onUpdate(data); closeObject() }} />
     </WorkspaceScrollPanel>}
-    <WorkspaceScrollPanel hidden={!!referencePanel || (!!sharedNotes && !editingNote) || !!object} key={progress ? current?.scene.id : configured.id}>
+    <WorkspaceScrollPanel hidden={!!referencePanel || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && hasCandidateChanges(draft) && <span role="status">{uiText("有未采用修改")}</span>}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
@@ -571,8 +561,26 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               editId={editingNote} value={updatedNote} onEdit={openNote} disabled={busy || supplement !== undefined}
               error={noteError} save={saveNote} cancel={closeNote} field={noteField}
               change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
-              actions={<Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined || !!editingNote}
-                onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")}</Button>}>
+              suggestions={sharedNotes && !editingNote && report.analysis ? locate =>
+                <div role="region" aria-label={uiText("管理解释")}>
+                  <Space wrap>
+                    <Button autoFocus disabled={submitting} onClick={() => leaveNote()}>{uiText("返回解释")}</Button>
+                    <Button type="primary" aria-label={uiText("保存共享解释")} loading={submitting}
+                      disabled={busy || !noteChanged} onClick={() => void saveNote()}>{uiText("保存共享解释")}</Button>
+                  </Space>
+                  {noteError && <Alert type="error" message={noteError} />}
+                  <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
+                    <StoryboardNotes analysis={report.analysis!} draft={draft} notes={sharedNotes} locate={locate}
+                      onChange={setSharedNotes} dirty={noteChanged} saveBatch={saveNote} />
+                  </fieldset>
+                </div> : undefined}
+              actions={<>
+                <Button loading={report.busy} disabled={busy || supplement !== undefined || !!editingNote}
+                  onClick={() => void report.analyze()}>{uiText("分析全章")}</Button>
+                {report.analysis?.report && <Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined || !!editingNote}
+                  onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")}</Button>}
+                {report.error && <Alert type="error" message={report.error} />}
+              </>}>
               <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
