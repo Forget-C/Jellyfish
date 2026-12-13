@@ -364,7 +364,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     from threading import Event
     from app import task_worker
 
-    started, release = Event(), Event()
+    started, release, fail = Event(), Event(), Event()
     release.set()
 
     class ExternalModel(BaseChatModel):
@@ -375,6 +375,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             started.set()
             assert release.wait(15)
+            if fail.is_set():
+                raise RuntimeError('本场重提失败')
             result = '{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"}]}'
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
 
@@ -479,6 +481,20 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                                       params={**params, 'request_id': str(uuid4())})).status_code == 409
             restored = await read()
             assert restored['candidate_edits']['a']['items'][key]['name'] == '雨儿新装'
+            fail.set()
+            retry = {**params, 'request_id': str(uuid4()), 'discard_candidate_revision': restored['revision']}
+            first, repeat = await asyncio.gather(*[
+                client.post(path + '/objects', headers=new, params=retry) for _ in range(2)])
+            assert first.raise_for_status().json()['data']['task_id'] == repeat.raise_for_status().json()['data']['task_id']
+            for _ in range(100):
+                await worker.tick()
+                failed = await read()
+                if failed['object_task_statuses']['a'] == 'failed':
+                    break
+                await asyncio.sleep(.05)
+            assert failed['object_task_statuses']['a'] == 'failed'
+            assert failed['candidate_edits'] == restored['candidate_edits']
+            fail.clear()
             latest = await extract(new, discard_candidate_revision=restored['revision'])
             assert (await stage(new, restored['revision'], task, name='旧批次')).status_code == 409
             assert not (await read())['candidate_edits']
