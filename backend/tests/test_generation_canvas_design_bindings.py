@@ -115,3 +115,44 @@ async def test_adopted_reference_draft_saves_but_cannot_publish_or_run(canvas_cl
     assert not preview['can_run']
     assert any(issue['code'] == code and issue['target'] == {'card_id': 'reference', 'path': ['name']}
                and issue['blocks'] == ['run'] for issue in preview['diagnostics'])
+
+
+@pytest.mark.asyncio
+async def test_shot_protects_participant_and_repeated_field_uses(canvas_client):
+    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '同一对象多种用途'})).json()['data']
+    url = canvas_url(f"/canvases/p/{canvas['id']}")
+    document = canvas['document']
+    source = {'canvas_id': canvas['id'], 'card_id': 'person', 'port_id': 'text', 'position': 0}
+    binding = {'id': 'cast', 'input_port': 'participant', 'source': {**source, 'port_id': 'object', 'object_id': 'actor'}}
+    shot = {'id': 'shot', 'type': 'direction.shot', 'input_bindings': [binding]}
+    for field in ['visible_result', 'estimated_duration']:
+        shot[field] = {'state': 'proposal', 'document': {'segments': [
+            {'kind': 'reference', 'source': source, 'id': field + str(index)} for index in range(2)]}}
+    document.update(cards=[{'id': 'person', 'type': 'content.character', 'name': '人物', 'object_id': 'actor', 'text': '转身'},
+                           {'id': 'replacement', 'type': 'content.character', 'name': '另一人', 'object_id': 'other'}, shot],
+                    edges=[{'id': port, 'source_card': 'person', 'source_port': output, 'target_card': 'shot', 'target_port': port}
+                           for port, output in [('text', 'text'), ('participant', 'object')]],
+                    input_order={'shot': {'participant': ['participant'], 'text': ['text']}})
+
+    async def save(body, key, revision):
+        return await canvas_client.put(url, json={'request_id': key, 'expected_revision': revision, 'document': body})
+
+    (await save(document, 'save', 0)).raise_for_status()
+    for operation in ['disconnect', 'rewire', 'delete']:
+        edit = deepcopy(document)
+        if operation == 'rewire':
+            edit['edges'][0]['source_card'] = 'replacement'
+        else:
+            edit.update(edges=[], input_order={})
+            if operation == 'delete':
+                edit['cards'].pop(0)
+        response = await save(edit, operation, 1)
+        assert response.status_code == 422, response.text
+    shot.pop('visible_result')
+    shot['input_bindings'] = []
+    (await save(document, 'release', 1)).raise_for_status()
+    assert (await save({**document, 'edges': [], 'input_order': {}}, 'blocked', 2)).status_code == 422
+    saved = (await canvas_client.get(url)).json()['data']['document']
+    assert [ref['source']['card_id'] for ref in saved['cards'][-1]['estimated_duration']['document']['segments']] == ['person'] * 2
+    shot.pop('estimated_duration')
+    (await save({**document, 'edges': [], 'input_order': {}}, 'disconnect-last', 2)).raise_for_status()
