@@ -395,7 +395,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert release.wait(15)
             if fail.is_set():
                 raise RuntimeError('本场重提失败')
-            result = '{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"}]}'
+            result = ('{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"},'
+                      '{"name":"雨","kind":"prop","excerpt":"雨。","description":"落雨"}]}')
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
 
     monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
@@ -533,6 +534,38 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert obj['description'] == '红衣'
             assert not final['candidate_edits']
             assert (await stage(new, final['revision'], latest, name='已处理')).status_code == 409
+
+            # 第二份草稿只采用一项，未选候选的暂存与正式采用争用同一修订。
+            path = other
+            editor = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
+            batch = await extract(old)
+            overview = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            first, second = [row['candidate']['id'] for row in overview['items']]
+            key = first
+            revision = overview['revision']
+            (await stage(old, revision, batch, selected=False)).raise_for_status()
+            take = {'action': 'take', 'epoch': editor.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+
+            async def partial(window, version):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
+                    'revision': version, 'decisions': {second: {'task_id': batch, 'story_id': second}}})
+
+            rejected, accepted, staged = await asyncio.gather(
+                partial(old, revision), partial(new, revision), stage(new, revision, batch, name='保留的编辑'))
+            assert rejected.status_code == 409
+            assert sorted([accepted.status_code, staged.status_code]) == [200, 409]
+            current = (await read())['revision']
+            if staged.is_success:
+                (await partial(new, current)).raise_for_status()
+            else:
+                (await stage(new, current, batch, name='保留的编辑')).raise_for_status()
+            result = await read()
+            assert [obj['id'] for obj in result['contexts']['a']['objects']] == [second]
+            remaining = result['candidate_edits']['a']['items'][first]
+            assert remaining['selected'] is False and remaining['name'] == '保留的编辑'
+            assert (await partial(new, revision)).status_code == 409
+            assert (await stage(old, result['revision'], batch, name='旧窗口')).status_code == 409
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
