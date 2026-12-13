@@ -1,3 +1,4 @@
+import { objectMenu } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -188,5 +189,5 @@ try {
   await button('查看场次 · 门边').click()
   assert.equal(await source.textContent(), text)
   await button('返回对象').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
 } finally { await cleanup() }

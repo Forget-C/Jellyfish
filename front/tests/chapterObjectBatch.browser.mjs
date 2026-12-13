@@ -1,3 +1,4 @@
+import { objectMenu, reviewReferences } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -68,10 +69,10 @@ try {
   await request(control, { hold_reference_update: false })
   await mixed.until(d => Object.values(d.object_task_statuses).every(status => status === 'succeeded'))
   await button('查看场次 · 场景10').click()
-  await button('核对身份与参考').click()
+  await reviewReferences(page)
   await button('提取对象').click()
   await button('确认采用').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   assert.equal((await request(mixed.path + query)).contexts.s10.skipped_objects, false)
 
   const { path, until, before } = await prepareMixed()
@@ -125,9 +126,9 @@ try {
   assert.equal(repeated.object_task_ids.s11, undefined)
   assert.deepEqual(repeated.contexts.s8.objects, ready.contexts.s8.objects)
   await button('查看场次 · 场景10').click()
-  await button('核对身份与参考').click()
+  await reviewReferences(page)
   await button('确认采用').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   assert.equal((await request(path + query)).contexts.s10.skipped_objects, false)
   console.log('Chapter object batch passed')
 } catch (error) {

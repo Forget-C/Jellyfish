@@ -1,3 +1,4 @@
+import { objectMenu } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -197,11 +198,11 @@ try {
   await button('继续划分').click()
   await button('确认划分').click()
   await button('确认离开').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   await button('原文与解释').click()
   await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
   await page.reload()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   await button('原文与解释').click()
   await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -298,7 +299,7 @@ try {
   const filter = drawer.getByLabel('搜索画布名称')
   await filter.fill('第一')
   await resumeFirst.press('Enter')
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   await button('返回').press('Enter')
   await resumeFirst.and(page.locator(':focus')).waitFor()
   assert.equal(await filter.inputValue(), '第一')
@@ -364,7 +365,7 @@ try {
   await page.waitForFunction(() => document.querySelector('input[aria-label="画布名称"]')?.value === '第二套更新')
   await button('返回').click()
   await drawer.getByRole('button', { name: /第一套.*配置分镜/ }).click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   await button('原文与解释').click()
   await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
   await button('返回对象').click()

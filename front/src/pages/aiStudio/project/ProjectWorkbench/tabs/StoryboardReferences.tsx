@@ -1,8 +1,8 @@
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { Alert, Button, Checkbox, Tabs, Tooltip } from 'antd'
 import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
-import { Alert, Button, Checkbox, Tabs } from 'antd'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
@@ -49,7 +49,7 @@ type Props = {
   disabled: boolean
   onUpdate: (data: DraftRead) => void
   setBusy: (busy: boolean) => void
-  tools: (candidateTask?: string) => ReactNode
+  tools: (compact: boolean, candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
   adopt?: (items: CrossSceneItem[]) => void
   edit: (target: ReferenceTarget) => void
@@ -162,6 +162,15 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     if (!temporary && objects.length && view.page !== page) setView({ ...view, page })
   }, [temporary, objects.length, view, page])
   const section = useRef<HTMLElement>(null)
+  const [compact, setCompact] = useState(true)
+  useLayoutEffect(() => {
+    const panel = section.current!
+    const measure = () => setCompact(panel.clientWidth < 670)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(panel)
+    return () => observer.disconnect()
+  }, [])
   useLayoutEffect(() => {
     const id = addedCard.current
     if (!id || disabled) return
@@ -233,25 +242,23 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       }}>{uiText("返回原列表")}</Button>} />}
     {error && <Alert type="error" message={error} />}
     {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
-    {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&
-      <p>{uiText("本次生成仅使用已采用对象")}</p>}
     <div className="storyboard-object-tools">
-      {mixed && !locating ? <Tabs activeKey={tab} items={[
-        { key: 'adopted', label: uiText("已采用") + ' ' + adopted.length },
-        { key: 'pending', label: uiText("待采用") + ' ' + candidates.length },
+      {mixed && !locating ? <Tabs activeKey={tab} tabBarGutter={12} items={[
+        { key: 'pending', label: <Tooltip title={uiText("确认采用后才参与生成")}><span>{uiText("待采用")} {candidates.length}</span></Tooltip> },
+        { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已采用对象")}><span>{uiText("已采用")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
         setTab(key)
         setView(defaultObjectFilters)
         try { localStorage.setItem(browseKey + ':tab', key) } catch { /* 本次切换仍然生效。 */ }
-      }} /> : objects.length > 0 && <strong>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>}
-      {adopt && !saved && candidates.length > 0 && <Button type="primary" disabled={disabled || extracting || !selected.length}
-        onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>}
+      }} /> : objects.length > 0 ? <Tooltip title={uiText(saved ? "本次生成仅使用已采用对象" : "确认采用后才参与生成")}>
+        <strong tabIndex={0}>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>
+      </Tooltip> : <strong>{uiText("对象参考")}</strong>}
       {!locating && !!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
         {uiText("筛选（{{count}}）", { count: filterCount })}
       </Button>}
       {!locating && !!filterCount && rows.length > 0 && <Button type="link"
         onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
-      {tools(pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}
+      <div className="storyboard-object-actions">{tools(compact, pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}</div>
     </div>
     {!objects.length ? uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
       {(filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
@@ -263,6 +270,8 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         <span role="status">{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
           count: selected.length, hidden: selected.length - marked,
         })}</span>
+        <Button type="primary" disabled={disabled || extracting || !selected.length}
+          onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>
       </div>}
       <div className="storyboard-reference-grid">
         {visible.map(({ item, reason, image }, index) => {

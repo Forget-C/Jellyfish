@@ -165,7 +165,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }, [projectId, chapter.id, draftId, refresh])
   useEffect(() => {
     if (restore.current && !contextId && !view?.cross) {
-      const target = document.getElementById(restore.current)
+      const target = document.getElementById(restore.current) ?? (restore.current === 'storyboard-cross-trigger'
+        ? document.querySelector<HTMLButtonElement>('.storyboard-object-actions button[id^="context-"]') : null)
       if (target && !target.matches(':disabled')) { target.focus(); restore.current = undefined }
     }
   }, [draftId, drafts, contextId, draft, view?.cross, editor.readOnly])

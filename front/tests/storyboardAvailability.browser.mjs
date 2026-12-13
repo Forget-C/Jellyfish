@@ -1,3 +1,4 @@
+import { objectMenu } from './storyboardObjectMenu.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -139,7 +140,8 @@ try {
     await button('仅生成分镜设计').click()
     await blocked.click()
     await item(/雨景.*请核对对象参考/).click()
-    await button('核对身份与参考').and(page.locator(':focus')).click()
+    await objectMenu(page).and(page.locator(':focus')).click()
+    await page.getByRole('menuitem', { name: '核对身份与参考' }).click()
     await button('跳过对象参考').click()
     await button('保存对象参考').click()
     await button('生成剩余分镜（2 场）').waitFor()

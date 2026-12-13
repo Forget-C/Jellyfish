@@ -1,3 +1,4 @@
+import { objectMenu, reviewReferences } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -17,7 +18,7 @@ try {
   const cross = path + '/cross-scene-objects' + query
   const button = name => page.getByRole('button', { name, exact: true })
   const check = name => page.getByRole('checkbox', { name, exact: true })
-  const edit = button('核对身份与参考')
+  const edit = objectMenu(page)
   const update = button('更新对象')
   const adopt = button('确认采用')
   let windowId
@@ -141,14 +142,14 @@ try {
   const retry = button('重试提取 · 甲组')
   await retry.waitFor()
   await blocked('对象提取失败，请重试或跳过对象参考')
-  await edit.click()
+  await reviewReferences(page)
   await button('跳过对象参考').waitFor()
   await button('返回分镜配置').click()
   await request(control, { fail_object_text: '' })
   await retry.click()
   await page.getByRole('navigation', { name: '场次范围' }).getByText('待采用').waitFor()
   await blocked('请核对对象参考，或明确跳过')
-  await edit.click()
+  await reviewReferences(page)
   await check('老李').uncheck()
   await page.getByLabel('小张的项目参考').click()
   await page.getByText('已有角色', { exact: true }).click()
@@ -158,13 +159,13 @@ try {
   await request(images + '/' + (await request(images)).items[0].id, { file_id: 'costume-image' }, 'PATCH')
   await page.reload()
   await blocked('请更新失效的对象参考')
-  await edit.click()
+  await reviewReferences(page)
   await button('更新参考图').click()
   await adopt.click()
   await generate.waitFor()
   assert.equal((await request(path + query)).contexts.group.objects[0].image_file_id, 'costume-image')
   const scope = page.getByText('本次生成仅使用已采用对象', { exact: true })
-  assert.ok(await scope.isVisible())
+  assert.equal(await scope.count(), 0)
   const first = await request(objects)
   const [old] = first.candidates
   const decision = (revision, candidate, task_id) => ({ revision,
@@ -181,7 +182,7 @@ try {
     assert.ok(await check('老李').isDisabled())
     return current.task_id
   }
-  await edit.click()
+  await reviewReferences(page)
   await hold()
   const before = await request(path + query)
   assert.equal(before.blocked_scenes.group, undefined)
@@ -200,8 +201,8 @@ try {
   const edited = await request(path + query)
   assert.equal(edited.contexts.group.objects[0].asset_id, 'costume-character')
   assert.equal(edited.contexts.group.objects[0].image_file_id, 'costume-image')
-  assert.ok(await scope.isVisible())
-  await edit.click()
+  assert.equal(await scope.count(), 0)
+  await reviewReferences(page)
   await adopt.waitFor()
   assert.ok(!await check('老李').isChecked())
   await button('返回分镜配置').click()
@@ -209,7 +210,7 @@ try {
   const generated = await until(path + query, data => data.runs[0]?.status === 'succeeded')
   assert.deepEqual(generated.runs[0].context.objects, edited.contexts.group.objects)
   await button('分镜配置').click()
-  await edit.click()
+  await reviewReferences(page)
   await request(control, { fail_object_text: '' })
   const cancelled = await hold()
   const response = page.waitForResponse(r => r.url().includes('/' + cancelled + '/cancel'))
@@ -242,7 +243,7 @@ try {
   await button('保存对象参考').click()
   await edit.waitFor()
   await request(control, { fail_object_text: text })
-  await edit.click()
+  await reviewReferences(page)
   await update.click()
   const discarded = await until(objects, data => data.status === 'failed')
   assert.deepEqual(discarded.candidates, [])
