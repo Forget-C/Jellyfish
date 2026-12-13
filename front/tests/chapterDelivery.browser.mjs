@@ -136,9 +136,7 @@ try {
     await page.getByLabel('本场补充', { exact: true }).fill('雨景使用低机位')
     await button('保存本场补充').click()
     await button('更换模型').click()
-    await page.getByLabel('视频模型', { exact: true }).click()
-    await page.getByText('viduq2', { exact: true }).first().click()
-    await button('确认应用').click()
+    await button('viduq2').click()
     await drawer.getByRole('region', { name: '目标视频模型' }).getByText('viduq2', { exact: true }).waitFor()
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
@@ -146,7 +144,6 @@ try {
     await drawer.getByRole('region', { name: '目标视频模型' }).getByText('viduq2', { exact: true }).waitFor()
     await button('更换模型').click()
     await button('仅生成分镜设计').click()
-    await button('确认应用').click()
     await drawer.getByRole('region', { name: '目标视频模型' }).getByText('仅生成分镜设计', { exact: true }).waitFor()
     await button('管理本场对象').click()
 
@@ -411,8 +408,7 @@ try {
 
     await button('保存共享解释').click()
     await button('更换模型').click()
-    await button('仅生成分镜设计').click()
-    await button('确认应用').click()
+    await button('设为单独设置').click()
     await drawer.getByRole('article').filter({ hasText: '跨场共用低机位' }).getByText(/采用解释/).waitFor()
     await drawer.getByRole('article').filter({ hasText: '注意前景' }).getByText('本场已排除').waitFor()
     await showScene('转场').click()

@@ -79,7 +79,7 @@
 - [章节分镜在首次确认划分时保留视频模型的初始选择（已实施）](adr/0036-storyboard-target-video-model.md)
 - [分镜流程草稿按创作者的操作分别保存生成依据（已确认，待实施）](adr/0037-storyboard-input-ownership.md)
 - [画布验收由用户通过验收卡手动发起（已实施）](adr/0038-manual-canvas-acceptance.md)
-- [分镜规划与视频调用分别核对模型条件（部分实施）](adr/0039-storyboard-video-planning.md)
+- [分镜规划与视频调用分别核对模型条件（已实施）](adr/0039-storyboard-video-planning.md)
 - [智能划分识别跨场承接，批量发起单独授权（已实施）](adr/0040-storyboard-continuity.md)
 
 ## 开发与维护指南

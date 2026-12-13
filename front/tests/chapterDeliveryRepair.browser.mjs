@@ -116,7 +116,6 @@ try {
   assert.equal(await firstScene.isChecked(), false)
   await page.getByRole('button', { name: /^改选 · 开场/ }).click()
   await button('仅生成分镜设计').click()
-  await button('确认应用').click()
   await page.getByText('直接影响 · 开场', { exact: true }).waitFor()
   await page.getByText('保留成果 · 离场', { exact: true }).waitFor()
   await page.getByRole('dialog').filter({ hasText: '核对改稿影响' }).getByRole('button', { name: /取.*消/ }).click()
