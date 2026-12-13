@@ -456,6 +456,31 @@
   flex-direction: column;
   flex: 1 0 auto;
 }
+.storyboard-object-viewport {
+  --object-card-height: 128px;
+  position: relative;
+  flex: 1;
+  min-height: var(--object-card-height);
+  contain: size;
+  display: flex;
+  flex-direction: column;
+}
+@media (pointer: coarse) {
+  .storyboard-object-viewport { --object-card-height: 140px; }
+}
+.storyboard-object-viewport .storyboard-reference-grid {
+  grid-auto-rows: var(--object-card-height);
+  margin-top: 0;
+}
+.storyboard-scene-tools ~ section .storyboard-references > .app-card-list-pagination {
+  min-height: 44px;
+  padding-inline: 0;
+}
+.storyboard-object-viewport + .app-card-list-pagination nav .ant-space-item > span {
+  display: inline-block;
+  min-width: 5em;
+  text-align: center;
+}
 .storyboard-object-empty {
   display: flex;
   flex: 1;
