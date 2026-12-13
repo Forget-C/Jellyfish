@@ -1123,6 +1123,7 @@ export class StudioGenerationCanvasesService {
         stage,
         checkModelId,
         versionKeys,
+        quality,
         projectId = '',
     }: {
         canvasId: string,
@@ -1130,6 +1131,7 @@ export class StudioGenerationCanvasesService {
         stage: string,
         checkModelId?: (string | null),
         versionKeys?: (Array<string> | null),
+        quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_list_CanvasBatchEntry__> {
         return __request(OpenAPI, {
@@ -1143,6 +1145,7 @@ export class StudioGenerationCanvasesService {
                 'stage': stage,
                 'check_model_id': checkModelId,
                 'version_keys': versionKeys,
+                'quality': quality,
                 'project_id': projectId,
             },
             errors: {
