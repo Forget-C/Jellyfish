@@ -140,8 +140,14 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     </div>
     <section className="storyboard-source-pane">
       <Space wrap>
-        <h4>{uiText("场次原文")}</h4>
-        <Button disabled={selecting} onClick={() => { setSelection(undefined); setFull(!full); setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText(full ? "本场原文" : "全章原文")}</Button>
+        <Select aria-label={uiText("原文范围")} disabled={selecting} value={full ? 'chapter' : 'scene'}
+          options={[{ label: uiText("本场原文"), value: 'scene' }, { label: uiText("全章原文"), value: 'chapter' }]}
+          onChange={value => {
+            setSelection(undefined)
+            setFull(value === 'chapter')
+            setFocus(undefined)
+            if (!suggestions) setFilter(undefined)
+          }} />
         <Select aria-label={uiText("原文字号")} value={size} onChange={setSize}
           options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
         {focus && <Button onClick={() => { setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText("清除定位")}</Button>}
@@ -190,8 +196,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     {suggestions && <section>{suggestions(locate)}</section>}
     <section style={suggestions ? { display: 'none' } : undefined}>
       <Space wrap>
-        <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
-        <Button onClick={() => { setFocus(undefined); setFilter(undefined); setAll(!all) }}>{uiText(all ? "本场解释" : "全部解释")}</Button>
+        <Select id={'notes-' + scene.id} aria-label={uiText("解释范围")} value={all ? 'all' : 'scene'}
+          options={[{ label: uiText("本场解释"), value: 'scene' }, { label: uiText("全部解释"), value: 'all' }]}
+          onChange={value => { setFocus(undefined); setFilter(undefined); setAll(value === 'all') }} />
         <Button disabled={disabled || !!editId || selecting} onClick={() => add()}>{uiText("添加全章解释")}</Button>
         <Button disabled={disabled || !!editId} onClick={event => choose(event.currentTarget)}>{uiText("添加选段解释")}</Button>
         {actions}
