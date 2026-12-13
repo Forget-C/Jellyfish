@@ -18,7 +18,7 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
       let cursor
       const options: CanvasModelOption[] = []
       do {
-        const { data } = await StudioGenerationCanvasesService.canvasModelOptions({ category: 'video', cursor })
+        const { data } = await StudioGenerationCanvasesService.canvasModelOptions({ category: 'video', videoPlanning: true, cursor })
         if (!active) return
         options.push(...data?.items || [])
         cursor = data?.next_cursor
@@ -32,7 +32,7 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
     <Space wrap>
       <Select aria-label={uiText("视频模型")} style={{ width: 230 }} value={model || undefined}
         placeholder={uiText("仅生成分镜设计")} onChange={onChange}
-        options={models.map(item => ({ value: item.id, label: item.name, disabled: item.disabled }))} />
+        options={models.map(item => ({ value: item.id, label: item.disabled ? item.name + ' · ' + uiText("缺少视频时长配置") : item.name, disabled: item.disabled }))} />
       <Button onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>
     </Space>
     {error && <Alert type="error" message={error} />}
@@ -42,7 +42,7 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
 
 export function VideoModelInfo({ model, compact }: { model?: string | null; compact?: boolean }) {
   const uiText = useUiText()
-  const { details, read } = useCanvasModelDetails()
+  const { details, read } = useCanvasModelDetails(true)
   useEffect(() => { if (model) void read(model) }, [model, read])
   const detail = model ? details.get(model) : undefined
   const capability = detail?.option?.capability

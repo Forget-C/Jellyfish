@@ -4,7 +4,7 @@ import { StudioGenerationCanvasesService as Canvases, type CanvasModelOptionDeta
 type Detail = { option?: CanvasModelOptionDetail; failed?: true }
 
 /** Load selected model capabilities independently of the model popup and canvas persistence. */
-export function useCanvasModelDetails() {
+export function useCanvasModelDetails(videoPlanning = false) {
   const [scope] = useState(() => ({
     pending: new Map<string, ReturnType<typeof Canvases.canvasModelOption>>(),
     details: new Map<string, Detail>(),
@@ -20,7 +20,7 @@ export function useCanvasModelDetails() {
     if (!refresh && known) return known.option
     const existing = scope.pending.get(modelId)
     if (existing) return (await existing.catch(() => undefined))?.data ?? undefined
-    const pending = Canvases.canvasModelOption({ modelId })
+    const pending = Canvases.canvasModelOption({ modelId, videoPlanning })
     scope.pending.set(modelId, pending)
     try {
       const option = (await pending).data
@@ -39,6 +39,6 @@ export function useCanvasModelDetails() {
     } finally {
       if (scope.pending.get(modelId) === pending) scope.pending.delete(modelId)
     }
-  }, [scope])
+  }, [scope, videoPlanning])
   return { details: scope.details, read }
 }
