@@ -459,6 +459,7 @@
 .storyboard-object-detail .ant-select { width: min(220px, 100%); min-width: 160px; }
 .storyboard-object-detail .ant-space-item { min-width: 0; max-width: 100%; }
 .storyboard-object-detail textarea { width: 100%; color: inherit; background: transparent; }
+.storyboard-references .storyboard-object-more { position: absolute; bottom: 0; right: 8px; }
 .storyboard-references article > .ant-btn { position: absolute; right: 8px; top: 12px; padding-inline: 4px; font-size: 13px; }
 .storyboard-reference-image { position: relative; z-index: 1; width: 84px; height: 84px; }
 .storyboard-reference-image .ant-image img { width: 84px; height: 84px; object-fit: cover; }

@@ -380,10 +380,30 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId, requestBody: {} })
     return StudioChaptersService.storyboardDraft(location)
   })
+  const removeObject = async (scene: DraftScene, id: string, name: string) => {
+    if (!await confirmImpact([scene.id], undefined, uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
+      undefined, { title: uiText("移除对象 · {{name}}", { name }), okText: uiText("确认移除") })) return
+    await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
+      scope: 'remove_object', revision: draft.revision, scene_id: scene.id, object_id: id,
+    } }))
+  }
+  const clearReferences = async (scene: DraftScene, action: 'discard' | 'skip', task?: string) => {
+    const count = action === 'skip' ? draft.contexts?.[scene.id]?.objects?.length ?? 0 : 0
+    const { message } = loss([scene.id])
+    const warning = [message, count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
+      .filter(Boolean).join(' ')
+    if (!await confirmImpact(count ? [scene.id] : [], undefined, warning, undefined, {
+      title: uiText(action === 'skip' ? "跳过本场对象参考" : "放弃剩余候选"),
+      okText: uiText(action === 'skip' ? "确认跳过" : "确认放弃"),
+    })) return
+    await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
+      scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: action, object_task: task,
+    } }))
+  }
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (rows.length && !await confirmImpact([scene.id])) return
     await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
-      scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: rows.length ? 'adopt' : 'skip',
+      scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: 'adopt',
       object_task: rows[0]?.task_id, choices: Object.fromEntries(rows.map(row => [row.candidate.id, row.asset_id ?? null])),
       story_ids: Object.fromEntries(rows.flatMap(row => row.story_id ? [[row.candidate.id, row.story_id]] : [])),
       expected_images: Object.fromEntries(rows.flatMap(row => row.image_file_id ? [[row.candidate.id, row.image_file_id]] : [])),
@@ -637,7 +657,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 draft={draft} sceneId={scene.id} disabled={busy || supplement !== undefined}
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
-                tools={<>
+                remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
+                tools={candidateTask => <>
                   {!progress && <Button disabled={busy} onClick={() => taskId && extracting
                     ? void cancelExtraction(taskId) : extractScene(scene.id)}>
                     {uiText(extracting ? "取消提取" : retry ? "重试提取" : taskId ? "重新提取" : "提取对象")}
@@ -646,18 +667,24 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                     adding: true, saved: false, trigger: event.currentTarget,
                     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
                   })}>{uiText("添加对象")}</Button>}
-                  {compactObjects && !progress ? <StoryboardMenu menu={{ items: [
-                    { key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) },
-                    { key: 'references', label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
-                  ] }}>
-                    <Button id={'context-' + scene.id} disabled={busy} icon={<MoreOutlined />} aria-label={uiText("更多操作")} />
-                  </StoryboardMenu> : <>
-                  {!progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
+                  {!compactObjects && !progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
                     {uiText("跨场对象")}
                   </Button>}
-                  <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
-                    onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>
-                  </>}
+                  {(!compactObjects || progress) && <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
+                    onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>}
+                  {!progress && <StoryboardMenu menu={{ items: [
+                    ...(compactObjects ? [
+                      { key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) },
+                      { key: 'references', label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
+                    ] : []),
+                    { key: 'discard', label: uiText("放弃剩余候选"), disabled: !candidateTask || extracting,
+                      onClick: () => void clearReferences(scene, 'discard', candidateTask) },
+                    { key: 'skip', label: uiText("跳过对象参考"), disabled: !!context?.skipped_objects && !candidateTask,
+                      onClick: () => void clearReferences(scene, 'skip') },
+                  ] }}>
+                    <Button id={compactObjects ? 'context-' + scene.id : undefined} disabled={busy}
+                      icon={<MoreOutlined />} aria-label={uiText("更多操作")} />
+                  </StoryboardMenu>}
                 </>} />
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' && <Space wrap>

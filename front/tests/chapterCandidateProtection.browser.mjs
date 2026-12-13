@@ -65,6 +65,12 @@ try {
     assert.equal(await dialog('批量提取对象').getByRole('checkbox').count(), 0)
     await cancel('批量提取对象')
     if (protectedDraft) {
+      for (const [action, title] of [['放弃剩余候选', '放弃剩余候选'], ['跳过对象参考', '跳过本场对象参考']]) {
+        await page.getByRole('region', { name: '对象参考', exact: true }).getByRole('button', { name: '更多操作' }).click()
+        await page.getByRole('menuitem', { name: action }).click()
+        await verify(title, true)
+        await cancel(title)
+      }
       await button('重新提取').click()
       await verify('更新对象', true)
       await cancel('更新对象')

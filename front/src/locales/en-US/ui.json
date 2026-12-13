@@ -179,6 +179,7 @@
   "无对象": "No objects",
   "跳过本场对象参考": "Skip references for this scene",
   "确认移除": "Confirm removal",
+  "放弃剩余候选": "Discard remaining candidates",
   "确认跳过": "Confirm skip",
   "将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。": "Remove {{count}} adopted objects and their references. This scene and dependent scenes will need to be regenerated.",
   "移除对象 · {{name}}": "Remove object · {{name}}",
