@@ -22,8 +22,8 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         visible_result={'text': '关门但不关灯', 'state': 'fact', 'purpose': 'constraint'},
         narrative_role={'text': '保持灯光', 'state': 'fact', 'purpose': 'constraint'},
     )
-    document['cards'][2]['prompt'] = {'segments': [{'id': 'prompt', 'kind': 'text', 'text': '保留室内光线'}]}
-    document['cards'][3]['enabled_categories'] = ['P01', 'P06']
+    document['cards'][2]['prompt'] = {'segments': [{'id': 'prompt', 'kind': 'text', 'text': '保留室内光线和雨声'}]}
+    document['cards'][3]['enabled_categories'] = ['P01', 'P08']
     connect_check(document)
     await save_canvas(client, url, document, 1)
     calls = []
@@ -82,10 +82,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
     await save_canvas(client, url, document, 4)
     latest = {item['id']: item for item in (await preview())['items']}
     for item in accepted['items']:
-        if item['category'] == 'P06':
-            assert latest[item['id']]['input_stamp'] == item['input_stamp']
-        else:
-            assert latest[item['id']]['input_stamp'] != item['input_stamp']
+        assert latest[item['id']]['input_stamp'] != item['input_stamp']
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.params = {'temperature': 0.9}
@@ -187,7 +184,15 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
 @pytest.mark.asyncio
 async def test_adoption_check_does_not_enforce_tentative_content(runtime, monkeypatch, state):
     from tests.test_generation_canvas_check_consistency import check_category, save_requirements
-    from tests.test_generation_canvas_check_pacing import text_provider
+
+    def text_provider(monkeypatch, answer):
+        class Provider:
+            def __init__(self, **_params):
+                pass
+
+            async def ainvoke(self, messages):
+                return SimpleNamespace(content=json.dumps(answer(json.loads(messages[1].content))))
+        monkeypatch.setattr('app.task_worker.build_langchain_chat', Provider)
 
     statement = '可考虑让红伞留在门边'
     checks = await save_requirements(runtime, [{'id': 'shot', 'type': 'direction.shot',

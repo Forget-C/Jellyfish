@@ -31,7 +31,7 @@ export function AcceptanceTargetCount() {
 /** 使用标记只表达要求的覆盖范围，和执行选择、历史结论相互独立。 */
 export function AcceptanceCandidates({ children }: { children: (candidates: Candidate[]) => ReactNode }) {
   const uiText = useUiText()
-  const { disabled, disconnectTarget, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
+  const { disabled, disconnectTarget, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen, tab, generationTargets } = useCheckCard()
   const linked = useLinkedTargets()
   const resolved = useCardCandidates(projectId, canvasId, cardId, savedRevision, modelOutputs, false)
   const sources = resolved.candidates.filter(item => linked.has(item.source.card_id))
@@ -47,10 +47,15 @@ export function AcceptanceCandidates({ children }: { children: (candidates: Cand
   }
   const selected = new Set<string>()
   let general = false
+  let allInputs = false
   for (const item of card.acceptance_requirements || []) {
     if (item.enabled === false || !item.content.trim()) continue
+    if (tab === 'pre' && item.stage === 'post' || tab === 'post' && item.stage === 'pre') continue
     const refs = item.document?.segments?.flatMap(segment => segment.kind === 'reference' ? [segment.source] : [])
-    if (!refs?.length) general = true
+    if (tab === 'pre' || item.stage === 'pre') {
+      if (!refs?.length) allInputs = true
+      else refs.filter(source => generationTargets.includes(source.card_id)).forEach(source => selected.add(sourceKey(source)))
+    } else if (!refs?.length) general = true
     else refs.forEach(source => selected.add(sourceKey(source)))
   }
   const candidates: Candidate[] = []
@@ -59,7 +64,7 @@ export function AcceptanceCandidates({ children }: { children: (candidates: Cand
     const name = linked.get(output.source.card_id)!
     const label = output.token || name
     const issue = materialCandidateSourceIssue(output, entry.cardType, false, resolved.loading)
-    const used = general || selected.has(sourceKey(output.source))
+    const used = general || (allInputs && generationTargets.includes(output.source.card_id)) || selected.has(sourceKey(output.source))
     const status = uiText(used ? '使用中' : '候选')
     candidates.push({ source: output.source, name, token: label, available: output.available !== false,
       fileId: output.modality === 'image' ? output.file_id : undefined, adopted: used,

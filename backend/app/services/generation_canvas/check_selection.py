@@ -2,7 +2,6 @@
 from app.schemas.canvas_checks import CanvasCheckCategory, CanvasCheckItem, CanvasCheckOmission
 from app.schemas.generation_canvas import CheckCard
 from app.services.generation_canvas.check_adoption import ADOPTION_CATEGORY, ADOPTION_LABEL, adoption_checks
-from app.services.generation_canvas.check_duration import DURATION_CATEGORY, DURATION_LABEL, duration_checks
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, REFERENCE_LABEL
 from app.services.generation_canvas.check_requirement_quality import (
     CONSISTENCY_CATEGORY, CONSISTENCY_LABEL, REVIEWABILITY_CATEGORY, REVIEWABILITY_LABEL,
@@ -13,7 +12,7 @@ from app.services.generation_canvas.check_sound_capability import (
 )
 
 CHECK_CATEGORY_LABELS = {
-    DURATION_CATEGORY: DURATION_LABEL, ADOPTION_CATEGORY: ADOPTION_LABEL, CONSISTENCY_CATEGORY: CONSISTENCY_LABEL,
+    ADOPTION_CATEGORY: ADOPTION_LABEL, CONSISTENCY_CATEGORY: CONSISTENCY_LABEL,
     REVIEWABILITY_CATEGORY: REVIEWABILITY_LABEL, REFERENCE_CATEGORY: REFERENCE_LABEL,
     SOUND_CAPABILITY_CATEGORY: SOUND_CAPABILITY_LABEL, 'requirements': '生成前验收要求',
 }
@@ -36,19 +35,17 @@ def describe_category(card: CheckCard, category: str, items: list[CanvasCheckIte
 
 def check_items(basis, card: CheckCard, model_unavailable: str | None):
     """共用来源派生结果，使预览、整卡和单项执行使用同一范围。"""
-    items, comparisons, duration_observations = duration_checks(basis, card, model_unavailable)
-    categories = [describe_category(card, DURATION_CATEGORY, items, '未采用可核对时长的镜头设计')]
     adopted, observations = adoption_checks(basis, card, model_unavailable)
-    categories.append(describe_category(card, ADOPTION_CATEGORY, adopted, '未采用可核对的设计或验收要求'))
+    categories = [describe_category(card, ADOPTION_CATEGORY, adopted, '未采用可核对的设计或验收要求')]
     consistency, consistency_observations = consistency_checks(basis, card, model_unavailable)
     categories.append(describe_category(card, CONSISTENCY_CATEGORY, consistency, '未采用两条可对照的设计或补充要求'))
     reviewability, reviewability_observations = reviewability_checks(basis, card, model_unavailable)
     categories.append(describe_category(card, REVIEWABILITY_CATEGORY, reviewability, '未采用需要核对的验收要求、约束或可见结果'))
     sound, sound_rules, sound_observations = sound_capability_checks(basis, card, model_unavailable)
     categories.append(describe_category(card, SOUND_CAPABILITY_CATEGORY, sound, '本次提交未检测到声音要求'))
-    return (categories, items + adopted + consistency + reviewability + sound, comparisons | sound_rules,
+    return (categories, adopted + consistency + reviewability + sound, sound_rules,
             observations | consistency_observations | reviewability_observations
-            | duration_observations | sound_observations)
+            | sound_observations)
 
 
 def select_check_items(items: list[CanvasCheckItem], item_id: str | None) -> tuple[list[CanvasCheckItem], list[CanvasCheckOmission]]:

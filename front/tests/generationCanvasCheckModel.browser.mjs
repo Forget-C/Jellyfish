@@ -186,7 +186,7 @@ try {
     ] },
     { id: 'upstream', type: 'model.text', model_id: 'canvas-runtime-text',
       prompt: { segments: [{ id: 'source-text', kind: 'text', text: '检查依赖的独立来源' }] } },
-    { id: 'check', type: 'review.check', enabled_categories: ['P01', 'P06'] },
+    { id: 'check', type: 'review.check', enabled_categories: ['P01'] },
   ], edges: [
     { id: 'adopt', source_card: 'shot', source_port: 'text', target_card: 'target', target_port: 'text' },
     { id: 'adopt-upstream', source_card: 'upstream', source_port: 'text', target_card: 'target', target_port: 'text' },
@@ -291,7 +291,7 @@ try {
   assert.equal(calls.filter(field => field === 'estimated_duration').length, 2)
   const history = await (await fetch(storyboardCanvasApi(base, canvas.id, `/checks/check/reports`))).json()
   assert.equal(history.data.length, 2)
-  assert.equal(history.data[1].results.length, 2)
+  assert.equal(history.data[1].results.length, 1)
   assert.ok(history.data[1].executions.some(execution => execution.status === 'failed'))
   const currentBasis = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/checks/check`))).json()).data.basis
   assert.deepEqual(currentBasis.observed_model_inputs, ['upstream'])
@@ -396,7 +396,7 @@ try {
     prompt: { segments: selected.map(shot => ({ id: 'ref-' + shot.id, kind: 'reference', binding_id: shot.id })) },
     input_bindings: selected.map(shot => ({ id: shot.id, input_port: 'text', source: { canvas_id: canvasId, card_id: shot.id, port_id: 'text', position: 0 } })),
   })
-  const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
+  const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P01'], check_model_id: 'canvas-runtime-text' }],
     edges: [...shots.map(shot => ({ id: `adopt-${shot.id}`, source_card: shot.id, source_port: 'text', target_card: 'target', target_port: 'text' })), { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
     input_order: { target: { text: shots.map(shot => `adopt-${shot.id}`) }, check: { check_basis: ['observe'] } } }
   const seeded = await fetch(manyUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: 'seed-many', expected_revision: 0, document: withFixedSource(many, manyDocument) }) })
@@ -405,14 +405,15 @@ try {
   await face.getByText(/已启用 6 项/).waitFor()
   assert.equal(await face.getByRole('button', { name: /^查看检查项：/ }).count(), 4)
   await openCanvasCard(page, 'check')
-  const category = editor.getByRole('region', { name: '明确时长要求匹配', exact: true })
+  const category = editor.getByRole('region', { name: '已采用要求落实', exact: true })
+  assert.equal(await editor.getByText('明确时长要求匹配', { exact: true }).count(), 0)
   const empty = editor.getByRole('group', { name: '空分类' })
   await empty.locator('summary').click()
   await empty.getByText('声音要求与已声明能力匹配', { exact: true }).waitFor()
   await empty.locator('summary').click()
   const itemSwitch = category.getByRole('switch', { name: /^纳入整卡检查：镜头1/ })
   await itemSwitch.uncheck()
-  const categorySwitch = category.getByRole('switch', { name: '启用类别：明确时长要求匹配', exact: true })
+  const categorySwitch = category.getByRole('switch', { name: '启用类别：已采用要求落实', exact: true })
   await categorySwitch.uncheck()
   await category.getByText(/全部关闭/).waitFor()
   await categorySwitch.check()
@@ -479,7 +480,7 @@ try {
   await editor.getByRole('tab', { name: '检查记录', exact: true, selected: true }).waitFor()
   await editor.getByRole('region', { name: '检查报告', exact: true }).getByText(/单项检查/).waitFor()
   await report.getByRole('button', { name: '定位检查项', exact: true }).click()
-  const heading = category.getByRole('button', { name: '明确时长要求匹配', exact: true })
+  const heading = category.getByRole('button', { name: '已采用要求落实', exact: true })
   await page.waitForFunction(() => document.activeElement?.closest('[data-check-item]'))
   await heading.click()
   assert.equal(await heading.getAttribute('aria-expanded'), 'false')
@@ -489,14 +490,14 @@ try {
   await page.route(previewUrl, async route => {
     const response = await route.fetch()
     const body = await response.json()
-    body.data.items = body.data.items.filter(item => item.category !== 'P06')
-    Object.assign(body.data.categories.find(row => row.id === 'P06'), { availability: 'not_applicable', reason: '未采用可核对时长的镜头设计' })
+    body.data.items = body.data.items.filter(item => item.category !== 'P01')
+    Object.assign(body.data.categories.find(row => row.id === 'P01'), { availability: 'not_applicable', reason: '未采用可核对的设计或验收要求' })
     await route.fulfill({ response, json: body })
   })
   await refresh.click()
   await category.waitFor({ state: 'hidden' })
   await empty.locator('summary').click()
-  await empty.getByText('明确时长要求匹配', { exact: true }).waitFor()
+  await empty.getByText('已采用要求落实', { exact: true }).waitFor()
   await page.unroute(previewUrl)
   const refreshedSingle = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(single.id + '/checks/check'))
   await refresh.click()
