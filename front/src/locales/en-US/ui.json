@@ -1033,6 +1033,7 @@
   "供应商详情": "Provider details",
   "供应商选项读取失败": "Could not load provider options",
   "依据不足": "Insufficient evidence",
+  "生成输入已变化，仍按产出该结果时的输入验收。": "Generation inputs changed. This review uses the inputs that produced the current output.",
   "依据已变": "Source changed",
   "依据已变化，当前暂不可执行": "Inputs changed. This check is currently unavailable.",
   "依据已变化，请关闭后重新打开核对。": "Inputs changed. Close and reopen to review them.",

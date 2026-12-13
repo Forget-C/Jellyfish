@@ -100,6 +100,8 @@ async def test_text_product_check_retains_original_basis_and_rejects_partial(run
         document = (await get(url))['document']
         document['cards'][1]['visible_result']['text'] = '蓝伞留在门边'
         await save_canvas(client, url, document, 2)
+        current = await get(checks + '&target_card_id=m')
+        assert '蓝伞' in current['basis']['input']['text'] and not calls
         await submit(old_url, prepared, 409)
         partial_run, _ = await accept(runtime, 'second')
         await advance()
