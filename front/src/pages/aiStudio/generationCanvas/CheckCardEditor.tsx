@@ -1,3 +1,4 @@
+import { CanvasModelSelect } from './CanvasModelSelect'
 import { AcceptanceCandidates } from './AcceptanceCandidates'
 import { JointCheckPanel } from './JointCheckPanel'
 import { BatchCheck } from './BatchCheck'
@@ -69,9 +70,12 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const scrollPositions = useRef<Record<string, number>>({})
   const handledItem = useRef<typeof state.itemTarget>()
   const { reportFilter: filter, setReportFilter: setFilter } = state
-  const models = (state.models || []).filter(model => model.category === 'text')
-  const modelOptions = models.map(model => ({ value: model.id, label: model.name }))
-  if (card.check_model_id && !models.some(model => model.id === card.check_model_id)) modelOptions.push({ value: card.check_model_id, label: uiText("已保存的模型暂不可用") })
+  const [multi, setMulti] = useState({ pre: false, post: false })
+  useEffect(() => { if (!visible) setMulti({ pre: false, post: false }) }, [visible])
+  const execution = tab === 'pre' || tab === 'post'
+  const selecting = execution && multi[tab]
+  const toggle = (stage: 'pre' | 'post', enabled: boolean) => setMulti(previous => ({ ...previous, [stage]: enabled }))
+  const selectedModel = state.models?.find(model => model.id === state.checkModelId)
   const visibleReports = reports.filter(report => filter === 'all' || (filter === 'post') === isPostReport(report))
   const selectedId = state.selectedReportId
   const { reportSelection } = state
@@ -235,7 +239,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   }}>
     <AcceptanceCandidates>{candidates => <>
     <div className="generation-check-settings">
-      {tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
+      {selecting ? <p>{uiText("逐份验收")}</p> : tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
         : state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
         <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} disabled={running}
           onChange={id => {
@@ -244,6 +248,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           }}
           options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
       </label> : <p>{uiText(contentTarget ? "验收目标" : "生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
+      {execution && !!state.targets.length && !(state.joint && tab === 'post') && <label>
+        <Switch aria-label={uiText("多选材料")} checked={selecting} disabled={running || !!pending} onChange={enabled => toggle(tab, enabled)} />
+        {uiText("多选材料")}
+      </label>}
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
@@ -260,8 +268,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               <AcceptanceRequirementsEditor inspect={state.reportTarget} sessionOpen={visible} candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> },
-          ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
-          ...state.joint ? [{ key: 'post', label: uiText("产物验收"), children: <JointCheckPanel onBack={() => state.setJoint(false)} /> }]
+          ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: multi.pre ? <BatchCheck stage="pre" onClose={() => toggle('pre', false)} /> : pre }],
+          ...multi.post ? [{ key: 'post', label: uiText("产物验收"), forceRender: true, children:
+            <BatchCheck stage="post" onClose={() => toggle('post', false)} /> }]
+          : state.joint ? [{ key: 'post', label: uiText("产物验收"), children: <JointCheckPanel onBack={() => state.setJoint(false)} /> }]
           : contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
@@ -297,14 +307,15 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       {tab === 'history' && <p>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>}
       {tab !== 'history' && <div className="check-model-picker">
         <label>{uiText("验收模型")}
-        <Select aria-label={uiText("验收模型")} showSearch={{ optionFilterProp: 'label' }} allowClear disabled={disabled || running}
+        <CanvasModelSelect className="generation-material-model" category="text" size="small" variant="borderless"
+          modelName={state.checkModelId ? selectedModel?.name || uiText("已保存的模型暂不可用") : undefined}
+          aria-label={uiText("验收模型")} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.preview?.check_model_id ? state.modelName(state.preview.check_model_id) : uiText("沿用默认验收模型")}
-          options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} />
+          onChange={value => onChange({ ...card, check_model_id: value ?? null })} />
         </label>
-        {state.targets.length > 0 && !(tab === 'post' && state.joint) && (tab === 'pre' || tab === 'post') && <BatchCheck key={tab} stage={tab} />}
       </div>}
       <div ref={setFooter}>
-        {(tab === 'pre' || (tab === 'post' && !state.joint && contentTarget)) && action}
+        {!selecting && (tab === 'pre' || (tab === 'post' && !state.joint && contentTarget)) && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}
       </div>
     </footer>

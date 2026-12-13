@@ -85,6 +85,7 @@ try {
   await review.getByText('人物左手持伞', { exact: true }).first().waitFor()
   assert.equal(await review.getByRole('combobox', { name: /本次验收模型|本卡默认模型/ }).count(), 0)
   const savedModel = review.getByRole('combobox', { name: '验收模型', exact: true })
+  assert.equal(await review.locator('footer .generation-material-model').count(), 1)
   await savedModel.fill('controlled')
   await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
   await review.getByRole('tab', { name: '产物验收' }).click()
@@ -138,6 +139,7 @@ try {
         } else if (name !== '验收要求') {
           const model = dialog.getByRole('combobox', { name: '验收模型', exact: true })
           assert.ok(await model.isEditable())
+          assert.equal(await dialog.locator('footer [data-variant=primary]').count(), 1)
           assert.ok((await dialog.locator('footer .ant-select').boundingBox()).height >= 40)
         }
         if (name === '产物验收') {

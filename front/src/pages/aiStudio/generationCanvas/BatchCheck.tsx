@@ -1,6 +1,8 @@
 import { submitCheck } from './submitCheck'
 import { Alert, Checkbox, Flex, Select, Spin } from 'antd'
-import { useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CanvasEditorFooter } from './CanvasCardEditor'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
@@ -27,7 +29,8 @@ function selectionIdentity(row: CanvasBatchEntry) {
     row.items?.filter(item => item.enabled).map(item => [item.id, item.requirement]), row.estimated_calls])
 }
 
-export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; original?: CanvasCheckReportRead }) {
+export function BatchCheck({ stage, original, onClose }: { onClose?: () => void; stage: 'pre' | 'post'; original?: CanvasCheckReportRead }) {
+  const footer = useContext(CanvasEditorFooter)
   const t = useUiText()
   const state = useCheckCard()
   const { projectId, canvasId, cardId, checkModelId, disabled, documentPending, running } = state
@@ -134,16 +137,23 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       }
     } finally { submitting.current = false; setBusy(false) }
   }
-  const close = () => { if (!busy) setOpen(false) }
-  return <>
-    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview(false, quality)}>{t(original ? "按当前要求选择材料重验" : "批量验收")}</Button>
-    <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
-      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: included.size, calls })}</span>}>
-        <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
-        {!reports && <Button variant="primary" disabled={!selected.length || !!missing.size || unavailable || disabled || documentPending} loading={busy}
-          onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
-      </WorkbenchDialogActions>}>
-      <Flex vertical gap="middle">
+  const load = useRef(preview)
+  load.current = preview
+  const inline = !original
+  useEffect(() => {
+    if (inline) void load.current()
+  }, [inline, stage, checkModelId, state.savedRevision])
+  const close = () => {
+    if (busy) return
+    setOpen(false)
+    onClose?.()
+  }
+  const actions = <WorkbenchDialogActions className="generation-check-actions" secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: included.size, calls })}</span>}>
+    <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
+    {!reports && <Button variant="primary" disabled={!selected.length || !!missing.size || unavailable || disabled || documentPending} loading={busy}
+      onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
+  </WorkbenchDialogActions>
+  const body = <Flex vertical gap="middle">
         <strong>{t(stage === 'post' ? '产物验收' : '生成前检查')} · {t('按要求验收')}</strong>
         {error && <Alert type="warning" message={error} />}
         {busy && <Spin />}
@@ -198,6 +208,12 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
           </section>
         })}
       </Flex>
-    </WorkbenchModal>
+  if (inline) return <section className="canvas-editor-tab-page generation-check-page generation-check-report">
+    {body}
+    {state.tab === stage && footer && createPortal(actions, footer)}
+  </section>
+  return <>
+    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview(false, quality)}>{t("按当前要求选择材料重验")}</Button>
+    <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")} footer={actions}>{body}</WorkbenchModal>
   </>
 }

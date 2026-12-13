@@ -92,15 +92,15 @@ try {
   const panel = page.getByRole('region', { name: '产物验收', exact: true })
   assert.equal(await editor.getByRole('button', { name: '检查所选产物', exact: true }).isDisabled(), true)
   const choose = async label => {
-    await panel.locator('.ant-select').click()
+    await panel.getByRole('combobox', { name: '当前输出', exact: true }).click()
     await page.locator('.ant-select-dropdown:visible').getByText(label).click()
   }
   const currentBefore = (await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs
   await choose(/当前输出.*修订 1.*完整交付/)
   const changedInput = '生成输入已变化，仍按产出该结果时的输入验收。'
   await panel.getByText(changedInput, { exact: true }).waitFor()
-  await editor.getByRole('button', { name: '批量验收' }).click()
-  const currentPlan = page.getByRole('dialog', { name: '逐份验收', exact: true })
+  await editor.getByRole('switch', { name: '多选材料' }).click()
+  const currentPlan = page.locator('.generation-check-editor:visible')
   await currentPlan.getByText('产物验收 · 按要求验收', { exact: true }).waitFor()
   await currentPlan.getByText(changedInput, { exact: true }).waitFor()
   await currentPlan.getByRole('button', { name: '取消', exact: true }).click()
@@ -142,7 +142,7 @@ try {
   assert.equal(sources.find(source => source.check_report_id === history[0].id)?.chapter_id, chapter.id)
   await editor.getByRole('tab', { name: '产物验收', exact: true }).click()
   await panel.getByText(/仍使用上次正式结果/).waitFor()
-  await panel.locator('.ant-select').click()
+  await panel.getByRole('combobox', { name: '当前输出', exact: true }).click()
   await page.locator('.ant-select-dropdown:visible').getByText(/当前输出.*修订 1/).waitFor()
   assert.equal(await page.locator('.ant-select-dropdown:visible').getByText(/修订 2.*生成失败/).count(), 0)
   await page.keyboard.press('Escape')
