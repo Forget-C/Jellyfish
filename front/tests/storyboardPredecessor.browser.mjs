@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-predecessor-', port: 4915, apiPort: 8915, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
@@ -107,4 +107,45 @@ try {
   assert.equal(rows[3].continuity_reason, null)
   assert.deepEqual(rows.map(item => source.slice(item.span.start, item.span.end)), source.slice(0, -1).split('。').map(t => t + '。'))
   assert.deepEqual(confirmed.runs, [])
+  await page.keyboard.press('Escape')
+  await node(3).click()
+  await change('无承接')
+  await panel.waitFor({ state: 'hidden' })
+  const before = await send(route, undefined, 'GET')
+  assert.equal(before.scenes[2].continuity_source, 'manual')
+  const redivide = async division_change => {
+    await send(api + '/test/runtime-controls', { division_change })
+    await button('场次划分').click()
+    await button('重新划分').click()
+    await button('放弃候选').waitFor()
+  }
+  await redivide('renumber')
+  await node(2).click()
+  await panel.getByText('手动设置').waitFor()
+  await panel.getByText('无承接', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await node(3).click()
+  await panel.getByText('02 · 跨过门槛').waitFor()
+  await page.keyboard.press('Escape')
+  await button('放弃候选').click()
+  await button('查看场次 · 进门').waitFor()
+  assert.deepEqual((await send(route, undefined, 'GET')).scenes, before.scenes)
+  await redivide('renumber')
+  await button('确认划分').click()
+  await button('查看场次 · 跨过门槛').waitFor()
+  const renamed = await send(route, undefined, 'GET')
+  assert.equal(renamed.scenes[1].predecessor_id, null)
+  assert.equal(renamed.scenes[2].predecessor_id, rows[2].id)
+  await redivide('remove')
+  await button('1 场承接需核对').click()
+  await page.getByRole('menuitem', { name: '02 · 门口' }).click()
+  await panel.getByText('无承接', { exact: true }).waitFor()
+  await panel.getByRole('button', { name: /取.*消/ }).click()
+  await button('确认划分').click()
+  await button('查看场次 · 回忆与跨门').waitFor()
+  await page.reload()
+  const final = await send(route, undefined, 'GET')
+  assert.equal(final.scenes[1].predecessor_id, null)
+  assert.equal(final.scenes[1].continuity_text, null)
+  assert.equal(final.scenes[1].continuity_reason, null)
 } finally { await cleanup() }
