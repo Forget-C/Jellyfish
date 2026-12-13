@@ -21,8 +21,8 @@ export function notesChanged(before: DraftShootingNote[], after: DraftShootingNo
   return applied(before) !== applied(after)
 }
 
-export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange, onAdd, changed }: {
-  projectId: string; chapterId: string; draft: DraftRead; changed: boolean; onAdd: (note: DraftShootingNote) => void
+export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange }: {
+  projectId: string; chapterId: string; draft: DraftRead
   notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
 }) {
   const uiText = useUiText()
@@ -70,9 +70,6 @@ export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange, 
       setReload(value => value + 1)
     } catch (cause) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
   }
-  const add = (scope?: DraftShootingNote['scope']) => {
-    onAdd({ id: crypto.randomUUID(), choice: 'adopt', source: 'user', text: '', scope })
-  }
   const select = () => {
     const input = source.current
     if (!input || !input.value.slice(input.selectionStart, input.selectionEnd).trim()) {
@@ -82,7 +79,6 @@ export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange, 
     const scope = textareaSpan(draft.raw_text, input.selectionStart, input.selectionEnd)
     if (!scope) return
     if (selecting) setRanges(new Map(ranges).set(selecting, scope))
-    else add(scope)
     setError('')
     closeReader()
   }
@@ -125,7 +121,6 @@ export function StoryboardNotes({ projectId, chapterId, draft, notes, onChange, 
   return <>
     <Space wrap>
       <Button loading={busy} onClick={() => void analyze()}>{uiText("分析全章解释")}</Button>
-      <Button disabled={changed} onClick={event => read(event.currentTarget, 'select')}>{uiText("添加选段解释")}</Button>
       <span>{uiText("可跳过")}</span>
     </Space>
     {(error || analysis?.error) && <Alert type="error" message={error || analysis?.error} />}

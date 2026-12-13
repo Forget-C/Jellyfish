@@ -6,7 +6,7 @@
 .storyboard-reading > section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .storyboard-reading [role=region] { height: max(210px, calc(100dvh - 360px)); min-height: 0; overflow-y: auto; }
 .storyboard-reading .chapter-source-text { padding: 8px 4px; }
-.storyboard-reading mark { background: #e1edfc; color: inherit; cursor: pointer; }
+.storyboard-reading mark { background: #e1edfc; color: inherit; cursor: text; user-select: text; }
 .storyboard-reading mark[aria-pressed=true] { background: #ffe4a3; }
 .storyboard-reading .chapter-source-text ::selection { background: #225da9; color: white; }
 .storyboard-reading article { border-bottom: 1px solid var(--app-border, #e4e8ef); padding: 8px 0; }
