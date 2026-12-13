@@ -72,6 +72,12 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
+  // 已采用的身份可以直接引用。候选来源必须在本次决定中以自身身份一并采用。
+  const sources = new Set([
+    ...items.filter(item => item.adopted).map(item => item.story_id),
+    ...chosen.filter(item => id(item) === story(item)).map(id),
+  ])
+  const missingSource = (item: CrossSceneItem) => chosen.includes(item) && !sources.has(story(item))
   const duplicate = chosen.find(item => items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (other.adopted || chosen.includes(other)) && story(other) === story(item)))
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
@@ -141,7 +147,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       <strong>{uiText("跨场对象")}</strong>
       {!!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
+      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || chosen.some(missingSource) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
         {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
@@ -204,13 +210,19 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
           <summary>{item.candidate.description || uiText("暂无描述")}</summary>
           {item.candidate.excerpt || uiText("未关联原文")}
         </details>
+        {missingSource(item) && <div role="alert">
+          {uiText("请同时勾选身份来源，或调整本对象的故事身份。")}
+          <Button type="link" onClick={() => document.getElementById('identity-' + story(item))?.focus()}>
+            {uiText("定位身份来源")}
+          </Button>
+        </div>}
         {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         </div>
         {chosen.includes(item) ? <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
-            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row)) && row.scene_id !== item.scene_id &&
+            options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
           {unresolved(item) && item.reason_code === 'image_changed' && <Button
