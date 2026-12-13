@@ -250,7 +250,9 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
   const locked = saving || readOnly
   const continuity = useSceneContinuity(scenes, locked || !valid, setScenes, initial.scenes)
-  const review = scenes.flatMap((scene, i) => candidate && analysis.review_scene_ids.includes(scene.id) && !scene.continuity_source
+  const previous = new Map(initial.scenes.map(scene => [scene.id, scene.predecessor_id]))
+  const review = scenes.flatMap((scene, i) => !scene.continuity_source &&
+    (analysis?.review_scene_ids.includes(scene.id) || (previous.get(scene.id) ?? null) !== (scene.predecessor_id ?? null))
     ? [{ key: scene.id, label: continuity.title(scene, i), onClick: () => {
       showScene(scene.id)
       continuity.open(scene)

@@ -57,13 +57,19 @@ export function StoryboardRangeReview({ scenes, raw, edit, onCancel, onApply, re
     if (at <= start || at >= end) error = uiText("拆分点须在场次内部")
     else {
       replace({ start, end: at })
-      values.splice(index + 1, 0, { id, title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span: { start: at, end }, selected: scene.selected })
+      values.splice(index + 1, 0, { id, title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span: { start: at, end }, selected: scene.selected, predecessor_id: scene.id })
     }
   }
-  if (action === 'merge' || action === 'remove') {
-    const removed = action === 'merge' ? next : scene
+  // 拆分与合并后，后场只跟随保留原前场结尾的场次。删除时不跨段重连。
+  if (!error && (action === 'merge' || action === 'remove' || action === 'split')) {
     values.forEach((item, i) => {
-      if (item.predecessor_id === removed?.id) values[i] = { ...item, predecessor_id: null, continuity_text: null }
+      if (item.id === id || !item.predecessor_id) return
+      let previous = item.predecessor_id
+      if (previous === scene.id) previous = action === 'split' ? id : ''
+      else if (action === 'merge' && previous === next.id) previous = scene.id
+      if (previous !== item.predecessor_id) values[i] = {
+        ...item, predecessor_id: previous || null, continuity_text: null, continuity_source: null, continuity_reason: null,
+      }
     })
   }
   const invalid = values.length && invalidDivision(values, Array.from(raw))
