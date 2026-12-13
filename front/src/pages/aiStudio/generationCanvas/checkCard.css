@@ -24,7 +24,7 @@
 .generation-card-editor:has(.generation-check-editor) .wb-details-header h2 { font-size: 16px; font-weight: 600; }
 .generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 8px; font-size: 14px; }
 .generation-check-editor .canvas-editor-tabs .ant-tabs-body { height: 100%; min-height: 0; }
-.generation-check-settings { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px 24px; }
+.generation-check-settings { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
 .generation-check-settings p, .generation-check-settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-settings p { margin: 0; white-space: nowrap; min-width: 0; }
 .generation-check-settings :is(p, label) { height: 36px; }
@@ -76,7 +76,6 @@
 @media (max-width: 700px) {
   .generation-check-item-heading { flex-wrap: wrap; }
   .generation-check-item-heading > .wb-action:last-child { margin-left: auto; }
-  .generation-check-settings { grid-template-columns: minmax(0, 1fr); }
   .generation-check-post-scope { grid-template-columns: minmax(0, 1fr); }
 }
 

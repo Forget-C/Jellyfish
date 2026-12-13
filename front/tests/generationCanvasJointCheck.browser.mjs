@@ -99,7 +99,7 @@ try {
   await card.getByRole('tab', { name: '产物验收' }).click()
   await card.getByRole('button', { name: '衔接检查', exact: true }).click()
   assert.equal(await rows.count(), 0, 'close clears unsubmitted joint choices')
-  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await dialog.getByRole('combobox', { name: '验收模型', exact: true }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
   await dialog.getByRole('button', { name: '按制作片段预填' }).click()
   await rows.last().getByRole('button', { name: '上移' }).click()
@@ -113,7 +113,7 @@ try {
   assert.equal(await rows.count(), 2, 'changing the model invalidates only the plan')
   await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
   const refreshed = page.waitForResponse(response => response.url().includes('/checks/check/joint'))
-  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await dialog.getByRole('combobox', { name: '验收模型', exact: true }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
   await refreshed
   // 候选读取后撤下第二份存储对象，历史记录仍在。预览应只标记该项。

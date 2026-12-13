@@ -38,7 +38,7 @@ async def test_remove_only_duration_check_settings(runtime):
         task.status = 'succeeded'
     current = await upgrade(runtime)
     only, mix = current['document']['cards']
-    assert only['enabled_categories'] == []
+    assert only['enabled_categories'] == [] and not only.get('check_model_id')
     assert mix['enabled_categories'] == ['P01'] and mix['check_model_id'] == runtime.model_id
     assert mix['disabled_items'] == ['P01:a:b'] and mix['scope_notes'] == {'P01:a:b': '保留'}
     again = await upgrade(runtime)

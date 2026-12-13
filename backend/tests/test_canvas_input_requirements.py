@@ -17,7 +17,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
     client, url, doc = runtime.client, runtime.url, runtime.document
     card = doc['cards'][0]
     card['prompt']['segments'][0]['text'] = '人物左手持伞'
-    shared = {'id': 'check', 'type': 'review.check', 'acceptance_requirements': [
+    shared = {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id, 'acceptance_requirements': [
         {'id': 'hand', 'content': '右手握伞', 'source': '原文', 'scope': '开场'},
         {'id': 'color', 'content': '伞面红色', 'enabled': False},
         {'id': 'face', 'content': '保持面部一致'},

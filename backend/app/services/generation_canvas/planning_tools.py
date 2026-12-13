@@ -128,7 +128,7 @@ class CanvasPlanningTools:
                         runs = canvas_check_runs(db, self.project_id)
                         plans = []
                         for stage in ('pre', 'post'):
-                            entries = await runs.preview_batch(self.canvas_id, card['id'], stage, options.check_model_id)
+                            entries = await runs.preview_batch(self.canvas_id, card['id'], stage, None)
                             plans.extend({'stage': stage, **row.model_dump(mode='json', exclude={'basis', 'items'}),
                                           'requirements': [item.requirement for item in row.items if item.enabled]}
                                          for row in entries if not row.reason and row.basis)

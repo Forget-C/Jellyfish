@@ -72,7 +72,6 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
         } })
         if (data) {
           state.showReport(data)
-          state.setCheckModelId(undefined)
           state.openReport(data.id)
         }
       }

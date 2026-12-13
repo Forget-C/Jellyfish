@@ -97,6 +97,8 @@ try {
   }
   const currentBefore = (await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs
   await choose(/当前输出.*修订 1.*完整交付/)
+  await panel.getByText('生成输入已变化，仍按产出该结果时的输入验收。', { exact: true }).waitFor()
+  assert.deepEqual((await request(controlUrl)).check_calls, [])
   await editor.locator('footer').getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
   await editor.getByRole('tab', { name: '检查记录' }).click()
   await page.route(/checks\/check\/products(?:\?|$)/, async route => {
@@ -187,8 +189,6 @@ try {
   await report.getByText('内容已变化，原结论待复核', { exact: true }).waitFor()
   await report.getByRole('button', { name: '按当前要求选择材料重验' }).click()
   const reassess = page.getByRole('dialog', { name: '逐份验收', exact: true })
-  await reassess.getByText('已选 0 份 · 预计调用 0 次').waitFor()
-  await reassess.getByRole('checkbox').check()
   await reassess.getByText('已选 1 份 · 预计调用 1 次').waitFor()
   await reassess.getByText('她换成左手握伞。', { exact: true }).waitFor()
   await reassess.getByRole('button', { name: '确认逐份验收' }).click()

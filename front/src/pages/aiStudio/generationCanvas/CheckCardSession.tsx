@@ -64,7 +64,7 @@ function useCheckSession(props: CheckSessionProps) {
   const card: CheckCard = raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview & Partial<Pick<CanvasContentCheckPreview, 'content' | 'observation_method'>>>()
-  const [checkModelId, setCheckModelId] = useState<string>()
+  const checkModelId = card.check_model_id ?? undefined
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
   const [reportSelection, setReportSelection] = useState<{ id: string; itemId?: string }>()
   const selectedReportId = reportSelection?.id
@@ -142,9 +142,8 @@ function useCheckSession(props: CheckSessionProps) {
   }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId, contentQuality])
 
   const checking = reports.some(reportPending)
-  // 仅保留浏览位置，临时模型和指定产物只属于本次打开的会话。
+  // 仅保留浏览位置，指定产物只属于本次打开的会话。
   useEffect(() => {
-    setCheckModelId(undefined)
     if (!editorOpen) {
       setPostTarget(undefined); setTargetId(undefined); setPostSelections({})
       setJoint(false); setJointSelection([])
@@ -197,7 +196,6 @@ function useCheckSession(props: CheckSessionProps) {
         : await submitCheck(Canvases.canvasCheckRun, { projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
-        setCheckModelId(undefined)
         if (contentTarget) openReport(response.data.id)
       }
     } catch (issue) {
@@ -262,7 +260,7 @@ function useCheckSession(props: CheckSessionProps) {
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
   return { ...props, contentTarget, postSelection, updateSelection, joint, setJoint, jointSelection, setJointSelection,
-    raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+    raw, modelName, checkModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab: contentTarget && tab === 'pre' ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, generationTargets, targetId, setTargetId, openReport, canLocateSource }

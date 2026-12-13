@@ -1679,7 +1679,7 @@ class CanvasAssistant:
                     tools.append(assistant_check_tool(model_adapter.planning, turn_id, checkpoint))
                     guidance += ('只有用户主动要求验收时，先 read_canvas(view="detail", include_history=true) 查看真实验收卡和 check_plans。'
                                  'request_canvas_check 的 card_id 必须是该验收卡 ID。常规检查传 stage 和选定的 keys，顺序即验收顺序。'
-                                 '代选模型时读取计划和执行都传相同的 check_model_id。无验收卡时只准备建卡连线提案。生成后验收须等待实际结果并重新确认。单次专项传 target_card_id 和 focus，'
+                                 '读取按本卡或全局配置。代选或更换模型时仅向 request_canvas_check 传 check_model_id 请求确认保存，保存后须重新读取并核对验收计划。无验收卡时只准备建卡连线提案。生成后验收须等待实际结果并重新确认。单次专项传 target_card_id 和 focus，'
                                  '只传本次明确要求。检查产物先 read_canvas(view="detail", include_history=true)，'
                                  '传入对应的 run_id、node_id 和从零开始的 position。专业质量审看用 quality=true，'
                                  '不要自拟标准。用户主动要求按镜头衔接检查时，指定直连这些片段的验收卡，传 joint=true，不传单个产物或 focus。'
