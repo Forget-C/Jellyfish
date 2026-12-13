@@ -464,7 +464,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {noteChanged && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
         {noteError && <Alert type="error" message={noteError} />}
         <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
-          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} onAdd={openNote} changed={noteChanged} notes={sharedNotes} onChange={setSharedNotes} />
+          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} notes={sharedNotes} onChange={setSharedNotes} />
         </fieldset>
       </section>
     </WorkspaceScrollPanel>}
@@ -572,7 +572,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               error={noteError} save={saveNote} cancel={closeNote} field={noteField}
               change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
               actions={<Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined || !!editingNote}
-                onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("选段与建议")}</Button>}>
+                onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")}</Button>}>
               <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
@@ -589,7 +589,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 {noteChanged && <p>{uiText("请先保存或取消本场补充，再发起生成。")}</p>}
                 <Space wrap>
                   <Button aria-label={uiText("取消本场补充")} disabled={submitting} onClick={closeNote}>{uiText("取消")}</Button>
-                  <Button type="primary" disabled={busy} loading={submitting} onClick={() => void saveNote()}>
+                  <Button type="primary" aria-label={uiText("保存本场补充")} disabled={busy} loading={submitting} onClick={() => void saveNote()}>
                     {uiText("保存本场补充")}
                   </Button>
                 </Space>
