@@ -1,3 +1,4 @@
+import { StoryboardReading } from '../../../directing/StoryboardReading'
 import { ArrowLeftOutlined, InfoCircleOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
@@ -49,6 +50,7 @@ type Props = {
 
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, onScene }: Props) {
   const uiText = useUiText()
+  const [fullSource, setFullSource] = useState(false)
   const [reading, setReading] = useState(!!initialNotes)
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -510,28 +512,31 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                     }} />}
               </section>}
             </div>}
-            {(progress || reading) && <>
+            {progress && <>
             <section>
               <h4>{uiText("场次原文")}</h4>
               <CanvasTextPreview lines={3} label={uiText("场次原文")} text={Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')} />
             </section>
             <section>
-              <Space>
-                <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
-                {!progress && <Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined}
-                  onClick={() => setSharedNotes(draft.shooting_notes ?? [])}>{uiText("管理解释")}</Button>}
-              </Space>
+              <h4>{uiText("拍摄解释")}</h4>
               {shared.map(note => <div key={note.id}>
                 <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
                 <CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={note.text} />
               </div>)}
               {!shared.length && <div>{uiText("未指定")}</div>}
               <small>{uiText("本场补充")}</small>
+              {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
+            </section>
+            </>}
+            {!progress && reading && <StoryboardReading draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
+              actions={<Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined}
+                onClick={() => setSharedNotes(draft.shooting_notes ?? [])}>{uiText("编辑共享解释")}</Button>}>
+              <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
-                {!progress && <Button ref={noteTrigger} type="link" disabled={busy} onClick={() => setSupplement(context?.note ?? '')}>
+                <Button ref={noteTrigger} type="link" disabled={busy} onClick={() => setSupplement(context?.note ?? '')}>
                   {uiText("编辑本场补充")}
-                </Button>}
+                </Button>
               </> : <>
                 <Input.TextArea autoFocus onFocus={event => { noteField.current = event.target }} aria-label={uiText("本场补充")} rows={3} maxLength={10000}
                   disabled={busy} value={supplement} onChange={event => setSupplement(event.target.value)} />
@@ -544,8 +549,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   </Button>
                 </Space>
               </>}
-            </section>
-            </>}
+            </StoryboardReading>}
             {(progress || !reading) && <section>
               <Space wrap>
                 <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
