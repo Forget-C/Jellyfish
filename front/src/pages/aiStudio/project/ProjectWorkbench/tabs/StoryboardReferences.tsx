@@ -98,7 +98,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   const [refresh, setRefresh] = useState(0)
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
   const [filtering, setFiltering] = useState(false)
-  const mobile = !Grid.useBreakpoint().md
+  const mobile = !Grid.useBreakpoint().md || window.matchMedia('(pointer: coarse)').matches
   const filterTrigger = useRef<HTMLButtonElement>(null)
   const [view, setView] = useState(() => readFilters(browseKey))
   const [tab, setTab] = useState(() => {
@@ -229,7 +229,9 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   const section = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const panel = section.current!
-    const measure = () => setCompact(panel.clientWidth < 480 ? 'narrow' : panel.clientWidth < 670 && 'menu')
+    const measure = () => {
+      if (panel.clientWidth) setCompact(panel.clientWidth < 480 ? 'narrow' : panel.clientWidth < 670 && 'menu')
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(panel)
@@ -252,7 +254,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     }
     addedCard.current = undefined
     requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
-  }, [addedCard, adopted, browseKey, disabled, rows, tab, view, visible])
+  }, [addedCard, adopted, browseKey, capacity, disabled, pageSize, rows, tab, view, visible])
   useEffect(() => {
     if (temporary || !editable) return
     const panel = section.current?.closest('.app-workspace-scroll')
@@ -293,7 +295,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         document.getElementById('object-' + id)?.scrollIntoView({ block: 'nearest' })
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
-  }, [temporary, browseKey, pending, review, visible, lastCard, sceneId, focusId])
+  }, [temporary, browseKey, capacity, editable, objects.length, pending, review, visible, lastCard, sceneId, focusId])
   const skipped = context?.skipped_objects && (task ?? null) === (context.reviewed_task ?? null)
   const empty = pending && !review ? "正在加载候选对象" : extracting ? "正在提取对象，完成后可核对候选"
     : skipped ? "已跳过对象参考，可直接生成分镜" : taskStatus === 'failed' ? "对象提取失败，可重试或跳过"

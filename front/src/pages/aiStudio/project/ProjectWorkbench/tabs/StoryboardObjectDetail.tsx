@@ -47,7 +47,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [name, setName] = useState(current.name)
-  const [decision, setDecision] = useState(previous && staged?.description == null ? 'keep' : 'custom')
+  const [decision, setDecision] = useState(previous && (staged?.description === undefined || staged.description === null) ? 'keep' : 'custom')
   const [custom, setCustom] = useState(current.description)
   const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
   const [assetId, choose] = useState(item.asset_id ?? null)

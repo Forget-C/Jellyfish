@@ -86,7 +86,7 @@ try {
   await search.fill('阿玉')
   await button('确认采用（2）').click()
   await button('确认采用').click()
-  await page.getByText('已采用 2 · 待核对 2').waitFor()
+  await page.getByText('已采用 2 · 未采用 2').waitFor()
   await button('暂存修改').click()
   await button('暂存修改').waitFor({ state: 'hidden' })
   const other = await device()

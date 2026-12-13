@@ -114,7 +114,9 @@ async def overview(db, project_id, draft):
         if not change:
             continue
         item.selected = change.selected
-        storyboard_candidates.apply_text(item.candidate, change)
+        # 已采用对象的更新需保留原提取文本，暂存输入由草稿单独提供。
+        if not any(obj.id == item.candidate.id for obj in draft.contexts.get(item.scene_id, SceneContext()).objects):
+            storyboard_candidates.apply_text(item.candidate, change)
         if change.story_id:
             if change.story_id == item.candidate.id or (item.candidate.kind, change.story_id) in identities:
                 item.story_id = change.story_id

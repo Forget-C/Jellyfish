@@ -438,18 +438,26 @@
 .storyboard-cross-scene .ant-select { width: 180px; max-width: 100%; }
 .storyboard-cross-scene > article {
   display: grid;
-  grid-template-columns: 20px 54px minmax(0, 1fr) minmax(0, 380px);
+  grid-template-columns: var(--cross-check-width, 20px) 54px minmax(0, 1fr) minmax(0, 380px);
   align-items: center;
   gap: 12px;
   padding: 8px;
   border-bottom: 1px solid var(--app-border, #e4e8ef);
   background: var(--app-surface, #fff);
 }
+@media (pointer: coarse) {
+  .storyboard-cross-scene { --cross-check-width: 36px; }
+  .storyboard-cross-scene > article > .ant-checkbox-wrapper {
+    min-height: 36px;
+    justify-content: center;
+    align-items: center;
+  }
+}
 .storyboard-cross-scene article strong { margin-inline-end: 8px; }
 .storyboard-cross-scene article summary { cursor: pointer; }
 .storyboard-cross-scene details:not([open]) summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (width < 760px) {
-  .storyboard-cross-scene > article { grid-template-columns: 20px 54px minmax(0, 1fr); }
+  .storyboard-cross-scene > article { grid-template-columns: var(--cross-check-width, 20px) 54px minmax(0, 1fr); }
   .storyboard-cross-scene > article > :last-child { grid-column: 2 / -1; }
 }
 
@@ -616,7 +624,7 @@
 #storyboard-config .storyboard-references article .storyboard-object-more.ant-btn {
   min-height: var(--resource-action-height, 24px);
   height: 24px;
-  padding-inline: 5px;
+  padding-inline: 6px;
   font-size: 12px;
   border-radius: 6px;
 }

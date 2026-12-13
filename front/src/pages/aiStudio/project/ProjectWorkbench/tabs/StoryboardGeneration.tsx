@@ -399,19 +399,23 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const generateLabel = !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余分镜（{{count}} 场）", { count: starting.length })
       : uiText("生成分镜（{{count}} 场）", { count: starting.length })
+  const referenceIssue = (scene: DraftScene) => {
+    if (draft.expired_reference_ids?.includes(scene.id)) return '请更新失效的对象参考'
+    const context = draft.contexts?.[scene.id]
+    const review = draft.object_review_states?.[scene.id]
+    if (context?.objects?.length || context?.skipped_objects || review === 'reviewed' || review === 'empty') return
+    if (review === 'pending') return '请采用对象或跳过'
+    const status = draft.object_task_statuses?.[scene.id]
+    if (status === 'failed') return '对象提取失败'
+    if (status === 'cancelled') return '对象提取已取消'
+  }
   // 受阻汇总由服务端按生成范围判定。范围外只展示本场能修复的对象和模型问题。
   const issuesFor = (scene: DraftScene): Record<string, string> => {
     if (scene.selected !== false) return draft.scene_blockers?.[scene.id] ?? {}
     const issues: Record<string, string> = {}
-    const context = draft.contexts?.[scene.id]
-    const review = draft.object_review_states?.[scene.id]
-    const status = draft.object_task_statuses?.[scene.id]
     if (draft.video_model_issues?.[scene.id]) issues.model = '模型不可用'
-    if (draft.expired_reference_ids?.includes(scene.id)) issues.references = '请更新失效的对象参考'
-    else if (!context?.objects?.length && !context?.skipped_objects && review !== 'reviewed' && review !== 'empty') {
-      if (review === 'pending') issues.references = '请采用对象或跳过'
-      else if (status === 'failed' || status === 'cancelled') issues.references = status === 'failed' ? '对象提取失败' : '对象提取已取消'
-    }
+    const reference = referenceIssue(scene)
+    if (reference) issues.references = reference
     return issues
   }
   const issueLabel = (scene: DraftScene) => {
@@ -421,10 +425,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (kinds[0] === 'model') return uiText("模型不可用")
     if (kinds[0] === 'continuity') return uiText("请补充承接说明")
     if (kinds[0] === 'predecessor') return uiText("前场受阻")
-    if (draft.expired_reference_ids?.includes(scene.id)) return uiText("请更新失效的对象参考")
-    if (draft.object_review_states?.[scene.id] === 'pending') return uiText("请采用对象或跳过")
-    const status = draft.object_task_statuses?.[scene.id]
-    return uiText(status === 'failed' ? "对象提取失败" : status === 'cancelled' ? "对象提取已取消" : "提取中")
+    return uiText(referenceIssue(scene) ?? "提取中")
   }
   // 草稿只列出失效场次。仅多项关联时额外核对一次项目主图，避免重提候选覆盖已采用参考。
   const ambiguous = draft.expired_reference_ids?.find(id =>
@@ -526,21 +527,23 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     } }))
   }
   // 保存解释后按最新草稿重新检查目标，避免沿用确认前的任务或修订。
-  useLayoutEffect(() => {
-    if (progress || !target?.startsWith('resolve-') || submitting) return
+  const resolveIssue = (key: string) => {
     destination.current = undefined
     setTarget(undefined)
     const issues = issuesFor(configured)
-    if (target === 'resolve-model-' + configured.id && issues.model) {
+    if (key === 'resolve-model-' + configured.id && issues.model) {
       if (browsing) document.getElementById('capability-' + configured.id)?.focus()
       else if (!busy) setModelTarget(configured)
     }
     if (!issues.references || busy || browsing) return
-    if (target === 'resolve-skip-' + configured.id) void clearReferences(configured, 'skip')
-    if (target === 'resolve-retry-' + configured.id && ['failed', 'cancelled'].includes(draft.object_task_statuses?.[configured.id] ?? '')) {
+    if (key === 'resolve-skip-' + configured.id) void clearReferences(configured, 'skip')
+    if (key === 'resolve-retry-' + configured.id && ['failed', 'cancelled'].includes(draft.object_task_statuses?.[configured.id] ?? '')) {
       extractScene(configured.id)
     }
-  }, [progress, target, submitting, configured, draft, busy, browsing])
+  }
+  useLayoutEffect(() => {
+    if (!progress && !submitting && target?.startsWith('resolve-')) resolveIssue(target)
+  })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (rows.length && !await confirmImpact([scene.id])) return
     await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {

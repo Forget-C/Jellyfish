@@ -101,17 +101,20 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
   const modified = items.filter(item => id(item) in stories && story(item) !== item.story_id ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || item.reason_code === 'image_changed'))
   useEffect(() => { editing.current = modified }, [modified])
+  const retained = browsing && modified.map(item => [
+    name(item), items.find(row => id(row) === story(item))?.candidate.name,
+    resource(asset(item))?.name ?? uiText("纯文字"),
+  ].join(' · ')).join('\n')
   useEffect(() => {
     if (!browsing) return
-    if (modified.length) retain(modified.map(item => [
-      name(item), items.find(row => id(row) === story(item))?.candidate.name,
-      resource(asset(item))?.name ?? uiText("纯文字"),
-    ].join(' · ')).join('\n'))
-    setStories({})
-    setAssets({})
+    if (retained) {
+      retain(retained)
+      setStories({})
+      setAssets({})
+    }
     setSharing(false)
     confirm(undefined)
-  }, [browsing])
+  }, [browsing, retained, retain])
   const adoptedChanges = modified.some(row => row.adopted)
   const canStage = !!changes.length && !adoptedChanges && !expired && !modified.some(row => row.read_only)
   const stage = async () => {
@@ -190,7 +193,8 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
       <Button disabled={!search && !kind && !scene && !status} onClick={() => clear()}>{uiText("清除筛选")}</Button>
     </div>
     <div className="storyboard-cross-stats">
-      <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
+      <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
+      <span>{uiText("待核对 {{count}}", { count: items.filter(item => state(item) === '待核对').length })}</span>
       <span>{uiText("已选 {{count}}", { count: chosen.length })}</span>
       <Button type="link" disabled={!hidden.length} onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
@@ -206,7 +210,7 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
             <Button disabled={blocked || expired || saving}>{uiText("身份操作")}</Button>
           </StoryboardMenu>
           <Popover trigger="click" open={sharing} onOpenChange={setSharing} content={<Space wrap>
-            <Select aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
+            <Select disabled={saving} aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
               style={{ width: 160 }} options={options(chosen[0])} onChange={setShared} />
             <Button disabled={!shared || blocked || expired || saving} onClick={() => {
               setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })
@@ -235,7 +239,7 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
       return <article key={value} aria-label={name(item)}>
-        <Checkbox id={'identity-' + value} disabled={blocked || expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
+        <Checkbox id={'identity-' + value} disabled={saving || blocked || expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
             if (!item.adopted) candidates.select([item], () => checked)
@@ -262,14 +266,14 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         </div>
         {chosen.includes(item) && !blocked ? <Space wrap>
-          <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
+          <Select disabled={saving} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
-          {unresolved(item) && item.reason_code === 'image_changed' && <Button
+          {unresolved(item) && item.reason_code === 'image_changed' && <Button disabled={saving}
             onClick={() => setAssets({ ...assets, [value]: null })}>{uiText("仅用文字")}</Button>}
-          <Select allowClear aria-label={uiText("{{name}}的本场参考", { name: name(item) })} placeholder={uiText("纯文字")}
+          <Select disabled={saving} allowClear aria-label={uiText("{{name}}的本场参考", { name: name(item) })} placeholder={uiText("纯文字")}
             value={asset(item) ?? undefined} options={options(item)}
             onChange={next => setAssets({ ...assets, [value]: next ?? null })} />
         </Space> : <span>
