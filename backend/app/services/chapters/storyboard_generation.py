@@ -16,7 +16,7 @@ from app.core.contracts.directing.storyboard_interaction import SceneContinuity,
 from app.models.directing import StoryboardDraft
 from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
-from app.models.llm import Model, ModelCategoryKey, Provider
+from app.models.llm import ModelCategoryKey, Provider
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter
 from app.models.task import Task
@@ -28,7 +28,7 @@ from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, r
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
-from app.services.generation_canvas.model_options import get_canvas_model_option
+from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -202,7 +202,7 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
         context = draft.contexts.get(scene.id, SceneContext())
         if model_id := context.model_id:
             if model_id not in options:
-                options[model_id] = await get_canvas_model_option(db, model_id)
+                options[model_id] = await get_video_planning_option(db, model_id)
             option = options[model_id]
             if option.category != 'video':
                 draft.video_model_issues[scene.id] = 'missing'
@@ -223,7 +223,8 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
         # 受理后的停用不使既有成果或其承接失效。重试时已从 admitted 移除原任务。
         if scene.id in draft.video_model_issues and (
                 scene.id not in admitted or draft.video_model_issues[scene.id] == 'missing'):
-            reasons['model'] = '视频模型不可用，请重选或仅生成分镜设计'
+            problem = '缺少视频时长配置' if draft.video_model_issues[scene.id] == 'unavailable' else '视频模型不可用'
+            reasons['model'] = f'{problem}，请重选或仅生成分镜设计'
         if reasons:
             draft.scene_blockers[scene.id] = reasons
             draft.blocked_scenes[scene.id] = next(iter(reasons.values()))
@@ -389,12 +390,6 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         args['allow_shot_reorder'] = True
     if continuity:
         args['continuity'] = continuity.model_dump(mode='json')
-    production = None
-    if context.model_id:
-        video = await db.get(Model, context.model_id)
-        route = await db.get(Provider, video.provider_id)
-        settings = resolve_provider_config_from_provider(provider=route, category=ModelCategoryKey.video)
-        production = {'category': 'video', 'model': freeze_model_execution(video, route, settings).model_dump(mode='json')}
     design = storyboard_design_inputs(args)
     previous = next((item.title for item in draft.scenes if continuity and item.id == continuity.scene_id), None)
     files = sorted({item.image_file_id for item in context.objects if item.image_file_id})
@@ -406,7 +401,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
-        snapshot={**(revision or {}), 'production_execution_basis': production, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+        snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
                   'description_ids': [item['id'] for item in design['objects'] if 'description' in item],
                   'prepared_reference_ids': design.get('prepared_reference_ids'), 'predecessor_title': previous,

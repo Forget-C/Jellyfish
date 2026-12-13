@@ -131,6 +131,36 @@ async def get_canvas_model_option(db: AsyncSession, model_id: str) -> CanvasMode
                                    capability=await model_capability(db, model_id) if reason is None else None)
 
 
+def _has_video_timing(capability) -> bool:
+    """与分镜制作器一致，分辨率声明须与模型范围及片段的 600 秒上限有交集。"""
+    low, high = capability.min_seconds or 1, min(capability.max_seconds or 600, 600)
+    for rule in capability.video_modes.values():
+        if not rule.supported:
+            continue
+        if not rule.duration_by_resolution and capability.max_seconds and capability.min_seconds and low <= high:
+            return True
+        for limit in rule.duration_by_resolution.values():
+            if isinstance(limit, list):
+                if any(low <= value <= high for value in limit):
+                    return True
+            elif max(low, limit.min_seconds) <= min(high, limit.max_seconds):
+                return True
+    return False
+
+
+async def get_video_planning_option(db: AsyncSession, model_id: str) -> CanvasModelOptionDetail:
+    """已选视频模型只需能规划片段，调用凭据与启停状态留到运行视频卡时检查。"""
+    model = await db.get(Model, model_id)
+    if model is None:
+        return CanvasModelOptionDetail(id=model_id, unavailable_reason='model_not_found')
+    option = CanvasModelOptionDetail(id=model.id, name=model.name, category=model.category)
+    if model.category == ModelCategoryKey.video:
+        capability = await model_capability(db, model_id, video_planning=True)
+        if _has_video_timing(capability):
+            option.capability = capability
+    return option
+
+
 async def default_video_option(db: AsyncSession) -> CanvasModelOptionDetail | None:
     """Return the available system default for a new video card."""
     settings = await db.get(ModelSettings, 1)

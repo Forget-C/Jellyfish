@@ -347,6 +347,7 @@ class ControlledModel:
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             shot = {'id': 'rain', 'excerpt': args['script_text']}
             if 'video_timing' in args:
+                control.setdefault('rain_timings', []).append(args['video_timing'])
                 shot['estimated_seconds'] = 5
             return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         assert '前门的阿同' in args['script_text']
