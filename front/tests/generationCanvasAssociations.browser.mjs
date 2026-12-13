@@ -45,7 +45,7 @@ try {
     ...Array.from({ length: 12 }, (_, index) => ({ id: `text-${index}`, type: 'content.text', text: `参考文本 ${index}` })),
     { id: 'person', type: 'content.character', object_id: 'actor', name: '林夏', text: '街角停步' },
     ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.shot', name: `镜头${index}` })),
-    { id: 'criterion', type: 'direction.criterion', criterion_id: 'clear', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
+    { id: 'criterion', type: 'review.check', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
     { id: 'missing', type: 'content.image', file_id: null },
     { id: 'broken-shot', type: 'direction.shot', name: '检查参考图', visible_result: { state: 'proposal', document: { segments: [{ id: 'bad-ref', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'missing', port_id: 'image', position: 0 } }] } } },
   ], edges: [], input_order: {}, groups: [{ id: 'diagnostic-stack', name: '阅读堆叠', kind: 'stack', card_ids: ['stack-source', 'stack-mate'] }] }
@@ -72,11 +72,14 @@ try {
   const strip = detail.getByRole('region', { name: '关联来源', exact: true })
   await page.locator('[data-card-id="empty"]').press('Enter')
   await strip.waitFor()
-  const heading = detail.getByText('设计参数', { exact: true })
+  const heading = detail.getByRole('textbox', { name: '可见结果内容', exact: true })
   await delay(300)
   const before = await heading.boundingBox()
   assert.equal(await strip.locator('.generation-material-reference').count(), 0)
-  const add = strip.getByRole('button', { name: '添加设计来源', exact: true })
+  const add = strip.getByRole('button', { name: '添加参考', exact: true })
+  await add.waitFor()
+  assert.equal(await add.innerText(), '添加参考')
+  assert.ok((await strip.boundingBox()).height <= 44)
   assert.equal(Math.round((await add.boundingBox()).width), 64)
   await add.click()
   await page.getByRole('menuitem', { name: '从当前画布选择', exact: true }).click()

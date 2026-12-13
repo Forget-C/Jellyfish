@@ -325,7 +325,7 @@ try {
   }
   await overview.close()
   const catalog = await request(api + '/api/v1/studio/generation-canvases/' + draft.canvas_id + '/catalog' + query)
-  assert.deepEqual(catalog.cards.map(card => card.type).filter(type => type.startsWith('direction.')).sort(), ['direction.criterion', 'direction.shot'])
+  assert.deepEqual(catalog.cards.map(card => card.type).filter(type => type.startsWith('direction.')).sort(), ['direction.shot'])
   assert.ok(catalog.cards.some(card => card.type === 'review.check'))
   assert.equal(document.cards.filter(c => c.type === 'content.basis' && c.text === raw).length, 1)
   const [scene] = document.storyboard.scenes

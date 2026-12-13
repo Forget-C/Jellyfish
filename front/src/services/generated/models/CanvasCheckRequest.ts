@@ -3,12 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 检查当前显示的依据；单项执行必须明确指定其身份。
+ * 生成前检查指定当前直连目标，仅单目标时可省略。
  */
 export type CanvasCheckRequest = {
+    request_id: string;
     expected_revision: number;
     basis_hash: string;
     check_model_id?: (string | null);
     expected_calls?: (number | null);
     item_id?: (string | null);
+    target_card_id?: (string | null);
 };

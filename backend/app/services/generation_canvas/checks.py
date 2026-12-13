@@ -13,15 +13,15 @@ from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.canvas_checks import (
-    CanvasCheckBasis, CanvasCheckCategory, CanvasCheckItem, CanvasCheckConfiguration, CanvasCheckExecution, CanvasCheckPreview, CanvasCheckReportRead, CanvasCheckRequest, CanvasCheckResult,
+    CanvasCheckBasis, CanvasCheckConfiguration, CanvasCheckExecution, CanvasCheckPreview, CanvasCheckReportRead, CanvasCheckRequest, CanvasCheckResult,
 )
 from app.schemas.generation_canvas import CheckCard, CanvasDocument, ModelCard, TextModelCard
-from app.services.generation_canvas.check_requirements import estimate_calls, requirement_items
+from app.services.generation_canvas.check_requirements import observation_groups, requirement_items
 from app.services.generation_canvas.check_duration import DURATION_CATEGORY
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_text
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, reference_checks
-from app.services.generation_canvas.check_selection import check_items, describe_category, initial_check_categories, select_check_items
+from app.services.generation_canvas.check_selection import check_items, describe_category, select_check_items
 from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY
 from app.services.generation_canvas.current_state import CanvasCurrentState
 from app.services.generation_canvas.errors import diagnostic
@@ -56,14 +56,20 @@ def public_check_basis(basis: CanvasBasis) -> CanvasCheckBasis:
     return CanvasCheckBasis(**data, basis_hash=digest(data))
 
 
-def check_configuration(card: CheckCard, *, product: bool = False, automatic: bool = False) -> CanvasCheckConfiguration:
+def check_configuration(card: CheckCard, *, product: bool = False) -> CanvasCheckConfiguration:
     """Freeze the public scope controls independently of the observation and model route."""
     return CanvasCheckConfiguration(
         categories=card.post_check_categories if product else card.enabled_categories,
         disabled_items=[item for item in card.disabled_items if item.startswith('R') == product],
         scope_notes={} if product else card.scope_notes,
-        auto_post_check=automatic if product else None,
+        auto_post_check=False if product else None,
     )
+
+
+def bind_check_plan(basis, card, model, items):
+    """同一生成依据更换验收模型、能力或可用检查项也需重新核对。"""
+    basis.basis_hash = digest([basis.basis_hash, card.check_model_id, model.model_dump(mode='json') if model else None,
+                               [item.model_dump(mode='json') for item in items]])
 
 
 def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
@@ -73,16 +79,21 @@ def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
             and item.category in (DURATION_CATEGORY, SOUND_CAPABILITY_CATEGORY)]
 
 
-def check_target(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, str | None]:
-    """Resolve the saved observation connection without reading the current generation input."""
+def check_targets(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, list[str]]:
+    """只读取当前画布的直接观察连线，不沿生成输入或镜头归属扩展目标。"""
     card = context.cards.get(card_id)
-    if isinstance(card, ModelCard):
-        # 直接检查复用默认选择，入口身份就是生成目标，不向画布写入验收卡。
-        return CheckCard(id=card.id, enabled_categories=['input', *initial_check_categories()]), card.id
     if not isinstance(card, CheckCard):
         raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=['check'])
-    relation = next((edge for edge in context.incoming.get(card_id, ()) if edge.target_port == 'check_basis'), None)
-    return card, relation.source_card if relation else None
+    return card, [edge.source_card for edge in context.incoming.get(card_id, ()) if edge.target_port == 'check_basis']
+
+
+def check_target(context: CanvasOutputContext, card_id: str, target_card_id: str | None = None) -> tuple[CheckCard, str | None]:
+    """单目标可沿用原选择。多个目标时禁止按连线顺序猜测本次检查对象。"""
+    card, targets = check_targets(context, card_id)
+    if target_card_id is not None and target_card_id not in targets:
+        raise diagnostic('INVALID_CHECK_TARGET', '请选择当前验收卡直接连接的生成目标',
+                         {'card_id': card_id, 'target_card_id': target_card_id}, blocks=['check'])
+    return card, target_card_id or (targets[0] if len(targets) == 1 else None)
 
 
 def changed_check_connections(previous: CanvasDocument, current: CanvasDocument) -> dict[str, str]:
@@ -114,12 +125,18 @@ class CanvasChecks:
         self.store = CanvasStore(db, project_id)
         self.current = CanvasCurrentState(db, project_id)
 
-    async def _basis(self, canvas: GenerationCanvas, card_id: str, *, lock_config: bool = False):
+    async def _basis(self, canvas: GenerationCanvas, card_id: str, target_card_id: str | None = None, *, lock_config: bool = False):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card, target_id = check_target(context, card_id)
-        if target_id is None:
+        card, target_id = check_target(context, card_id, target_card_id)
+        if target_id is None or not isinstance(context.cards.get(target_id), ModelCard):
             return card, None, context.document
         outputs = await self.current.current_outputs(canvas, context=context)
+        # 生成前只读取待提交输入，但不可把失效的明确产物引用扩大为整卡要求。
+        available = [row.source for row in outputs.get(target_id, ()) if row.available]
+        card = card.model_copy(update={'acceptance_requirements': [
+            item for item in card.acceptance_requirements if not item.document or all(
+                part.source in available for part in item.document.segments if part.kind == 'reference')
+        ]})
         basis = await self.current.current_basis(canvas, target_id, outputs, lock_config=lock_config, context=context)
         return card, basis, context.document
 
@@ -150,16 +167,7 @@ class CanvasChecks:
 
     async def _items(self, document, basis, public, card, check_model, model_reason, *, lock_files=False):
         categories, items, comparisons, observations = check_items(basis, card, model_reason)
-        if card.id == basis.card.id:
-            # 没有设计来源也可以直接审阅已编译输入的真实诊断。
-            label = '生成输入检查'
-            categories.insert(0, CanvasCheckCategory(id='input', label=label, enabled=True, availability='ready'))
-            items.insert(0, CanvasCheckItem(
-                id='input', category='input', label=label, enabled=True, field_id='input',
-                source={'canvas_id': document.id, 'card_id': card.id, 'port_id': 'check_basis', 'position': 0},
-                requirement='核对本次编译的生成输入与可用配置', input_stamp=basis.basis_hash,
-            ))
-        standards, checks = requirement_items(document, basis.card, card, public, model_reason)
+        standards, checks = requirement_items(document, basis.card, card, public, model_reason, model=check_model)
         if standards:
             categories.append(describe_category(card, 'requirements', standards, '没有适用的验收要求'))
             items.extend(standards)
@@ -189,18 +197,23 @@ class CanvasChecks:
             item.estimated_calls = int(item.id in observations and item.availability == 'ready')
         return categories, items, comparisons, observations
 
-    async def preview(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
+    async def preview(self, canvas_id: str, card_id: str, check_model_id: str | None = None,
+                      target_card_id: str | None = None) -> CanvasCheckPreview:
         """读取保存后的当前目标和适用项，不启动模型或写报告。"""
         canvas = await self.store.get(canvas_id)
-        card, basis, document = await self._basis(canvas, card_id)
+        card, basis, document = await self._basis(canvas, card_id, target_card_id)
         if basis is None:
+            if any(edge.target_card == card_id and edge.target_port == 'check_basis' for edge in document.edges):
+                return CanvasCheckPreview(reason='请选择本次检查的生成目标')
             return CanvasCheckPreview(reason='请连接模型生成卡的生成检查依据')
         check_model, reason = await self.check_model(card, check_model_id)
         public = public_check_basis(basis)
-        categories, items, _, _ = await self._items(document, basis, public, card, check_model, reason)
+        categories, items, _, observations = await self._items(document, basis, public, card, check_model, reason)
+        bind_check_plan(public, card, check_model, items)
         return CanvasCheckPreview(basis=public, categories=categories, items=items,
                                   check_model_id=card.check_model_id,
-                                  estimated_calls=estimate_calls(item for item in items if item.enabled))
+                                  estimated_calls=len(observation_groups(
+                                      [item for item in items if item.enabled], observations, check_model)))
 
     async def run(self, canvas_id: str, card_id: str, request: CanvasCheckRequest, *, focus=None,
                   report_id=None) -> CanvasCheckReportRead:
@@ -209,20 +222,22 @@ class CanvasChecks:
         target = {'card_id': card_id, 'canvas_id': canvas_id}
         if canvas.revision != request.expected_revision:
             raise diagnostic('CHECK_BASIS_CHANGED', '画布修订已变，请刷新检查依据', target, status=409, blocks=['check'])
-        card, basis, document = await self._basis(canvas, card_id, lock_config=True)
+        card, basis, document = await self._basis(canvas, card_id, request.target_card_id, lock_config=True)
         if basis is None:
-            raise diagnostic('CHECK_TARGET_REQUIRED', '请连接模型生成卡的生成检查依据', target, blocks=['check'])
+            raise diagnostic('CHECK_TARGET_REQUIRED', '请连接并选择本次检查的生成目标', target, blocks=['check'])
         public = public_check_basis(basis)
-        if public.basis_hash != request.basis_hash:
-            raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         check_model, reason = await self.check_model(card, request.check_model_id)
         if focus:
-            items, observations = requirement_items(document, basis.card, card, public, reason, focus=focus)
+            items, observations = requirement_items(document, basis.card, card, public, reason, model=check_model, focus=focus)
             comparisons = {}
         else:
             _, items, comparisons, observations = await self._items(document, basis, public, card, check_model, reason, lock_files=True)
+            bind_check_plan(public, card, check_model, items)
+        if public.basis_hash != request.basis_hash:
+            raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         selected, omitted = select_check_items(items, request.item_id)
-        if request.expected_calls is not None and request.expected_calls != estimate_calls(selected):
+        groups = observation_groups(selected, observations, check_model)
+        if request.expected_calls is not None and request.expected_calls != len(groups):
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         if not selected:
             unavailable = next((item.reason for item in items if item.id == request.item_id), None)
@@ -234,23 +249,10 @@ class CanvasChecks:
                                        results=[comparisons[item.id].evaluate() for item in selected if item.id in comparisons],
                                        check_model_id=card.check_model_id, configuration=check_configuration(card),
                                        enabled_item_ids=[item.id for item in items if item.enabled])
-        if any(item.category == 'input' for item in selected):
-            issues = public.input.diagnostics
-            report.results.insert(0, CanvasCheckResult(
-                item_id='input', outcome='risk' if issues else 'conforming',
-                message='；'.join(issue.message for issue in issues) or '本次编译未发现输入问题',
-                boundary='仅核对已保存输入的编译诊断，不预测生成效果，不替代运行预检。',
-            ))
         tasks = {}
         if check_model is not None:
-            for item in selected:
-                if item.id not in observations or item.id in tasks:
-                    continue
-                observation = observations[item.id]
-                group = [item]
-                if item.category == 'requirements':
-                    group = [entry for entry in selected if entry.category == 'requirements']
-                    observation = {**observation, 'requirements': [observations[entry.id]['requirements'][0] for entry in group]}
+            for group, observation in groups:
+                item = group[0]
                 inputs = [('check_reference', 0, observation['file_id'])] if item.category == REFERENCE_CATEGORY else ()
                 task = await TaskService(self.db).submit(
                     kind='canvas_check', project_id=self.project_id, target_type=CHECK_REPORT_TARGET, target_id=report.id,
@@ -272,10 +274,10 @@ class CanvasChecks:
             match = (target == card_id) | CanvasCheckReport.report['_joint_targets'][card_id].as_boolean().is_(True)
         elif canvas.card_types.get(card_id) == 'review.check':
             match = CanvasCheckReport.check_card_id == card_id
-            observer = next((edge['source_card'] for edge in canvas.document.get('edges', [])
-                             if edge['target_card'] == card_id and edge['target_port'] == 'check_basis'), None)
-            if observer:
-                match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
+            for edge in canvas.document.get('edges', []):
+                if edge['target_card'] == card_id and edge['target_port'] == 'check_basis':
+                    observer = edge['source_card']
+                    match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
         else:
             raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=[])
         rows = await self.db.scalars(select(CanvasCheckReport).where(
@@ -286,23 +288,11 @@ class CanvasChecks:
     async def archived_reports(self, canvas_id: str) -> list[CanvasCheckReportRead]:
         """List reports whose original check card is absent from the saved canvas."""
         canvas = await self.store.get(canvas_id)
-        document = CanvasDocument.model_validate(canvas.document)
-        live = [card.id for card in document.cards if isinstance(card, (CheckCard, ModelCard))]
+        live = [card['id'] for card in canvas.document['cards'] if card['type'] == 'review.check']
         rows = await self.db.scalars(select(CanvasCheckReport).where(
             CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id.not_in(live),
         ).order_by(CanvasCheckReport.created_at.desc(), CanvasCheckReport.id.desc()))
         return await self.read_reports(list(rows))
-
-    async def cancel_changed_targets(self, canvas_id: str, changed: dict[str, str]) -> None:
-        """Called during CAS save with the canvas locked; only original changed targets stop."""
-        if not changed:
-            return
-        rows = await self.db.scalars(select(CanvasCheckReport).where(
-            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id.in_(changed),
-        ))
-        related = [row for row in rows
-                   if row.report['basis']['target_card_id'] == changed[row.check_card_id]]
-        await self._cancel_tasks(related, '原检查目标已断开或变更')
 
     async def cancel(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReportRead:
         """Cancel unfinished tasks belonging to the original report only."""
@@ -310,6 +300,31 @@ class CanvasChecks:
         row = await self.report_row(canvas_id, card_id, report_id)
         await self._cancel_tasks([row], '用户取消检查')
         return (await self.read_reports([row]))[0]
+
+    async def followup_report(self, canvas_id, report_id):
+        """按已授权的画布取原报告，当前入口另按所选问题核对。"""
+        row = await self.db.scalar(select(CanvasCheckReport).where(
+            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id).with_for_update())
+        if not row:
+            raise diagnostic('CHECK_REPORT_NOT_FOUND', '检查报告不存在', {'report_id': report_id}, status=404, blocks=[])
+        return row
+
+    @staticmethod
+    def followup_context(canvas, card_id, original, item):
+        """原依据复核和返工复验都要求当前验收卡直接连接问题涉及的全部目标。"""
+        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+        card = context.cards.get(card_id)
+        if not isinstance(card, CheckCard):
+            raise diagnostic('CHECK_CARD_NOT_FOUND', '请从连接原目标的验收卡发起', {'card_id': card_id}, status=404, blocks=['check'])
+        _, targets = check_targets(context, card_id)
+        required = {entry.source.card_id for entry in original.materials}
+        if original.joint_products:
+            index = original.items.index(item)
+            required.update(entry.source.card_id for entry in original.joint_products[index:index + 2])
+        if not (required or {original.basis.target_card_id}).issubset(targets):
+            raise diagnostic('INVALID_CHECK_TARGET', '当前验收卡未连接全部原目标，请核对连线',
+                             {'card_id': card_id, 'report_id': original.id}, status=409, blocks=['check'])
+        return context
 
     async def report_row(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReport:
         """原入口或报告固定的生成目标可以操作报告，不跟随验收卡的新连线。"""

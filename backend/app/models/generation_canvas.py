@@ -77,11 +77,6 @@ class CanvasRunNode(Base):
     def provider_receipt(self) -> dict | None:
         return (self.execution_snapshot or {}).get("provider_receipt")
 
-    @property
-    def automatic_check_card_ids(self) -> list[str]:
-        """Expose only linked check identities, never the frozen routes or credentials."""
-        return [plan['card']['id'] for plan in (self.execution_snapshot or {}).get('automatic_checks', ())]
-
 
 class CanvasScopeOccupancy(Base):
     """执行节点原子占用，直到真实终态才释放。"""

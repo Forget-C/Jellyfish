@@ -1,4 +1,5 @@
 """Model checks through the saved canvas API, task admission and real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -34,6 +35,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
 
     async def run(basis, item_id=None):
         response = await client.post(append_canvas_path(checks, f'/runs'), json={
+            'request_id': uuid4().hex,
             'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'], 'item_id': item_id,
         })
         assert response.status_code == 200, response.text
@@ -155,7 +157,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         async with runtime.sessions.begin() as db:
             (await db.get(Model, runtime.model_id)).name = 'frozen-model'
         path = append_canvas_path(checks, f"/reports/{finished['id']}/recheck")
-        response = await client.post(path, json={'item_id': visible_result['id'], 'clarification': '实际房间已经全黑'})
+        response = await client.post(path, json={'request_id': uuid4().hex, 'item_id': visible_result['id'], 'clarification': '实际房间已经全黑'})
         assert response.status_code == 200, response.text
         rechecked = response.json()['data']
         await worker.tick()
@@ -214,6 +216,7 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
     preview = (await client.get(checks)).json()['data']
     item = next(item for item in preview['items'] if item['category'] == 'P02')
     accepted = await client.post(append_canvas_path(checks, '/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
@@ -241,6 +244,7 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
             original = (await client.get(append_canvas_path(checks, '/reports'))).json()['data'][0]
             assert original['results'][0]['outcome'] == 'nonconforming', original
             reviewed = await client.post(append_canvas_path(checks, f"/reports/{original['id']}/recheck"), json={
+                'request_id': uuid4().hex,
                 'item_id': item['id'], 'clarification': '再核对机位',
             })
             assert reviewed.status_code == 200, reviewed.text
@@ -266,7 +270,7 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
-async def test_independent_check_default_and_one_off_direct_override(runtime, monkeypatch):
+async def test_independent_check_default_and_one_off_override(runtime, monkeypatch):
     client, settings = runtime.client, '/api/v1/llm/model-settings'
     async with runtime.sessions.begin() as db:
         db.add_all([
@@ -280,8 +284,9 @@ async def test_independent_check_default_and_one_off_direct_override(runtime, mo
     await client.put(settings, json={'default_text_model_id': runtime.model_id})
     document = duration_canvas(runtime.document)
     document['cards'][2]['prompt'] = {'segments': [{'id': 'p', 'kind': 'text', 'text': '时长受限'}]}
+    connect_check(document)
     await save_canvas(client, runtime.url, document, 1)
-    checks = runtime.url + '/checks/model'
+    checks = runtime.url + '/checks/check'
     preview = (await client.get(checks)).json()['data']
     assert preview['check_model_id'] == 'check'
     assert preview['estimated_calls'] > 0
@@ -290,14 +295,17 @@ async def test_independent_check_default_and_one_off_direct_override(runtime, mo
     assert any('文字' in (item['reason'] or '') for item in blocked['items'] if item['category'] == 'P01')
     basis = preview['basis']
     request = {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']}
-    rules = (await client.post(checks + '/runs', json={**request, 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
+    changed = await client.post(checks + '/runs', json={**request, 'request_id': 'changed', 'check_model_id': runtime.model_id,
+                                                        'expected_calls': preview['estimated_calls']})
+    assert changed.status_code == 409
+    rules = (await client.post(checks + '/runs', json={**request, 'request_id': 'blocked', 'basis_hash': blocked['basis']['basis_hash'], 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
     assert rules['results'] and not rules['executions']
     once = (await client.get(checks + f'&check_model_id={runtime.model_id}')).json()['data']
     assert once['check_model_id'] == runtime.model_id
     item = next(item for item in once['items'] if item['category'] == 'P01')
-    default = (await client.post(checks + '/runs', json={**request, 'item_id': item['id'], 'expected_calls': 1})).json()['data']
+    default = (await client.post(checks + '/runs', json={**request, 'request_id': 'default', 'item_id': item['id'], 'expected_calls': 1})).json()['data']
     assert default['check_model_id'] == 'check'
-    request.update(item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
+    request.update(request_id='once', basis_hash=once['basis']['basis_hash'], item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
     assert (await client.post(checks + '/runs', json=request)).status_code == 409
     request['expected_calls'] = 1
     report = (await client.post(checks + '/runs', json=request)).json()['data']

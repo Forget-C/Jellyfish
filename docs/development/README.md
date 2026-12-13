@@ -73,11 +73,12 @@
 - [画布视频生成与编辑共用卡片（已实施）](adr/0030-unify-canvas-video-card.md)
 - [场次划分随章节画布交付](adr/0031-chapter-canvas-storyboard-ownership.md)
 - [章节分镜的创作依据与执行授权](adr/0032-storyboard-draft-authorization.md)
-- [分开维护提示词创作依据与动态引用（目标决策）](adr/0033-canvas-prompt-sources.md)
-- [画布验收独立于生成输入与助手会话（目标决策）](adr/0034-canvas-acceptance.md)
+- [分开维护提示词创作依据与动态引用（部分规则由 ADR 0038 调整）](adr/0033-canvas-prompt-sources.md)
+- [画布验收独立于生成输入与助手会话（部分规则由 ADR 0038 调整）](adr/0034-canvas-acceptance.md)
 - [章节画布按已确认的故事身份自动整合（已实施）](adr/0035-storyboard-identity-consolidation.md)
 - [章节分镜在首次确认划分时保留视频模型的初始选择（已实施）](adr/0036-storyboard-target-video-model.md)
 - [分镜流程草稿按创作者的操作分别保存生成依据（已确认，待实施）](adr/0037-storyboard-input-ownership.md)
+- [画布验收由用户通过验收卡手动发起（已实施）](adr/0038-manual-canvas-acceptance.md)
 
 ## 开发与维护指南
 

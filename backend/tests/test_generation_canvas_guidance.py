@@ -10,7 +10,7 @@ async def test_reject_retired_acceptance_paths(canvas_client, legacy):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '要求'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     doc = canvas['document']
-    shared = {'id': 'criterion', 'type': 'direction.criterion', 'name': '检查', 'criterion_id': 'hand',
+    shared = {'id': 'criterion', 'type': 'review.check', 'name': '检查',
               'acceptance_requirements': [{'id': 'hand', 'content': '手掌清晰可见'}]}
     doc.update(cards=[shared, {'id': 'shot', 'type': 'direction.shot', 'name': '反应'},
                       {'id': 'model', 'type': 'model.image'}])
@@ -31,41 +31,24 @@ async def test_reject_retired_acceptance_paths(canvas_client, legacy):
 
 
 @pytest.mark.asyncio
-async def test_shared_requirements_publish_only_identity(canvas_client):
+async def test_check_requirements_never_publish_or_link_as_generation_inputs(canvas_client):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '要求'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     doc = canvas['document']
-    doc['cards'] = [{'id': 'criterion', 'type': 'direction.criterion', 'name': '检查', 'criterion_id': 'hand',
-                     'acceptance_requirements': [{'id': 'hand', 'content': '手掌清晰可见'}]}]
+    doc['cards'] = [{'id': 'criterion', 'type': 'review.check', 'name': '检查',
+                     'acceptance_requirements': [{'id': 'hand', 'content': '手掌清晰可见'}]}, {'id': 'model', 'type': 'model.text'}]
     response = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 200, response.text
     outputs = (await canvas_client.get(url + '/cards/criterion/outputs')).json()['data']['outputs']
-    assert [item['source']['port_id'] for item in outputs] == ['criterion']
-    assert 'standard' not in (await canvas_client.get(url)).json()['data']['document']['cards'][0]
-    doc['cards'][0]['criterion_id'] = 'different'
-    response = await canvas_client.put(url, json={'request_id': 'identity', 'expected_revision': 1, 'document': doc})
-    assert response.status_code == 422 and response.json()['detail']['code'] == 'IMMUTABLE_CRITERION_IDENTITY'
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('case,code', [('duplicate', 'DUPLICATE_CRITERION_IDENTITY'), ('name', 'DUPLICATE_CRITERION_NAME'), ('reverse', 'INCOMPATIBLE_PORT'), ('cycle', 'INVALID_ENDPOINT')])
-async def test_requirements_reject_invalid_structure_not_free_text(canvas_client, case, code):
-    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '约束'})).json()['data']
-    url = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = canvas['document']
-    doc.update(cards=[{'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'hand', 'name': '可见', 'acceptance_requirements': [{'id': 'one', 'content': '任意矛盾文本均不纠错'}]},
-                      {'id': 'shot', 'type': 'direction.shot', 'shot_id': 'shot', 'name': '反应'}, {'id': 'model', 'type': 'model.image'}], edges=[], input_order={})
-    if case in ('duplicate', 'name'):
-        doc['cards'].append({'id': 'other', 'type': 'direction.criterion', 'criterion_id': 'hand' if case == 'duplicate' else 'other', 'name': '另一要求' if case == 'duplicate' else '可见'})
-    if case == 'reverse':
-        doc['edges'] = [{'id': 'back', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'shot', 'target_port': 'text'}]
-        doc['input_order'] = {'shot': {'text': ['back']}}
-    if case == 'cycle':
-        doc['edges'] = [{'id': 'forward', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'model', 'target_port': 'acceptance_basis'}, {'id': 'back', 'source_card': 'model', 'source_port': 'image', 'target_card': 'criterion', 'target_port': 'image'}]
-        doc['input_order'] = {'criterion': {'image': ['back']}, 'model': {'acceptance_basis': ['forward']}}
-    response = await canvas_client.put(url, json={'request_id': 'bad', 'expected_revision': 0, 'document': doc})
-    assert response.status_code == 422 and response.json()['detail']['code'] == code, response.text
-    assert response.json()['detail']['target']
+    assert outputs == []
+    for i, edge in enumerate([
+        {'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'model', 'target_port': 'acceptance_basis'},
+        {'source_card': 'criterion', 'source_port': 'check_basis', 'target_card': 'model', 'target_port': 'text'},
+    ]):
+        doc.update(edges=[dict(id='link', **edge)], input_order={'model': {edge['target_port']: ['link']}})
+        response = await canvas_client.put(url, json={'request_id': f'bad-{i}', 'expected_revision': 1, 'document': doc})
+        assert response.status_code == 422, response.text
+    assert (await canvas_client.get(url)).json()['data']['revision'] == 1
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,6 @@ export type CanvasNodeRead = {
     result_set_id: (string | null);
     current_output_updated: boolean;
     provider_receipt?: (Record<string, any> | null);
-    automatic_check_card_ids?: Array<string>;
     error_code: (string | null);
     error_message: (string | null);
 };

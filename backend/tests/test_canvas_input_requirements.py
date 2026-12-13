@@ -7,7 +7,7 @@ import pytest
 
 from app.task_worker import TaskWorker
 from tests.canvas_urls import canvas_params
-from tests.test_generation_canvas_checks import save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
@@ -17,21 +17,17 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
     client, url, doc = runtime.client, runtime.url, runtime.document
     card = doc['cards'][0]
     card['prompt']['segments'][0]['text'] = '人物左手持伞'
-    card['acceptance_requirements'] = [
+    shared = {'id': 'check', 'type': 'review.check', 'acceptance_requirements': [
+        {'id': 'hand', 'content': '右手握伞', 'source': '原文', 'scope': '开场'},
+        {'id': 'color', 'content': '伞面红色', 'enabled': False},
+        {'id': 'face', 'content': '保持面部一致'},
         {'id': 'rain', 'content': '表现下雨', 'stage': 'pre', 'importance': 'advisory'},
         {'id': 'audio', 'content': '音轨清晰', 'stage': 'post'},
-    ]
-    shared = {'id': 'group', 'type': 'direction.criterion', 'name': '标准', 'criterion_id': 'criteria',
-              'acceptance_requirements': [
-                  {'id': 'hand', 'content': '右手握伞', 'source': '原文', 'scope': '开场'},
-                  {'id': 'color', 'content': '伞面红色', 'enabled': False},
-                  {'id': 'face', 'content': '保持面部一致'}]}
+    ]}
     doc['cards'].extend([shared, {'id': 'unrelated', 'type': 'content.text', 'text': '无关候选'}])
-    doc['edges'] = [{'id': 'standard', 'source_card': 'group', 'source_port': 'criterion', 'target_card': 'm',
-                     'target_port': 'acceptance_basis'}]
-    doc['input_order'] = {'m': {'acceptance_basis': ['standard']}}
+    connect_check(doc, 'm')
     await save_canvas(client, url, doc, 1)
-    endpoint = url + '/checks/m'
+    endpoint = url + '/checks/check'
 
     async def preview():
         response = await client.get(endpoint, params={**canvas_params(endpoint), 'check_model_id': runtime.model_id})
@@ -43,7 +39,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
     assert ready['basis']['input']['text'] == '人物左手持伞'
     items = {item['requirement']: item for item in ready['items'] if item['category'] == 'requirements'}
     assert set(items) == {'表现下雨', '右手握伞', '保持面部一致'}
-    assert items['右手握伞']['source']['card_id'] == 'group'
+    assert items['右手握伞']['source']['card_id'] == 'check'
     assert items['右手握伞']['standard']['scope'] == '开场'
     assert items['表现下雨']['standard']['importance'] == 'advisory'
     checks, generated = [], []
@@ -80,11 +76,12 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
 
     try:
         response = await client.post(endpoint + '/runs', json={
+            'request_id': 'initial',
             'expected_revision': 2, 'basis_hash': ready['basis']['basis_hash'],
             'check_model_id': runtime.model_id, 'expected_calls': 1,
         })
         assert response.is_success, response.text
-        assert response.json()['data']['results'][0]['item_id'] == 'input'
+        assert not response.json()['data']['results']
         shared['acceptance_requirements'][0]['content'] = '改用左手'
         await save_canvas(client, url, doc, 2)
         await tick()
@@ -106,6 +103,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
             if item.get('standard'):
                 assert (item['input_stamp'] != latest[item['id']]['input_stamp']) == (item['requirement'] == '右手握伞')
         recheck = await client.post(endpoint + f"/reports/{report['id']}/recheck", json={
+            'request_id': 'recheck',
             'item_id': items['右手握伞']['id'], 'clarification': '只核对握伞的手',
         })
         assert recheck.is_success, recheck.text
@@ -123,9 +121,11 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
 @pytest.mark.asyncio
 async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failure(runtime, monkeypatch):
     client, url, document = runtime.client, runtime.url, runtime.document
-    document['cards'][0]['acceptance_requirements'] = [{'id': 'one', 'content': '右手握伞'}]
+    document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                              'acceptance_requirements': [{'id': 'one', 'content': '右手握伞'}]})
+    connect_check(document, 'm')
     await save_canvas(client, url, document, 1)
-    path = url + '/checks/m'
+    path = url + '/checks/check'
     basis = (await client.get(path)).json()['data']['basis']
 
     class InvalidModel:
@@ -141,7 +141,7 @@ async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failu
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', InvalidModel)
     response = await client.post(path + '/runs', json={
-        'expected_revision': 2, 'basis_hash': basis['basis_hash'], 'check_model_id': runtime.model_id,
+        'request_id': 'forged', 'expected_revision': 2, 'basis_hash': basis['basis_hash'], 'check_model_id': runtime.model_id,
     })
     assert response.is_success, response.text
     worker = TaskWorker(runtime.sessions)
@@ -150,7 +150,7 @@ async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failu
         await asyncio.gather(*worker.jobs.values())
         [report] = (await client.get(path + '/reports')).json()['data']
         assert report['executions'][0]['status'] == 'failed'
-        assert [result['item_id'] for result in report['results']] == ['input']
+        assert report['results'] == []
     finally:
         worker.text_pool.shutdown(wait=True)
         if worker.client:
@@ -166,11 +166,55 @@ async def test_input_check_uses_effective_video_parameters_not_omitted_preferenc
         await db.flush()
         db.add(Model(id='video-model', name='doubao-seedance', category='video', provider_id='video'))
     target = runtime.document['cards'][0]
-    target.update(id='v', type='model.video', model_id='video-model', config={'seconds': 5, 'resolution': '1080p'},
-                  acceptance_requirements=[{'id': 'length', 'content': '时长为五秒'}])
+    target.update(id='v', type='model.video', model_id='video-model', config={'seconds': 5, 'resolution': '1080p'})
+    runtime.document['cards'].append({'id': 'check', 'type': 'review.check',
+                                      'acceptance_requirements': [{'id': 'length', 'content': '时长为五秒'}]})
+    connect_check(runtime.document, 'v')
     await save_canvas(runtime.client, runtime.url, runtime.document, 1)
-    ready = (await runtime.client.get(runtime.url + '/checks/v')).raise_for_status().json()['data']
+    ready = (await runtime.client.get(runtime.url + '/checks/check')).raise_for_status().json()['data']
     assert ready['basis']['parameters']['seconds'] == 5
     assert ready['basis']['parameters']['resolution'] is None
     assert ready['estimated_calls'] == 0
     assert next(item for item in ready['items'] if item.get('standard'))['availability'] == 'unavailable'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_precheck_splits_complete_requirements_at_model_capacity(runtime, monkeypatch):
+    from app.models.llm import Model
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'max_input_tokens': 3000}
+    doc = runtime.document
+    doc['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                         'acceptance_requirements': [{'id': str(i), 'content': str(i) * size}
+                                                      for i, size in enumerate([3000, 3000, 8000])]})
+    connect_check(doc, 'm')
+    await save_canvas(runtime.client, runtime.url, doc, 1)
+    endpoint = runtime.url + '/checks/check'
+    plan = (await runtime.client.get(endpoint)).raise_for_status().json()['data']
+    assert plan['estimated_calls'] == 2, [(i['category'], i['estimated_calls'], i['reason']) for i in plan['items']]
+    assert '容量' in plan['items'][-1]['reason']
+    calls = []
+
+    class Inspect:
+        def __init__(self, **_params):
+            pass
+
+        async def ainvoke(self, messages):
+            row, = json.loads(messages[1].content)['requirements']
+            calls.append(row['field_id'])
+            return SimpleNamespace(content=json.dumps({'results': [{'item_id': row['item_id'], 'outcome': 'risk',
+                'message': '核对', 'suggestion': '重查'}]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Inspect)
+    body = {'request_id': 'capacity', 'expected_revision': 2, 'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 2}
+    assert (await runtime.client.post(endpoint + '/runs', json={**body, 'expected_calls': 1})).status_code == 409
+    (await runtime.client.post(endpoint + '/runs', json=body)).raise_for_status()
+    worker = TaskWorker(runtime.sessions)
+    try:
+        for _ in range(2):
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        assert sorted(calls) == ['0', '1']
+    finally:
+        worker.text_pool.shutdown(wait=False)

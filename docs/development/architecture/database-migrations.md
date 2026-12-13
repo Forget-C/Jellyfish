@@ -22,6 +22,8 @@ MySQL 就绪后，Compose 先运行 `backend-migrate`，随后运行 `backend-se
 
 `2f5ea498fc22` 为 `storyboard_drafts` 增加可空的 `candidate_edits`，既有草稿无需回填。升级后可通过草稿接口验证候选暂存与恢复。回退会删除未采用的编辑和候选勾选记录，需先备份，已采用的场次依据不受影响。
 
+`9a3c1f60db72` 汇合分镜候选暂存和手动验收迁移。从任一上游版本升级时，Alembic 会补齐另一条迁移。手动验收迁移如发现冲突的在途任务，需先结束任务再重试。
+
 ## 系统种子
 
 `app.scripts.seed_system_data` 在同一事务执行 `backend/sql/001-init-prompt-template.sql`。缺失时创建 `model_settings.id = 1`，已有默认模型及设置不被覆盖。首次初始化为演员、角色、道具、服装各创建一个可生成的默认模板。重复初始化只补缺失的系统模板，保留已有模板的版本、显式引用和类别默认选择。已有用户模板保留，若占用系统保留 ID，种子失败并回滚，请检查冲突来源。

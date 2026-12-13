@@ -1,4 +1,3 @@
-import { postCategories } from './postCheckCategories'
 import { useUiText, uiText as translate } from '../../../uiText'
 import { Alert, Space } from 'antd'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -13,8 +12,6 @@ import { MediaPreview, PlaybackContent } from './MediaContentEditor'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { isEditCapabilityIssue } from './videoCardOptions'
 
-const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
-  video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
 const impactCodes = new Set(['SUBJECT_IMAGE_UNSUPPORTED', 'SUBJECT_IMAGE_AMBIGUOUS', 'SUBJECT_IMAGE_SKIPPED',
   'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
 
@@ -187,7 +184,6 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
     specs.push(uiText("{{value}} 份产物", { value: params.count }))
   }
   const allowed = preview.can_run && !!preview.preview_token
-  const checks = preview.automatic_checks || []
   const issues = issuesFor(preview)
   const labels = canvas ? referenceLabels(canvas, preview.input.used || [], preview.card_id) : new Map<string, string>()
   const mediaKinds = new Map((preview.input.used || []).map(output => [sourceKey(output.source), output.modality]))
@@ -196,7 +192,6 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
       <div><strong>{uiText(cardName(preview.card_id) || "当前生成卡")}</strong><span> · {preview.model?.name || uiText("未选择模型")}</span></div>
       <span className="generation-run-preview-status" data-allowed={allowed}>{uiText(!allowed ? "需要修改" : issues.some(impactsSubmission) ? "有提交警告" : editing ? "可编辑" : "可生成")}</span>
       {specs.length > 0 && <small>{specs.join(' · ')}</small>}
-      {checks.length > 0 && <small>{uiText("生成后检查 {{count}} 项 · 预计调用 {{calls}} 次", { count: checks.length, calls: checks.reduce((total, plan) => total + plan.estimated_calls, 0) })}</small>}
       {!!preview.reused_results?.length && <small>{uiText("复用 {{count}} 项结果", { count: preview.reused_results.length })}</small>}
     </header>
     {preview.input.prompt_basis_status?.filter(item => item.changed).map(item =>
@@ -218,11 +213,6 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
       </section>
     </details>}
     </section> : null}
-    {checks.length > 0 && <details><summary>{uiText("完整交付后自动检查")}</summary>
-      <section aria-label={uiText("本次自动生成后检查")}>
-        {checks.map(plan => <p key={plan.check_card_id}>{uiText(cardName(plan.target_card_id) || "生成目标")} · {plan.check_model_name || plan.check_model_id || uiText("未选择验收模型")} · {uiText("产物 {{value}} 份", { value: plan.product_count })} · {uiText(methods[plan.observation_method])} · {uiText("预计调用 {{estimated_calls}} 次", { estimated_calls: plan.estimated_calls })} · {postCategories.filter(category => plan.categories.includes(category.id)).map(category => uiText(category.label)).join(" / ")}{plan.reason && ` · ${plan.reason}`}</p>)}
-      </section>
-    </details>}
     <details><summary>{uiText("技术明细")}</summary>
       <p>revision {preview.revision}</p>
       <pre>{JSON.stringify({ execution_nodes: preview.execution_nodes, reused_results: preview.reused_results,

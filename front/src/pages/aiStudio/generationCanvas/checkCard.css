@@ -21,17 +21,31 @@
 .generation-check-face-reason { font-size: 11px; color: var(--wb-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .generation-check-post-link.wb-action { width: 100%; justify-content: flex-start; font-size: 11px; overflow: hidden; }
 .generation-check-post-link.wb-action > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 12px; }
+.generation-card-editor:has(.generation-check-editor) .wb-details-header h2 { font-size: 16px; font-weight: 600; }
+.generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 8px; font-size: 14px; }
 .generation-check-editor .canvas-editor-tabs .ant-tabs-body { height: 100%; min-height: 0; }
 .generation-check-settings { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px 24px; }
 .generation-check-settings p, .generation-check-settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.generation-check-settings p { margin: 0; white-space: nowrap; }
+.generation-check-settings p { margin: 0; white-space: nowrap; min-width: 0; }
+.generation-check-settings :is(p, label) { height: 36px; }
+.generation-check-editor :is(.canvas-editor-tabs .ant-tabs-tab, label, .wb-action.ant-btn, .ant-select) { font-size: 13px; }
+.generation-check-editor :is(.generation-check-intro, .generation-check-item-heading > span, small) { font-size: 12px; }
+.generation-check-editor :is(.ant-input, .ant-select, .wb-action.ant-btn) { min-height: 34px; }
+.generation-check-editor .wb-action.ant-btn[data-size="small"] { min-height: 32px; }
+.generation-check-editor :is(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--wb-focus); outline-offset: -2px; }
+@media (max-width: 700px), (pointer: coarse) {
+  .generation-check-settings :is(p, label) { height: 40px; }
+  .generation-check-editor :is(.ant-input, .ant-select, .canvas-editor-tabs .ant-tabs-tab, .wb-action.ant-btn, .wb-action.ant-btn[data-size="small"]) { min-height: 40px; }
+  .generation-check-editor .generation-check-page .ant-switch { position: relative; }
+  .generation-check-editor .generation-check-page .ant-switch::after { position: absolute; content: ''; inset: -12px -4px; }
+}
 .generation-check-settings p span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--wb-muted); }
 .generation-check-settings .ant-select { flex: 1; min-width: 0; }
 .generation-check-page { overflow-x: hidden; display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
 .generation-check-report:not(.generation-check-page) { display: grid; gap: 8px; }
 .generation-check-page > * { flex-shrink: 0; }
 .generation-check-intro { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; font-size: 11px; color: var(--wb-muted); }
+.generation-check-empty summary { cursor: pointer; padding-block: 10px; color: var(--wb-muted); }
 .generation-check-category { border-bottom: 1px solid var(--wb-border); padding-bottom: 8px; }
 .generation-check-category-heading { display: flex; align-items: center; gap: 8px; }
 .generation-check-category-heading small { color: var(--wb-muted); }
@@ -77,7 +91,8 @@
   border-top: 1px solid var(--wb-border);
   box-sizing: border-box;
 }
-.generation-check-footer > label { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 44%; }
+.generation-check-footer > .check-model-picker { display: flex; gap: 8px; align-items: center; flex: 0 1 44%; }
+.check-model-picker label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-footer .ant-select { min-width: 0; flex: 1; }
 .generation-check-footer > div { flex: 1; min-width: 0; }
 .generation-check-footer p { margin: 0; font-size: 12px; color: var(--wb-muted); }
@@ -85,10 +100,32 @@
 .generation-check-footer .generation-check-actions > :first-child { max-height: 60px; overflow-y: auto; }
 @media (max-width: 700px) {
   .generation-check-footer { flex-direction: column; align-items: stretch; justify-content: center; height: 116px; gap: 8px; }
-  .generation-check-footer > label { width: auto; }
+  .generation-check-footer > .check-model-picker { flex: none; }
   .generation-check-footer > div { flex: none; }
   .generation-check-footer .generation-check-actions { gap: 8px; }
 }
 @media (max-width: 450px) {
   .generation-check-editor .canvas-editor-tabs .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: 8px !important; }
+}
+
+.check-requirement-actions { display: flex; align-items: center; gap: 8px; }
+.check-requirement-actions > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; flex: 1; color: var(--wb-muted); font-size: 12px; }
+.check-requirement-actions > div span { white-space: nowrap; }
+.check-requirement-actions .wb-action.ant-btn { font-size: 13px; min-height: 34px; }
+@media (max-width: 700px) {
+  .check-requirement-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .check-requirement-actions .wb-action.ant-btn { min-height: 40px; padding-inline: 8px; }
+}
+.generation-check-page [data-requirement-id] { gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--wb-border); }
+.generation-check-page [data-requirement-id] .generation-prompt-editor { position: relative; font-size: 14px; line-height: 1.6; min-height: 40px; max-height: 196px; overflow-y: auto; overflow-wrap: anywhere; }
+.generation-check-page [data-requirement-id] .generation-prompt-editor[data-empty="true"]::before { content: attr(data-placeholder); color: var(--wb-muted); position: absolute; pointer-events: none; }
+.generation-check-page [data-requirement-id] .ant-input { font-size: 14px; min-height: 34px; }
+.generation-check-page [data-requirement-id] .ant-select { font-size: 13px; height: 32px; }
+.generation-check-page [data-requirement-id] .wb-action { margin-inline-start: auto; }
+.check-requirement-source { color: var(--wb-muted); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .generation-check-page [data-requirement-id] :is(.wb-action, .ant-select, .ant-input) { min-width: 40px; min-height: 40px; }
+  .generation-check-page [data-requirement-id] textarea.ant-input { padding-block: 8px; }
+  .generation-check-page [data-requirement-id] .ant-switch { position: relative; }
+  .generation-check-page [data-requirement-id] .ant-switch::after { position: absolute; content: ''; inset: -9px 0; }
 }

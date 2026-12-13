@@ -12,7 +12,7 @@ from app.core.contracts.model_capabilities import (
 )
 from app.core.contracts.video_generation import AudioCapability
 from app.models.llm import ModelCategoryKey
-from app.core.contracts.generation_canvas import DesignMediaUse, DesignMediaOrigin, BasisTextOutputPayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, NarrativeReferencePayload
+from app.core.contracts.generation_canvas import DesignFieldDocument, DesignMediaUse, DesignMediaOrigin, BasisTextOutputPayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, NarrativeReferencePayload
 
 
 class CardDefinition(BaseModel):
@@ -39,7 +39,7 @@ class TextContentCard(CardDefinition):
     type: Literal['content.text'] = 'content.text'
     text: str = ''
     origin: CanvasContentOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('text',)
+    output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
 class CreativeBasisCard(CardDefinition):
@@ -105,11 +105,11 @@ class PromptReference(BaseModel):
     source: OutputIdentity | None = Field(default=None, exclude=True)
 
 
-class PromptRequirement(BaseModel):
-    """按所属卡和条目身份引用一条要求，不复制验收配置或正文。"""
+class MissingPromptRequirement(BaseModel):
+    """升级时无法解析的旧要求，只保留原位置与身份，修复前阻止生成。"""
     model_config = ConfigDict(extra='forbid')
     id: str = Field(min_length=1)
-    kind: Literal['requirement'] = Field(json_schema_extra={'enum': ['requirement']})
+    kind: Literal['missing_requirement'] = Field(json_schema_extra={'enum': ['missing_requirement']})
     card_id: str = Field(min_length=1, max_length=64)
     requirement_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
 
@@ -127,7 +127,7 @@ class PromptInstruction(BaseModel):
 class PromptDocument(BaseModel):
     """编辑器无关的原文、稳定引用与指令；不存正文偏移。"""
     model_config = ConfigDict(extra='forbid')
-    segments: list[PromptText | PromptReference | PromptInstruction | PromptRequirement] = Field(default_factory=list)
+    segments: list[PromptText | PromptReference | PromptInstruction | MissingPromptRequirement] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def validate_segment_identities(self):
@@ -155,6 +155,7 @@ class AcceptanceRequirement(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
     content: str = Field(max_length=16000)
+    document: DesignFieldDocument | None = Field(default=None, exclude_if=lambda value: value is None)
     importance: Literal['required', 'advisory'] = 'required'
     scope: str = Field(default='', max_length=1000)
     stage: Literal['pre', 'post', 'both'] = 'both'
@@ -178,29 +179,9 @@ class PromptBasis(BaseModel):
     fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
-class AutomaticCheck(BaseModel):
-    """生成卡唯一的自动验收设置。"""
-    model_config = ConfigDict(extra='forbid')
-    enabled: bool = Field(default=False, strict=True)
-    check_model_id: str | None = Field(default=None, min_length=1, max_length=255)
-    post_check_categories: list[Literal['R01', 'R02', 'R03', 'R04', 'R05', 'R06']] = Field(
-        default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=6)
-    disabled_items: list[str] = Field(default_factory=list)
-
-    @field_validator('post_check_categories')
-    @classmethod
-    def unique_categories(cls, values: list[str]) -> list[str]:
-        """同一类别在本次自动验收中只能选择一次。"""
-        if len(set(values)) != len(values):
-            raise ValueError('自动验收范围不可重复')
-        return values
-
-
 class ModelCard(CardDefinition):
     """模型切换只替换模型身份；未完成配置也可持久保存。"""
-    automatic_check: AutomaticCheck | None = Field(default=None, exclude_if=lambda value: value is None)
     prompt_basis: list[PromptBasis] = Field(default_factory=list, exclude_if=lambda value: not value)
-    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     model_id: str | None = None
     show_result_cards: bool = Field(default=False, exclude_if=lambda value: not value, description='在画布展开正式结果，仅控制显示')
     detached_results: list[CanvasDetachedResult] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -264,7 +245,7 @@ class TextModelCard(ModelCard):
     """纯文本模型，不虚报多模态理解能力。"""
     type: Literal['model.text'] = 'model.text'
     config: TextModelConfig = Field(default_factory=TextModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
@@ -272,7 +253,7 @@ class ImageModelCard(ModelCard):
     """图片处理卡，参考图片必须被接收端明确使用。"""
     type: Literal['model.image'] = 'model.image'
     config: ImageModelConfig = Field(default_factory=ImageModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'image', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
@@ -284,7 +265,7 @@ class VideoModelCard(ModelCard):
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
@@ -494,13 +475,13 @@ class ImageContentCard(MediaContentCard):
     """图片内容卡只有一个图片输出位置。"""
     type: Literal['content.image'] = 'content.image'
     frame_origin: CanvasVideoFrameOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
 class VideoContentCard(MediaContentCard):
     """视频内容保留完整文件及自带音轨。"""
     type: Literal['content.video'] = 'content.video'
-    output_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
 
 class AudioContentCard(MediaContentCard):
@@ -534,18 +515,10 @@ class NamedImageReferenceCard(CardDefinition):
 
 
 class DesignCard(CardDefinition):
-    """镜头和验收要求共用的来源和采用信息。"""
+    """镜头设计的来源和采用信息。"""
     name: str = ''
     scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
-
-
-class AcceptanceCriterionCard(DesignCard):
-    """稳定要求身份独立于标准正文，使用方明确选择引用。"""
-    type: Literal['direction.criterion'] = Field(default='direction.criterion', json_schema_extra={'enum': ['direction.criterion']})
-    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
-    criterion_id: str | None = Field(default=None, min_length=1, max_length=64)
-    output_ports: ClassVar[tuple[str, ...]] = ('criterion',)
 
 
 class ShotProduction(BaseModel):
@@ -575,9 +548,20 @@ class ShotDesignCard(DesignCard):
         return self
 
 
+class LegacyCriterion(BaseModel):
+    """升级前整卡身份、来源与限制仅供回看，不参与验收。"""
+    model_config = ConfigDict(extra='forbid')
+    criterion_id: str | None = None
+    source_locator: str = ''
+    scope: DesignScope = Field(default_factory=DesignScope)
+
+
 class CheckCard(CardDefinition):
-    """观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。"""
+    """通过专用连线观察多张直连的生成卡和内容卡，报告不属于编辑文档。"""
     type: Literal['review.check'] = 'review.check'
+    name: str = ''
+    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
+    legacy_criterion: LegacyCriterion | None = Field(default=None, exclude_if=lambda value: value is None)
     # Read pre-category documents with their original selection; new cards are initialized on save.
     enabled_categories: list[str] = Field(default_factory=lambda: ['P06'], max_length=64)
     post_check_categories: list[str] = Field(default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=64)
@@ -728,7 +712,6 @@ class CanvasStoryboard(BaseModel):
 
 CanvasCard = (
     ShotDesignCard
-    | AcceptanceCriterionCard
     | NamedImageReferenceCard
     | TextContentCard
     | CreativeBasisCard
@@ -950,19 +933,6 @@ class CanvasPrecheckRequest(BaseModel):
     card_ids: list[str] = Field(default_factory=list, max_length=1000)
 
 
-class CanvasAutomaticCheckEstimate(BaseModel):
-    """生成卡计划执行的自动验收。"""
-    categories: list[str]
-    check_card_id: str
-    target_card_id: str
-    product_count: int
-    check_model_id: str | None = None
-    check_model_name: str | None = None
-    observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed']
-    estimated_calls: int
-    reason: str | None = None
-
-
 class CanvasPrecheck(BaseModel):
     """可展示的固定输入；秘密供应商配置不进入协议。"""
     revision: int
@@ -974,7 +944,6 @@ class CanvasPrecheck(BaseModel):
     diagnostics: list[CanvasDiagnostic] = Field(default_factory=list)
     can_run: bool
     preview_token: str | None = None
-    automatic_checks: list[CanvasAutomaticCheckEstimate] = Field(default_factory=list)
 
 
 class CanvasRunSubmit(BaseModel):
@@ -1008,7 +977,6 @@ class CanvasNodeRead(BaseModel):
     result_set_id: str | None
     current_output_updated: bool
     provider_receipt: dict[str, Any] | None = None
-    automatic_check_card_ids: list[str] = Field(default_factory=list)
     error_code: str | None
     error_message: str | None
 

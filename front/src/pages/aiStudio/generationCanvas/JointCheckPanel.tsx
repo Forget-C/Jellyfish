@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
@@ -12,17 +13,17 @@ import { historicalProductOptionLabel } from './HistoricalCheckProduct'
 
 const identity = (item: CanvasCheckProduct) => `${item.run_id}:${item.node_id}:${item.position}`
 
-export function JointCheckPanel() {
+export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   const uiText = useUiText()
   const state = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
-  const { projectId, canvasId, cardId, checkModelId, targetId, cardName } = state
+  const { projectId, canvasId, cardId, checkModelId, cardName } = state
   const [choices, setChoices] = useState<CanvasJointChoices>()
   const [refresh, setRefresh] = useState(0)
-  const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
+  const { jointSelection: selected, setJointSelection: setSelected } = state
   const [preview, setPlan] = useState<{ basis: string; data: CanvasJointPreview }>()
   const basis = JSON.stringify([state.savedRevision, checkModelId, selected.map(identity)])
-  const active = state.tab === 'joint'
+  const active = state.tab === 'post'
   const available = choices?.products ?? []
   const availableIds = new Set(available.map(identity))
   const missing = !!choices && selected.some(row => !availableIds.has(identity(row)))
@@ -66,7 +67,7 @@ export function JointCheckPanel() {
           if (!data.estimated_calls) setRefresh(value => value + 1)
         }
       } else {
-        const { data } = await Canvases.canvasJointRun({ ...options, requestBody: {
+        const { data } = await submitCheck(Canvases.canvasJointRun, { ...options, requestBody: {
           products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
         } })
         if (data) {
@@ -83,9 +84,10 @@ export function JointCheckPanel() {
       setBusy(false)
     }
   }
-  const includesTarget = selected.some(row => row.source.card_id === targetId)
-  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("联合验收")}>
-    <p>{uiText("按播放顺序选择至少两份产物，包含当前目标。只检查相邻接缝。")}</p>
+  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("衔接检查")}>
+    <Button size="small" variant="quiet" disabled={busy} onClick={onBack}>{uiText("返回单份产物")}</Button>
+    <strong>{uiText("专业质量审看")} · {uiText("衔接检查")}</strong>
+    <p>{uiText("从本卡直连目标中按播放顺序选择至少两份产物，只检查相邻接缝。")}</p>
     {error && !missing && <Alert type="warning" showIcon message={error} />}
     {!plan && <>
       <label>{uiText("添加历史产物")}
@@ -119,9 +121,9 @@ export function JointCheckPanel() {
       <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>}>
       {plan && <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}
       {plan
-        ? <Button variant="primary" loading={busy} disabled={state.blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
-        : <Button variant="primary" loading={busy} disabled={state.blocked || !choices || missing || selected.length < 2 || !includesTarget}
-          onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
+        ? <Button variant="primary" loading={busy} disabled={state.blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认衔接检查")}</Button>
+        : <Button variant="primary" loading={busy} disabled={state.blocked || !choices || missing || selected.length < 2}
+          onClick={() => void review()}>{uiText("核对衔接检查")}</Button>}
     </WorkbenchDialogActions>, footer)}
   </section>
 }

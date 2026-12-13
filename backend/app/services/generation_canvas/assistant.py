@@ -136,7 +136,7 @@ SHOT_DRAFT_GUIDANCE = (
     '按实际绑定的素材用途、模型时长、画幅和声音能力编写，超出能力请提示限制及调整办法。镜头预计时长不替换生成参数。'
     '局部改稿和镜头例外先读当前正文，仅对指定制作片段用 model_prompt_segment 替换原指令，保留其余人工文字和素材。'
     '纯文字片段用 match_text 精确选取唯一原文；动态引用按 segment_id 整处替换。排除时 exclude=true 且 text 填排除。'
-    '转为动态引用时传已读取的 text_source_id，引用验收条目另传 requirement_id。不得叠加相反要求，也不修改共享来源和独立验收。'
+    '动态引用仅可传已读取的普通文本卡 text_source_id。验收条目仅作写作参考，按用户要求提供普通正文。不得叠加相反要求，也不修改共享来源和独立验收。'
     '每份初稿用 model_prompt_segment，空正文用 segment_id=body，basis_ids 只填实际用于该稿的已读来源卡 ID。'
     '需要核对近期产物和验收报告时用 read_canvas(include_history=true)，不得凭文件标识推断图像内容。'
     '不要把镜头卡整卡附加。逐份列明依据与采用用途，使用输入检查核对实际提交预览。'
@@ -147,7 +147,10 @@ CANVAS_PRODUCTION_GUIDANCE = (
     '用 preview_canvas_changes 或文本 groups 新建视频模型卡时，若已确定单次生成时长，在 add_model_card 中与 prompt 同级填写正整数 seconds。'
     '用户需要验收要求时，根据有权读取的原文、镜头与当前提示词提出可核对的候选标准。'
     '用 edit_field 的 acceptance_requirement 目标，requirement_id 为卡内稳定标识。每条独立成组，供用户选择。'
-    '局部要求写在生成卡，共享要求写在验收要求卡，连接 criterion 到生成卡 acceptance_basis，不改提示词。'
+    '先用 read_canvas 的 detail 查看 review.check 和 check_candidates。优先复用目标匹配的验收卡。'
+    '缺少时同组 add_card 创建 review.check，再用 connect_cards 从生成卡或内容卡的 check_basis 接到验收卡 check_basis。'
+    '只将要求写入验收卡；指定材料时把可用候选的完整 source 依次填入 target.sources，text 只填自然语言。'
+    '通用要求省略 sources，说明适用于全部直连目标。只分析或准备时不得调用执行工具，不修改提示词。'
     '修改已有视频卡的生成时长用 video_duration。镜内动作、时间点和节奏留在 prompt，整段生成时长单独填参数。'
     '现有卡用 edit_field 的 card_display_title 修改卡面标题，除非用户要求改名，否则沿用已有人工命名。'
     '若已确认将正文中的镜号标题移到卡面，将改名和移除重复标题放在同一审批组。生成正文保留机位、动作、画面与节奏。'
@@ -427,6 +430,8 @@ class CanvasAssistant:
                     ]
                 turn.proposal = proposal
                 await withdraw_canvas_edit(self.db, turn)
+                await record_repair(self.db, turn, groups=[group['id'] for group in proposal.get('groups') or ()],
+                                    state='superseded')
             if turn.layout and turn.layout['state'] in ('proposed', 'waiting'):
                 if turn.layout['state'] == 'proposed' and (turn.approval_requests or {}).get('layout'):
                     await decide_assistant_layout(self.db, self.store.project_id, canvas_id, source_id, 'reject')
@@ -1147,6 +1152,7 @@ class CanvasAssistant:
                                                        decision_key='revision:' + command.request_id)
                         revised_proposal.proposal = {**original, 'state': 'pending' if still_pending else 'superseded',
                                                      'groups': original_groups}
+                        await record_repair(self.db, revised_proposal, groups=revisable_ids, state='superseded')
                         if not still_pending:
                             await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
                         publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
@@ -1523,7 +1529,8 @@ class CanvasAssistant:
                         candidates = [*candidates[:start], *[
                             {**card, 'video_timing': timing_models.get(card.get('model_id'))}
                             if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
-                    if model_adapter and (context.production_context or options.include_history) and options.view == 'detail':
+                    if model_adapter and options.view == 'detail' and (context.production_context or options.include_history
+                            or any(card['type'] == 'review.check' for card in candidates[options.offset:options.offset + min(options.limit, page_size)])):
                         start = options.offset
                         end = start + min(options.limit, page_size)
                         candidates[start:end] = await model_adapter.planning.production_details(candidates[start:end], options)
@@ -1668,12 +1675,14 @@ class CanvasAssistant:
             if model_adapter:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
                 if checkpoint and not model_adapter.planning.draft and any(
-                        card['type'].startswith('model.') for card in context.cards):
-                    tools.append(assistant_check_tool(model_adapter.planning, turn_id))
-                    guidance += ('用户主动要求单次专项验收时，先 read_canvas 查看目标，再用 request_canvas_check，'
+                        card['type'] == 'review.check' and card['id'] in context.target_card_ids for card in context.cards):
+                    tools.append(assistant_check_tool(model_adapter.planning, turn_id, checkpoint))
+                    guidance += ('只有用户主动要求验收时，先 read_canvas(view="detail", include_history=true) 查看真实验收卡和 check_plans。'
+                                 'request_canvas_check 的 card_id 必须是该验收卡 ID。常规检查传 stage 和选定的 keys，顺序即验收顺序。'
+                                 '代选模型时读取计划和执行都传相同的 check_model_id。无验收卡时只准备建卡连线提案。生成后验收须等待实际结果并重新确认。单次专项传 target_card_id 和 focus，'
                                  '只传本次明确要求。检查产物先 read_canvas(view="detail", include_history=true)，'
                                  '传入对应的 run_id、node_id 和从零开始的 position。专业质量审看用 quality=true，'
-                                 '不要自拟标准。用户主动要求按镜头联合验收时，指定其中一张片段生成卡，传 joint=true，不传单个产物或 focus。'
+                                 '不要自拟标准。用户主动要求按镜头衔接检查时，指定直连这些片段的验收卡，传 joint=true，不传单个产物或 focus。'
                                  '验收工具必须单独调用，由用户确认后提交，不能代用户确认。')
                 guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。逐组用 suggestion 简述处理方式和理由，供用户确认。'
                              '同组新增卡可用 reference 填字段；'

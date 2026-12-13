@@ -313,10 +313,11 @@ from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckReportRead,
 @router.get('/{canvas_id}/checks/{card_id}', response_model=ApiResponse[CanvasCheckPreview],
             operation_id='canvas_check_preview')
 async def preview_canvas_check(canvas_id: str, card_id: str,
+                               target_card_id: str | None = Query(None, min_length=1, max_length=64),
                                check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """按生成卡或验收卡入口查看已保存目标的实际输入与可用检查项。"""
-    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id, check_model_id))
+    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id, check_model_id, target_card_id))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/runs', response_model=ApiResponse[CanvasCheckReportRead],
@@ -327,6 +328,27 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
     return success_response(await canvas_check_runs(db, project_id).run_check(canvas_id, card_id, body))
 
 
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun
+
+
+@router.get('/{canvas_id}/checks/{card_id}/batch', response_model=ApiResponse[list[CanvasBatchEntry]],
+            operation_id='canvas_check_batch_preview')
+async def preview_check_batch(canvas_id: str, card_id: str, stage: str = Query(pattern='^(pre|post)$'),
+                              check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                              version_keys: list[str] | None = Query(None),
+                              project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按阶段列出逐份验收材料、实际依据、可用性与预计调用。"""
+    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id, version_keys))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/batch/runs', response_model=ApiResponse[list[CanvasCheckReportRead]],
+             operation_id='canvas_check_batch_run', responses={409: {'model': CanvasError}, 422: {'model': CanvasError}})
+async def run_check_batch(canvas_id: str, card_id: str, body: CanvasBatchRun,
+                          project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按确认顺序逐份受理并返回独立报告。"""
+    return success_response(await canvas_check_runs(db, project_id).run_batch(canvas_id, card_id, body))
+
+
 @router.get('/{canvas_id}/checks/{card_id}/reports', response_model=ApiResponse[list[CanvasCheckReportRead]],
             operation_id='canvas_check_reports')
 async def get_canvas_check_reports(canvas_id: str, card_id: str,
@@ -335,7 +357,7 @@ async def get_canvas_check_reports(canvas_id: str, card_id: str,
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckProduct, CanvasPostCheckPreview, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory
 from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 
 
@@ -361,6 +383,27 @@ async def canvas_joint_run(canvas_id: str, card_id: str, body: CanvasJointRun,
     return success_response(await canvas_check_runs(db, project_id).run_joint(canvas_id, card_id, body))
 
 
+@router.get('/{canvas_id}/checks/{card_id}/contents/{target_card_id}',
+            response_model=ApiResponse[CanvasContentCheckPreview], operation_id='canvas_content_check_preview')
+async def canvas_content_check_preview(canvas_id: str, card_id: str, target_card_id: str,
+                                       check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                                       quality: CanvasQualityCategory | None = None,
+                                       project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """核对本卡直连内容、适用要求和预计调用。"""
+    return success_response(await canvas_generation_inputs(db, project_id).preview_content_check(
+        canvas_id, card_id, target_card_id, check_model_id, quality))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/contents/{target_card_id}/runs',
+             response_model=ApiResponse[CanvasCheckReportRead], operation_id='canvas_content_check_run',
+             responses={409: {'model': CanvasError}, 422: {'model': CanvasError}})
+async def canvas_content_check_run(canvas_id: str, card_id: str, target_card_id: str, body: CanvasPostCheckRequest,
+                                   project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按已确认的内容快照受理验收。"""
+    return success_response(await canvas_check_runs(db, project_id).run_content_check(
+        canvas_id, card_id, target_card_id, body))
+
+
 @router.get('/{canvas_id}/checks/{card_id}/products', response_model=ApiResponse[list[CanvasCheckProduct]],
             operation_id='canvas_check_products')
 async def canvas_check_products(canvas_id: str, card_id: str,
@@ -373,10 +416,11 @@ async def canvas_check_products(canvas_id: str, card_id: str,
             response_model=ApiResponse[CanvasPostCheckPreview], operation_id='canvas_post_check_preview')
 async def canvas_post_check_preview(canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
                                     check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                                    quality: CanvasQualityCategory | None = None,
                                     project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """Show one pinned product, original basis and estimated model calls."""
     return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(
-        canvas_id, card_id, run_id, node_id, position, check_model_id))
+        canvas_id, card_id, run_id, node_id, position, check_model_id, quality))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}/runs',

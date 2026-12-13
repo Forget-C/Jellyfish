@@ -50,67 +50,60 @@ try {
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', productions: ['b', 'a'].map(model_card_id => ({ model_card_id, role: 'segment' })) },
     ...['a', 'b'].map(id => ({ id, type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 },
-      prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] },
-      acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] })),
-    { id: 'check', type: 'review.check' },
-  ], edges: [{ id: 'observe', source_card: 'a', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
-  input_order: { check: { check_basis: ['observe'] } } }
+      prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] } })),
+    { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] },
+  ], edges: ['a', 'b'].map(id => ({ id, source_card: id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })),
+  input_order: { check: { check_basis: ['a', 'b'] } } }
   await send(url, { request_id: 'seed', expected_revision: canvas.revision, document }, 'PUT')
   await send(api + '/test/video-controls', { release: true })
   const versions = []
   for (const id of ['a', 'b']) {
-    const check = url + '/checks/' + id
+    const check = url + '/checks/check'
     const pre = await send(url + '/precheck', { card_id: id })
     const run = await send(url + '/runs', { request_id: 'run' + id, preview_token: pre.preview_token })
     versions.push(run.run_id)
-    for (let n = 0; n < 150 && !(await get(check + '/products')).length; n++) await delay(100)
-    const [row] = await get(check + '/products')
+    const productForRun = async () => (await get(check + '/products')).find(item => item.run_id === run.run_id)
+    for (let n = 0; n < 150 && !await productForRun(); n++) await delay(100)
+    const row = await productForRun()
     const product = check + '/products/' + run.run_id + '/' + row.node_id + '/0'
     const plan = await get(product + '?check_model_id=joint-vl')
-    await send(product + '/runs', { expected_revision: plan.revision, expected_calls: 1, check_model_id: 'joint-vl', basis_hash: plan.basis.basis_hash })
+    await send(product + '/runs', { request_id: 'check-' + id, expected_revision: plan.revision, expected_calls: 1, check_model_id: 'joint-vl', basis_hash: plan.basis.basis_hash })
     for (let n = 0; n < 80 && !(await get(check + '/reports'))[0].results.length; n++) await delay(100)
     assert.equal((await get(check + '/reports'))[0].results[0].outcome, 'conforming')
   }
   await page.goto('http://127.0.0.1:4293/canvases/' + canvas.id)
+  const generation = await openCanvasCard(page, 'a')
+  assert.equal(await generation.getByRole('button', { name: /验收要求|生成检查|自动验收/ }).count(), 0)
+  await generation.getByRole('button', { name: '预检运行' }).waitFor()
+  await closeCanvasDetails(page)
   await openCanvasCard(page, 'check')
-  const card = page.getByRole('dialog', { name: /^(检查|验收)卡$/ })
-  await card.getByRole('tab', { name: '联合验收' }).click()
+  const card = page.getByRole('dialog', { name: '验收卡', exact: true })
+  assert.equal(await card.getByRole('tab', { name: /联合验收|衔接检查/ }).count(), 0)
+  await card.getByRole('tab', { name: '产物验收' }).click()
+  await card.getByRole('button', { name: '衔接检查', exact: true }).click()
   await card.getByRole('button', { name: '按制作片段预填' }).click()
   const list = card.getByRole('list', { name: '接缝顺序' }).getByRole('listitem')
   await list.last().getByRole('button', { name: '上移' }).click()
+  await card.getByRole('tab', { name: '生成前检查' }).click()
+  await card.getByRole('combobox', { name: '生成目标' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').nth(1).click()
   await card.getByRole('tab', { name: '检查记录' }).click()
-  await card.getByRole('tab', { name: '联合验收' }).click()
+  await card.getByRole('tab', { name: '产物验收' }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
   await list.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  await page.setViewportSize({ width: 1440, height: 1000 })
   await closeCanvasDetails(page)
   await openCanvasCard(page, 'check')
-  await card.getByRole('tabpanel', { name: '联合验收' }).waitFor()
-  assert.equal(await list.count(), 0)
-  await closeCanvasDetails(page)
-  await openCanvasCard(page, 'a')
-  await page.getByRole('button', { name: '生成检查', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '生成检查', exact: true })
-  await dialog.getByRole('tab', { name: '联合验收' }).click()
-  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
-  await dialog.getByRole('button', { name: '按制作片段预填' }).click()
-  const rows = dialog.getByRole('list', { name: '接缝顺序' }).getByRole('listitem')
-  await rows.first().getByText(new RegExp(versions[1].slice(0, 8))).waitFor()
-  await rows.last().getByRole('button', { name: '上移' }).click()
-  await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
-  await dialog.getByRole('tab', { name: '检查记录' }).click()
-  await dialog.getByRole('tab', { name: '联合验收' }).click()
-  assert.equal(await rows.count(), 2, 'joint choices survive a visit to reports')
-  await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
-  await dialog.locator('.ant-modal-close').click()
-  await dialog.waitFor({ state: 'hidden' })
-  await page.getByRole('button', { name: '生成检查', exact: true }).click()
-  assert.equal(await dialog.getByRole('tab', { name: '联合验收' }).getAttribute('aria-selected'), 'true')
+  const dialog = card
+  const rows = list
+  await card.getByRole('tab', { name: '产物验收' }).click()
+  await card.getByRole('button', { name: '衔接检查', exact: true }).click()
   assert.equal(await rows.count(), 0, 'close clears unsubmitted joint choices')
   await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
   await dialog.getByRole('button', { name: '按制作片段预填' }).click()
   await rows.last().getByRole('button', { name: '上移' }).click()
-  const preview = dialog.getByRole('button', { name: '核对联合验收' })
+  const preview = dialog.getByRole('button', { name: '核对衔接检查' })
   await preview.click()
   await dialog.locator('footer').getByText(/qwen3-vl-plus.*预计调用 1 次/).waitFor()
   const selector = dialog.locator('footer').locator('.ant-select')
@@ -119,7 +112,7 @@ try {
   await preview.waitFor()
   assert.equal(await rows.count(), 2, 'changing the model invalidates only the plan')
   await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
-  const refreshed = page.waitForResponse(response => response.url().includes('/checks/a/joint?'))
+  const refreshed = page.waitForResponse(response => response.url().includes('/checks/check/joint'))
   await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
   await refreshed
@@ -139,17 +132,17 @@ try {
   await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
   renameSync(path + '.missing', path)
   await dialog.getByRole('tab', { name: '检查记录' }).click()
-  await dialog.getByRole('tab', { name: '联合验收' }).click()
+  await dialog.getByRole('tab', { name: '产物验收' }).click()
   await preview.click()
   await dialog.getByRole('button', { name: '取消确认' }).click()
   assert.deepEqual(await controls(), [])
   await preview.click()
-  await dialog.getByRole('button', { name: '确认联合验收' }).click()
+  await dialog.getByRole('button', { name: '确认衔接检查' }).click()
   await dialog.getByText('接缝处换手', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: '请助手修改 · a' }).waitFor()
   await dialog.getByRole('button', { name: '请助手修改 · b' }).waitFor()
   assert.deepEqual(await controls(), [['video_url', 'video_url']])
-  const reports = (await get(url + '/checks/a/reports')).filter(item => item.joint_products)
+  const reports = (await get(url + '/checks/check/reports')).filter(item => item.joint_products)
   assert.equal(reports.length, 1)
   assert.deepEqual(reports[0].joint_products.map(item => item.run_id), versions)
   assert.deepEqual(reports[0].results[0].observed_media.map(item => item.description), ['左手持物', '右手持物'])
@@ -161,6 +154,13 @@ try {
   await dialog.getByText(/本次复核说明.*核对持物手/).waitFor()
   await dialog.getByText('接缝处换手', { exact: true }).waitFor()
   assert.deepEqual(await controls(), [['video_url', 'video_url'], ['video_url', 'video_url']])
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await card.getByRole('tab', { name: '检查记录' }).click()
+  await card.getByText('接缝处换手', { exact: true }).waitFor()
+  for (const [index, version] of versions.entries()) {
+    assert.ok((await list.nth(index).innerText()).includes(version.slice(0, 8)))
+  }
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error

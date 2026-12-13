@@ -6,6 +6,7 @@
  * One supplemental lead for one completed result in a pinned report.
  */
 export type CanvasCheckRecheckRequest = {
+    request_id: string;
     item_id: string;
     clarification: string;
 };

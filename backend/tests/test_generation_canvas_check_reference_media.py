@@ -1,4 +1,5 @@
 """P03 observes adopted reference media through public canvas and worker boundaries."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import base64
@@ -72,6 +73,7 @@ async def preview(runtime):
 async def run(runtime, current):
     basis = current['basis']
     response = await runtime.client.post((runtime.url + f'/checks/check/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
     })
     assert response.status_code == 200, response.text
@@ -255,23 +257,31 @@ async def test_p03_recheck_uses_original_image_and_model_after_replacement_and_c
             body = {'item_id': item['id'], 'clarification': '请复看角落。不要改用当前图片。'}
             path = append_canvas_path(checks, f"/reports/{old['id']}/recheck")
             other_project = path.replace(runtime.project_id, 'wrong-project', 1)
-            assert (await client.post(other_project, json=body)).status_code == 404
-            response = await client.post(path, json=body)
+            assert (await client.post(other_project, json={**body, 'request_id': 'other'})).status_code == 404
+            assert (await client.post(path, json={**body, 'request_id': 'first'})).status_code == 404
+            assert (await client.get(url + '/check-reports/archived')).json()['data'] == [old]
+            document['cards'].append({'id': 'replacement', 'type': 'review.check'})
+            document['edges'].append({'id': 'again', 'source_card': 'model', 'source_port': 'check_basis',
+                                      'target_card': 'replacement', 'target_port': 'check_basis'})
+            document['input_order']['replacement'] = {'check_basis': ['again']}
+            await save_canvas(client, url, document, 3)
+            path = path.replace('/checks/check/', '/checks/replacement/')
+            response = await client.post(path, json={**body, 'request_id': 'second'})
             assert response.status_code == 200, response.text
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
-            reviewed, retained = (await client.get((url + f'/check-reports/archived'))).json()['data']
+            reviewed, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
             assert reviewed['basis'] == old['basis'] and retained == old
             assert reviewed['id'] != old['id'] and reviewed['recheck']['report_id'] == old['id']
             assert reviewed['results'][0]['observed_media'][0]['file_id'] == 'red'
             assert len(calls) == 2 and calls[-1]['recheck']['clarification'] == body['clarification']
 
             del image_storage['key-red']
-            response = await client.post(path, json=body)
+            response = await client.post(path, json={**body, 'request_id': 'third'})
             assert response.status_code == 200, response.text
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
-            unavailable, _, retained = (await client.get((url + f'/check-reports/archived'))).json()['data']
+            unavailable, _, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
             result, = unavailable['results']
             assert result['outcome'] == 'indeterminate' and not result['observed_media']
             assert '无法读取' in result['message']
@@ -305,7 +315,7 @@ async def test_p03_prompt_only_attributes_unambiguous_text_and_can_run_long_segm
     current = await preview(runtime)
     item, = [item for item in current['items'] if item['category'] == 'P03' and item['source']['card_id'] == 'model']
     assert item['field_id'] == f'prompt:{long_id}' and len(item['id']) <= 256
-    response = await client.post((url + f'/checks/check/runs'), json={'item_id': item['id'],
+    response = await client.post((url + f'/checks/check/runs'), json={'request_id': uuid4().hex, 'item_id': item['id'],
         'expected_revision': current['basis']['revision'], 'basis_hash': current['basis']['basis_hash']})
     assert response.status_code == 200, response.text
     assert [entry['item_id'] for entry in response.json()['data']['executions']] == [item['id']]

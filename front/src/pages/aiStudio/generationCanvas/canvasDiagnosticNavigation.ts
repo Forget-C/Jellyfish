@@ -18,6 +18,9 @@ export function diagnosticControl(card: GenerationCard | undefined, target: Canv
   if (!card) return undefined
   const path = Array.isArray(target.path) ? target.path : undefined
   const [section, field, segment] = path || []
+  if (card.type === 'review.check' && section === 'acceptance_requirements' && typeof field === 'string') {
+    return { action: '定位验收要求', selector: `[data-requirement-id="${CSS.escape(field)}"] [role="textbox"]` }
+  }
   if (path?.length === 1 && section === 'name' && 'name' in card) return { action: '定位名称', selector: '[data-diagnostic-name]' }
   if (!card.type?.startsWith('model.')) return undefined
   const reference = path?.length === 5 && path[3] === 'references' && typeof path[4] === 'string' ? path[4] : undefined
@@ -67,11 +70,4 @@ export function diagnosticCardAction(card: GenerationCard, target: CanvasDiagnos
   if (diagnosticAssociation(card, target)) return '定位关系'
   if (isWholeCardDiagnostic(target)) return '定位卡片'
   return diagnosticControl(card, target)?.action || diagnosticDesignField(card, target, fields)?.action
-}
-
-/** 预检、保存诊断和已有卡片检查共用同一份名称约束。 */
-export function duplicateDesignName(card: GenerationCard, cards: readonly GenerationCard[]) {
-  if (card.type !== 'direction.criterion' || !('name' in card)) return false
-  const name = card.name?.trim()
-  return !!name && cards.some(other => other.id !== card.id && other.type === card.type && 'name' in other && other.name?.trim() === name)
 }

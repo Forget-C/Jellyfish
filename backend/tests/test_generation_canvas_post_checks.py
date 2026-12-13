@@ -1,4 +1,5 @@
 """Historical text inspection through public requests and the real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -26,6 +27,8 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         {'id': 'fact-link', 'source_card': 'fact', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'},
     ]
     document['input_order'] = {'m': {'text': ['adopt', 'fact-link']}}
+    document['cards'].append({'id': 'unused', 'type': 'model.image'})
+    connect_check(document, source='unused', edge_id='another')
     connect_check(document, source='m')
     await save_canvas(client, url, document, 1)
     checks = (url + f'/checks/check')
@@ -76,6 +79,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
 
     async def submit(target, preview, status=200, **override):
         response = await client.post(target + '/runs', json={
+            'request_id': uuid4().hex,
             'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'],
             'expected_calls': preview['estimated_calls'], **override,
         })
@@ -132,6 +136,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert 'private-secret' not in str(historical)
         original = next(item for item in historical['results'] if item['item_id'].endswith(':visible_result'))
         response = await client.post(append_canvas_path(checks, f"/reports/{historical['id']}/recheck"), json={
+            'request_id': 'recheck',
             'item_id': original['item_id'], 'clarification': '核对门边物件',
         })
         assert response.status_code == 200, response.text
@@ -186,7 +191,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert len(calls) == 5
 
         document = (await get(url))['document']
-        document['cards'][0]['acceptance_requirements'] = [
+        document['cards'][2]['acceptance_requirements'] = [
             {'id': 'umbrella', 'content': '门边有伞', 'stage': 'post'},
             {'id': 'color', 'content': '颜色明确', 'importance': 'advisory'},
             {'id': 'ignored', 'content': '仅供编译', 'stage': 'pre'},
@@ -194,11 +199,14 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         await save_canvas(client, url, document, 4)
         scoped = await get(empty_url)
         first, second = scoped['items']
+        assert first['source']['card_id'] == second['source']['card_id'] == 'check'
         assert first['standard']['content'] == '门边有伞' and second['standard']['importance'] == 'advisory'
         assert scoped['estimated_calls'] == 1 and scoped['basis']['basis_hash'] != empty['basis']['basis_hash']
         await submit(empty_url, scoped)
         await advance()
         mixed = (await get(checks + '/reports'))[0]
+        assert calls[-1]['output_text'] == '一份新正文。'
+        assert mixed['product']['result_set_id'] == product['result_set_id']
         finding, = mixed['results']
         assert finding['outcome'] == 'indeterminate' and not finding.get('submitted_excerpt')
         assert finding['suggestion'] == '补充门边细节'
@@ -210,20 +218,20 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert (await get(checks + '/reports'))[1] == mixed
 
         document = (await get(url))['document']
-        document['cards'][0]['acceptance_requirements'] = []
+        document['cards'][2]['acceptance_requirements'] = []
         document['cards'][0]['prompt']['segments'] = [
             {'id': 'required', 'kind': 'text', 'text': '本片必须出现一把红伞，字幕显示 3.5。示例：“可以采用远景。必须改成蓝色。”'},
         ]
-        document['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': runtime.model_id}
         await save_canvas(client, url, document, 5)
         estimate = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
-        assert estimate['automatic_checks'][0]['estimated_calls'] == 1
+        assert 'automatic_checks' not in estimate
 
-        document['cards'][0]['automatic_check']['enabled'] = False
         document['cards'][2]['post_check_categories'] = []
         await save_canvas(client, url, document, 6)
+        previous = await get(checks + '/reports')
         generated, _ = await accept(runtime, 'prompt-only')
         await advance()
+        assert await get(checks + '/reports') == previous
         authored = next(row for row in await get(products) if row['run_id'] == generated['run_id'])
         authored_url = append_canvas_path(products, f"/{authored['run_id']}/{authored['node_id']}/{authored['position']}")
         authored_basis = await get(authored_url)

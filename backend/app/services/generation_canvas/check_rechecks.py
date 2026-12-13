@@ -9,10 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.contracts.generation_canvas import OutputIdentity
 from app.core.contracts.task import TaskStatus
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.schemas.canvas_checks import (
     CanvasCheckExecution, CanvasCheckItem, CanvasCheckRecheck, CanvasCheckRecheckRequest, CanvasCheckReportRead,
 )
+from app.schemas.generation_canvas import MediaContentCard
 from app.services.generation_canvas.check_adoption import ADOPTION_CATEGORY
 from app.services.generation_canvas.check_duration import DURATION_CATEGORY, recheck_duration
 from app.services.generation_canvas.check_media import owned_check_files
@@ -27,6 +30,7 @@ from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY, recheck_sound_capability
 from app.services.generation_canvas.check_text import TEXT_CHECKS
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
+from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.task_service import TaskService
 
 RECHECK_INSTRUCTIONS = (
@@ -49,7 +53,7 @@ def original_media_observation(snapshot: dict, file_id: str) -> dict:
 
 
 def _missing_basis(report_id: str, item_id: str):
-    return diagnostic('CHECK_RECHECK_BASIS_UNAVAILABLE', '原检查依据不可读取，无法复核',
+    return diagnostic('CHECK_RECHECK_BASIS_UNAVAILABLE', '原检查依据不可读取，请核对材料、文件与读取权限',
                       {'report_id': report_id, 'item_id': item_id}, blocks=['check'])
 
 
@@ -63,8 +67,8 @@ class CanvasCheckRechecks:
     async def run(self, canvas_id: str, card_id: str, report_id: str,
                   request: CanvasCheckRecheckRequest) -> CanvasCheckReportRead:
         """Resolve the original completed finding, then admit a distinct linked report."""
-        await self.checks.store.get(canvas_id, lock=True)
-        row = await self.checks.report_row(canvas_id, card_id, report_id)
+        canvas = await self.checks.store.get(canvas_id, lock=True)
+        row = await self.checks.followup_report(canvas_id, report_id)
         if request.item_id in row.report.get('_retired_items', ()):
             raise diagnostic('CHECK_SOURCE_RETIRED', '原设计卡已退役，可查看历史结论，请按当前输入重新检查。',
                              {'report_id': report_id, 'item_id': request.item_id}, status=409, blocks=['check'])
@@ -80,10 +84,23 @@ class CanvasCheckRechecks:
                 raise _missing_basis(report_id, request.item_id)
             raise diagnostic('CHECK_RECHECK_RESULT_REQUIRED', '请选择原报告中已产生结论的检查项',
                              {'report_id': report_id, 'item_id': request.item_id}, blocks=['check'])
+        context = self.checks.followup_context(canvas, card_id, original, item)
+        # 换料后旧文件依项目历史权限读取。仍在原卡上的文件还须有该卡的使用授权。
+        sources = [(row.source.card_id, row.file_id) for row in original.materials]
+        if original.content:
+            sources.append((original.content.card_id, original.content.file_id))
+        for source_id, file_id in sources:
+            source = context.cards.get(source_id)
+            if file_id and isinstance(source, MediaContentCard) and file_id == source.file_id:
+                files = await owned_check_files(self.db, self.project_id, {file_id}, lock=True,
+                                                content_ref=f'{canvas_id}:{source_id}')
+                if not files:
+                    raise diagnostic('CHECK_RECHECK_MEDIA_UNAVAILABLE', '原材料不可用，请核对文件与读取权限',
+                                     {'card_id': source_id, 'report_id': report_id}, status=409, blocks=['check'])
         recheck = CanvasCheckRecheck(report_id=report_id, clarification=request.clarification, original_result=result)
         report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card_id, created_at=datetime.now(UTC),
             scope='item', basis=original.basis, product=original.product, check_model_id=original.check_model_id,
-            items=[item], results=[], enabled_item_ids=original.enabled_item_ids,
+            content=original.content, materials=original.materials, items=[item], results=[], enabled_item_ids=original.enabled_item_ids,
             configuration=original.configuration, recheck=recheck)
         tasks = {}
         rules = {DURATION_CATEGORY: recheck_duration, SOUND_CAPABILITY_CATEGORY: recheck_sound_capability}
@@ -92,7 +109,8 @@ class CanvasCheckRechecks:
             if result is None:
                 raise _missing_basis(report_id, item.id)
             report.results = [result]
-        elif item.category in TEXT_CHECKS or item.category in (REFERENCE_CATEGORY, 'requirements') or original.product is not None:
+        elif (item.category in TEXT_CHECKS or item.category in (REFERENCE_CATEGORY, 'requirements')
+              or original.product or original.content or original.materials):
             task_id = await self._submit(canvas_id, original, original_task_id, item, report)
             if task_id is not None:
                 tasks[item.id] = task_id
@@ -113,8 +131,15 @@ class CanvasCheckRechecks:
             snapshot = task.input_snapshot
             category = snapshot.get('check_category', ADOPTION_CATEGORY)
             config = FrozenGenerationConfig.model_validate(snapshot['execution_config'])
+            if config.runtime_model_id != original.check_model_id:
+                raise ValueError('model mismatch')
+            await resolve_task_model_execution(self.db, frozen_model_basis(config), ModelCategoryKey.text)
             observation = snapshot['observation']
-            if category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
+            if category == 'materials':
+                if not original.materials or observation['materials'] != [entry.model_dump(mode='json') for entry in original.materials]:
+                    raise ValueError('fixed materials mismatch')
+                observation = {**observation, 'requirements': [self._selected_requirement(observation, item)]}
+            elif category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
                 observation = await self._visual_product_observation(canvas_id, original, observation, item, category)
             elif category != item.category:
                 raise ValueError('category mismatch')
@@ -133,13 +158,18 @@ class CanvasCheckRechecks:
                 if len(pair) != 2 or observation['pair'] != [row.model_dump(mode='json') for row in pair]:
                     raise ValueError('joint pair mismatch')
                 report.joint_products = pair
-                inputs = [('check_product', i, row.file_id) for i, row in enumerate(pair) if row.file_id]
-                files = await owned_check_files(self.db, self.project_id, {row.file_id for row in pair if row.file_id}, lock=True)
-                if any(row.file_id and (row.file_id not in files or files[row.file_id].type != row.modality) for row in pair):
-                    raise ValueError('missing joint media')
+            if category in ('joint', 'materials'):
+                rows = report.joint_products or report.materials
+                inputs = [('check_product', i, row.file_id) for i, row in enumerate(rows) if row.file_id]
+                files = await owned_check_files(self.db, self.project_id, {row.file_id for row in rows if row.file_id}, lock=True)
+                if any(row.file_id and (row.file_id not in files or files[row.file_id].type != row.modality) for row in rows):
+                    raise ValueError('missing media')
                 unavailable = None
             else:
                 inputs, unavailable = await self._media_inputs(original, item, category, observation, config)
+        except ProviderDataError as error:
+            raise diagnostic('CHECK_RECHECK_MODEL_UNAVAILABLE', '原验收模型不可用，请核对模型配置或按当前要求重验',
+                             {'report_id': original.id}, status=409, blocks=['check']) from error
         except (CanvasDomainError, KeyError, TypeError, ValueError) as error:
             raise _missing_basis(original.id, item.id) from error
         if unavailable is not None:
@@ -157,6 +187,8 @@ class CanvasCheckRechecks:
 
     async def _product_output(self, canvas_id: str, report: CanvasCheckReportRead):
         """Require the archived output position and identity to still identify the same result."""
+        if report.content and report.content.card_id == report.basis.target_card_id:
+            return report.content.model_dump()
         product = report.product
         if product is None:
             raise ValueError('fixed product required')
@@ -183,7 +215,7 @@ class CanvasCheckRechecks:
                                         observation: dict, item: CanvasCheckItem) -> dict:
         """Confirm the fixed text still exists and narrow a grouped observation to the selected item."""
         output = await self._product_output(canvas_id, report)
-        product = report.product
+        product = report.content or report.product
         if product.modality != 'text' or output['text'] != product.text or observation['output_text'] != product.text:
             raise ValueError('fixed text mismatch')
         return {**observation, 'requirements': [self._selected_requirement(observation, item)]}
@@ -191,11 +223,11 @@ class CanvasCheckRechecks:
     async def _visual_product_observation(self, canvas_id, report, observation, item, category):
         """Preserve the original sampling mode, fixed result file, and any adopted reference file."""
         output = await self._product_output(canvas_id, report)
-        product = report.product
+        product = report.content or report.product
         if (product.modality not in ('image', 'video') or not product.file_id
                 or output['file_id'] != product.file_id or observation['file_id'] != product.file_id
                 or observation['modality'] != product.modality
-                or observation['incomplete'] != (product.generation_status != 'succeeded')):
+                or observation['incomplete'] != (report.product is not None and report.product.generation_status != 'succeeded')):
             raise ValueError('fixed media mismatch')
         edge = observation['frame_edge']
         if category == VIDEO_PRODUCT_CHECK:

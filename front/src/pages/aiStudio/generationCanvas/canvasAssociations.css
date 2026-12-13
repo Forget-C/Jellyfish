@@ -6,6 +6,7 @@
 .canvas-associations[data-tight='true'] .canvas-association-group { gap: 4px; }
 .canvas-associations .generation-material-reference { width: 64px; height: 64px; flex-basis: 64px; }
 .canvas-associations .generation-material-adopted { top: 4px; bottom: auto; }
+.canvas-associations .generation-material-adopted + .generation-material-reference-issue { left: 4px; right: auto; }
 .canvas-association-more.wb-action { flex: none; padding-inline: 2px; font-size: 11px; gap: 2px; }
 .canvas-association-more[data-summary='false'].wb-action { width: 32px; min-width: 32px; }
 .canvas-association-status { position: absolute; bottom: 0; left: 76px; color: var(--wb-muted); font-size: 11px; max-width: calc(100% - 76px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

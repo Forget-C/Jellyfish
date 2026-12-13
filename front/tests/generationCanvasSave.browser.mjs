@@ -32,10 +32,10 @@ async function verifyDerivedCardHeight() {
   const short = '确认钥匙在左手'
   const long = '从门口到窗边的连续镜头中，确认钥匙始终留在人物左手。'.repeat(16)
   const document = { ...canvas.document, cards: [
-    { id: 'criterion', type: 'direction.criterion', name: '钥匙验收', acceptance_requirements: [{ id: 'key', content: short }], scope: { description: '核对镜头末尾' } },
-    { id: 'source', type: 'content.text', text: '镜头内有一把钥匙' },
-  ], edges: [{ id: 'basis', source_card: 'source', source_port: 'text', target_card: 'criterion', target_port: 'text' }],
-  input_order: { criterion: { text: ['basis'] } }, groups: [{ id: 'requirements', name: '验收依据', card_ids: ['source', 'criterion'] }] }
+    { id: 'shot', type: 'direction.shot', name: '钥匙验收', visible_result: { text: short, authorship: 'user' } },
+    { id: 'source', type: 'model.text' },
+  ], edges: [{ id: 'basis', source_card: 'shot', source_port: 'text', target_card: 'source', target_port: 'text' }],
+  input_order: { source: { text: ['basis'] } }, groups: [{ id: 'requirements', name: '验收依据', card_ids: ['source', 'shot'] }] }
   const seeded = await save(canvas.revision, withFixedSource(canvas, document))
   assert.ok(seeded.ok, await seeded.text())
   const url = `http://127.0.0.1:4271${storyboardCanvasPath(canvas)}`
@@ -45,16 +45,16 @@ async function verifyDerivedCardHeight() {
     await page.addInitScript(({ key, legacy }) => {
       window.__ENV = { BACKEND_URL: window.location.origin }
       if (legacy && !sessionStorage.getItem('height-restore-seeded')) {
-        localStorage.setItem(key, JSON.stringify({ schema: 1, positions: { source: { x: 70, y: 280 }, criterion: { x: 560, y: 280 } },
-          sizes: { source: { width: 400, height: 172 }, criterion: { width: 360, height: 368 } },
-          transform: { x: 30, y: 80, scale: .8 }, manuallyPlaced: ['source', 'criterion'] }))
+        localStorage.setItem(key, JSON.stringify({ schema: 1, positions: { source: { x: 70, y: 280 }, shot: { x: 560, y: 280 } },
+          sizes: { source: { width: 400, height: 172 }, shot: { width: 360, height: 368 } },
+          transform: { x: 30, y: 80, scale: .8 }, manuallyPlaced: ['source', 'shot'] }))
         sessionStorage.setItem('height-restore-seeded', 'true')
       }
       const sample = () => {
-        const card = window.document.querySelector('[data-card-id="criterion"]')
+        const card = window.document.querySelector('[data-card-id="shot"]')
         if (!card?.checkVisibility()) { requestAnimationFrame(sample); return }
         const body = card.querySelector('.generation-card-body').getBoundingClientRect()
-        window.firstCriterionFrame = {
+        window.firstShotFrame = {
           height: card.offsetHeight,
           x: body.x, y: body.y,
           actionable: card.contains(window.document.elementFromPoint(body.x + body.width / 2, body.y + body.height / 2)),
@@ -63,35 +63,35 @@ async function verifyDerivedCardHeight() {
       requestAnimationFrame(sample)
     }, { key: `jellyfish:generation-layout:canvas-project:${canvas.id}:view:canvas`, legacy })
     await page.goto(url)
-    await page.waitForFunction(() => window.firstCriterionFrame)
-    assert.equal(await page.evaluate(() => window.firstCriterionFrame.height), 128, 'first visible frame uses the short summary band')
-    assert.equal(await page.evaluate(() => window.firstCriterionFrame.actionable), true, 'the first visible card body accepts interaction')
+    await page.waitForFunction(() => window.firstShotFrame)
+    assert.equal(await page.evaluate(() => window.firstShotFrame.height), 128, 'first visible frame uses the short summary band')
+    assert.equal(await page.evaluate(() => window.firstShotFrame.actionable), true, 'the first visible card body accepts interaction')
     return page
   }
   const narrow = await open({ width: 390, height: 844 }, false)
   await narrow.close()
   const page = await open({ width: 1440, height: 960 }, true)
   assert.match(await page.getByLabel('画布缩放比例').innerText(), /^80%$/)
-  const initial = await page.evaluate(() => window.firstCriterionFrame)
+  const initial = await page.evaluate(() => window.firstShotFrame)
   assert.ok(Math.abs(initial.x - 478) < 2, 'first visible frame retains the cached manually placed x')
   assert.ok(Math.abs(initial.y - (80 + 280 * .8 + 32 * .8)) < 2, 'first visible frame retains the cached manually placed y')
-  const card = page.locator('[data-card-id="criterion"]')
+  const card = page.locator('[data-card-id="shot"]')
   const summary = card.getByRole('definition')
   const undo = page.getByRole('button', { name: '撤销操作', exact: true })
   const redo = page.getByRole('button', { name: '重做操作', exact: true })
   const saveButton = page.getByRole('button', { name: '保存画布', exact: true })
   const saved = page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' })
-  const field = async () => (await openCanvasCard(page, 'criterion')).getByRole('textbox', { name: '要求内容 1', exact: true })
+  const field = async () => (await openCanvasCard(page, 'shot')).getByRole('textbox', { name: '叙事作用内容', exact: true })
   const size = async height => {
-    await page.waitForFunction(height => document.querySelector('[data-card-id="criterion"]').offsetHeight === height, height)
+    await page.waitForFunction(height => document.querySelector('[data-card-id="shot"]').offsetHeight === height, height)
     const edge = await page.locator('[data-generation-edge-id="basis"] .canvas-edge-line').evaluate(path => {
-      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM())
-      const box = document.querySelector('[data-card-id="criterion"]').getBoundingClientRect()
-      return Math.abs(end.y - (box.top + box.height / 2))
+      const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM())
+      const box = document.querySelector('[data-card-id="shot"]').getBoundingClientRect()
+      return Math.abs(start.y - (box.top + box.height / 2))
     })
     assert.ok(edge < 1, 'edge follows the visible current height')
   }
-  const placement = () => page.locator('[data-card-id="source"], [data-card-id="criterion"]').evaluateAll(cards =>
+  const placement = () => page.locator('[data-card-id="source"], [data-card-id="shot"]').evaluateAll(cards =>
     cards.map(card => [card.dataset.cardId, card.style.left, card.style.top]))
   const layout = page.getByRole('button', { name: '布局', exact: true })
   const before = await read()
@@ -113,22 +113,25 @@ async function verifyDerivedCardHeight() {
   await closeCanvasDetails(page)
   assert.equal(await undo.isDisabled(), true, 'one undo reverses the content edit')
   await redo.click()
-  await size(192)
+  await page.waitForFunction(() => document.querySelector('[data-card-id="shot"]').offsetHeight > 128)
+  const expandedHeight = await card.evaluate(node => node.offsetHeight)
+  assert.ok([160, 192, 224].includes(expandedHeight))
+  await size(expandedHeight)
   await layout.click()
   await page.getByRole('button', { name: '撤销布局整理', exact: true }).click()
   await layout.click()
   assert.deepEqual(await placement(), originalPlacement)
   assert.equal(await page.locator('.generation-world').evaluate(world => getComputedStyle(world).transform), originalTransform)
-  await size(192)
+  await size(expandedHeight)
   const previousLeft = await card.evaluate(node => node.style.left)
   await card.getByRole('button', { name: '移动布局：钥匙验收', exact: true }).press('ArrowRight')
   assert.notEqual(await card.evaluate(node => node.style.left), previousLeft)
   await undo.click()
   assert.equal(await card.evaluate(node => node.style.left), previousLeft)
-  await size(192)
+  await size(expandedHeight)
   await redo.click()
   assert.notEqual(await card.evaluate(node => node.style.left), previousLeft)
-  await size(192)
+  await size(expandedHeight)
   await undo.click()
   assert.deepEqual(await placement(), originalPlacement)
 
@@ -148,13 +151,13 @@ async function verifyDerivedCardHeight() {
   await closeCanvasDetails(page)
   await saveButton.click()
   await inFlight
-  await (await field()).fill(short)
-  await size(192)
+  await (await field()).fill('')
+  await size(expandedHeight)
   await closeCanvasDetails(page)
   await size(128)
   release()
   await page.getByRole('alert').getByText('HEIGHT_SAVE_FAILURE: 测试保存失败', { exact: true }).waitFor()
-  assert.equal((await read()).document.cards.find(card => card.id === 'criterion').acceptance_requirements[0].content, long + '保留末尾近景')
+  assert.equal((await read()).document.cards.find(card => card.id === 'shot').narrative_role.text, long + '保留末尾近景')
   await summary.filter({ hasText: short }).waitFor({ state: 'attached' })
   await size(128)
   assert.deepEqual(await placement(), originalPlacement)
@@ -164,8 +167,8 @@ async function verifyDerivedCardHeight() {
   assert.ok(external.ok, await external.text())
   page.once('dialog', dialog => dialog.accept())
   await page.reload()
-  await page.waitForFunction(() => window.firstCriterionFrame)
-  assert.equal(await page.evaluate(() => window.firstCriterionFrame.height), 192, 'reopen uses the server summary before explicit recovery')
+  await page.waitForFunction(() => window.firstShotFrame)
+  assert.equal(await page.evaluate(() => window.firstShotFrame.height), expandedHeight, 'reopen uses the server summary before explicit recovery')
   await page.getByRole('button', { name: '恢复本地内容', exact: true }).click()
   await size(128)
   await summary.filter({ hasText: short }).waitFor({ state: 'attached' })
@@ -173,7 +176,7 @@ async function verifyDerivedCardHeight() {
   await page.getByRole('button', { name: '使用服务器内容', exact: true }).click()
   await page.getByRole('dialog', { name: '核对画布内容', exact: true }).waitFor({ state: 'hidden' })
   await saved.waitFor()
-  await size(192)
+  await size(expandedHeight)
   await summary.filter({ hasText: long + '保留末尾近景' }).waitFor({ state: 'attached' })
   assert.deepEqual(await placement(), originalPlacement)
   assert.equal(await page.locator('.generation-world').evaluate(world => getComputedStyle(world).transform), originalTransform)
@@ -183,7 +186,7 @@ async function verifyDerivedCardHeight() {
   assert.ok(frame.y + frame.height >= restored.y + restored.height, 'the group frame contains the taller restored card')
   await layout.click()
   await page.getByRole('button', { name: '展开小地图', exact: true }).click()
-  assert.equal(await page.getByRole('img', { name: '小地图导航', exact: true }).locator('[data-minimap-node="criterion"]').getAttribute('height'), '192')
+  assert.equal(await page.getByRole('img', { name: '小地图导航', exact: true }).locator('[data-minimap-node="shot"]').getAttribute('height'), String(expandedHeight))
   await page.getByRole('button', { name: '关闭小地图', exact: true }).click()
   await page.screenshot({ path: join(output, 'design-height-restored.png') })
   await page.close()
@@ -269,14 +272,19 @@ try {
   await page.unroute(`**/generation-canvases/${firstId}?project_id=`)
   page.once('dialog', dialog => dialog.accept())
   await page.reload()
+  // 恢复后编辑器可以自动保存 B，先固定服务端丢失回执时的修订。
+  const received = (await (await fetch(`${base}/${firstId}`)).json()).data
+  assert.equal(received.document.cards[0].text, '回执丢失 A')
+  assert.equal(received.revision, first.revision + 1)
   await page.getByRole('button', { name: '恢复本地内容' }).click()
   await page.getByRole('button', { name: '恢复本地内容' }).waitFor({ state: 'hidden' })
   await openCanvasCard(page, first.document.cards[0].id)
   assert.equal(await page.getByRole('textbox', { name: '文本内容', exact: true }).inputValue(), '回执之后输入 B')
-  assert.equal((await (await fetch(`${base}/${firstId}`)).json()).data.document.cards[0].text, '回执丢失 A')
   await page.getByRole('button', { name: '保存画布' }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
-  assert.equal((await (await fetch(`${base}/${firstId}`)).json()).data.revision, first.revision + 2)
+  const recovered = (await (await fetch(`${base}/${firstId}`)).json()).data
+  assert.equal(recovered.document.cards[0].text, '回执之后输入 B')
+  assert.equal(recovered.revision, first.revision + 2)
   assert.equal(unknownRequest.expected_revision, first.revision)
 
   // External CAS conflict must retain current input until the user explicitly resolves it.

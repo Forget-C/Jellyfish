@@ -3,6 +3,7 @@ import test from 'node:test'
 import { loadFrontendModule } from './load-frontend-module.mjs'
 
 const { createCanvasOperations } = await loadFrontendModule('pages/aiStudio/generationCanvas/canvasOperations')
+const { cloneCard } = await loadFrontendModule('pages/aiStudio/generationCanvas/cardClipboard')
 const { createGraphRules } = await loadFrontendModule('pages/aiStudio/generationCanvas/graphRules')
 const port = (id, value_kind) => ({ id, value_kind, label: id })
 const input = (id, value_kind) => ({ id, accepts: [value_kind], label: id })
@@ -10,15 +11,15 @@ const definition = (type, outputs = [], inputs = []) => ({ type, title: type, ou
 const connection_policies = [
   ...[['content.character', 'text', 'name'], ['content.image', 'image', 'image_source']].map(([source_type, source_port, target_port]) => ({ source_type, source_port, target_type: 'reference.character', target_port, adoption_allowed: true, connect: 'candidate' })),
   ...['image', 'first_frame'].map(target_port => ({ source_type: 'content.image', source_port: 'image', target_type: 'model.image', target_port, adoption_allowed: true, connect: 'candidate', cancel: 'keep_connection', disconnect: 'protect' })),
-  { source_type: 'direction.criterion', source_port: 'criterion', target_type: 'model.image', target_port: 'acceptance_basis', adoption_allowed: true, connect: 'associate_acceptance', cancel: 'remove_connection', disconnect: 'release' },
+  { source_type: 'model.image', source_port: 'check_basis', target_type: 'review.check', target_port: 'check_basis', adoption_allowed: false, connect: 'candidate', cancel: 'keep_connection', disconnect: 'release' },
 ]
 const rules = createGraphRules({ connection_policies, cards: [
-  definition('direction.criterion', [port('criterion', 'criterion')]),
+  definition('review.check', [], [input('check_basis', 'check_basis')]),
   definition('content.image', [port('image', 'image')]),
   definition('content.text', [port('text', 'text')]),
   definition('content.character', [port('text', 'text')]),
   definition('reference.character', [], [input('name', 'text'), input('image_source', 'image')]),
-  definition('model.image', [port('image', 'image')], [input('image', 'image'), input('first_frame', 'image'), input('acceptance_basis', 'criterion')]),
+  definition('model.image', [port('image', 'image'), port('check_basis', 'check_basis')], [input('image', 'image'), input('first_frame', 'image')]),
 ] })
 const operations = createCanvasOperations(rules)
 const source = { canvas_id: 'canvas', card_id: 'image', port_id: 'image', position: 0 }
@@ -146,9 +147,9 @@ test('copying incoming connections preserves explicit input order rather than ed
 
 
 test('direct acceptance links do not change model inputs', () => {
-  const criterion = { id: 'criterion', type: 'direction.criterion', criterion_id: 'hand', name: '手部可见' }
-  const relation = { id: 'acceptance', source_card: 'criterion', source_port: 'criterion', target_card: model.id, target_port: 'acceptance_basis' }
-  const original = document({ cards: [criterion, model], edges: [], input_order: {} })
+  const check = { id: 'check', type: 'review.check', name: '手部可见' }
+  const relation = { id: 'acceptance', source_card: model.id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }
+  const original = document({ cards: [check, model], edges: [], input_order: {} })
   const connected = operations.connect(original, relation).document
   assert.deepEqual(connected.cards, original.cards)
   assert.deepEqual(operations.clean(connected).edges, [relation])
@@ -156,21 +157,29 @@ test('direct acceptance links do not change model inputs', () => {
   const disconnected = operations.disconnect(connected, relation).document
   assert.deepEqual(disconnected.cards, original.cards)
   assert.deepEqual(disconnected.edges, [])
-  assert.deepEqual(operations.remove(connected, ['criterion'], new Set(), id => id).document.cards, [model])
+  assert.deepEqual(operations.remove(connected, ['check'], new Set(), id => id).document.cards, [model])
 })
 
-test('empty acceptance names reject connection before changing the document', () => {
-  for (const name of ['', '   ', undefined]) {
-    const cards = [{ id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name }, { id: 'shot', type: 'model.image', input_bindings: [] }]
-    const edge = { id: 'source', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
-    const rules = createGraphRules({ connection_policies, cards: [definition('direction.criterion', [port('criterion', 'criterion')]), definition('model.image', [], [input('text', 'text'), input('acceptance_basis', 'criterion')])] })
-    const original = document({ cards, edges: [], input_order: {} })
-    const before = structuredClone(original)
-    const result = createCanvasOperations(rules).connect(original, edge)
-    assert.equal(result.reason, '请先填写验收要求名称')
-    assert.equal(result.document, undefined)
-    assert.deepEqual(original, before)
-  }
+test('copying a migrated check keeps its requirements without carrying historical attribution', () => {
+  const check = { id: 'check', type: 'review.check', legacy_criterion: { criterion_id: 'old', source_locator: '第 2 场' },
+    acceptance_requirements: [{ id: 'hand', content: '手部可见' }] }
+  const copy = cloneCard(check)
+  assert.notEqual(copy.id, check.id)
+  assert.equal(copy.type, 'review.check')
+  assert.deepEqual(copy.acceptance_requirements, check.acceptance_requirements)
+  assert.equal('legacy_criterion' in copy, false)
+  assert.equal(check.legacy_criterion.criterion_id, 'old')
+})
+
+test('retired acceptance links cannot change a saved document', () => {
+  const old = { id: 'old', type: 'direction.criterion', name: '旧要求' }
+  const original = document({ cards: [old, model], edges: [], input_order: {} })
+  const before = structuredClone(original)
+  const result = operations.connect(original, { id: 'retired', source_card: old.id, source_port: 'criterion',
+    target_card: model.id, target_port: 'acceptance_basis' })
+  assert.ok(result.reason)
+  assert.equal(result.document, undefined)
+  assert.deepEqual(original, before)
 })
 
 

@@ -546,6 +546,23 @@ async def database():
             raise
 
 
+@app.post('/test/history/criterion/{canvas_id}')
+async def import_criterion_fixture(canvas_id: str):
+    """在隔离空画布中升级一张带历史限制的要求卡。"""
+    from app.models.generation_canvas import GenerationCanvas
+    from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
+    async with sessions.begin() as db:
+        row = await db.get(GenerationCanvas, canvas_id)
+        assert not row.document.get('cards')
+        card = {'id': 'legacy', 'type': 'direction.criterion', 'name': '旧要求',
+                'scope': {'condition': '夜间有效'}, 'source_locator': '第三章原文',
+                'acceptance_requirements': [{'id': 'hand', 'content': '@视频1 左手握伞'}]}
+        row.document = {**row.document, 'cards': [card]}
+        row.card_types = {'legacy': 'direction.criterion'}
+        await db.flush()
+        await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
+
+
 @app.post('/test/history/storyboard/{task_id}')
 async def import_failed_storyboard_fixture(task_id: str):
     """Replay the pre-repair failure format in the isolated browser database."""

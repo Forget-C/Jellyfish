@@ -1,3 +1,4 @@
+import { uiText } from '../../../uiText'
 import { designReferences } from './designFieldReferences'
 import type { CanvasDocument, OutputIdentity } from '../../../services/generated'
 import type { GenerationCard, createGraphRules } from './graphRules'
@@ -11,7 +12,7 @@ export function referenceIssue(document: CanvasDocument, _receiver: GenerationCa
   const item = candidates.find(candidate => sourceKey(candidate.source) === sourceKey(source))
   return !item ? '来源未连接' : !item.available ? item.disabledReason || '来源输出缺失' : ''
 }
-export type ConnectionBlocker = { message: string; cardId: string; segmentId: string; referenceId: string }
+export type ConnectionBlocker = { message: string; cardId: string; segmentId: string; referenceId: string; requirementId?: string }
 /** 收集保留消费者的依赖；未提供断线策略时，所有实际采用均受保护。 */
 export function referenceProtection(document: CanvasDocument, disconnectPolicy: ReturnType<typeof createGraphRules>['connectionPolicy'] | undefined, sourceCard: string, receiverId?: string, removedConsumers: string[] = [], result?: Pick<OutputIdentity, 'port_id' | 'position'>) {
   const blockers: ConnectionBlocker[] = []
@@ -22,10 +23,12 @@ export function referenceProtection(document: CanvasDocument, disconnectPolicy: 
     && source.card_id === sourceCard && (!result || source.port_id === result.port_id && source.position === result.position)
   for (const card of document.cards || []) {
     if (removedConsumers.includes(card.id) || receiverId && card.id !== receiverId) continue
-    // 正文要求引用不依赖验收关联，解除关联不受影响。
-    if (!receiverId && !result && 'prompt' in card) {
-      for (const part of card.prompt?.segments || []) {
-        if (part.kind === 'requirement' && part.card_id === sourceCard) add(card.id, part.id, '删除前请先处理以下正文引用')
+    if (card.type === 'review.check' && 'acceptance_requirements' in card) {
+      for (const item of card.acceptance_requirements || []) for (const part of item.document?.segments || []) {
+        if (part.kind === 'reference' && matches(part.source)) blockers.push({
+          cardId: card.id, requirementId: item.id, segmentId: part.id, referenceId: part.id,
+          message: uiText('请先替换或移除验收要求中的引用'),
+        })
       }
     }
     for (const { reference, field } of designReferences(card)) if (matches(reference.source)) add(card.id, reference.id, `请先清理 ${card.id} 的参数引用 ${field}`)

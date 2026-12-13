@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Input } from 'antd'
-import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, CheckSquareOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
 import type { CanvasCatalog } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 
@@ -22,7 +22,6 @@ export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): 
 }
 export const cardEntryIcon = ({ type, modality }: CardEntry) => {
   if (type === 'direction.shot') return <VideoCameraOutlined />
-  if (type === 'direction.criterion') return <CheckSquareOutlined />
   if (type === 'review.check') return <FileSearchOutlined />
   return modality === 'image' ? <PictureOutlined /> : modality === 'video' ? <PlaySquareOutlined /> : modality === 'audio' ? <SoundOutlined /> : <FileTextOutlined />
 }

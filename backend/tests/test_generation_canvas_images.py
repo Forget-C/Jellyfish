@@ -160,6 +160,12 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
     runtime.document['cards'][0]['prompt']['segments'] = [{'kind': 'text', 'id': 'literal', 'text': '普通图片3 [media:1] '}] + [
         {'kind': 'reference', 'id': str(index), 'source': {'canvas_id': runtime.canvas_id, 'card_id': name, 'port_id': 'image', 'position': 0}} for index, name in enumerate(sources)]
     assert (await runtime.client.put(runtime.url, json={'request_id': 'refs', 'expected_revision': 2, 'document': bind_document_prompts(runtime.document)})).status_code == 200
+    from tests.test_canvas_acceptance_requirements import upgrade_prompt
+    old = (await runtime.client.get(runtime.url)).json()['data']['document']
+    image = old['cards'][0]
+    image['acceptance_requirements'] = [{'id': 'local', 'content': '普通图片3 [media:1] '}]
+    image['prompt']['segments'][0] = {'kind': 'requirement', 'id': 'literal', 'card_id': 'image', 'requirement_id': 'local'}
+    await upgrade_prompt(runtime, old)
     _, preview = await accept(runtime)
     calls = []
     def provider(request):

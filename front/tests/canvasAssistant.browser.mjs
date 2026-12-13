@@ -91,11 +91,17 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
-  if (process.env.CANVAS_ASSISTANT_CHECK_ONLY && !tools) {
+  if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
+    const delta = { role: 'assistant', content: feedbackText }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ id: 'generated', model, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
+    return
+  }
+  if ((process.env.CANVAS_ASSISTANT_REPAIR_ONLY || process.env.CANVAS_ASSISTANT_CHECK_ONLY) && !tools) {
     const data = JSON.parse(feedbackText)
     reviewCalls.push(data)
     const content = JSON.stringify({ results: data.requirements.map(item => ({ item_id: item.item_id,
-      outcome: 'risk', message: '左手持伞需复核', submitted_excerpt: '左手持伞', suggestion: '核对换手时机' })) })
+      outcome: 'risk', message: '左手持伞需复核', submitted_excerpt: data.output_text || '左手持伞', suggestion: '核对换手时机' })) })
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ id: 'check', object: 'chat.completion', created: 1, model,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }))
@@ -331,10 +337,18 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+    if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+      const review = draft.cards.find(card => card.id === 'check')
+      const requirement = (requirement_id, text, sources) => editChange({ card_id: review.id, text,
+        target: { kind: 'acceptance_requirement', requirement_id, sources } })
+      answer = proposed ? { role: 'assistant', content: '请核对验收要求' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([{
+          title: '准备验收', changes: [requirement('general', '保持构图'), requirement('hand', '右手握伞', [review.check_candidates[0].source])],
+        }]) }] }
+    } else if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
       answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
         : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
-          name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'target', focus: '换手',
+          name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'check', target_card_id: 'target', focus: '换手',
             check_model_id: 'browser-assistant-model' }),
         } }] }
     } else if (result && draftText === '再加一个重复的场次') {
@@ -562,6 +576,12 @@ const provider = createHttpServer(async (request, response) => {
           })] },
         ]),
       }] }
+    } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !proposed) {
+      assert.equal(draft.cards.find(card => card.id === 'target').check_issue.finding.message, '左手持伞需复核')
+      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
+        { title: '调整持伞手', changes: [editChange({ card_id: 'target',
+          target: { kind: 'model_prompt_segment', segment_id: 'body' }, text: '右手持伞' })] },
+      ]) }] }
     } else if (draftText === '只改第一段的快速推近' && !proposed) {
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
         { title: '局部改稿', changes: [editChange({ card_id: 'target',
@@ -1000,15 +1020,53 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+    const url = canvasApi + '/' + free.id
+    const headers = { 'Content-Type': 'application/json' }
+    const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
+      request_id: 'prepare', expected_revision: free.revision, document: { ...free.document,
+        cards: [{ id: 'brief', type: 'content.text', text: '人物右手持伞' }, { id: 'check', type: 'review.check' }],
+        display_titles: { 'card:brief': '雨夜' },
+        edges: [{ id: 'observe', source_card: 'brief', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+        input_order: { check: { check_basis: ['observe'] } },
+      },
+    }) })
+    assert.ok(saved.ok, await saved.clone().text())
+    const model = await fetch(url + '/assistant/model', { method: 'PATCH', headers,
+      body: JSON.stringify({ model_id: 'browser-tool-model' }) })
+    assert.ok(model.ok, await model.clone().text())
+    await page.reload()
+    await open()
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只准备验收要求，不执行')
+    await panel.getByRole('button', { name: '发送消息' }).click()
+    const proposal = activeDecision(approvalTitle)
+    await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
+    await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+    const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))
+    await proposal.getByRole('button', { name: '同意', exact: true }).click()
+    const response = await applied
+    assert.ok(response.ok(), await response.text())
+    await page.reload()
+    const document = (await (await fetch(url)).json()).data.document
+    assert.deepEqual(document.edges.map(edge => [edge.source_card, edge.target_card]), [['brief', 'check']])
+    assert.equal(document.cards.find(card => card.id === 'check').acceptance_requirements[1].document.segments[0].source.card_id, 'brief')
+    assert.deepEqual((await (await fetch(url + '/runtime')).json()).data.runs, [])
+    assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '验收要求' }).click()
+    const explicit = page.getByRole('textbox', { name: '要求内容 2' })
+    assert.match(await explicit.textContent(), /右手握伞/)
+    assert.equal(await explicit.isEditable(), true)
+  } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }
     const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
       request_id: 'focus', expected_revision: free.revision, document: { ...free.document, cards: [{
         id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
         prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] },
-        acceptance_requirements: [{ id: 'permanent', content: '保持构图' }],
-      }] },
+      }, { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'permanent', content: '保持构图' }] }],
+      edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+      input_order: { check: { check_basis: ['observe'] } } },
     }) })
     assert.ok(saved.ok, await saved.clone().text())
     const model = await fetch(url + '/assistant/model', { method: 'PATCH', headers,
@@ -1024,7 +1082,7 @@ try {
     await question.getByRole('button', { name: '确认验收' }).click()
     await panel.getByText(/已提交单次验收/).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    const reports = async () => (await (await fetch(url + '/checks/target/reports')).json()).data
+    const reports = async () => (await (await fetch(url + '/checks/check/reports')).json()).data
     const [queued] = await reports()
     assert.equal(queued.executions[0].status, 'queued')
     startWorker()
@@ -1034,12 +1092,11 @@ try {
     await open()
     await panel.getByText(new RegExp(queued.id)).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    await openCanvasCard(page, 'target')
-    await page.getByRole('button', { name: '生成检查', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '生成检查' })
+    await openCanvasCard(page, 'check')
+    const dialog = page.getByRole('dialog')
     await dialog.getByRole('tab', { name: '检查记录' }).click()
     await dialog.getByText('左手持伞需复核', { exact: true }).waitFor()
-    const next = (await (await fetch(url + '/checks/target')).json()).data
+    const next = (await (await fetch(url + '/checks/check')).json()).data
     assert.deepEqual(next.items.filter(item => item.standard).map(item => item.requirement), ['保持构图'])
   } else if (process.env.CANVAS_ASSISTANT_CHAPTER_ONLY) {
     startWorker()
@@ -1109,6 +1166,65 @@ try {
     assert.equal(await review.count(), 0)
     assert.deepEqual((await inspect()).storyboard, updated.storyboard)
     console.log('Chapter assistant approval and recovery passed')
+  } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY) {
+    const url = canvasApi + '/' + free.id
+    const request = async (path, body, method = body ? 'POST' : 'GET') => {
+      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      assert.ok(response.ok, await response.clone().text())
+      return (await response.json()).data
+    }
+    await request('', { request_id: 'seed', expected_revision: free.revision, document: { ...free.document, cards: [
+      { id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
+        prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] } },
+      { id: 'check', type: 'review.check', check_model_id: 'browser-assistant-model',
+        acceptance_requirements: [{ id: 'hand', content: '右手持伞' }] },
+    ], edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+    input_order: { check: { check_basis: ['observe'] } } } }, 'PUT')
+    await request('/assistant/model', { model_id: 'browser-tool-model' }, 'PATCH')
+    startWorker()
+    const checks = '/checks/check'
+    const generate = async id => {
+      const plan = await request('/precheck', { card_id: 'target' })
+      const run = await request('/runs', { request_id: id, preview_token: plan.preview_token })
+      for (let i = 0; i < 120; i++) {
+        const row = (await request(checks + '/products')).find(row => row.run_id === run.run_id)
+        if (row) return row
+        await delay(100)
+      }
+      throw Error('未生成指定版本')
+    }
+    const first = await generate('original')
+    const path = checks + '/products/' + first.run_id + '/' + first.node_id + '/0'
+    const plan = await request(path)
+    const report = await request(path + '/runs', { request_id: 'first', expected_revision: plan.revision,
+      basis_hash: plan.basis.basis_hash, expected_calls: 1 })
+    const history = page.getByRole('region', { name: '检查报告' })
+    const reopen = async () => {
+      await page.reload()
+      await openCanvasCard(page, 'check')
+      await page.getByRole('tab', { name: '检查记录' }).click()
+    }
+    await reopen()
+    await history.getByRole('button', { name: '请助手修改 · target' }).click()
+    const proposal = activeDecision(approvalTitle)
+    await proposal.getByRole('button', { name: '同意', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    assert.equal(reviewCalls.length, 1)
+    assert.equal((await request(checks + '/products')).length, 1)
+    const second = await generate('repaired')
+    await reopen()
+    await history.getByText(/已应用 ·/).click()
+    await history.getByRole('button', { name: '选择新产物' }).click()
+    await history.getByRole('combobox', { name: '选择新产物' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: second.run_id.slice(0, 8) }).click()
+    assert.equal(reviewCalls.length, 1)
+    await history.getByRole('button', { name: '按原问题复验新产物' }).click()
+    await history.locator('blockquote').filter({ hasText: '右手持伞' }).first().waitFor()
+    const [review, original] = await request(checks + '/reports')
+    assert.equal(original.id, report.id)
+    assert.equal(review.repair_id, original.repairs[0].id)
+    assert.deepEqual(original.repairs[0].review_ids, [review.id])
+    assert.deepEqual(reviewCalls.map(call => call.output_text), ['左手持伞', '右手持伞'])
   } else if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {
     for (const [canvas, width] of [[free, 1440], [scene, 390]]) {
       const session = canvasChatApi + '/' + canvas.id

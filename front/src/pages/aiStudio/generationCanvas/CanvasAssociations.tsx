@@ -5,7 +5,7 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { sourceKey } from './promptRules'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfigProvider, Popover, theme } from 'antd'
-import { ArrowLeftOutlined, AuditOutlined, IdcardOutlined, ExclamationCircleOutlined, FileTextOutlined, PictureOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, IdcardOutlined, ExclamationCircleOutlined, FileTextOutlined, PictureOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { MaterialReferenceButton } from './MaterialReferenceButton'
 import { associationIssues, type AssociationSource } from './associationSources'
@@ -141,7 +141,6 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
       onInspect?.()
     }}>{button}</Popover>
   const sourceIcon = (entry: AssociationEntry) => {
-    if (entry.cardType === 'direction.criterion') return <AuditOutlined />
     if (entry.kind === 'design') return cardCategories.find(category => category.title === cardDefinitions[entry.cardType || '']?.category)?.icon || <FileTextOutlined />
     if (entry.outputs[0].payload?.kind === 'object_reference') return <IdcardOutlined />
     const icons = { text: <FileTextOutlined />, image: <PictureOutlined />, video: <VideoCameraOutlined />, audio: <SoundOutlined /> }
@@ -165,7 +164,7 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
         const hiddenIssue = hidden.some(entry => entry.issue)
         return <div className="canvas-association-group" key={group.kind} aria-label={group.label}>
           {shown.map(entry => <ConfigProvider key={entry.id} componentDisabled={false}>{popover(entry.id,
-            <MaterialReferenceButton output={entry.outputs.find(output => output.file_id) || entry.outputs[0]} label={entry.label} selected={entry.used && !entry.issue} selectedLabel={uiText("使用中")} icon={entry.kind === 'material' && entry.outputs.some(output => output.file_id) ? undefined : sourceIcon(entry)} issue={entry.issue}
+            <MaterialReferenceButton output={entry.outputs.find(output => output.file_id) || entry.outputs[0]} label={entry.label} selected={entry.used} selectedLabel={uiText("使用中")} icon={entry.kind === 'material' && entry.outputs.some(output => output.file_id) ? undefined : sourceIcon(entry)} issue={entry.issue}
               data-association-id={entry.id} data-design-source={sourceKey(entry.outputs[0].source)}
               aria-label={entry.description} aria-expanded={surface === entry.id} aria-controls={surface === entry.id ? popupId : undefined} title={entry.description} onMouseDown={event => event.preventDefault()} />,
             details)}</ConfigProvider>)}
@@ -173,7 +172,7 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
             <WorkbenchButton variant="quiet" className="canvas-association-more" data-association-more={group.kind} data-summary={summary} title={uiText("{{label}}更多 {{length}} 项", { label: group.label, length: hidden.length })}
               aria-label={uiText("{{label}}更多 {{length}}{{value3}}", { label: group.label, length: hidden.length, value3: hiddenIssue ? '，含异常' : '' })} aria-expanded={surface === 'more:' + group.kind} aria-controls={surface === 'more:' + group.kind ? popupId : undefined}
               icon={hiddenIssue ? <ExclamationCircleOutlined style={{ color: token.colorWarning }} /> : summary ? group.kind === 'material' ? <PictureOutlined /> : <FileTextOutlined /> : undefined}>{summary ? `${group.label} ${hidden.length}` : `+${hidden.length}`}</WorkbenchButton>,
-            current ? <><WorkbenchButton variant="quiet" size="small" icon={<ArrowLeftOutlined />} onClick={() => setDetail(undefined)}>{uiText("返回")}{group.label}{uiText("列表")}</WorkbenchButton>{details}</> : <div className="canvas-association-list"><strong>{group.label} · {group.entries.length}</strong>{group.entries.map(entry => <WorkbenchButton key={entry.id} variant="quiet" className="canvas-association-list-item" aria-label={entry.description} icon={entry.issue ? <ExclamationCircleOutlined style={{ color: token.colorWarning }} /> : sourceIcon(entry)} onClick={() => setDetail(entry.id)}>{entry.label}<small>{entry.issue || (entry.used ? uiText("使用中") : uiText("候选"))}</small></WorkbenchButton>)}</div>)}</ConfigProvider>}
+            current ? <><WorkbenchButton variant="quiet" size="small" icon={<ArrowLeftOutlined />} onClick={() => setDetail(undefined)}>{uiText("返回")}{group.label}{uiText("列表")}</WorkbenchButton>{details}</> : <div className="canvas-association-list"><strong>{group.label} · {group.entries.length}</strong>{group.entries.map(entry => <WorkbenchButton key={entry.id} variant="quiet" className="canvas-association-list-item" aria-label={entry.description} icon={entry.issue ? <ExclamationCircleOutlined style={{ color: token.colorWarning }} /> : sourceIcon(entry)} onClick={() => setDetail(entry.id)}>{entry.label}<small>{[entry.used ? uiText("使用中") : uiText("候选"), entry.issue].filter(Boolean).join(" · ")}</small></WorkbenchButton>)}</div>)}</ConfigProvider>}
         </div>
       })}
       {sourceActions && <div className="generation-material-add">{sourceActions}</div>}

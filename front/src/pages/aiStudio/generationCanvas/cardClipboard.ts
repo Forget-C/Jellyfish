@@ -20,8 +20,15 @@ export function readCardReference(text: string): CardReference | undefined {
 }
 
 const storageKey = (projectId: string) => `jellyfish:card-clipboard:${projectId}`
+export function retiredAcceptance(card: GenerationCard) {
+  return 'automatic_check' in card || 'auto_post_check' in card
+    || card.type !== 'review.check' && 'acceptance_requirements' in card
+    || 'prompt' in card && card.prompt?.segments?.some(part => String(part.kind) === 'requirement')
+}
+
 /** 所有采用都必须显式解除；候选边不属于卡片配置，不影响资格。 */
 export function copyRestriction(card: GenerationCard): string | undefined {
+  if (retiredAcceptance(card)) return '请刷新画布后重新复制卡片'
   const hasReference = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
     if (Array.isArray(value)) return value.some(hasReference)
@@ -49,9 +56,10 @@ export function resultClipboardCard(id: string, output: CanvasResolvedOutput): G
 export function cloneCard(card: GenerationCard): GenerationCard {
   const copy = structuredClone(card)
   copy.id = crypto.randomUUID()
-  for (const key of ['object_id', 'shot_id', 'criterion_id'] as const) {
+  for (const key of ['object_id', 'shot_id'] as const) {
     if (key in copy && copy[key as keyof typeof copy]) Object.assign(copy, { [key]: crypto.randomUUID() })
   }
+  if ('legacy_criterion' in copy) delete copy.legacy_criterion
   if ('productions' in copy) delete copy.productions
   if ('origin' in copy) delete copy.origin
   if ('frame_origin' in copy) delete copy.frame_origin

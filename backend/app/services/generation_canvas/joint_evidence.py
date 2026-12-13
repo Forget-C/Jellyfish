@@ -22,7 +22,7 @@ _INSTRUCTIONS = (
 )
 
 
-class _Side(BaseModel):
+class SideEvidence(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     description: str = Field(min_length=1, max_length=800)
     start_ms: int | None = Field(None, strict=True)
@@ -34,11 +34,11 @@ class _Answer(BaseModel):
     outcome: Literal['conforming', 'nonconforming', 'risk', 'indeterminate']
     message: str = Field(min_length=1, max_length=1500)
     suggestion: str = Field(min_length=1, max_length=1500)
-    left: _Side | None = None
-    right: _Side | None = None
+    left: SideEvidence | None = None
+    right: SideEvidence | None = None
 
 
-async def _media(sessions, project_id, row, edge, method):
+async def read_media(sessions, project_id, row, edge, method):
     file_id = row['file_id']
     observed = CanvasCheckMediaObservation(file_id=file_id, modality=row['modality'])
     if row['modality'] == 'image':
@@ -57,7 +57,7 @@ async def _media(sessions, project_id, row, edge, method):
     return observed, {'type': 'image_url', 'image_url': {'url': url}} if url else None
 
 
-def _locate(result, row, side, evidence, media):
+def locate_evidence(result, row, side, evidence, media):
     if not evidence:
         return False
     if row['modality'] == 'text':
@@ -92,7 +92,7 @@ async def observe_joint(sessions, task, model):
             context[side]['text'] = row['text']
             continue
         edge = 'end' if side == 'left' else 'start'
-        observed, block = await _media(sessions, task.project_id, row, edge, method)
+        observed, block = await read_media(sessions, task.project_id, row, edge, method)
         if not block:
             result.message = '接缝的一侧无法读取，未向模型提交。'
             return result
@@ -108,7 +108,7 @@ async def observe_joint(sessions, task, model):
         answer = _Answer.model_validate_json(reply.content)
     except (ValidationError, TypeError):
         return None
-    located = [_locate(result, row, side, getattr(answer, side), media.get(side)) for side, row in sides.items()]
+    located = [locate_evidence(result, row, side, getattr(answer, side), media.get(side)) for side, row in sides.items()]
     if not all(located):
         return result
     result.suggestion = answer.suggestion

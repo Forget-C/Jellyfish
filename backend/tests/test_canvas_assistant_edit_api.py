@@ -647,10 +647,8 @@ async def assistant_edit_model(canvas_client):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('card', 'target', 'path'), [
-    ({'id': 'target', 'type': 'direction.criterion', 'name': '共享要求'},
+    ({'id': 'target', 'type': 'review.check', 'name': '共享要求'},
      {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'}, ('acceptance_requirements', 0, 'content')),
-    ({'id': 'target', 'type': 'model.text'}, {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'},
-     ('acceptance_requirements', 0, 'content')),
     ({'id': 'target', 'type': 'content.text', 'text': '旧正文'}, {'kind': 'card_text'}, ('text',)),
     ({'id': 'target', 'type': 'model.image', 'prompt': {'segments': [
         {'kind': 'text', 'id': 'prompt', 'text': '旧正文'},
@@ -670,6 +668,7 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
     saved = (await canvas_client.put(url, json={
         'request_id': 'initial', 'expected_revision': canvas['revision'], 'document': draft,
     })).json()['data']
+    draft = (await canvas_client.get(url)).json()['data']['document']
     original_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
@@ -1255,3 +1254,79 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         assert result.status_code == 409, result.text
         proposal = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]['proposal']
         assert proposal['state'] == ('rejected' if case == 'reject' else 'pending')
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('create,decision', [(False, 'approve'), (True, 'reject'), (True, 'approve'), (False, 'invalid')])
+async def test_assistant_prepare_acceptance_card_without_running(canvas_client, monkeypatch, create, decision):
+    canvas = (await canvas_client.post('/canvases', json={'name': '验收准备'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    cards = [{'id': 'brief', 'type': 'content.text', 'text': '右手握伞'},
+             {'id': 'other', 'type': 'content.text', 'text': '左手握伞'}]
+    doc = {**canvas['document'], 'cards': cards, 'display_titles': {'card:brief': '动作', 'card:other': '动作'}}
+    edge = {'source_card': 'brief', 'source_port': 'check_basis', 'target_card': 'check', 'target_port': 'check_basis'}
+    if not create:
+        cards.append({'id': 'check', 'type': 'review.check'})
+        doc.update(edges=[{'id': 'observe', **edge}], input_order={'check': {'check_basis': ['observe']}})
+    initial = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': canvas['revision'], 'document': doc})
+    revision = initial.raise_for_status().json()['data']['revision']
+    doc = (await canvas_client.get(url)).json()['data']['document']
+    original = httpx.AsyncClient.send
+    reads = []
+    source = {'canvas_id': canvas['id'], 'card_id': 'brief', 'port_id': 'text', 'position': 0}
+
+    if decision == 'invalid':
+        source['card_id'] = 'other'
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        results = [message for message in body['messages'] if message['role'] == 'tool']
+        changes = [{'kind': 'add_card', 'reference': 'check', 'card': {'kind': 'add_catalog_card', 'card_type': 'review.check'}},
+                   {'kind': 'connect_cards', **edge}] if create else []
+        changes.append({'kind': 'edit_field', 'change': {'card_id': 'check', 'text': '检查持伞动作',
+                        'target': {'kind': 'acceptance_requirement', 'requirement_id': 'hand', 'sources': [source]}}})
+        if len(results) == 1:
+            reads.append(json.loads(results[0]['content']))
+        message = {'role': 'assistant', 'content': '准备验收要求，等待确认'}
+        if len(results) < 2:
+            tool = 'preview_canvas_changes' if results else 'read_canvas'
+            arguments = {'groups': [{'title': '准备验收', 'changes': changes}]} if results else {}
+            message['tool_calls'] = [{'id': tool, 'type': 'function', 'function': {'name': tool, 'arguments': json.dumps(arguments)}}]
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if len(results) < 2 else 'stop', 'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    response = await observe_canvas_turn(canvas_client, append_canvas_path(url, '/assistant'), json={
+        'request_id': 'prepare', 'text': '只准备验收要求，检查持伞动作，不执行',
+        'context': {'draft': doc, 'revision': revision, 'scope': 'canvas', 'card_ids': []},
+    })
+    if decision == 'invalid':
+        assert not response.detail.get('proposal')
+        assert (await canvas_client.get(url)).json()['data']['revision'] == revision
+        return
+    assert response.detail.get('proposal'), response.detail
+    if not create:
+        review = next(card for card in reads[0]['cards'] if card['id'] == 'check')
+        assert [item['source'] for item in review['check_candidates']] == [source]
+    assert (await canvas_client.get(url)).json()['data']['revision'] == revision
+    result = await canvas_client.post(canvas_chat_action_url(url, '/proposals/prepare'), json={
+        'action': decision, 'expected_revision': revision,
+    })
+    assert result.status_code == 200, result.text
+    saved = (await canvas_client.get(url)).json()['data']
+    if decision == 'reject':
+        assert saved['revision'] == revision
+        assert not any(card['type'] == 'review.check' for card in saved['document']['cards'])
+    else:
+        check, = [card for card in saved['document']['cards'] if card['type'] == 'review.check']
+        item, = check['acceptance_requirements']
+        assert item['document']['segments'][0]['source'] == source
+        assert '检查持伞动作' in item['content']
+        assert [(edge['source_card'], edge['target_card']) for edge in saved['document']['edges']] == [('brief', check['id'])]
+        assert not (await canvas_client.get(url + '/checks/' + check['id'] + '/reports')).json()['data']
+    assert not (await canvas_client.get(url + '/runtime')).json()['data']['runs']

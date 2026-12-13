@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from botocore.exceptions import ClientError
 from PIL import Image
 from sqlalchemy import select
 
@@ -24,12 +25,14 @@ _MAX_VIDEO_DATA_BYTES = 7 * 1024 * 1024
 _VIDEO_MIME = frozenset({'video/mp4', 'video/quicktime', 'video/webm'})
 
 
-async def owned_check_files(db, project_id, file_ids, *, lock=False) -> dict[str, FileItem]:
+async def owned_check_files(db, project_id, file_ids, *, lock=False, content_ref=None) -> dict[str, FileItem]:
     """Resolve immutable file keys from current project usages, ignoring withdrawn files."""
     if not file_ids:
         return {}
-    owned = select(FileUsage.id).where(FileUsage.file_id == FileItem.id, FileUsage.project_id == project_id).exists()
-    query = select(FileItem).where(FileItem.id.in_(file_ids), owned, FileItem.deleted_at.is_(None),
+    owned = select(FileUsage.id).where(FileUsage.file_id == FileItem.id, FileUsage.project_id == project_id)
+    if content_ref is not None:
+        owned = owned.where(FileUsage.usage_kind == 'canvas_content', FileUsage.source_ref == content_ref)
+    query = select(FileItem).where(FileItem.id.in_(file_ids), owned.exists(), FileItem.deleted_at.is_(None),
                                    FileItem.delete_requested_at.is_(None)).order_by(FileItem.id)
     if lock:
         query = query.with_for_update()
@@ -54,7 +57,7 @@ async def _load_private_content(key, mime_types, max_bytes):
         if not info.size or info.size > max_bytes or mime not in mime_types:
             return None
         content = await storage.storage_backend.download_file(key=key)
-    except (OSError, RuntimeError, KeyError):
+    except (OSError, RuntimeError, KeyError, ClientError):
         return None
     return (mime, content) if len(content) == info.size else None
 

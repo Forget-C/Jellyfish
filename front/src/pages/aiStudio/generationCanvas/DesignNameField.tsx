@@ -3,23 +3,18 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 
 import { createPortal } from 'react-dom'
 import { Input, Typography, type InputRef } from 'antd'
 import { CanvasEditorTitle } from './CanvasCardEditor'
-import { DesignReferenceContext } from './DesignReferenceEditor'
-import { duplicateDesignName } from './canvasDiagnosticNavigation'
 
 /** 名称原位编辑沿用画布自动保存；退出只结束编辑，回退使用画布撤销。 */
-export function DesignNameField({ label, placeholder, value, disabled, error, onChange }: { label: string; placeholder: string; value?: string; disabled?: boolean; error?: string; onChange: (value: string) => void }) {
+export function DesignNameField({ label, placeholder, value, disabled, issue, onChange }: { label: string; placeholder: string; value?: string; disabled?: boolean; issue?: string; onChange: (value: string) => void }) {
   const uiText = useUiText()
-  const title = useContext(CanvasEditorTitle), references = useContext(DesignReferenceContext)
+  const title = useContext(CanvasEditorTitle)
   const id = useId(), input = useRef<InputRef>(null), action = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState(false)
   const name = value?.trim() || ''
-  const card = references?.card
-  const duplicate = card && duplicateDesignName(card, references?.document.cards || [])
-  const issue = error || (duplicate ? uiText("该名称已被同类型卡片使用，请使用其他名称") : undefined)
   useEffect(() => {
     if (!title?.open || disabled) setEditing(false)
-    else if (error && !name) setEditing(true)
-  }, [title?.open, disabled, error, name])
+    else if (issue && !name) setEditing(true)
+  }, [title?.open, disabled, issue, name])
   useLayoutEffect(() => {
     if (!editing || !title?.open) return
     let frame = 0, attempts = 0

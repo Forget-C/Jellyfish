@@ -17,7 +17,6 @@ from app.schemas.generation_canvas import (
     CanvasNodeRead, CanvasPrecheck, CanvasPrecheckRequest,
     CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
 )
-from app.services.generation_canvas.automatic_checks import automatic_check_plan
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.store import CanvasStore
@@ -36,10 +35,6 @@ def _run_read(run: CanvasRun, nodes: Sequence[CanvasRunNode]) -> CanvasRunRead:
     return CanvasRunRead(id=run.id, canvas_id=run.canvas_id, lifecycle=run.lifecycle,
                          accepted_at=_accepted_at(run),
                          nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
-
-
-def _admission_hash(generation_hash: str, checks: dict) -> str:
-    return digest({'generation': generation_hash, 'automatic_checks': checks}) if checks else generation_hash
 
 
 _CAPABILITY_CHANGES = {
@@ -85,18 +80,17 @@ class CanvasRuntime:
         from app.services.generation_canvas.planner import plan
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, command)
         card_id = command.card_id
-        automatic, estimates = await automatic_check_plan(self.db, canvas, prepared['nodes'])
         token = uuid4().hex if prepared['can_run'] else None
         if token:
             basis = prepared['basis']
             self.db.add(CanvasPreview(token=token, canvas_id=canvas_id, card_id=card_id,
-                revision=canvas.revision, basis_hash=_admission_hash(basis.submission_inputs_hash(), automatic),
+                revision=canvas.revision, basis_hash=basis.submission_inputs_hash(),
                 capability_hashes=basis.submission_capability_hashes(), expires_at=utcnow() + timedelta(minutes=10)))
             await self.db.flush()
         target = prepared['nodes'][card_id]
         return CanvasPrecheck(revision=canvas.revision, card_id=card_id, execution_nodes=list(prepared['nodes']),
             reused_results=prepared['reused'], input=target['compiled'], model=target['basis']['model'],
-            diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token, automatic_checks=estimates)
+            diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
@@ -112,14 +106,13 @@ class CanvasRuntime:
         if preview is None or preview.canvas_id != canvas_id or preview.revision != canvas.revision or preview.expires_at <= utcnow():
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, CanvasPrecheckRequest(card_id=preview.card_id), lock_config=True)
-        automatic, _ = await automatic_check_plan(self.db, canvas, prepared['nodes'])
         basis = prepared['basis']
         basis_hash = basis.basis_hash if preview.capability_hashes is None else basis.submission_inputs_hash()
         unavailable = next((issue for issue in basis.compiled.diagnostics if issue.code == 'MODEL_UNAVAILABLE'), None)
         if unavailable:
             raise diagnostic('PREVIEW_STALE', '所选模型或供应商不可用，请重新预检',
                              {**unavailable.target, 'capability': 'model_availability'}, status=409, blocks=['run'])
-        same_inputs = _admission_hash(basis_hash, automatic) == preview.basis_hash
+        same_inputs = basis_hash == preview.basis_hash
         if same_inputs and preview.capability_hashes is not None:
             _require_current_capability(basis, preview.capability_hashes)
         if not same_inputs or not prepared['can_run']:
@@ -143,8 +136,6 @@ class CanvasRuntime:
         for file_id in known_files:
             await require_available_file(self.db, file_id=file_id)
         private = basis.to_snapshot()
-        if card_id in automatic:
-            private['automatic_checks'] = automatic[card_id]
         # 受理顺序独立于时间戳和事件保留期限。
         private['admitted_cursor'] = head.cursor + 1
         node = CanvasRunNode(id=uuid4().hex, run_id=run.id, canvas_id=canvas_id, card_id=card_id,

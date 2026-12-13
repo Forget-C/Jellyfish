@@ -1,4 +1,5 @@
 """Historical visual checks use real media through HTTP, generation and Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import base64
@@ -22,9 +23,12 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('modality', 'with_reference'), [('image', False), ('video', False), ('image', True)])
+@pytest.mark.parametrize(('modality', 'with_reference', 'quality_only'), [
+    ('image', False, False), ('video', False, False), ('image', True, False),
+    ('image', False, True), ('image', True, True),
+])
 async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves_audio_unverified(
-        runtime, image_storage, tmp_path, monkeypatch, modality, with_reference):
+        runtime, image_storage, tmp_path, monkeypatch, modality, with_reference, quality_only):
     if modality == 'video' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     red = solid_png((255, 0, 0))
@@ -61,7 +65,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
     model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1 if with_reference else 2})
     document['cards'] += [
         {'id': 'coat', 'type': 'content.costume', 'object_id': 'coat', 'name': '外套', 'text': '红色外套'},
-        {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model',
+         'acceptance_requirements': [{'id': 'off', 'content': '停用要求', 'enabled': False}] if with_reference else []},
     ]
     document['edges'] = [
         {'id': 'coat', 'source_card': 'coat', 'source_port': 'text', 'target_card': 'visual', 'target_port': 'text'}
@@ -103,7 +108,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             context = json.loads(content[0]['text'])
             return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                 'role': 'assistant', 'content': json.dumps({'results': [
-                    {'item_id': item['item_id'], 'outcome': 'conforming', 'message': '可见红色',
+                    {'item_id': item['item_id'], 'outcome': 'nonconforming' if item.get('quality_review') else 'conforming',
+                     'message': '可见红色', 'suggestion': '核对边缘',
                      'visible_evidence': '当前画面中红色区域清晰'}
                     for item in context['requirements']
                 ]}),
@@ -143,15 +149,65 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert product['modality'] == modality and product['generation_status'] == 'succeeded'
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
 
+            if quality_only:
+                quality = (await client.get(inspection + '&quality=artifacts')).raise_for_status().json()['data']
+                item, = quality['items']
+                assert item['label'] == '专业审看' and '画面异常' in item['requirement'] and not item.get('standard')
+                assert quality['estimated_calls'] == 1 and not calls
+                assert (await client.get(inspection + '&quality=motion')).status_code == 422
+                assert (await client.get(inspection + '&quality=invalid')).status_code == 422
+                blocked = (await client.get(inspection + '&quality=artifacts&check_model_id=text-only')).json()['data']
+                assert blocked['estimated_calls'] == 0 and blocked['items'][0]['reason']
+                request = {'expected_revision': 2, 'basis_hash': quality['basis']['basis_hash'], 'expected_calls': 1}
+                assert (await client.post(inspection + '/runs', json={'request_id': 'continuity', **request, 'quality': 'continuity'})).status_code == 409
+                response = await client.post(inspection + '/runs', json={'request_id': 'artifacts', **request, 'quality': 'artifacts'})
+                assert response.status_code == 200, response.text
+                await advance()
+                quality_report, = (await client.get(url + '/checks/check/reports')).json()['data']
+                result, = quality_report['results']
+                assert result['outcome'] == 'risk' and result['suggestion'] == '核对边缘'
+                assert result['observed_media'][0]['file_id'] == product['file_id']
+                assert len(calls) == 1 and len(calls[0]) == 2
+                row, = json.loads(calls[0][0]['text'])['requirements']
+                assert row['quality_review'] and '画面异常' in row['text']
+                saved = (await client.get(url)).json()['data']['document']['cards'][2]
+                assert [(item['id'], item['enabled']) for item in saved.get('acceptance_requirements', [])] == (
+                    [('off', False)] if with_reference else [])
+                assert (await client.get(products)).json()['data'] == outputs
+                denied = await client.post(inspection + '/runs', json={'request_id': 'limited', **request, 'quality': 'artifacts',
+                    'check_model_id': 'text-only', 'expected_calls': 0, 'basis_hash': blocked['basis']['basis_hash']})
+                denied.raise_for_status()
+                limited = denied.json()['data']
+                assert limited['items'][0]['requirement'] == item['requirement'] and limited['omitted'][0]['reason']
+                image_storage.clear()
+                response = await client.post(inspection + '/runs', json={'request_id': 'missing', **request, 'quality': 'artifacts'})
+                response.raise_for_status()
+                await advance()
+                failed = (await client.get(url + '/checks/check/reports')).json()['data'][0]
+                assert len(calls) == 1
+                assert failed['results'][0]['outcome'] == 'indeterminate' and failed['results'][0]['message']
+                return
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '能看见蓝色背景'
-            document['cards'][0]['acceptance_requirements'] = [
+            document['cards'][2]['acceptance_requirements'] = [
                 {'id': 'red', 'content': '红色背景', 'scope': '首帧', 'stage': 'post'},
                 {'id': 'voice', 'content': '对白清晰'},
             ]
             if modality == 'video':
-                document['cards'][0]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
+                document['cards'][2]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
+            if modality == 'image' and not with_reference:
+                candidates = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates']
+                assert [output['source']['position'] for output in candidates] == [0, 1]
+                document['cards'][2]['acceptance_requirements'][0].update(content='@图片2 红色背景', document={'segments': [
+                    {'kind': 'reference', 'id': 'image', 'source': candidates[1]['source']},
+                    {'kind': 'text', 'id': 'body', 'text': ' 红色背景'},
+                ]})
             await save_canvas(client, url, document, 2)
+            if modality == 'image' and not with_reference:
+                first = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/0")
+                first_preview = (await client.get(first)).raise_for_status().json()['data']
+                assert not any(item['field_id'] == 'red' for item in first_preview['items'])
+                assert any(item['field_id'] == 'voice' for item in first_preview['items'])
             blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
             assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
             ready = (await client.get(inspection)).json()['data']
@@ -164,6 +220,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert ready['estimated_calls'] == (2 if with_reference else 1) and not calls
             assert {item['category'] for item in ready['items'] if item['availability'] == 'ready'} == {'R01', 'R02'}
             submitted = await client.post(inspection + '/runs', json={
+                'request_id': 'ready',
                 'expected_revision': ready['revision'], 'basis_hash': ready['basis']['basis_hash'], 'expected_calls': ready['estimated_calls'],
             })
             assert submitted.status_code == 200, submitted.text
@@ -183,6 +240,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert '原描述' in comparison[0]['text'] and '侧面' in comparison[0]['text'] and '红色背景' not in comparison[0]['text']
                 assert base64.b64decode(comparison[2]['image_url']['url'].split(',')[1]) == green
             standards = [item for item in history['items'] if item.get('standard')]
+            assert {item['source']['card_id'] for item in standards} == {'check'}
             assert {item['field_id'] for item in standards} >= {'red', 'voice'}
             standard, = [item for item in standards if item['availability'] == 'ready']
             assert standard['field_id'] == 'red' and len(history['results']) == 2
@@ -212,6 +270,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             item_id = next(item['id'] for item in history['items'] if item['category'] == selected_category and item['availability'] == 'ready')
             original_result = next(result for result in history['results'] if result['item_id'] == item_id)
             response = await client.post((url + f"/checks/check/reports/{history['id']}/recheck"), json={
+                'request_id': uuid4().hex,
                 'item_id': item_id, 'clarification': '请复看原画面的红色区域',
             })
             assert response.status_code == 200, response.text
@@ -226,5 +285,127 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             context = json.loads(calls[-1][0]['text'])
             assert [row['item_id'] for row in context['requirements']] == [item_id]
             assert context['recheck']['clarification'] == '请复看原画面的红色区域'
+        finally:
+            worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('modality', ['image', 'video'])
+@pytest.mark.parametrize('quality', [False, True])
+async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, image_storage, tmp_path, modality, quality):
+    from app.api.v1.routes.studio.files import router
+    runtime.app.include_router(router, prefix="/files")
+    client, url, document = runtime.client, runtime.url, runtime.document
+    if modality == 'video' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+        pytest.skip('ffmpeg and ffprobe required')
+    async with runtime.sessions.begin() as db:
+        db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='secret',
+                        base_url='https://vision.test/compatible-mode/v1'))
+        await db.flush()
+        db.add(Model(id='vision', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))
+    files = []
+    for color in ['red', 'blue']:
+        if modality == 'image':
+            data = solid_png((255, 0, 0) if color == 'red' else (0, 0, 255))
+            upload = (color + '.png', data, 'image/png')
+        else:
+            path = tmp_path / (color + '.mp4')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color={color}:s=64x64:r=10:d=2',
+                            '-c:v', 'libx264', str(path)], check=True)
+            upload = (path.name, path.read_bytes(), 'video/mp4')
+        result = await client.post('/files/upload', files={'file': upload},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        files.append(result.raise_for_status().json()['data']['id'])
+    source = {'id': 'asset', 'type': f'content.{modality}', 'file_id': files[0]}
+    document.update(cards=[source, {'id': 'check', 'type': 'review.check', 'check_model_id': 'vision',
+        'acceptance_requirements': [] if quality else [{'id': 'red', 'content': '画面可见红色区域'}]}], edges=[], input_order={})
+    connect_check(document, 'asset')
+    await save_canvas(client, url, document, 1)
+    checks = url + '/checks/check'
+    inspect = checks + '/contents/asset'
+    calls = []
+
+    def provider(request):
+        content = json.loads(request.content)['messages'][1]['content']
+        calls.append(content[1])
+        requirement, = json.loads(content[0]['text'])['requirements']
+        evidence = {'evidence_start_ms': 500, 'evidence_end_ms': 1500} if modality == 'video' else {}
+        answer = {'item_id': requirement['item_id'], 'outcome': 'conforming', 'message': '已观察画面',
+                  'visible_evidence': '左上角有红色区域', **evidence}
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': json.dumps({'results': [answer]})}}]})
+
+    async def submit():
+        preview = (await client.get(inspect)).raise_for_status().json()['data']
+        assert preview['estimated_calls'] == 1, preview
+        assert preview['content']['file_id'] == source['file_id']
+        return {'request_id': uuid4().hex, 'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1}
+
+    blocked = (await client.get(inspect + f'&check_model_id={runtime.model_id}')).json()['data']
+    assert blocked['estimated_calls'] == 0 and blocked['reason']
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            if quality:
+                mode = 'motion' if modality == 'video' else 'artifacts'
+                preview = (await client.get(inspect + f'&quality={mode}')).raise_for_status().json()['data']
+                assert preview['estimated_calls'] == 1 and not calls
+                body = {'request_id': 'quality', 'expected_revision': preview['revision'],
+                        'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'quality': mode}
+                assert (await client.post(inspect + '/runs', json={**body, 'quality': None})).status_code == 409
+                (await client.post(inspect + '/runs', json=body)).raise_for_status()
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                report, = (await client.get(checks + '/reports')).json()['data']
+                assert len(calls) == 1 and calls[0]['type'] == modality + '_url'
+                assert report['items'][0]['label'] == '专业审看' and not report['items'][0].get('standard')
+                assert report['results'][0]['outcome'] == 'indeterminate'
+                return
+            (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
+            source['file_id'] = files[1]
+            await save_canvas(client, url, document, 2)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            new, old = (await client.get(checks + '/reports')).json()['data']
+            assert [row['content']['file_id'] for row in (old, new)] == files
+            assert len(calls) == 2 and calls[0] != calls[1]
+            assert calls[0]['type'] == modality + '_url'
+            media, = old['results'][0]['observed_media']
+            assert media['file_id'] == files[0] and not old.get('product')
+            if modality == 'video':
+                assert media['evidence_range'] == {'start_ms': 500, 'end_ms': 1500}
+            else:
+                assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
+            lead = {'item_id': old['items'][0]['id'], 'clarification': '确认原画面'}
+            (await client.post(checks + f"/reports/{old['id']}/recheck", json={**lead, 'request_id': 'recheck'})).raise_for_status()
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            reviewed = (await client.get(checks + '/reports')).json()['data'][0]
+            assert reviewed['content'] == old['content'] and reviewed['results'] == old['results']
+            assert calls[2] == calls[0]
+            admission = await submit()
+            async with runtime.sessions.begin() as db:
+                key = (await db.get(FileItem, files[1])).storage_key
+            original = image_storage.pop(key)
+            lost = (await client.get(inspect)).raise_for_status().json()['data']
+            assert lost['estimated_calls'] == 0 and '素材' in lost['reason']
+            assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
+            image_storage[key] = (b'invalid', 'application/octet-stream', {})
+            invalid = (await client.get(inspect)).raise_for_status().json()['data']
+            assert invalid['estimated_calls'] == 0 and invalid['reason']
+            image_storage[key] = original
+            from sqlalchemy import delete
+            from app.models.studio import FileUsage
+            async with runtime.sessions.begin() as db:
+                await db.execute(delete(FileUsage).where(FileUsage.file_id == files[1], FileUsage.usage_kind == 'canvas_content'))
+            revoked = (await client.get(inspect)).raise_for_status().json()['data']
+            assert revoked['estimated_calls'] == 0 and revoked['reason']
+            assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
+            blocked = await client.post(checks + f"/reports/{new['id']}/recheck", json={**lead, 'request_id': 'blocked'})
+            assert blocked.status_code == 409 and '权限' in blocked.text
+            assert len(calls) == 3
         finally:
             worker.text_pool.shutdown(wait=False)

@@ -2,7 +2,7 @@
 from typing import Protocol
 from app.core.contracts.generation_canvas import BasisTextOutputPayload, NamedImageObject
 from app.schemas.generation_canvas import (
-    AcceptanceCriterionCard, ShotDesignCard, CardDefinition, CanvasResolvedOutput, CreativeBasisCard, MediaContentCard,
+    ShotDesignCard, CardDefinition, CanvasResolvedOutput, CreativeBasisCard, MediaContentCard,
     NamedImageReferenceCard, NamedImagePayload, ObjectDescriptionCard, ObjectReferencePayload, DescriptionTextPayload, ModelCard, OutputIdentity, TextContentCard, TextOutputPayload, MediaOutputPayload,
 )
 
@@ -19,9 +19,6 @@ class ContentOutputHandler:
     """普通内容只发布自己的正文或具体文件。"""
     def publish(self, canvas_id, card, adopted_inputs, published_results):
         """内容卡没有持续输入，描述来源只随明确描述出口提供。"""
-        if isinstance(card, AcceptanceCriterionCard):
-            from app.services.generation_canvas.guidance import publish_guidance
-            return publish_guidance(canvas_id, card)
         if isinstance(card, ShotDesignCard):
             from app.services.generation_canvas.narrative import publish_narrative
             return publish_narrative(canvas_id, card, adopted_inputs)

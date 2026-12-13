@@ -1,4 +1,5 @@
 """Cancellation and original report ownership through canvas HTTP and the real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -25,6 +26,7 @@ async def start_check(client, checks):
     preview = response.json()['data']
     item = next(item for item in preview['items'] if item['category'] == 'P01')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
@@ -88,7 +90,7 @@ async def test_cancel_check_distinguishes_running_provider_from_queued_work(runt
 
 @pytest.mark.parametrize('change', ['unlink', 'retarget', 'delete'])
 @pytest.mark.asyncio
-async def test_save_stops_only_checks_whose_original_target_was_removed(runtime, change):
+async def test_save_preserves_accepted_checks_when_original_target_is_removed(runtime, change):
     from tests.test_generation_canvas_runs import accept
 
     client, url = runtime.client, runtime.url
@@ -106,6 +108,7 @@ async def test_save_stops_only_checks_whose_original_target_was_removed(runtime,
     preview = (await client.get(checks)).json()['data']
     item = next(item for item in preview['items'] if item['category'] == 'P06')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
@@ -140,14 +143,12 @@ async def test_save_stops_only_checks_whose_original_target_was_removed(runtime,
             document['cards'].pop(3)
     await save_canvas(client, url, document, 4)
 
-    cancelled, retained = await reports(client, checks)
-    assert cancelled['id'] == original['id']
-    assert cancelled['basis'] == original['basis'] and cancelled['basis']['target_card_id'] == 'model'
-    assert cancelled['executions'][0]['status'] == 'cancelled'
-    assert cancelled['results'] == []
-    assert retained == complete
-    assert await reports(client, other_url) == [other, cancelled, retained]
-    assert await reports(client, url + '/checks/model') == [other, cancelled, retained]
+    assert await reports(client, other_url) == [other, original, complete]
+    assert await reports(client, url + '/checks/model') == [other, original, complete]
+    if change != 'delete':
+        assert await reports(client, checks) == [original, complete]
+    if change == 'retarget':
+        assert await reports(client, url + '/checks/other-model') == []
     active = (await client.get((url + f'/runtime'))).json()['data']
     node = next(node for run in active['runs'] if run['id'] == generation['run_id'] for node in run['nodes'])
     assert node['status'] == 'queued'
@@ -155,7 +156,71 @@ async def test_save_stops_only_checks_whose_original_target_was_removed(runtime,
         assert (await client.get(checks)).status_code == 404
         archive = await client.get((url + f'/check-reports/archived'))
         assert archive.status_code == 200, archive.text
-        assert archive.json()['data'] == [cancelled, retained]
+        assert archive.json()['data'] == [original, complete]
+        cancel = await client.post(append_canvas_path(checks, f"/reports/{original['id']}/cancel"))
+        assert cancel.status_code == 200, cancel.text
+        assert cancel.json()['data']['executions'][0]['status'] == 'cancelled'
+        assert (await reports(client, other_url))[0] == other
+
+
+@pytest.mark.asyncio
+async def test_archived_checks_finish_with_original_inputs_and_no_automatic_retry(runtime, monkeypatch):
+    client = runtime.client
+    checks, document = await setup_check(runtime)
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    class HeldModel:
+        def __init__(self, **params):
+            self.model = params['model']
+
+        async def ainvoke(self, messages):
+            calls.append((self.model, json.loads(messages[1].content)))
+            entered.set()
+            await release.wait()
+            if len(calls) > 1:
+                return SimpleNamespace(content='invalid response')
+            return SimpleNamespace(content=json.dumps({
+                'outcome': 'risk', 'message': '时长不足', 'submitted_excerpt': '12 秒',
+            }))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', HeldModel)
+    worker = TaskWorker(runtime.sessions)
+    try:
+        running = await start_check(client, checks)
+        await worker.tick()
+        await asyncio.wait_for(entered.wait(), 3)
+        queued = await start_check(client, checks)
+        document['cards'][0]['estimated_duration']['text'] = '45 秒'
+        document['cards'].pop(3)
+        document['edges'].pop(1)
+        del document['input_order']['check']
+        await save_canvas(client, runtime.url, document, 2)
+
+        release.set()
+        await asyncio.gather(*worker.jobs.values())
+        for _ in range(2):
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+
+        archive = await client.get(append_canvas_path(runtime.url, '/check-reports/archived'))
+        assert archive.status_code == 200, archive.text
+        failed, finished = archive.json()['data']
+        for report, accepted, status in ((finished, running, 'succeeded'), (failed, queued, 'failed')):
+            assert report['id'] == accepted['id'] and report['basis'] == accepted['basis']
+            assert report['items'] == accepted['items'] and report['check_model_id'] == runtime.model_id
+            assert report['executions'][0]['status'] == status
+        assert finished['results'][0]['submitted_excerpt'] == '12 秒'
+        assert failed['results'] == []
+        assert len(calls) == 2
+        for model, body in calls:
+            assert model == 'frozen-model'
+            assert '12 秒' in body['submitted_text'] and '45 秒' not in body['submitted_text']
+        assert (await client.get(runtime.url + '/runtime')).json()['data']['runs'] == []
+    finally:
+        release.set()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
 
 
 @pytest.mark.asyncio

@@ -70,10 +70,12 @@ async def test_guard_all_writers_before_expiring_affected_turns(canvas_client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('legacy_standard', [False, True])
+@pytest.mark.parametrize('legacy_standard', ['retired', 'standard', 'manual'])
 async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client, legacy_standard):
     async def migrate_candidate():
-        if legacy_standard:
+        if legacy_standard == 'manual':
+            await manual_upgrade(client)
+        elif legacy_standard == 'standard':
             from tests.test_canvas_standard_upgrade import upgrade as convert
             await convert(client.canvas_sessions)
         else:
@@ -84,7 +86,9 @@ async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client, l
     await client.post('/chapters', json={'id': 'ch', 'project_id': 'p', 'title': '雨', 'index': 1, 'raw_text': '下雨'})
     snapshot = {'canvas_id': 'new-canvas', 'scene_id': 'scene', 'run_args': {}}
     result = {'document': {'project_id': 'p', 'cards': [{'type': 'direction.composition', 'id': 'old'}]}}
-    if legacy_standard:
+    if legacy_standard == 'manual':
+        result['document']['cards'] = [{'type': 'direction.criterion', 'id': 'shared'}]
+    elif legacy_standard == 'standard':
         result['document']['cards'] = [{'type': 'direction.criterion', 'id': 'shared', 'standard': {'text': '左手'}}]
     async with client.canvas_sessions.begin() as db:
         db.add(StoryboardDraft(id=draft_id, chapter_id='ch', name='草稿', revision=2, raw_text='下雨',
@@ -158,11 +162,160 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
         assert await db.get(CanvasAssistantPreview, 'preview') is None
         stored = (await db.get(CanvasCheckReport, 'old-check')).report
     reports = (await client.get(url + '/checks/m/reports')).raise_for_status().json()['data']
+    archived = (await client.get(url + '/check-reports/archived')).raise_for_status().json()['data']
+    assert archived == reports
     assert reports[0]['results'][0]['message'] == '原结论'
     assert reports[0]['basis']['input']['used'][0]['text'] == '推近'
     assert reports[0]['basis']['input']['used'][1]['payload']['design_type'] == 'direction.shot'
     assert stored['basis']['input']['text'] == '历史正文'
     assert stored['basis']['input']['used'][0]['source'] == source
     assert stored['basis']['input']['used'][0]['payload'] == {'kind': 'text', 'text': '推近'}
-    response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'item_id': 'lost', 'clarification': '再核对'})
+    response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'request_id': 'retired-recheck', 'item_id': 'lost', 'clarification': '再核对'})
     assert response.status_code == 409 and '退役' in response.text, response.text
+
+
+async def manual_upgrade(client):
+    from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
+    async with client.canvas_sessions.begin() as db:
+        await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
+
+
+@pytest.mark.asyncio
+async def test_manual_upgrade_blocks_old_writers_before_expiring_pending_edits(canvas_client):
+    from app.models.generation_canvas import CanvasCheckReport
+    from app.services.task_service import utcnow
+
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '验收'})).raise_for_status().json()['data']
+    key = canvas['id']
+    url = '/canvases/' + key
+    old = {'id': 'gen', 'type': 'model.text', 'automatic_check': {'enabled': True}}
+    plan = proposal()
+    plan['groups'][1]['edits'][0]['card_id'] = 'gen'
+    async with client.canvas_sessions.begin() as db:
+        row = await db.get(GenerationCanvas, key)
+        row.document = {**row.document, 'cards': [old]}
+        db.add(CanvasAssistantSession(canvas_id=key, sequence=1, pending_token='lease',
+                                     pending_request={'command': {'request_id': 'answer'}}))
+        await db.flush()
+        db.add(CanvasAssistantTurn(canvas_id=key, request_id='edit', sequence=1, model_id='assistant',
+                                   text='改稿', reply='已修改第一镜', proposal=plan))
+        db.add(CanvasCheckReport(id='report', canvas_id=key, check_card_id='removed', created_at=utcnow(), report={
+            'id': 'report', 'check_card_id': 'removed', 'created_at': utcnow().isoformat(), 'automatic': True,
+            'scope': 'all', 'items': [], 'results': [], 'basis': {
+                'target_card_id': 'gen', 'revision': 0, 'basis_hash': 'fixed', 'parameters': {}, 'model_id': None,
+                'input': {'card_id': 'gen', 'text': '旧版实际输入'},
+            },
+        }))
+        db.add_all([
+            Task(id='generate', kind='image_generation', status='running', input_snapshot={'canvas_id': key}),
+            Task(id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}),
+            Task(id='check', kind='canvas_check', status='queued', target_id='report'),
+            Task(id='unrelated', kind='video_generation', status='running', input_snapshot={'canvas_id': 'other'}),
+        ])
+    with pytest.raises(RuntimeError) as blocked:
+        await manual_upgrade(client)
+    assert all(f'{key}/{name}' in str(blocked.value) for name in ['answer', 'generate', 'dispatch', 'check'])
+    assert 'unrelated' not in str(blocked.value)
+    async with client.canvas_sessions.begin() as db:
+        assert (await db.get(CanvasAssistantTurn, (key, 'edit'))).proposal == plan
+        assert (await db.get(GenerationCanvas, key)).document['cards'] == [old]
+        for name in ('generate', 'dispatch', 'check'):
+            (await db.get(Task, name)).status = 'succeeded'
+        session = await db.get(CanvasAssistantSession, key)
+        session.pending_token = None
+        session.pending_request = {'command': {'request_id': 'answer'}, 'context': {'cards': [old]}}
+    await manual_upgrade(client)
+    await manual_upgrade(client)
+    response = await client.post(canvas_chat_action_url(url, '/proposals/edit'), json={
+        'action': 'approve', 'group_ids': ['second'], 'expected_revision': 0, 'decision_id': 'late'})
+    assert response.status_code == 409 and '失效' in response.text
+    history = (await read_canvas_chat_snapshot(client, url)).raise_for_status().json()['data']['history']
+    previous, interrupted = history['turns']
+    assert previous['reply'] == '已修改第一镜' and previous['proposal']['groups'][0]['state'] == 'applied'
+    assert previous['proposal']['groups'][1]['state'] == 'superseded'
+    assert interrupted['stopped']
+    reopened = (await client.get(url)).raise_for_status().json()['data']
+    assert reopened['id'] == key
+    assert 'automatic_check' not in reopened['document']['cards'][0]
+    assert reopened['revision'] == 1
+    archived, = (await client.get(url + '/check-reports/archived')).raise_for_status().json()['data']
+    assert archived['automatic'] and archived['id'] == 'report'
+    assert archived['basis']['input']['text'] == '旧版实际输入'
+
+
+@pytest.mark.asyncio
+async def test_manual_upgrade_checks_frozen_writes_after_document_has_changed(canvas_client):
+    from app.models.generation_canvas import CanvasRun, CanvasRunNode
+
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '已修改'})).raise_for_status().json()['data']
+    key = canvas['id']
+    snapshot = {'automatic_checks': [{'card': {'id': 'gen'}}], 'input': {'text': '实际提交'}}
+    async with client.canvas_sessions.begin() as db:
+        db.add(CanvasRun(id='run', canvas_id=key, revision=0))
+        await db.flush()
+        db.add(CanvasRunNode(id='node', canvas_id=key, run_id='run', card_id='gen', status='running',
+                             basis={}, basis_hash='old', execution_snapshot=snapshot))
+        db.add(Task(id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}))
+    with pytest.raises(RuntimeError) as blocked:
+        await manual_upgrade(client)
+    assert f'{key}/node' in str(blocked.value) and f'{key}/dispatch' in str(blocked.value)
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(CanvasRunNode, 'node')).status = 'succeeded'
+        (await db.get(Task, 'dispatch')).status = 'succeeded'
+    await manual_upgrade(client)
+    await manual_upgrade(client)
+    async with client.canvas_sessions() as db:
+        assert (await db.get(CanvasRunNode, 'node')).execution_snapshot == snapshot
+        assert (await db.get(Task, 'dispatch')).status == 'succeeded'
+
+
+@pytest.mark.asyncio
+async def test_manual_upgrade_defers_approved_generation_and_expires_unaccepted_preview(canvas_client):
+    from app.models.approval import ApprovalRequest
+    from app.models.canvas_generation_approval import CanvasGenerationApproval
+
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '生成审批'})).raise_for_status().json()['data']
+    key = canvas['id']
+    async with client.canvas_sessions.begin() as db:
+        for state in ('approved', 'pending'):
+            db.add(ApprovalRequest(id=state, subject_id='subject', version='1', submission_key=state,
+                                   submission_hash='hash', applicant_id='a', snapshot_ref='preview',
+                                   group_ids=['generate'], group_states={'generate': state}))
+            db.add(CanvasGenerationApproval(request_id=state, canvas_id=key, card_id='gen', group_id='generate',
+                                           basis_hash='basis', preview={'automatic_checks': [{'target_card_id': 'gen'}]}))
+    with pytest.raises(RuntimeError, match=f'{key}/approved'):
+        await manual_upgrade(client)
+    async with client.canvas_sessions.begin() as db:
+        assert (await db.get(ApprovalRequest, 'pending')).group_states == {'generate': 'pending'}
+        entry = await db.get(CanvasGenerationApproval, 'approved')
+        entry.state, entry.task_id = 'succeeded', 'original'
+    await manual_upgrade(client)
+    await manual_upgrade(client)
+    async with client.canvas_sessions() as db:
+        assert (await db.get(ApprovalRequest, 'pending')).group_states == {'generate': 'expired'}
+        assert (await db.get(CanvasGenerationApproval, 'approved')).task_id == 'original'
+        assert (await db.get(ApprovalRequest, 'approved')).group_states == {'generate': 'approved'}
+
+
+@pytest.mark.asyncio
+async def test_manual_upgrade_closes_conflict_retries_only_for_old_requirements(canvas_client):
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '写入冲突'})).raise_for_status().json()['data']
+    key = canvas['id']
+    plan = proposal('conflict')
+    plan['groups'][0]['edits'][0]['target'] = {'kind': 'acceptance_requirement', 'requirement_id': 'local'}
+    audit = [{'outcome': 'conflict', 'decision_id': 'old', 'group_ids': ['first']}]
+    async with client.canvas_sessions.begin() as db:
+        db.add(CanvasAssistantSession(canvas_id=key, sequence=1))
+        await db.flush()
+        db.add(CanvasAssistantTurn(canvas_id=key, request_id='edit', sequence=1, model_id='assistant',
+                                   text='改稿', reply='存在冲突', proposal=plan, approval_audit=audit))
+    await manual_upgrade(client)
+    await manual_upgrade(client)
+    async with client.canvas_sessions() as db:
+        turn = await db.get(CanvasAssistantTurn, (key, 'edit'))
+        assert turn.approval_audit == [{**audit[0], 'abandoned': True}]
+        assert turn.proposal['groups'][1]['state'] == 'pending'

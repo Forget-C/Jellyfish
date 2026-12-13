@@ -70,11 +70,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     adopted.update(dict.fromkeys(production))
     adopted.update(dict.fromkeys(edge.source_card for edge in draft.edges
-                                  if edge.target_card in targets and edge.target_port == 'acceptance_basis' and edge.source_card in cards))
-    for key in targets:
-        for segment in getattr(getattr(cards[key], 'prompt', None), 'segments', ()):
-            if segment.kind == 'requirement' and segment.card_id in cards and cards[segment.card_id].type == 'direction.criterion':
-                adopted[segment.card_id] = None
+                                  if edge.target_card in targets and edge.target_port == 'check_basis' and edge.source_card in cards))
     pending = list(adopted)
     while pending:
         card = cards[pending.pop()]
@@ -85,6 +81,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
                 pending.append(source.card_id)
     visible = [cards[card_id].model_dump(mode='json') for card_id in adopted]
     for item in visible:
+        item.pop('legacy_criterion', None)
         info = production.get(item['id'], {})
         if info.get('ranges') and item['id'] not in targets and 'text' in item:
             item['text'] = scoped_original(item['text'], info)
@@ -151,6 +148,7 @@ class CanvasReadOptions(BaseModel):
         default=None, min_length=1, max_length=CANVAS_PAGE_SIZE, description='已知卡片 ID，只匹配本轮可见范围。')
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = Field(
         default=None, description='按显示名称做不区分大小写的字面子串匹配。')
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64, description='查看本次候选模型的验收计划，不修改卡片配置。')
     include_history: bool = Field(default=False, description='按需查看当前制作目标的近期历史产物和验收报告。')
     view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
 

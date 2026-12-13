@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import partial
+from uuid import uuid4
 
 from sqlalchemy import MetaData, Table, select
 from sqlalchemy.engine import Connection
@@ -18,12 +19,20 @@ _WRITERS = _STORYBOARD | {'canvas_media_processing', 'canvas_check', 'canvas_aut
                           'image_generation', 'video_generation'}
 
 
-def _affected(value, ids, *, standards=False):
+def _affected(value, ids, *, standards=False, manual=False):
     """只检查结构化类型和身份，不搜索用户输入的正文。"""
     if isinstance(value, list):
-        return any(_affected(item, ids, standards=standards) for item in value)
+        return any(_affected(item, ids, standards=standards, manual=manual) for item in value)
     if not isinstance(value, dict):
         return False
+    if manual and (
+        value.get('type') == 'direction.criterion' or value.get('card_type') == 'direction.criterion'
+        or 'automatic_check' in value or 'auto_post_check' in value or value.get('automatic_checks')
+        or value.get('target_port') == 'acceptance_basis'
+        or value.get('kind') in ('requirement', 'acceptance_requirement') or value.get('requirement_id') and value.get('text_source_id')
+        or (value.get('acceptance_requirements') and str(value.get('type', '')).startswith('model.'))
+    ):
+        return True
     if standards and value.get('type') == 'direction.criterion' and 'standard' in value:
         return True
     for key, item in value.items():
@@ -36,7 +45,7 @@ def _affected(value, ids, *, standards=False):
                 return True
         if key == 'path' and isinstance(item, list) and len(item) >= 2 and item[0] == 'cards' and item[1] in ids:
             return True
-        if _affected(item, ids, standards=standards):
+        if _affected(item, ids, standards=standards, manual=manual):
             return True
     return False
 
@@ -64,10 +73,11 @@ def _upgrade_report_input(compiled: dict, retired: set[str]) -> None:
 
 
 class _Upgrade:
-    def __init__(self, connection, affected=None):
+    def __init__(self, connection, affected=None, *, manual=False):
         self.db = connection
         self.metadata = MetaData()
-        self.affected = partial(_affected, standards=affected is not None)
+        self.manual = manual
+        self.affected = partial(_affected, standards=affected is not None, manual=manual)
         if affected is not None:
             self.removed = affected
             return
@@ -88,11 +98,17 @@ class _Upgrade:
         sessions = self.table('canvas_assistant_sessions')
         active = []
         candidates = set()
-        for node in self.db.execute(select(nodes.c.canvas_id, nodes.c.id, nodes.c.task_id).where(
-                nodes.c.canvas_id.in_(self.removed), nodes.c.status.in_(['queued', 'running']))):
-            active.append(f'{node.canvas_id}/{node.task_id or node.id}')
-        checks = dict(self.db.execute(select(reports.c.id, reports.c.canvas_id).where(
-            reports.c.canvas_id.in_(self.removed))).all())
+        pending = select(nodes.c.canvas_id, nodes.c.id, nodes.c.task_id, nodes.c.execution_snapshot).where(
+            nodes.c.status.in_(['queued', 'running']))
+        if not self.manual:
+            pending = pending.where(nodes.c.canvas_id.in_(self.removed))
+        for node in self.db.execute(pending.with_for_update()):
+            if node.canvas_id in self.removed or self.affected(node.execution_snapshot, set()):
+                active.append(f'{node.canvas_id}/{node.task_id or node.id}')
+        check_query = select(reports.c.id, reports.c.canvas_id)
+        if not self.manual:
+            check_query = check_query.where(reports.c.canvas_id.in_(self.removed))
+        checks = dict(self.db.execute(check_query).all())
         for row in self.db.execute(select(tasks.c.id, tasks.c.kind, tasks.c.status, tasks.c.target_id,
                                           tasks.c.input_snapshot, tasks.c.result, tasks.c.stage).where(
                 tasks.c.kind.in_(_WRITERS), (tasks.c.status.in_(['queued', 'running']) | tasks.c.kind.in_(_STORYBOARD))
@@ -101,7 +117,8 @@ class _Upgrade:
             key = snapshot.get('canvas_id') or checks.get(row.target_id)
             ids = self.removed.get(key, set())
             if row.status in ('queued', 'running'):
-                if ids or row.kind in _STORYBOARD or self.affected(snapshot, ids):
+                legacy_check = self.manual and row.kind in ('canvas_check', 'canvas_auto_check')
+                if ids or legacy_check or row.kind in _STORYBOARD or self.affected(snapshot, ids):
                     active.append(f'{key or row.target_id}/{row.id}')
             elif row.stage == RETIRED_STAGE or self.affected(row.result, ids) or self.affected(snapshot, ids):
                 candidates.add(row.id)
@@ -174,11 +191,23 @@ class _Upgrade:
         turns = self.table('canvas_assistant_turns')
         events = self.table('canvas_assistant_events')
         for row in self.db.execute(select(turns.c.canvas_id, turns.c.request_id, turns.c.proposal,
-                                          turns.c.approval_requests, turns.c.expired_approval_kinds, turns.c.proposal_issues)):
+                                          turns.c.approval_requests, turns.c.expired_approval_kinds, turns.c.proposal_issues,
+                                          turns.c.approval_audit)):
             plan = row.proposal
-            if not plan or plan.get('state') != 'pending':
+            if not plan:
                 continue
             ids = self.removed.get(row.canvas_id, set())
+            if self.manual and row.approval_audit:
+                # 冲突回执仍可发起新一轮写入，独立于提案本身是否已结束。
+                obsolete = {group['id'] for group in plan.get('groups') or () if self.affected(group, ids)}
+                audit = [{**item, 'abandoned': True} if item.get('outcome') == 'conflict'
+                         and not (item.get('kept_current') or item.get('already_satisfied'))
+                         and obsolete.intersection(item.get('group_ids', ())) else item for item in row.approval_audit]
+                if audit != row.approval_audit:
+                    self.db.execute(turns.update().where(turns.c.canvas_id == row.canvas_id,
+                                    turns.c.request_id == row.request_id).values(approval_audit=audit))
+            if plan.get('state') != 'pending':
+                continue
             stale = expired.get((row.approval_requests or {}).get('edit'), set())
             affected = [group for group in plan.get('groups') or () if group.get('state') == 'pending'
                         and (group['id'] in stale or self.affected(group, ids))]
@@ -217,6 +246,11 @@ class _Upgrade:
         for row in self.db.execute(select(approvals).where(approvals.c.state == 'pending').with_for_update()):
             if row.admission or row.task_id or not self.affected(row.preview, self.removed.get(row.canvas_id, set())):
                 continue
+            if self.manual:
+                states = self.db.scalar(select(requests.c.group_states).where(requests.c.id == row.request_id)
+                                        .with_for_update())
+                if states.get(row.group_id) == 'approved':
+                    raise RuntimeError(f'请先完成已批准的画布生成：{row.canvas_id}/{row.request_id}')
             stopped.add(row.request_id)
             diagnostic = {'code': 'DESIGN_RETIRED', 'severity': 'error', 'target': {'card_id': row.card_id},
                           'message': EXPIRED_REASON, 'blocks': ['run']}
@@ -263,3 +297,109 @@ def protect_retired_writes(connection: Connection, *, affected: dict[str, set[st
     upgrade.pending()
     if affected is None:
         upgrade.reports()
+
+
+def protect_manual_acceptance_writes(connection: Connection) -> None:
+    """停写后在转换前调用，保护已受理任务，作废仍可写回旧验收配置的操作。"""
+    canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
+    affected = {}
+    for key, doc in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
+        ids = {card['id'] for card in doc['cards'] if _affected(card, set(), manual=True)}
+        if ids:
+            affected[key] = ids
+    upgrade = _Upgrade(connection, affected, manual=True)
+    upgrade.tasks()
+    upgrade.edits()
+    upgrade.pending()
+
+
+def _expand_prompt_requirements(cards: list[dict]) -> bool:
+    """按旧编译规则就地展开每一处引用，不依赖当前连线或条目启用状态。"""
+    sources = {card['id']: card for card in cards if card['type'] == 'direction.criterion'}
+    changed = False
+    for card in cards:
+        if not card['type'].startswith('model.'):
+            continue
+        segments = card.get('prompt', {}).get('segments', ())
+        for index, part in enumerate(segments):
+            if part.get('kind') != 'requirement':
+                continue
+            owner = card if part['card_id'] == card['id'] else sources.get(part['card_id'], {})
+            text = next((item.get('content', '') for item in owner.get('acceptance_requirements', ())
+                         if item['id'] == part['requirement_id']), '')
+            if text.strip():
+                # 正文编译会去除 @ 和 / 前的转义符，保留旧要求中的字面内容。
+                escaped = text.replace('@', r'\@').replace('/', r'\/')
+                segments[index] = {'kind': 'text', 'id': part['id'], 'text': escaped}
+            else:
+                part['kind'] = 'missing_requirement'
+            changed = True
+    return changed
+
+
+def _convert_criteria(document: dict, card_types: dict) -> bool:
+    """复用原卡、条目和边身份，仅把原有直接关联反向为验收候选。"""
+    converted = set()
+    for card in document['cards']:
+        if card['type'] != 'direction.criterion':
+            continue
+        converted.add(card['id'])
+        card_types[card['id']] = card['type'] = 'review.check'
+        card['legacy_criterion'] = {key: card.pop(key) for key in ('criterion_id', 'source_locator', 'scope') if key in card}
+        card['enabled_categories'] = ['requirements']
+    if not converted:
+        return False
+    order = document.setdefault('input_order', {})
+    for edge in document.get('edges', []):
+        source, target = edge['source_card'], edge['target_card']
+        if source not in converted or edge['target_port'] != 'acceptance_basis':
+            continue
+        edge.update(source_card=target, source_port='check_basis', target_card=source, target_port='check_basis')
+        order.setdefault(source, {}).setdefault('check_basis', []).append(edge['id'])
+        if target in order:
+            order[target].pop('acceptance_basis', None)
+            if not order[target]:
+                del order[target]
+    return True
+
+
+def _move_local_requirements(document: dict, card_types: dict) -> bool:
+    """每组局部要求只归属原生成目标，已有验收卡和其他关联保持不变。"""
+    changed = False
+    cards = document['cards']
+    for model in list(cards):
+        if not model['type'].startswith('model.') or 'acceptance_requirements' not in model:
+            continue
+        changed = True
+        items = model.pop('acceptance_requirements')
+        if not items:
+            continue
+        target = model['id']
+        check_id, edge_id = uuid4().hex, uuid4().hex
+        title = document.get('display_titles', {}).get(f'card:{target}') or target
+        cards.append({'id': check_id, 'type': 'review.check', 'name': f'{title} · 局部要求',
+                      'acceptance_requirements': items, 'enabled_categories': ['requirements']})
+        card_types[check_id] = 'review.check'
+        document.setdefault('edges', []).append({'id': edge_id, 'source_card': target, 'source_port': 'check_basis',
+                                                 'target_card': check_id, 'target_port': 'check_basis'})
+        document.setdefault('input_order', {})[check_id] = {'check_basis': [edge_id]}
+    return changed
+
+
+def upgrade_manual_acceptance(connection: Connection) -> None:
+    """同一停写事务内展开旧要求引用、转换要求卡并清除自动检查配置，保留历史任务、快照和报告。"""
+    protect_manual_acceptance_writes(connection)
+    canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
+    rows = select(canvases.c.id, canvases.c.document, canvases.c.card_types).with_for_update()
+    for key, document, card_types in connection.execute(rows):
+        changed = _expand_prompt_requirements(document['cards'])
+        changed |= _convert_criteria(document, card_types)
+        changed |= _move_local_requirements(document, card_types)
+        for card in document['cards']:
+            field = 'auto_post_check' if card['type'] == 'review.check' else 'automatic_check'
+            if field in card:
+                del card[field]
+                changed = True
+        if changed:
+            connection.execute(canvases.update().where(canvases.c.id == key).values(
+                document=document, card_types=card_types, revision=canvases.c.revision + 1))

@@ -1,44 +1,60 @@
-"""按选定生成卡的实际编译结果，核验启用的局部和共享标准。"""
+"""按选定生成卡的实际编译结果，核验验收卡中启用的要求。"""
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckResult
+from app.services.generation_canvas.check_models import fits_check_context
 from app.services.generation_canvas.check_group_reply import parse_group_reply
 from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.execution_basis import digest
 
 
-def estimate_calls(items):
-    """相同目标的文字标准共享一次调用，单项检查仍单独计次。"""
-    enabled = [item for item in items if item.estimated_calls]
-    return sum(item.category != 'requirements' for item in enabled) + int(any(item.category == 'requirements' for item in enabled))
+def observation_groups(items, observations, model):
+    """同一份生成前输入按完整要求划分调用，预览和受理复用相同分组。"""
+    groups = []
+    batch = None
+    for item in items:
+        if not item.estimated_calls:
+            continue
+        observation = observations[item.id]
+        if item.category != 'requirements':
+            groups.append(([item], observation))
+            continue
+        if batch:
+            combined = {**observation, 'requirements': batch[1]['requirements'] + observation['requirements']}
+            if fits_check_context(model, REQUIREMENT_INSTRUCTIONS, combined, 0):
+                batch[0].append(item)
+                batch[1].update(combined)
+                continue
+        batch = ([item], dict(observation))
+        groups.append(batch)
+    return groups
 
 
-def standard_rows(standards, canvas_id, target_id, category, unavailable):
+def standard_rows(standards, canvas_id, category, unavailable):
     """前后验收共用条目身份、来源、范围与重要性。"""
     for source, standard in standards:
-        local = source.id == target_id
-        origin = '局部' if local else '共享'
+        origin = '验收' if source.type == 'review.check' else '专项'
         priority = '必须' if standard.importance == 'required' else '建议'
         key = category + ':' + digest([source.id, standard.id])
         requirement = dict(item_id=key, origin=origin, source_card_id=source.id, field_id=standard.id, text=standard.content,
-                           **standard.model_dump(mode='json', exclude={'content'}))
+                           **standard.model_dump(mode='json', exclude={'content', 'document'}))
         yield CanvasCheckItem(
             id=key, category=category, label=f'{origin}要求 · {priority}',
             source={'canvas_id': canvas_id, 'card_id': source.id,
-                    'port_id': 'check_basis' if local else 'criterion', 'position': 0},
+                    'port_id': 'check_basis', 'position': 0},
             field_id=standard.id, requirement=standard.content, standard=standard,
             enabled=True,
             availability='unavailable' if unavailable else 'ready', reason=unavailable,
         ), requirement
 
 
-def requirement_items(document, target, card, basis, unavailable, *, focus=None):
+def requirement_items(document, target, card, basis, unavailable, *, model=None, focus=None):
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
     compiled = basis.input
-    standards = [(target, focus)] if focus else list(applicable_requirements(document, target, 'pre'))
+    standards = [(target, focus)] if focus else list(applicable_requirements(document, card, 'pre', target_id=target.id))
     if not standards:
         return items, observations
     context = {
@@ -49,7 +65,7 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
                   for ref in compiled.media],
         'video_media': compiled.video_media.model_dump(mode='json') if compiled.video_media else None,
     }
-    for item, requirement in standard_rows(standards, document.id, target.id, 'requirements', unavailable):
+    for item, requirement in standard_rows(standards, document.id, 'requirements', unavailable):
         key = item.id
         observation = {**context, 'requirements': [requirement]}
         if focus:
@@ -57,9 +73,11 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
         else:
             item.enabled = 'requirements' in card.enabled_categories and key not in card.disabled_items
         item.input_stamp = digest(observation)
-        item.estimated_calls = int(not unavailable)
+        if model and not fits_check_context(model, REQUIREMENT_INSTRUCTIONS, observation, 0):
+            item.availability, item.reason = 'unavailable', '本项超过模型输入容量，请调整材料或要求'
+        item.estimated_calls = int(item.availability == 'ready')
         items.append(item)
-        if not unavailable:
+        if item.estimated_calls:
             observations[key] = observation
     return items, observations
 

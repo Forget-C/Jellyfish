@@ -17,19 +17,19 @@ export function canvasEditorFocusTargets(root: HTMLElement) {
 
 /** 操作条位于滚动正文之外；复杂设计编辑器仍保留同一实例。 */
 
-export const CanvasEditorTitle = createContext<{ host: HTMLElement | null; open: boolean; typeLabel: string } | undefined>(undefined)
+export const CanvasEditorTitle = createContext<{ host: HTMLElement | null; open: boolean; typeLabel: string; onClose: () => void } | undefined>(undefined)
 
 export const CanvasEditorFooter = createContext<HTMLElement | null>(null)
 
 /** A single retained editor moves between its card anchor and a modal without remounting fields. */
-export function CanvasCardEditor({ title, editableTitle = false, typeLabel = title, status, open, onClose, trigger, anchor, layoutKey, expandRequest, forceModal = false, longForm = false, material = false, focusLayout = false, modality, cardType, diagnosticFocus, sourceFocus, onReveal, suppressed = false, layoutAction, children }: {
-  title: string; editableTitle?: boolean; typeLabel?: string; status?: ReactNode; open: boolean; onClose: () => void; trigger?: HTMLElement; layoutAction?: ReactNode;
+export function CanvasCardEditor({ title, editableTitle = false, typeLabel = title, status, open, onClose, trigger, anchor, layoutKey, expandRequest, forceModal = false, longForm = false, material = false, focusLayout = false, modality, cardType, diagnosticFocus, sourceFocus, onReveal, suppressed = false, children }: {
+  title: string; editableTitle?: boolean; typeLabel?: string; status?: ReactNode; open: boolean; onClose: () => void; trigger?: HTMLElement;
   anchor?: HTMLElement | null; layoutKey: string; suppressed?: boolean; onReveal: (offset: { x: number; y: number }) => (() => void);
   expandRequest?: number; forceModal?: boolean; longForm?: boolean; material?: boolean; focusLayout?: boolean; modality?: string; cardType?: string; diagnosticFocus?: { selector: string; serial: number }; sourceFocus?: CanvasSourceFocus; children: ReactNode;
 }) {
   const uiText = useUiText()
   const desktop = useWorkbenchDesktop()
-  const visualDesign = cardType === 'direction.shot' || cardType === 'direction.criterion'
+  const visualDesign = cardType === 'direction.shot'
   const formLayout = visualDesign || longForm
   const slot = useWorkbenchDetailsSlot(), slotId = useId(), selectSlot = slot?.select
   const slotSelected = !slot || slot.active === slotId
@@ -249,11 +249,10 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
       className="canvas-workbench-dialog wb-details generation-card-editor" data-expanded={modal} data-narrow={!desktop} data-compact-model-editor={compactModal} data-form-layout={formLayout} data-long-form={longForm} data-material={material} data-focus-layout={focusLayout} data-card-type={cardType}
       style={!modal ? { left: placement.left, top: placement.top, width: placement.width, maxHeight: Math.min(anchoredHeightLimit, placement.maxHeight) } : undefined}>
       <header className={`wb-details-header${material ? ' generation-model-editor-chrome' : ''}`}>{!material && <div className="generation-editor-heading" data-name-editor={editableTitle}>{focusLayout && <span className="generation-editor-modality" aria-hidden="true">{modality === 'image' ? <PictureOutlined /> : <FileTextOutlined />}</span>}{editableTitle ? <div ref={setTitleHost} className="design-title-host" /> : <h2 title={title}>{title}</h2>}{status && <small role="status">{status}</small>}</div>}
-        {modal && layoutAction}
         {desktop && !forceModal && !compactModal && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value=>!value)} />}
         {(!desktop || !material || compactModal) && <WorkbenchIconButton style={!desktop && formLayout ? { minWidth: 44, minHeight: 44 } : undefined} variant="quiet" label={uiText("关闭详情")} icon={<CloseOutlined />} onClick={() => desktop && expanded && !forceModal && !compactModal ? setExpanded(false) : dismiss.current()} />}
       </header>
-      <div className="wb-details-body">{diagnosticSerial !== undefined && unavailableDiagnostic === diagnosticSerial && <p role="status">{uiText("原问题位置当前不可用，已打开相关卡片。")}</p>}{/* 隐藏时保留页脚宿主，避免 portal 重建导致媒体选择状态丢失。 */}<CanvasEditorTitle.Provider value={{ host: titleHost, open: visible, typeLabel }}><CanvasEditorFooter.Provider value={footer}><WorkbenchReadingContext.Provider value>{sourceFocus && sourceNotice?.serial === sourceFocus.serial && <div role="status">{sourceNotice.message}</div>}{children}</WorkbenchReadingContext.Provider></CanvasEditorFooter.Provider></CanvasEditorTitle.Provider></div>
+      <div className="wb-details-body">{diagnosticSerial !== undefined && unavailableDiagnostic === diagnosticSerial && <p role="status">{uiText("原问题位置当前不可用，已打开相关卡片。")}</p>}{/* 隐藏时保留页脚宿主，避免 portal 重建导致媒体选择状态丢失。 */}<CanvasEditorTitle.Provider value={{ host: titleHost, open: visible, typeLabel, onClose }}><CanvasEditorFooter.Provider value={footer}><WorkbenchReadingContext.Provider value>{sourceFocus && sourceNotice?.serial === sourceFocus.serial && <div role="status">{sourceNotice.message}</div>}{children}</WorkbenchReadingContext.Provider></CanvasEditorFooter.Provider></CanvasEditorTitle.Provider></div>
       <div ref={setFooter} className="generation-editor-actions" />
     </section>
   </>, document.body)

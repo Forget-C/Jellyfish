@@ -79,8 +79,8 @@ try {
   assert.ok([...represented].every(title => !title.startsWith('添加')), 'card creation options show names without the add prefix')
   for (const kind of ['character', 'place', 'prop', 'costume']) assert.ok(catalog.cards.some(card => card.type === 'content.' + kind))
   assert.equal(await list.getByRole('searchbox').count(), 0)
-  assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收要求卡', '验收卡'])
-  assert.equal(await list.locator('button[draggable] svg').evaluateAll(icons => new Set(icons.map(icon => icon.innerHTML)).size), 3)
+  assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收卡'])
+  assert.equal(await list.locator('button[draggable] svg').evaluateAll(icons => new Set(icons.map(icon => icon.innerHTML)).size), 2)
   await categories.getByRole('button', { name: '模型生成', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索卡片' }).fill('不存在的卡片')
   await list.getByText('没有匹配的卡片').waitFor()
@@ -104,13 +104,13 @@ try {
   await page.locator('.wb-details:visible').getByRole('textbox', { name: '可见结果内容', exact: true }).waitFor()
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   await categories.getByRole('button', { name: '设计与验收', exact: true }).click()
-  await list.getByRole('button', { name: '验收要求卡', exact: true }).click()
+  await list.getByRole('button', { name: '验收卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   await delay(1600)
   doc = (await (await fetch(storyboardCanvasApi(base, id))).json()).data.document
   assert.ok(doc.cards.some(card => card.type === 'direction.shot'))
-  assert.ok(doc.cards.some(card => card.type === 'direction.criterion'))
+  assert.ok(doc.cards.some(card => card.type === 'review.check'))
   assert.equal(new Set(doc.cards.map(card => card.id)).size, 4)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索卡片' }).fill('图片')
@@ -179,7 +179,7 @@ try {
   assert.equal(await other.getByRole('navigation', { name: '添加卡片' }).getByRole('button', { name: '文本卡', exact: true }).isDisabled(), true)
   await other.getByRole('status').filter({ hasText: '当前只读，不能添加卡片' }).waitFor()
   await other.getByRole('button', { name: '设计与验收', exact: true }).click()
-  for (const name of ['镜头卡', '验收要求卡', '验收卡']) {
+  for (const name of ['镜头卡', '验收卡']) {
     assert.equal(await other.getByRole('button', { name, exact: true }).isDisabled(), true)
   }
   await other.close()
@@ -191,14 +191,28 @@ try {
   const free = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '自由目录' }) })
   assert.ok(free.ok, await free.clone().text())
   const freeCanvas = (await free.json()).data
-  for (const path of [`/projects/canvas-project/chapters/${chapterId}/canvases/${chapterCanvas.id}`, `/canvases/${freeCanvas.id}`]) {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  for (const path of [storyboardCanvasPath(canvas), `/projects/canvas-project/chapters/${chapterId}/canvases/${chapterCanvas.id}`, `/canvases/${freeCanvas.id}`]) {
     await page.goto('http://127.0.0.1:4477' + path)
     const trigger = categories.getByRole('button', { name: '设计与验收', exact: true })
     await trigger.press('Enter')
     await list.getByRole('button', { name: '验收卡', exact: true }).waitFor()
-    assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收要求卡', '验收卡'])
+    assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收卡'])
     await page.keyboard.press('Escape')
     assert.ok(await trigger.evaluate(button => button === document.activeElement))
+    await surface.press('Shift+F10')
+    await page.getByRole('menuitem', { name: '新建节点', exact: true }).hover()
+    await page.getByRole('menuitem', { name: '设计与验收', exact: true }).hover()
+    const check = page.getByRole('menuitem', { name: '验收卡', exact: true })
+    await check.waitFor()
+    assert.deepEqual(await check.evaluate(item => [...item.closest('[role="menu"]').querySelectorAll('[role="menuitem"]')]
+      .map(node => node.getAttribute('aria-label'))), ['镜头卡', '验收卡'])
+    await check.click()
+    await page.locator('[data-card-type="review.check"][data-selected="true"]').waitFor()
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await list.getByRole('button', { name: '镜头卡', exact: true }).dragTo(surface, { targetPosition: { x: 700, y: 450 } })
+    await page.locator('[data-card-type="direction.shot"][data-selected="true"]').waitFor()
   }
   console.log('card list search, explicit addition, save/reopen and responsive panel verified')
 } finally { await cleanup() }

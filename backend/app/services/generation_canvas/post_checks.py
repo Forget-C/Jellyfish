@@ -8,24 +8,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
 from app.schemas.canvas_checks import (
-    CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
-    CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest,
+    CanvasCheckContent, CanvasContentCheckPreview, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
+    CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory,
 )
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CheckCard
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasDocument, CheckCard, ImageContentCard, TextContentCard, VideoContentCard
 from app.services.generation_canvas.acceptance import applicable_requirements
-from app.services.generation_canvas.check_media import owned_check_files
-from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
+from app.services.generation_canvas.check_media import (
+    load_private_image, load_private_video_frame, load_private_video_sequence, owned_check_files,
+)
+from app.services.generation_canvas.check_models import fits_check_context, supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import (
-    PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, text_product_items,
+    PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, PRODUCT_TEXT_INSTRUCTIONS, text_product_items,
 )
 from app.services.generation_canvas.check_product_video import (
-    VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_LABEL, VIDEO_SAMPLE_FPS, VIDEO_SEQUENCE,
+    VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_INSTRUCTIONS, VIDEO_PRODUCT_LABEL, VIDEO_SAMPLE_FPS, VIDEO_SEQUENCE,
 )
 from app.services.generation_canvas.check_product_visual import (
-    VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
+    VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_INSTRUCTIONS, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
 )
 from app.services.generation_canvas.check_selection import select_check_items
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_configuration, check_target, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, bind_check_plan, check_configuration, check_target, check_targets, persist_check_report
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
@@ -33,7 +35,29 @@ from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.task_service import TaskService
 
 QUALITY_REVIEW = '专业审看'
+_QUALITY_TOPICS = {
+    'artifacts': (('image', 'video'), '画面异常：检查变形、画面破损或不合理的遮挡。'),
+    'continuity': (('image', 'video'), '穿帮：检查画面中的人物、道具、服装或环境是否出现矛盾。'),
+    'motion': (('video',), '动作自然度：根据视频中的连续动作检查姿态、重心与运动轨迹。'),
+    'consistency': (('text',), '文字一致性：检查人物、事件顺序与叙述是否前后矛盾。'),
+}
 _RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
+
+
+def _quality_scope(card, modality, quality):
+    modalities, topic = _QUALITY_TOPICS[quality]
+    if modality not in modalities:
+        raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card.id}, blocks=['check'])
+    focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
+    return card.model_copy(update={'post_check_categories': [PRODUCT_TEXT_CATEGORY], 'disabled_items': []}), focus
+
+
+def _mark_quality(items, requirements, modality):
+    item, = items
+    row = requirements[item.id] if modality == 'text' else requirements[item.id]['requirement']
+    item.label = row['origin'] = QUALITY_REVIEW
+    row['quality_review'] = True
+    item.standard = None
 
 
 def _product(node, output: dict, position: int, revision: int, *, include_text: bool = False) -> CanvasCheckProduct:
@@ -80,13 +104,49 @@ def select_product_scope(card: CheckCard, items: list[CanvasCheckItem]) -> None:
         item.enabled = item.category in card.post_check_categories and item.id not in card.disabled_items
 
 
-def _visual_method(modality, selected, observations):
-    groups = visual_check_groups(selected, observations)
-    if (VIDEO_SEQUENCE, None) in groups:
-        method = 'video_mixed' if len(groups) > 1 else 'video_sequence'
-    else:
-        method = 'image' if modality == 'image' else 'video_frame'
-    return method, len(groups)
+def _fits_product(model, product, rows, edge=None, reference=None):
+    if product.modality == 'text':
+        return fits_check_context(model, PRODUCT_TEXT_INSTRUCTIONS, {'requirements': rows, 'output_text': product.text}, 0)
+    instructions = VIDEO_PRODUCT_INSTRUCTIONS if edge == VIDEO_SEQUENCE else VISUAL_PRODUCT_INSTRUCTIONS
+    return fits_check_context(model, instructions, {'requirements': rows}, 1 + int(bool(reference)))
+
+
+def _product_groups(product, selected, observations, model):
+    """先按实际观察方式与对照图片分组，再在完整问题之间划分输入窗口。"""
+    if not selected or not model:
+        return []
+    text = product.modality == 'text'
+    groups = ({('text', None): [observations[item.id] for item in selected]} if text
+              else visual_check_groups(selected, observations))
+    batches = []
+    for (edge, reference), rows in groups.items():
+        part = []
+        for row in rows:
+            if part and model.capability_profile and not _fits_product(model, product, [*part, row], edge, reference):
+                batches.append(((edge, reference), part))
+                part = []
+            part.append(row)
+        batches.append(((edge, reference), part))
+    return batches
+
+
+def _product_plan(product, card, items, observations, model):
+    select_product_scope(card, items)
+    for item in items:
+        if item.availability == 'ready' and model and model.capability_profile:
+            row = observations[item.id]
+            fits = (_fits_product(model, product, [row]) if product.modality == 'text'
+                    else _fits_product(model, product, [row['requirement']], row['frame_edge'], row['reference_file_id']))
+            if not fits:
+                item.availability, item.reason = 'unavailable', '本项超过模型输入容量，请调整材料或要求'
+        item.estimated_calls = int(item.availability == 'ready')
+    selected, _ = select_check_items(items, None)
+    batches = _product_groups(product, selected, observations, model)
+    if product.modality != 'video':
+        return product.modality, len(batches)
+    edges = {edge for (edge, _), _ in batches}
+    method = 'video_frame' if VIDEO_SEQUENCE not in edges else 'video_mixed' if len(edges) > 1 else 'video_sequence'
+    return method, len(batches)
 
 
 def _visual_capability_reasons(model, unavailable, modality):
@@ -97,22 +157,6 @@ def _visual_capability_reasons(model, unavailable, modality):
     return image, sequence
 
 
-def estimate_product_calls(compiled, modality, card, model, unavailable, *, generation, canvas_id, standards=()):
-    """Estimate per-product work before a result exists, using the same observation grouping."""
-    if modality == 'text':
-        items, _ = text_product_items(compiled, unavailable=unavailable, generation=generation, canvas_id=canvas_id, standards=standards)
-        select_product_scope(card, items)
-        return 'text', int(any(item.enabled and item.availability == 'ready' for item in items)), unavailable
-    image, sequence = _visual_capability_reasons(model, unavailable, modality)
-    items, observations = visual_product_items(compiled, modality, image, sequence_unavailable=sequence,
-                                               generation=generation, canvas_id=canvas_id, standards=standards)
-    select_product_scope(card, items)
-    selected, _ = select_check_items(items, None)
-    method, calls = _visual_method(modality, selected, observations)
-    reason = next((item.reason for item in items if item.enabled and item.reason), None)
-    return method, calls, unavailable or (reason if not calls else None)
-
-
 class CanvasPostChecks:
     """Observe historical outputs without recomputing the active target or updating generation."""
 
@@ -121,13 +165,71 @@ class CanvasPostChecks:
         self.checks = CanvasChecks(db, project_id)
         self.history = CanvasHistoricalContent(db, project_id)
 
+    async def _content(self, canvas_id, card_id, target_id, check_model_id, *, quality=None, lock=False):
+        canvas = await self.checks.store.get(canvas_id, lock=lock)
+        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+        card, source = context.cards.get(card_id), context.cards.get(target_id)
+        if not isinstance(card, CheckCard) or not isinstance(source, (TextContentCard, ImageContentCard, VideoContentCard)) or not any(
+                edge.target_port == 'check_basis' and edge.source_card == target_id
+                for edge in context.incoming.get(card_id, ())):
+            raise diagnostic('CHECK_CONTENT_UNAVAILABLE', '请选择本卡直接连接的文本、图片或视频内容卡',
+                             {'card_id': card_id}, blocks=['check'])
+        model, reason = await self.checks.check_model(card, check_model_id)
+        if isinstance(source, TextContentCard):
+            content = CanvasCheckContent(card_id=source.id, text=source.text)
+            if not source.text.strip():
+                reason = '文本内容卡正文为空，请先填写正文'
+        else:
+            content = CanvasCheckContent(card_id=source.id, modality=source.type.split('.')[1], file_id=source.file_id)
+            if source.uploading or not source.file_id:
+                reason = '内容卡素材尚未上传完成'
+        compiled = CanvasCompiledInput(card_id=source.id, revision=canvas.revision)
+        if quality:
+            card, focus = _quality_scope(card, content.modality, quality)
+            standards = [(source, focus)]
+        else:
+            standards = list(applicable_requirements(context.document, card, 'post', target_id=source.id))
+        if not standards:
+            reason = '没有适用于内容验收的要求'
+        basis = CanvasCheckBasis(target_card_id=target_id, revision=canvas.revision, model_id=None,
+            parameters={}, input=compiled, basis_hash=digest([content.model_dump(), card.model_dump()]))
+        if content.modality == 'text':
+            items, requirements = text_product_items(compiled, unavailable=reason, canvas_id=canvas_id, standards=standards)
+        else:
+            items, requirements, reason = await self._visual_items(compiled, content, model, reason, generation=None,
+                canvas_id=canvas_id, standards=standards, lock_files=lock)
+        if quality:
+            _mark_quality(items, requirements, content.modality)
+        method, calls = _product_plan(content, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
+        preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
+            check_model_id=card.check_model_id, estimated_calls=calls, observation_method=method, reason=reason)
+        return card, preview, requirements, model
+
+    async def preview_content(self, canvas_id, card_id, target_id, check_model_id=None, quality=None):
+        """仅返回当前可观察的内容及预计调用，不触发任务。"""
+        _, preview, _, _ = await self._content(canvas_id, card_id, target_id, check_model_id, quality=quality)
+        return preview
+
+    async def run_content(self, canvas_id, card_id, target_id, request):
+        """锁定画布后重读正文，复用产物验收的分组任务与报告。"""
+        card, preview, requirements, model = await self._content(
+            canvas_id, card_id, target_id, request.check_model_id, quality=request.quality, lock=True)
+        if (preview.revision != request.expected_revision or preview.basis.basis_hash != request.basis_hash
+                or request.expected_calls != (1 if request.item_id else preview.estimated_calls)):
+            raise diagnostic('CHECK_BASIS_CHANGED', '内容或验收配置已变，请重新确认',
+                             {'card_id': card_id}, status=409, blocks=['check'])
+        selected, _ = select_check_items(preview.items, request.item_id)
+        if not selected:
+            raise diagnostic('CHECK_ITEM_UNAVAILABLE', preview.reason or '没有可执行的验收要求',
+                             {'card_id': card_id}, blocks=['check'])
+        return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
+
     async def products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
-        """List fixed outcomes of the linked model, including retained partial outputs."""
+        """列出直连生成目标的历史产物，包括保留的部分输出。"""
         canvas = await self.checks.store.get(canvas_id)
-        _, target_id = check_target(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
-        if target_id is None:
-            return []
-        return await self.retained_products(canvas_id, [target_id])
+        _, targets = check_targets(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
+        return await self.retained_products(canvas_id, targets) if targets else []
 
     async def retained_products(self, canvas_id, target_ids):
         """在一个已授权的画布内查询指定生成目标的历史产物。"""
@@ -139,21 +241,23 @@ class CanvasPostChecks:
                 for index, output in enumerate(row.outputs) if is_check_product(output)]
 
     async def _prepare(self, canvas: GenerationCanvas, card_id: str, run_id: str, node_id: str, position: int,
-                       *, check_model_id=None, lock_files=False, focus=None):
+                       *, check_model_id=None, lock_files=False, focus=None, quality=None):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card, target_id = check_target(context, card_id)
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
+        card, target_id = check_target(context, card_id, node.card_id)
         output = node.outputs[position]
         if (node.card_id != target_id or node.status not in _RETAINED_STATUSES
                 or not is_check_product(output)):
             raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择当前连接目标的固定产物',
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
+        if quality:
+            card, focus = _quality_scope(card, output['modality'], quality)
         run = await self.db.get(CanvasRun, run_id)
         model, unavailable = await self.checks.check_model(card, check_model_id)
         preview, requirements = await self.prepare_product(
             node, position, run.revision, canvas.revision, card, model, unavailable,
             standards=[(context.cards[target_id], focus)] if focus else list(
-                applicable_requirements(context.document, context.cards[target_id], 'post')),
+                applicable_requirements(context.document, context.cards[card_id], 'post', target_id=target_id, position=position)),
             focus=focus, lock_files=lock_files)
         return card, preview, requirements, model
 
@@ -172,25 +276,18 @@ class CanvasPostChecks:
             items, requirements = text_product_items(observation_input, unavailable=unavailable, generation=generation,
                                                       canvas_id=node.canvas_id, standards=standards)
             reason = unavailable if items else '依据缺失：原生成依据未保留可用的明确文字要求'
-            select_product_scope(card, items)
-            selected, _ = select_check_items(items, None)
-            method, calls = 'text', int(bool(selected and model))
         else:
             items, requirements, reason = await self._visual_items(observation_input, product, model, unavailable,
                                                                  generation=generation, canvas_id=node.canvas_id, standards=standards,
                                                                  lock_files=lock_files)
-            select_product_scope(card, items)
-            selected, _ = select_check_items(items, None)
-            method, calls = _visual_method(product.modality, selected, requirements)
-        if focus:
+        if focus and focus.source == QUALITY_REVIEW:
+            _mark_quality(items, requirements, product.modality)
+        elif focus:
             item, = items
             row = requirements[item.id] if product.modality == 'text' else requirements[item.id]['requirement']
             item.label = row['origin'] = focus.source
-            if focus.source == QUALITY_REVIEW:
-                row['quality_review'] = True
-                item.standard = None
-        for item in items:
-            item.estimated_calls = int(item.availability == 'ready')
+        method, calls = _product_plan(product, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
         preview = CanvasPostCheckPreview(check_model_id=card.check_model_id, revision=check_revision, product=product, basis=basis, items=items,
                                          estimated_calls=calls, observation_method=method, reason=reason)
         return preview, requirements
@@ -206,8 +303,30 @@ class CanvasPostChecks:
         if not ready:
             return items, requirements, next((item.reason for item in items if item.reason), reason)
         references = {requirements[item.id]['reference_file_id'] for item in ready}
-        files = await owned_check_files(self.db, self.project_id, (references - {None}) | {product.file_id}, lock=lock_files)
+        content = isinstance(product, CanvasCheckContent)
+        files = await owned_check_files(self.db, self.project_id, (references - {None}) | {product.file_id},
+            lock=lock_files, content_ref=f'{canvas_id}:{product.card_id}' if content else None)
         product_file = files.get(product.file_id)
+        if content:
+            for (edge, _), group in visual_check_groups(ready, requirements).items():
+                if not product_file or product_file.type != product.modality:
+                    failure = '内容卡素材不存在或无权读取'
+                else:
+                    key = product_file.storage_key
+                    if product.modality == 'image':
+                        readable = await load_private_image(key)
+                    elif edge == VIDEO_SEQUENCE:
+                        readable = await load_private_video_sequence(key, include_audio=False)
+                    else:
+                        readable = await load_private_video_frame(key, edge)
+                    if readable:
+                        continue
+                    failure = '内容卡素材无法读取，请检查文件、格式、容量和时长'
+                unavailable_ids = {row['item_id'] for row in group}
+                for item in ready:
+                    if item.id in unavailable_ids:
+                        item.availability, item.reason = 'unavailable', failure
+            return items, requirements, None if any(item.availability == 'ready' for item in ready) else ready[0].reason
         for item in ready:
             reference = requirements[item.id]['reference_file_id']
             if not product_file or product_file.type != product.modality:
@@ -217,10 +336,10 @@ class CanvasPostChecks:
         return items, requirements, reason
 
     async def preview(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
-                      check_model_id: str | None = None) -> CanvasPostCheckPreview:
+                      check_model_id: str | None = None, quality: CanvasQualityCategory | None = None) -> CanvasPostCheckPreview:
         """Show the pinned historical product and estimated calls without executing a model."""
         canvas = await self.checks.store.get(canvas_id)
-        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id)
+        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id, quality=quality)
         return preview
 
     async def run(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
@@ -231,7 +350,7 @@ class CanvasPostChecks:
         if canvas.revision != request.expected_revision:
             raise diagnostic('CHECK_BASIS_CHANGED', '验收卡修订已变，请重新确认产物', target, status=409, blocks=['check'])
         card, preview, requirements, model = await self._prepare(
-            canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True)
+            canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True, quality=request.quality)
         if preview.basis.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '产物版本与检查依据不一致', target, status=409, blocks=['check'])
         if request.item_id is not None and not any(item.id == request.item_id and item.availability == 'ready'
@@ -242,31 +361,35 @@ class CanvasPostChecks:
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
-    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None, automatic=False, repair_id=None):
+    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None, repair_id=None):
         """Create a fixed product report and admit its grouped tasks atomically."""
         selected, omitted = select_check_items(preview.items, item_id)
         if not preview.items:
             omitted.append(CanvasCheckOmission(item_id=PRODUCT_TEXT_CATEGORY, label=PRODUCT_TEXT_LABEL,
                 source_card_id=preview.basis.target_card_id, status='unavailable', reason=preview.reason))
-        retained = [item for item in preview.items if item.standard and item.enabled and item.availability == 'unavailable']
+        retained = [item for item in preview.items if (item.standard or item.label == QUALITY_REVIEW)
+                    and item.enabled and item.availability == 'unavailable']
+        content = preview.content if isinstance(preview, CanvasContentCheckPreview) else None
+        product = None if content else preview.product
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),
-            scope='item' if item_id is not None else 'all', basis=preview.basis, product=preview.product,
+            scope='item' if item_id is not None else 'all', basis=preview.basis, product=product, content=content,
             items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
-            configuration=check_configuration(card, product=True, automatic=automatic),
-            enabled_item_ids=[item.id for item in preview.items if item.enabled], automatic=automatic)
+            configuration=check_configuration(card, product=True),
+            enabled_item_ids=[item.id for item in preview.items if item.enabled])
         tasks = {}
-        if selected and model and preview.product.modality == 'text':
-            task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
-                target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
-                provider_id=None if automatic else model.provider_id, expected_target_version=preview.revision, snapshot={
-                    'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
-                    'observation': {
-                        'requirements': [requirements[item.id] for item in selected],
-                        'output_text': preview.product.text,
-                        'incomplete': preview.product.generation_status != 'succeeded',
-                    },
-                })
-            tasks = {item.id: task.id for item in selected}
+        if selected and model and (content or product).modality == 'text':
+            for _, group in _product_groups(content or product, selected, requirements, model):
+                task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
+                    target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
+                    provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
+                        'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
+                        'observation': {
+                            'requirements': group,
+                            'output_text': content.text if content else product.text,
+                            'incomplete': product is not None and product.generation_status != 'succeeded',
+                        },
+                    })
+                tasks.update((row['item_id'], task.id) for row in group)
         elif selected and model:
             tasks = await self._submit_visual(report, selected, requirements, model, preview.revision)
         report.executions = [CanvasCheckExecution(item_id=item.id, status='queued') for item in selected if item.id in tasks]
@@ -275,22 +398,22 @@ class CanvasPostChecks:
 
     async def _submit_visual(self, report, selected, observations, model, revision):
         """Store actual file identities and a private model route before Worker reads bytes."""
-        product = report.product
+        product = report.content or report.product
         tasks = {}
-        for (edge, reference_id), requirements in visual_check_groups(selected, observations).items():
+        for (edge, reference_id), requirements in _product_groups(product, selected, observations, model):
             inputs = [('check_product', 0, product.file_id)]
             if reference_id:
                 inputs.append(('check_reference', 0, reference_id))
             observation = {'file_id': product.file_id, 'modality': product.modality, 'frame_edge': edge,
                            'reference_file_id': reference_id, 'requirements': requirements,
-                           'incomplete': product.generation_status != 'succeeded'}
+                           'incomplete': report.product is not None and product.generation_status != 'succeeded'}
             category, title = VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_LABEL
             if edge == VIDEO_SEQUENCE:
                 category, title = VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_LABEL
                 observation['sampling_fps'] = VIDEO_SAMPLE_FPS
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=title,
-                provider_id=None if report.automatic else model.provider_id, expected_target_version=revision, snapshot={
+                provider_id=model.provider_id, expected_target_version=revision, snapshot={
                     'check_category': category, 'execution_config': model.model_dump(mode='json'),
                     'observation': observation,
                 }, inputs=inputs)

@@ -93,6 +93,7 @@ async def test_sound_text_classifier_needs_real_source_evidence_and_uses_frozen_
         assert calls[1]['capabilities']['audio_switch'] == {'declaration': 'unknown', 'connected': False}
         original = (await runtime.client.get(append_canvas_path(checks, f'/reports'))).json()['data'][-1]
         response = await runtime.client.post(append_canvas_path(checks, f"/reports/{original['id']}/recheck"), json={
+            'request_id': 'recheck',
             'item_id': original['items'][0]['id'], 'clarification': '根据原文字核对输出声轨开关',
         })
         assert response.status_code == 200, response.text

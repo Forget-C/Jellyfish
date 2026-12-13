@@ -8,6 +8,7 @@ from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointProduct, Can
 from app.schemas.generation_canvas import AcceptanceRequirement
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.errors import diagnostic
+from app.services.generation_canvas.material_checks import review_materials
 from app.services.generation_canvas.post_checks import QUALITY_REVIEW
 
 
@@ -24,10 +25,13 @@ async def issue_context(db, canvas, issue, context):
     if report.joint_products and item:
         index = report.items.index(item)
         targets = {p.source.card_id for p in report.joint_products[index:index + 2]}
+    if report.materials:
+        targets = {entry.source.card_id for entry in report.materials if entry.result_set_id}
     if not item or not result or result.outcome == 'conforming' or target not in targets:
         raise invalid
     return {**issue.model_dump(), 'target_id': target, 'requirement': item.requirement,
-            'finding': result.model_dump(mode='json')}
+            'finding': result.model_dump(mode='json'),
+            'materials': [row.model_dump(mode='json', include={'token', 'source', 'result_set_id'}) for row in report.materials]}
 
 
 async def record_repair(db, turn, *, groups=(), state=None, revision=None):
@@ -63,7 +67,7 @@ async def record_repair(db, turn, *, groups=(), state=None, revision=None):
 async def review_repair(service, canvas_id, card_id, report_id, repair_id, body):
     """只接收用户点选的变更后新产物。接缝复验时保留另一侧原始产物。"""
     canvas = await service.checks.store.get(canvas_id, lock=True)
-    row = await service.checks.report_row(canvas_id, card_id, report_id)
+    row = await service.checks.followup_report(canvas_id, report_id)
     original, = await service.checks.read_reports([row])
     link = next((entry for entry in original.repairs if entry.id == repair_id), None)
     invalid = diagnostic('CHECK_REPAIR_UNAVAILABLE', '请选择已应用修改后对应目标的新产物',
@@ -75,7 +79,12 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
                and row.revision >= link.applied_revision and row.generation_status == 'succeeded' for row in products):
         raise invalid
     item = next(item for item in original.items if item.id == link.item_id)
-    if original.joint_products:
+    context = service.checks.followup_context(canvas, card_id, original, item)
+    if original.materials:
+        if body.joint_side:
+            raise invalid
+        review = await review_materials(service.post_checks, canvas, context, card_id, original, item, link, body)
+    elif original.joint_products:
         index = original.items.index(item)
         pair = original.joint_products[index:index + 2]
         side = int(body.joint_side == 'right')
@@ -84,8 +93,8 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
         refs = [CanvasJointProduct(run_id=p.run_id, node_id=p.node_id, position=p.position) for p in pair]
         refs[side] = CanvasJointProduct(run_id=body.run_id, node_id=body.node_id, position=body.position)
         request = CanvasJointRequest(products=refs, check_model_id=body.check_model_id)
-        preview = await service.joint.preview_joint(canvas_id, link.target_id, request)
-        review = await service.joint.run_joint(canvas_id, link.target_id, CanvasJointRun(**request.model_dump(),
+        preview = await service.joint.preview_joint(canvas_id, card_id, request)
+        review = await service.joint.run_joint(canvas_id, card_id, CanvasJointRun(request_id=body.request_id, **request.model_dump(),
             basis_hash=preview.basis_hash, expected_calls=body.expected_calls), repair_id=link.id)
     else:
         if body.joint_side:
@@ -99,7 +108,7 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
             focus = AcceptanceRequirement(id=link.id, stage='post', source='原问题复验',
                 content=(item.requirement or finding.message)[:16000], scope=item.standard.scope if item.standard else '',
                 importance=item.standard.importance if item.standard else 'required')
-        card, preview, requirements, model = await service.post_checks._prepare(canvas, link.target_id,
+        card, preview, requirements, model = await service.post_checks._prepare(canvas, card_id,
             body.run_id, body.node_id, body.position, check_model_id=body.check_model_id, lock_files=True, focus=focus)
         if preview.estimated_calls != body.expected_calls:
             raise diagnostic('CHECK_REPAIR_UNAVAILABLE', preview.items[0].reason or '该产物无法按原问题复验',

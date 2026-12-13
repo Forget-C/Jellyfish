@@ -86,7 +86,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatO
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
-    AUTO_CHECK_DISPATCH, CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
+    CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
 )
 
 logger = logging.getLogger(__name__)
@@ -338,10 +338,6 @@ class TaskWorker:
                     if task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self.sessions, task)
-                    elif task.kind == AUTO_CHECK_DISPATCH:
-                        from app.services.generation_canvas.automatic_checks import dispatch_automatic_checks
-                        async with self.sessions.begin() as db:
-                            await dispatch_automatic_checks(db, task)
                     else:
                         await self._text(task)
                     return
@@ -392,9 +388,8 @@ class TaskWorker:
                 if current is not None and not detached_storyboard and not (
                         current.execution_mode == "remote" and current.provider_task_id):
                     service = TaskService(db)
-                    requeued = current.kind == AUTO_CHECK_DISPATCH and await service.requeue_automatic_dispatch(task_id)
-                    if current.kind == 'directing_storyboard':
-                        requeued = await service.requeue_storyboard(task_id, worker_id=self.worker_id)
+                    requeued = current.kind == 'directing_storyboard' and await service.requeue_storyboard(
+                        task_id, worker_id=self.worker_id)
                     if not requeued and not await service.mark_provider_submission_unknown(task_id):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
@@ -1499,7 +1494,11 @@ class TaskWorker:
         snapshot = task.input_snapshot
         observation = snapshot['observation']
         category = snapshot.get('check_category', 'P01')
-        if category == 'joint':
+        if category == 'materials':
+            from app.services.generation_canvas.material_checks import observe_materials
+            results = await observe_materials(self.sessions, task, await self._frozen_text_model(task))
+            result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results else None
+        elif category == 'joint':
             from app.services.generation_canvas.joint_evidence import observe_joint
             item = await observe_joint(self.sessions, task, await self._frozen_text_model(task))
             result = item.model_dump(mode='json') if item is not None else None

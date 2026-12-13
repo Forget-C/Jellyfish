@@ -33,7 +33,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
             allowed = canvas_card_models()
             for item in raw_document['cards']:
                 if isinstance(item, dict) and isinstance(item.get('type'), str) and item['type'].startswith('direction.') and item['type'] not in allowed:
-                    raise diagnostic('CARD_TYPE_NOT_ALLOWED', '当前目录不支持此设计卡，请使用文本、镜头或验收要求卡',
+                    raise diagnostic('CARD_TYPE_NOT_ALLOWED', '当前目录不支持此设计卡，请刷新并改用文本、镜头或验收卡',
                                      {'card_id': item.get('id')}) from exc
         error = exc.errors()[0]
         raise diagnostic('INVALID_DOCUMENT', error['msg'], {'canvas_id': canvas_id, 'path': list(error['loc'])}) from exc
@@ -66,7 +66,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     previous_cards = {card['id']: card for card in canvas.document.get('cards', [])}
     object_names = {}
     object_ids = set()
-    from app.schemas.generation_canvas import ObjectDescriptionCard, NamedImageReferenceCard
+    from app.schemas.generation_canvas import LegacyCriterion, ObjectDescriptionCard, NamedImageReferenceCard
     for card in document.cards:
         if not isinstance(card, ObjectDescriptionCard):
             continue
@@ -87,6 +87,10 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     history = CanvasHistoricalContent(db, project_id)
     for card in document.cards:
         previous = previous_cards.get(card.id)
+        if isinstance(card, CheckCard):
+            old = (previous or {}).get('legacy_criterion')
+            if card.legacy_criterion != (LegacyCriterion.model_validate(old) if old is not None else None):
+                raise diagnostic('IMMUTABLE_CRITERION_HISTORY', '旧验收要求卡来源与限制只供回看', {'card_id': card.id})
         await history.validate_origin(canvas_id, card, previous, (canvas.detached_proofs or {}).get(card.id))
         validate_video_frame_origin(canvas_id, card, previous)
     validate_graph(document, previous_document)
@@ -109,13 +113,19 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
             (binding.source, binding.id, ['input_bindings', binding.id]) for binding in getattr(receiver, 'input_bindings', [])]
         from app.services.generation_canvas.design_references import design_field_references
         references.extend((ref.source, ref.id, path) for ref, _, path in design_field_references(receiver))
+        if isinstance(receiver, CheckCard):
+            references.extend((ref.source, ref.id, ['acceptance_requirements', item.id, 'document', 'segments', ref.id])
+                              for item in receiver.acceptance_requirements if item.document
+                              for ref in item.document.segments if ref.kind == 'reference')
         if isinstance(receiver, NamedImageReferenceCard) and receiver.name_binding:
             references.append((receiver.name_binding, 'name', ['name_binding']))
         if isinstance(receiver, NamedImageReferenceCard) and receiver.image_binding and receiver.image_binding.source:
             references.append((receiver.image_binding.source, 'image', ['image_binding']))
         for source, reference_id, path in references:
-            def same_source(edge, identity=source, target_id=receiver.id):
-                return edge.source_card == identity.card_id and edge.source_port == identity.port_id and edge.target_card == target_id
+            # 验收要求引用的实际输出与上游卡通过整卡观察端口关联。
+            port = 'check_basis' if isinstance(receiver, CheckCard) else source.port_id
+            def same_source(edge, source_id=source.card_id, source_port=port, target_id=receiver.id):
+                return edge.source_card == source_id and edge.source_port == source_port and edge.target_card == target_id
 
             was_connected = any(same_source(edge) and edge.includes_position(source.position)
                                 for edge in previous_document.edges)
@@ -163,9 +173,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         # 视频来源只建立候选，端点及用途相容性已由 validate_graph 校验。
         if edge.source_port == 'video' and isinstance(by_id[edge.target_card], VideoModelCard):
             continue
-        # 验收是画布关系，无需生成模型支持该端口。
-        if edge.target_port == 'acceptance_basis':
-            continue
         if pair not in previous_pairs or (previous_scope and _expands_result_scope(previous_scope, edge.result_scope)):
             new_pairs.setdefault(pair, []).append(edge)
     capabilities = {}
@@ -202,8 +209,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         models = {card.id for card in document.cards if isinstance(card, ModelCard)}
         published = {card_id: values for card_id, values in published.items() if card_id in models}
         from app.services.generation_canvas.narrative import validate_narrative_relations
-        from app.services.generation_canvas.guidance import validate_guidance_relations
-        validate_guidance_relations(document, canvas.document)
         validate_narrative_relations(document, published, canvas.document, context=context)
     # Validate all replacements before releasing existing protection in this transaction.
     for card in document.cards:

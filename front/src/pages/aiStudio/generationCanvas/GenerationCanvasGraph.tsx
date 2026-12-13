@@ -10,7 +10,7 @@ import { CardIssueIndicator } from './CardIssueIndicator'
 import { diagnosticAssociation, diagnosticEdgeId, diagnosticRelatedCards, isWholeCardDiagnostic } from './canvasRelationNavigation'
 import { AssociationInspectionContext } from './CanvasAssociations'
 import { CheckCardIssues } from './CheckCardIssues'
-import { diagnosticCardAction, diagnosticControl, diagnosticDesignField, duplicateDesignName, type CanvasInspectTarget } from './canvasDiagnosticNavigation'
+import { diagnosticCardAction, diagnosticControl, diagnosticDesignField, type CanvasInspectTarget } from './canvasDiagnosticNavigation'
 import type { CanvasDiagnostic } from '../../../services/generated'
 import { CheckCardFace } from './CheckCardFace'
 import { designMediaSourcePorts } from './designSources'
@@ -28,7 +28,7 @@ import { GenerationCanvasBrowse, type CanvasDisplayFilter } from './GenerationCa
 import type { ImageContentCard } from '../../../services/generated'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent, ReactNode, SetStateAction } from 'react'
-import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined, AppstoreOutlined } from '@ant-design/icons'
+import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined } from '@ant-design/icons'
 import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
@@ -114,7 +114,7 @@ export interface CanvasModelCardActionContext {
 }
 
 /** 独立画布编辑适配：候选关系与文档持久化，几何沿用公共布局缓存。 */
-function GenerationCanvasGraphContent({ contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: string; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
+function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { refreshForLink?: () => Promise<boolean>; assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: ReactNode; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
   const uiText = useUiText()
   const promptEditing = useContext(PromptEditingActiveContext)
   const [outputAction,setOutputAction] = useState<{mode:'cover'|'download';outputs:DownloadOutput[]}>()
@@ -228,7 +228,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
-  const [invalidRequirementNames, setInvalidRequirementNames] = useState<Set<string>>(() => new Set())
   const [sourceTarget, setSourceTarget] = useState<string>()
   const [uploadSource, setUploadSource] = useState<string>()
   const [processorReplacement, setProcessorReplacement] = useState<{ previousId: string; edge: GenerationEdge; position?: number }>()
@@ -507,7 +506,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       redo: () => layout.applyArrangement(after),
     })
   }
-  const layoutAction = <WorkbenchIconButton label={uiText("整理布局")} variant="quiet" icon={<AppstoreOutlined />} disabled={arrangeDisabled} onClick={arrangeLayout} />
   const movementHost = useRef({ layout, history })
   movementHost.current = { layout, history }
   const [movement] = useState(() => createMoveTransaction({
@@ -750,7 +748,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       : updateStoryboardReference(current, next, operations, card => suppliedCapability ?? capability(card))
     if (!result.document) { setReason(result.reason); return false }
     edit(result.document)
-    if (invalidRequirementNames.has(next.id) && next.type === 'direction.criterion' && 'name' in next && next.name?.trim() && reason === '请先填写验收要求名称') setReason('')
     return true
   }
   const selectModel = async (cardId: string, modelId: string, source?: 'system-default') => {
@@ -816,6 +813,12 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     finally { preparingModelCard.current = undefined; if (mounted.current) setPreparingModel(undefined) }
   }
   const showProtection = (protection: NonNullable<ReturnType<typeof referenceProtection>>) => {
+    const blocker = protection.blockers.find(item => item.requirementId)
+    if (blocker) {
+      navigateInspection.current(blocker.cardId, { cardId: blocker.cardId, serial: Date.now(),
+        diagnostic: { path: ['acceptance_requirements', blocker.requirementId], segment_id: blocker.referenceId } })
+      return
+    }
     setReason(protection.message); setDetailId(protection.cardId)
     const card = window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(protection.cardId)}"]`)
     const segment = card?.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(protection.segmentId)}"]`)
@@ -920,7 +923,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const card = (type === 'content.text' || type === 'content.basis') ? { id: crypto.randomUUID(), type, type_version: 1, text: '' }
       : ['content.character', 'content.prop', 'content.costume', 'content.place'].includes(type) ? { id: crypto.randomUUID(), type, type_version: 1, object_id: null, name: '', category: type.split('.')[1], text: '', source_locator: '' }
       : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [], scope: {} }
-      : type === 'direction.criterion' ? { id: crypto.randomUUID(), type, criterion_id: crypto.randomUUID(), name: '', scope: {} }
       : type.startsWith('reference.') ? { id: crypto.randomUUID(), type, type_version: 2, name: '', angle: '正面' }
       : type.startsWith('processor.') ? { id: crypto.randomUUID(), type, type_version: 1 }
       : type === 'review.check' ? { id: crypto.randomUUID(), type, type_version: 1, disabled_items: [] }
@@ -1113,10 +1115,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const first = options[0] || connectionOptions(source, targetId)[0]
     return first ? check(first, result?.source.position) || '没有兼容的接收用途' : '此卡没有兼容的接收用途'
   }
-  const showConnectionIssue = (message: string, sourceId: string) => {
-    setReason(message)
-    if (message === '请先填写验收要求名称') setInvalidRequirementNames(previous => new Set(previous).add(sourceId))
-  }
   /** 替代拖线的入口，复用来源兼容与能力校验，唯一独立用途随连接生效。 */
   const startAccessibleConnection = (card: string, side: ConnectionSide, trigger: HTMLElement) => {
     if (readonly) return
@@ -1131,7 +1129,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const existing = existingSource(sourceId || option.source_card, option.target_card)
     if (existing) { selectEdge(existing.id, undefined, result?.source); setReason(uiText("该来源已连接")); return }
     const issue = check(option, position)
-    if (issue) { showConnectionIssue(issue, option.source_card); return }
+    if (issue) { setReason(issue); return }
     const edge = { ...option, id: crypto.randomUUID() }
     const target = latest.current.cards?.find(card => card.id === edge.target_card)
     if (target?.type?.startsWith('processor.')) {
@@ -1207,7 +1205,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   }
   connectionActions.current = {
     options: compatibleOptions,
-    issue: (source, target) => showConnectionIssue(connectionFailure(source, target), source),
+    issue: (source, target) => setReason(connectionFailure(source, target)),
     commit: submitConnection,
     end: () => {
       if (connectionTrigger.current?.isConnected && (desktop || !detailId)) connectionTrigger.current.focus({ preventScroll: true })
@@ -1266,7 +1264,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const members = sourceConnectionEdges(latest.current, edge)
     const result = resultPosition === undefined ? operations.disconnect(latest.current, edge) : operations.disconnectResult(latest.current, edge, resultPosition)
     if (!result.document) {
-      setReason(result.reason)
+      if (result.protection?.requirementId) showProtection(result.protection)
+      else setReason(result.reason)
       return
     }
     edit(result.document)
@@ -1527,7 +1526,9 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const targetPort = key === 'video' && card.type === 'model.video' ? 'base_video' : key
     const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: targetPort }
     if (connectDocument(next, edge, capability(card))) setUploadSource(source.id)
-  } }}><WorkbenchIconButton label={isReferenceDesign(card) ? uiText("添加设计来源") : uiText("添加模型来源")} icon={<PlusOutlined />} disabled={readonly} /></Dropdown>
+  } }}>{card.type === 'direction.shot'
+    ? <Button variant="quiet" className="shot-add-reference" disabled={readonly}>{uiText("添加参考")}</Button>
+    : <WorkbenchIconButton label={isReferenceDesign(card) ? uiText("添加设计来源") : uiText("添加模型来源")} icon={<PlusOutlined />} disabled={readonly} />}</Dropdown>
   const resultSource = openedResult && cards.find(card => card.id === openedResult.output.source.card_id)
   const resultDetail = openedResult && openedResult.id === detailId && resultSource && 'show_result_cards' in resultSource
     && resultSource.show_result_cards && !hidden.has(resultSource.id)
@@ -1549,52 +1550,25 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         : source?.fieldId ? { fieldId: source.fieldId, serial: source.serial } : designFieldTarget?.cardId === detailCard.id ? designFieldTarget : undefined
       const EditorContainer = CanvasCardEditor
       const DetailRenderer = rendererRegistry[detailCard.type || 'content.text']
-      const observedTarget = detailCard.type === 'review.check'
-        ? document.edges?.find(edge => edge.target_card === detailCard.id && edge.target_port === 'check_basis')?.source_card
-        : undefined
-      const observedNode = observedTarget && runtime?.nodes[observedTarget]
-      const automaticCheckRunId = observedNode && observedNode.status === 'succeeded'
-        && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
       const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
         : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' ? modelDefaults?.default_video_model_id : undefined
       const selectedModelId = 'model_id' in detailCard ? detailCard.model_id : undefined
       const longForm = isCheck
-      const showEditorStatus = !(isCheck || isReferenceDesign(detailCard)) || !['修改尚未保存', '正在保存修改'].includes(editingStatus || '')
       return <AssociationInspectionContext.Provider key={detailCard.id} value={{
         request: associationRequest,
-      }}><EditorContainer sourceFocus={source} diagnosticFocus={control?.selector && diagnosticTarget ? { selector: control.selector, serial: diagnosticTarget.serial } : undefined} editableTitle={isReferenceDesign(detailCard) && 'name' in detailCard} typeLabel={cardTitles[detailCard.type || 'content.text']} onReveal={revealEditor} suppressed={detailsSuppressed || creationView.current?.cardId === detailCard.id} cardType={detailCard.type} focusLayout={isDescriptionCard(detailCard) || detailCard.type?.startsWith('reference.') || detailCard.type?.startsWith('model.') || focusCardTypes.includes(detailCard.type || '')} modality={cardDefinitions[detailCard.type || '']?.modality} material={isDescriptionCard(detailCard) || detailCard.type?.startsWith('model.') || detailCard.type?.startsWith('reference.')} forceModal={sourceStack || isCheck || detailCard.type?.startsWith('direction.')} layoutAction={sourceStack ? undefined : layoutAction} longForm={longForm} key={detailCard.id} anchor={window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(detailCard.id)}"]`)} layoutKey={`${transform.x}:${transform.y}:${transform.scale}:${JSON.stringify(point(detailCard.id))}`} expandRequest={expandRequest?.id === detailCard.id ? expandRequest.serial : undefined} title={('name' in detailCard && detailCard.name) || cardTitles[detailCard.type || 'content.text'] || uiText("卡片详情")} status={detailReadonly ? '只读' : showEditorStatus ? editingStatus : undefined} open={detailCard.id === detailId && (sourceStack || !stackFor(detailCard.id))} onClose={() => { if (promptEditing) return; setSourceFocus(current => current?.cardId === detailCard.id ? undefined : current); setDesignFieldTarget(undefined); setDetailId(current => current === detailCard.id ? undefined : current) }} trigger={detailTrigger}>
+      }}><EditorContainer sourceFocus={source} diagnosticFocus={control?.selector && diagnosticTarget ? { selector: control.selector, serial: diagnosticTarget.serial } : undefined} editableTitle={isReferenceDesign(detailCard) && 'name' in detailCard} typeLabel={cardTitles[detailCard.type || 'content.text']} onReveal={revealEditor} suppressed={detailsSuppressed || creationView.current?.cardId === detailCard.id} cardType={detailCard.type} focusLayout={isDescriptionCard(detailCard) || detailCard.type?.startsWith('reference.') || detailCard.type?.startsWith('model.') || focusCardTypes.includes(detailCard.type || '')} modality={cardDefinitions[detailCard.type || '']?.modality} material={isDescriptionCard(detailCard) || detailCard.type?.startsWith('model.') || detailCard.type?.startsWith('reference.')} forceModal={sourceStack || isCheck || detailCard.type?.startsWith('direction.')} longForm={longForm} key={detailCard.id} anchor={window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(detailCard.id)}"]`)} layoutKey={`${transform.x}:${transform.y}:${transform.scale}:${JSON.stringify(point(detailCard.id))}`} expandRequest={expandRequest?.id === detailCard.id ? expandRequest.serial : undefined} title={('name' in detailCard && detailCard.name) || cardTitles[detailCard.type || 'content.text'] || uiText("卡片详情")} status={detailReadonly ? uiText('只读') : editingStatus} open={detailCard.id === detailId && (sourceStack || !stackFor(detailCard.id))} onClose={() => { if (promptEditing) return; setSourceFocus(current => current?.cardId === detailCard.id ? undefined : current); setDesignFieldTarget(undefined); setDetailId(current => current === detailCard.id ? undefined : current) }} trigger={detailTrigger}>
         {!sourceStack && !desktop && !isReferenceDesign(detailCard) && !isDescriptionCard(detailCard) && !detailCard.type?.startsWith('model.') && !detailCard.type?.startsWith('reference.') && !focusCardTypes.includes(detailCard.type || '') && detailCard.type !== 'review.check' && <Space wrap><Button onClick={() => setActiveCategory('基础卡')}>{uiText("卡片")}</Button><Button disabled={readonly} onClick={event => startAccessibleConnection(detailCard.id, 'right', event.currentTarget)}>{uiText("连接到…")}</Button></Space>}
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
-          onLinkShot={shotId => {
-            const current = latest.current
-            const shot = current.cards?.find(item => item.id === shotId)
-            if (!shot || !('productions' in shot) || detailReadonly) return
-            // 操作时只补齐直接关联，整批校验成功后写入一次撤销历史。
-            let next = current
-            for (const item of shot.productions || []) {
-              const result = operations.connect(next, { id: crypto.randomUUID(), source_card: detailCard.id,
-                source_port: 'criterion', target_card: item.model_card_id, target_port: 'acceptance_basis' })
-              if (!result.document) { setReason(result.reason); return }
-              next = result.document
-            }
-            if (next !== current) edit(next)
-          }}
-          onAcceptanceToggle={(sourceId, enabled) => {
-            const current = latest.current
-            const edge = current.edges?.find(item => item.target_card === detailCard.id && item.source_card === sourceId && item.target_port === 'acceptance_basis')
-            if (!enabled && edge) edit(rules.disconnect(current, edge.id))
-            if (enabled && !edge) connectDocument(current, { id: crypto.randomUUID(), source_card: sourceId, source_port: 'criterion', target_card: detailCard.id, target_port: 'acceptance_basis' })
-          }}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
           models={checkModels} onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
           modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
-          automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}
+          capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}
           runDisabled={sourceStack || runtime?.disabled || pendingModelAssignments.current.has(detailCard.id)}
           onPrecheck={sourceStack ? undefined : () => { if (!pendingModelAssignments.current.has(detailCard.id)) runtime?.precheck(detailCard.id) }}
           sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
@@ -1775,7 +1749,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       {multiSelectMode && <><Button onClick={() => setMultiSelectMode(false)}>{uiText("完成选择")}</Button><Button onClick={clearSelection}>{uiText("退出多选")}</Button></>}
     </div>}
     <div className="canvas-bottom-right generation-bottom-right">
-      {(reason || storageError) && <div role="status" className="canvas-status-host">{storageError ? uiText("布局本地保存失败：{{storageError}}", { storageError }) : reason === '请先填写验收要求名称' ? uiText(reason) : reason}</div>}
+      {(reason || storageError) && <div role="status" className="canvas-status-host">{storageError ? uiText("布局本地保存失败：{{storageError}}", { storageError }) : reason}</div>}
       {contentHistory}
     </div>
     <div ref={viewport.surface} {...viewport.surfaceProps} className={`generation-surface${spaceHeld ? ' generation-surface-pan-ready' : ''}`} aria-label={uiText("生成画布视口")}
@@ -1972,7 +1946,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         })}
         {cards.map(card => {
           const showCard = isCardVisible(card.id)
-          // 隐藏的检查卡仍保留会话，接收自动检查事件。
+          // 隐藏的检查卡仍保留会话，跟踪已受理的检查。
           if (!showCard && card.type !== 'review.check') return null
           const size = cardSizes[card.id]
           const designSizing = designHeightBands(card.type) ? designSizes.sizing(card.id) : undefined
@@ -1989,11 +1963,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const visualDesign = isReferenceDesign(card)
           const issues = (diagnostics || []).filter(issue => issue.target.card_id === card.id)
           const sources = [...(sourceItems[card.id] || []), ...(modelCardSources?.(card, document) || [])]
-          const hasNameIssue = issues.some(issue => Array.isArray(issue.target.path) && issue.target.path.length === 1 && issue.target.path[0] === 'name')
-          const requiresName = invalidRequirementNames.has(card.id) && card.type === 'direction.criterion' && (!('name' in card) || !card.name?.trim())
-          if (!hasNameIssue && (requiresName || duplicateDesignName(card, cards))) {
-            issues.push({ code: 'DESIGN_NAME', message: requiresName ? uiText("请先填写验收要求名称") : uiText("该名称已被同类型卡片使用，请使用其他名称"), target: { card_id: card.id, path: ['name'] }, blocks: [] })
-          }
           const openCheck = (trigger: HTMLElement) => { setSelected([card.id]); setSelectedEdgeId(undefined); setDetailTrigger(trigger); setDetailId(card.id) }
           const cardNode = !showCard ? null : <CardShell menu={cardMenuId === card.id} onMenuChange={open => setCardMenuId(open ? card.id : undefined)} onContextActions={trigger => openCardContext(card.id, trigger)} key={`${document.id}:${card.id}`} id={card.id} type={card.type} displayTitle={document.display_titles?.[`card:${card.id}`]} onRename={value => renameCard(`card:${card.id}`, value)} name={'name' in card ? card.name : undefined} title={cardTitles[card.type || 'content.text']} contextKey={document.id} point={point(card.id)}
             issueIndicator={card.type === 'review.check' ? <CheckCardIssues diagnostics={issues} onOpen={openCheck} /> : issues.length > 0 && <CardIssueIndicator issues={issues} actionFor={issue => diagnosticCardAction(card, issue.target, cardDefinitions[card.type || '']?.fields || [])}
@@ -2038,14 +2007,32 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
                 precheck: trigger => void precheckFromCard(card.id, trigger) })} />}
           </CardShell>
           if (card.type !== 'review.check') return cardNode
-          const observedTarget = edges.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
-          const observedNode = observedTarget ? runtime?.nodes[observedTarget] : undefined
           return <CheckCardSession key={`${document.id}:${card.id}`} card={card} document={document} projectId={(document.project_id || '')}
-            onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
+            disconnectTarget={id => {
+              const edge = latest.current.edges?.find(item => item.source_card === id && item.target_card === card.id && item.target_port === 'check_basis')
+              if (!readonly && edge) removeEdge(edge)
+            }}
+            linkShotTargets={async shotId => {
+              if (readonly || !refreshForLink || !await refreshForLink()) return uiText('请核对最新画布后重新确认')
+              const current = latest.current
+              if (current !== document) return uiText('请核对最新画布后重新确认')
+              const shot = current.cards?.find(row => row.id === shotId && row.type === 'direction.shot')
+              if (!shot || !('productions' in shot)) return uiText('请核对最新画布后重新确认')
+              const linked = new Set(current.edges?.filter(edge => edge.target_card === card.id && edge.target_port === 'check_basis').map(edge => edge.source_card))
+              let next = current
+              for (const { model_card_id: id } of shot.productions || []) {
+                if (linked.has(id)) continue
+                const result = operations.connect(next, { id: crypto.randomUUID(), source_card: id, source_port: 'check_basis', target_card: card.id, target_port: 'check_basis' })
+                if (!result.document) return result.reason || uiText('暂时无法关联')
+                next = result.document
+              }
+              if (next !== current) edit(next)
+              return ''
+            }}
+            onUndoDesign={history?.canUndo && !readonly ? history.undo : undefined} onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
             documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
-            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}
-            automaticCheckRunId={observedNode?.status === 'succeeded' && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined}>
+            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}>
             {cardNode}{renderEditor(card)}
           </CheckCardSession>
         })}
@@ -2077,7 +2064,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       status={resultDetail.output.basis_current === false ? '只读 · 依据已变' : '只读'}
       anchor={window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(resultsById.has(resultDetail.id) ? resultDetail.id : resultDetail.output.source.card_id)}"]`)}
       layoutKey={`${transform.x}:${transform.y}:${transform.scale}:${JSON.stringify(point(resultDetail.id))}`}
-      onReveal={revealEditor} suppressed={detailsSuppressed} trigger={detailTrigger} layoutAction={layoutAction}
+      onReveal={revealEditor} suppressed={detailsSuppressed} trigger={detailTrigger}
       cardType={`content.${resultDetail.output.modality}`} modality={resultDetail.output.modality}
       focusLayout={focusCardTypes.includes(`content.${resultDetail.output.modality}`)}
       onClose={() => { setOpenedResult(undefined); setDetailId(undefined) }}>

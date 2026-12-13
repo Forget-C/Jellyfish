@@ -9,6 +9,7 @@ import type { ApiResponse_CanvasCatalog_ } from '../models/ApiResponse_CanvasCat
 import type { ApiResponse_CanvasCheckPreview_ } from '../models/ApiResponse_CanvasCheckPreview_';
 import type { ApiResponse_CanvasCheckReportRead_ } from '../models/ApiResponse_CanvasCheckReportRead_';
 import type { ApiResponse_CanvasCompiledInput_ } from '../models/ApiResponse_CanvasCompiledInput_';
+import type { ApiResponse_CanvasContentCheckPreview_ } from '../models/ApiResponse_CanvasContentCheckPreview_';
 import type { ApiResponse_CanvasDraftSaved_ } from '../models/ApiResponse_CanvasDraftSaved_';
 import type { ApiResponse_CanvasFileExportReady_ } from '../models/ApiResponse_CanvasFileExportReady_';
 import type { ApiResponse_CanvasFilePage_ } from '../models/ApiResponse_CanvasFilePage_';
@@ -28,6 +29,7 @@ import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved
 import type { ApiResponse_CanvasSnapshot_ } from '../models/ApiResponse_CanvasSnapshot_';
 import type { ApiResponse_CanvasStreamConnection_ } from '../models/ApiResponse_CanvasStreamConnection_';
 import type { ApiResponse_ImageContentCard_ } from '../models/ApiResponse_ImageContentCard_';
+import type { ApiResponse_list_CanvasBatchEntry__ } from '../models/ApiResponse_list_CanvasBatchEntry__';
 import type { ApiResponse_list_CanvasCheckProduct__ } from '../models/ApiResponse_list_CanvasCheckProduct__';
 import type { ApiResponse_list_CanvasCheckReportRead__ } from '../models/ApiResponse_list_CanvasCheckReportRead__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -35,6 +37,7 @@ import type { ApiResponse_PaginatedData_CanvasSummary__ } from '../models/ApiRes
 import type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from '../models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 import type { CanvasAssistantApprovalSetting } from '../models/CanvasAssistantApprovalSetting';
 import type { CanvasAssistantModelSelection } from '../models/CanvasAssistantModelSelection';
+import type { CanvasBatchRun } from '../models/CanvasBatchRun';
 import type { CanvasCheckRecheckRequest } from '../models/CanvasCheckRecheckRequest';
 import type { CanvasCheckRequest } from '../models/CanvasCheckRequest';
 import type { CanvasCreate } from '../models/CanvasCreate';
@@ -1046,11 +1049,13 @@ export class StudioGenerationCanvasesService {
     public static canvasCheckPreview({
         canvasId,
         cardId,
+        targetCardId,
         checkModelId,
         projectId = '',
     }: {
         canvasId: string,
         cardId: string,
+        targetCardId?: (string | null),
         checkModelId?: (string | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasCheckPreview_> {
@@ -1062,6 +1067,7 @@ export class StudioGenerationCanvasesService {
                 'card_id': cardId,
             },
             query: {
+                'target_card_id': targetCardId,
                 'check_model_id': checkModelId,
                 'project_id': projectId,
             },
@@ -1090,6 +1096,80 @@ export class StudioGenerationCanvasesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/runs',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
+                422: `Unprocessable Entity`,
+            },
+        });
+    }
+    /**
+     * Preview Check Batch
+     * 按阶段列出逐份验收材料、实际依据、可用性与预计调用。
+     * @returns ApiResponse_list_CanvasBatchEntry__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasCheckBatchPreview({
+        canvasId,
+        cardId,
+        stage,
+        checkModelId,
+        versionKeys,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        stage: string,
+        checkModelId?: (string | null),
+        versionKeys?: (Array<string> | null),
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_list_CanvasBatchEntry__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/batch',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'stage': stage,
+                'check_model_id': checkModelId,
+                'version_keys': versionKeys,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Run Check Batch
+     * 按确认顺序逐份受理并返回独立报告。
+     * @returns ApiResponse_list_CanvasCheckReportRead__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasCheckBatchRun({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasBatchRun,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_list_CanvasCheckReportRead__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/batch/runs',
             path: {
                 'canvas_id': canvasId,
                 'card_id': cardId,
@@ -1234,6 +1314,83 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
+     * Canvas Content Check Preview
+     * 核对本卡直连内容、适用要求和预计调用。
+     * @returns ApiResponse_CanvasContentCheckPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasContentCheckPreview({
+        canvasId,
+        cardId,
+        targetCardId,
+        checkModelId,
+        quality,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        targetCardId: string,
+        checkModelId?: (string | null),
+        quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null),
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasContentCheckPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/contents/{target_card_id}',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+                'target_card_id': targetCardId,
+            },
+            query: {
+                'check_model_id': checkModelId,
+                'quality': quality,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Content Check Run
+     * 按已确认的内容快照受理验收。
+     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasContentCheckRun({
+        canvasId,
+        cardId,
+        targetCardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        targetCardId: string,
+        requestBody: CanvasPostCheckRequest,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/contents/{target_card_id}/runs',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+                'target_card_id': targetCardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
+                422: `Unprocessable Entity`,
+            },
+        });
+    }
+    /**
      * Canvas Check Products
      * List retained text outputs for the saved observation target.
      * @returns ApiResponse_list_CanvasCheckProduct__ Successful Response
@@ -1276,6 +1433,7 @@ export class StudioGenerationCanvasesService {
         nodeId,
         position,
         checkModelId,
+        quality,
         projectId = '',
     }: {
         canvasId: string,
@@ -1284,6 +1442,7 @@ export class StudioGenerationCanvasesService {
         nodeId: string,
         position: number,
         checkModelId?: (string | null),
+        quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasPostCheckPreview_> {
         return __request(OpenAPI, {
@@ -1298,6 +1457,7 @@ export class StudioGenerationCanvasesService {
             },
             query: {
                 'check_model_id': checkModelId,
+                'quality': quality,
                 'project_id': projectId,
             },
             errors: {

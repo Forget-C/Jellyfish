@@ -181,7 +181,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
-        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history'}
+        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history', 'check_model_id'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
         if 'second' in receipts:
             second = json.loads(receipts['second'])
@@ -350,7 +350,7 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
             assert {tool['function']['name'] for tool in body['tools']} == {
                 'read_canvas', 'load_canvas_skill', 'read_canvas_skill_example', 'preview_canvas_structure',
                 'preview_canvas_changes', 'inspect_canvas_inputs', 'read_canvas_approval',
-                'ask_canvas_question', 'delegate_canvas_tasks', 'request_canvas_check',
+                'ask_canvas_question', 'delegate_canvas_tasks',
             }
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': 'call-context', 'type': 'function',

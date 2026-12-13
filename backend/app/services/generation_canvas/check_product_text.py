@@ -40,7 +40,7 @@ PRODUCT_TEXT_INSTRUCTIONS = (
 def text_product_items(compiled: CanvasCompiledInput, *, unavailable: str | None, generation=None, canvas_id=None, standards=()):
     """Combine selected standards with requirements from the fixed generation input."""
     items, requirements = [], {}
-    for item, row in standard_rows(standards, canvas_id, compiled.card_id, PRODUCT_TEXT_CATEGORY, unavailable):
+    for item, row in standard_rows(standards, canvas_id, PRODUCT_TEXT_CATEGORY, unavailable):
         items.append(item)
         requirements[item.id] = row
     for source in compiled.used:

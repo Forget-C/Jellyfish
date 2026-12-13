@@ -66,9 +66,10 @@ class CanvasCheckPreview(BaseModel):
     reason: str | None = None
 
 
-class CanvasCheckRequest(BaseModel):
+class _CheckRequest(BaseModel):
     """检查当前显示的依据；单项执行必须明确指定其身份。"""
     model_config = ConfigDict(extra='forbid')
+    request_id: str = Field(min_length=1, max_length=64)
     expected_revision: int = Field(ge=0)
     basis_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -76,9 +77,15 @@ class CanvasCheckRequest(BaseModel):
     item_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
+class CanvasCheckRequest(_CheckRequest):
+    """生成前检查指定当前直连目标，仅单目标时可省略。"""
+    target_card_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class CanvasCheckRecheckRequest(BaseModel):
     """One supplemental lead for one completed result in a pinned report."""
     model_config = ConfigDict(extra='forbid')
+    request_id: str = Field(min_length=1, max_length=64)
     item_id: str = Field(min_length=1, max_length=256)
     clarification: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -120,9 +127,13 @@ class CanvasCheckMediaObservation(BaseModel):
     moments: list[CanvasCheckVideoMoment] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
-class CanvasPostCheckRequest(CanvasCheckRequest):
+CanvasQualityCategory = Literal['artifacts', 'continuity', 'motion', 'consistency']
+
+
+class CanvasPostCheckRequest(_CheckRequest):
     """Require acknowledgement of the call estimate for the selected product."""
     expected_calls: int = Field(ge=0)
+    quality: CanvasQualityCategory | None = None
 
 
 class CanvasCheckResult(BaseModel):
@@ -186,6 +197,7 @@ class CanvasJointRequest(BaseModel):
 
 
 class CanvasJointRun(CanvasJointRequest):
+    request_id: str = Field(min_length=1, max_length=64)
     basis_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
     expected_calls: int = Field(ge=1, strict=True)
 
@@ -197,6 +209,26 @@ class CanvasJointPreview(BaseModel):
     check_model_name: str | None
     method: Literal['sequence', 'frames', 'text', 'image']
     scope: str
+    estimated_calls: int
+    reason: str | None = None
+
+
+class CanvasCheckContent(BaseModel):
+    """直连内容卡在本次验收时的正文或固定文件，独立于生成运行。"""
+    card_id: str
+    modality: Literal['text', 'image', 'video'] = 'text'
+    text: str | None = None
+    file_id: str | None = None
+
+
+class CanvasContentCheckPreview(BaseModel):
+    """按验收卡的要求和选模配置核对保存的正文。"""
+    revision: int
+    content: CanvasCheckContent
+    observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed'] = 'text'
+    basis: CanvasCheckBasis
+    items: list[CanvasCheckItem]
+    check_model_id: str | None = None
     estimated_calls: int
     reason: str | None = None
 
@@ -222,6 +254,7 @@ class CanvasCheckConfiguration(BaseModel):
 
 
 class CanvasRepairReview(CanvasJointProduct):
+    request_id: str = Field(min_length=1, max_length=64)
     check_model_id: str = Field(min_length=1, max_length=64)
     expected_calls: int = Field(ge=1, le=1, strict=True)
     joint_side: Literal['left', 'right'] | None = None
@@ -245,6 +278,17 @@ class CanvasCheckRepair(BaseModel):
     review_ids: list[str] = Field(default_factory=list)
 
 
+class CanvasCheckMaterial(BaseModel):
+    """本次问题中代号、稳定来源和实际版本的对应关系。"""
+    token: str
+    source: OutputIdentity
+    modality: Literal['text', 'image', 'video']
+    result_set_id: str | None = None
+    file_id: str | None = None
+    text: str | None = None
+    duration_ms: int | None = None
+
+
 class CanvasCheckReportRead(BaseModel):
     """固定本轮目标、依据、所选项目与结果；重查形成新身份。"""
     id: str
@@ -261,8 +305,39 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    materials: list[CanvasCheckMaterial] = Field(default_factory=list, exclude_if=lambda value: not value)
+    content: CanvasCheckContent | None = Field(default=None, exclude_if=lambda value: value is None)
     repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
     repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
     joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False
+
+
+class CanvasBatchEntry(BaseModel):
+    """一份可核对的材料。没有实际产物时仅返回目标和原因。"""
+    key: str
+    target_card_id: str
+    current: bool
+    revision: int
+    basis: CanvasCheckBasis | None = None
+    product: CanvasCheckProduct | None = None
+    materials: list[CanvasCheckMaterial] = Field(default_factory=list, exclude_if=lambda value: not value)
+    content: CanvasCheckContent | None = None
+    check_model_id: str | None = None
+    items: list[CanvasCheckItem] = Field(default_factory=list)
+    estimated_calls: int = 0
+    observation_method: str | None = None
+    reason: str | None = None
+
+
+class CanvasBatchRun(BaseModel):
+    """核对指定顺序的材料摘要，拒绝重复选择。"""
+    model_config = ConfigDict(extra='forbid')
+    request_id: str = Field(min_length=1, max_length=64)
+    stage: Literal['pre', 'post']
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+    keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(min_length=1)
+    version_keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    item_ids: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    expected_calls: int = Field(ge=0, strict=True)
