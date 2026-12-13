@@ -374,7 +374,34 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const generateLabel = !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余分镜（{{count}} 场）", { count: starting.length })
       : uiText("生成分镜（{{count}} 场）", { count: starting.length })
-  const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false) => {
+  // 受阻汇总由服务端按生成范围判定。范围外只展示本场能修复的对象和模型问题。
+  const issuesFor = (scene: DraftScene): Record<string, string> => {
+    if (scene.selected !== false) return draft.scene_blockers?.[scene.id] ?? {}
+    const issues: Record<string, string> = {}
+    const context = draft.contexts?.[scene.id]
+    const review = draft.object_review_states?.[scene.id]
+    const status = draft.object_task_statuses?.[scene.id]
+    if (draft.video_model_issues?.[scene.id]) issues.model = '模型不可用'
+    if (draft.expired_reference_ids?.includes(scene.id)) issues.references = '请更新失效的对象参考'
+    else if (!context?.objects?.length && !context?.skipped_objects && review !== 'reviewed' && review !== 'empty') {
+      if (review === 'pending') issues.references = '请采用对象或跳过'
+      else if (status === 'failed' || status === 'cancelled') issues.references = status === 'failed' ? '对象提取失败' : '对象提取已取消'
+    }
+    return issues
+  }
+  const issueLabel = (scene: DraftScene) => {
+    const kinds = Object.keys(issuesFor(scene))
+    if (!kinds.length) return ''
+    if (kinds.length > 1) return uiText("{{count}} 项待处理", { count: kinds.length })
+    if (kinds[0] === 'model') return uiText("模型不可用")
+    if (kinds[0] === 'continuity') return uiText("请补充承接说明")
+    if (kinds[0] === 'predecessor') return uiText("前场受阻")
+    if (draft.expired_reference_ids?.includes(scene.id)) return uiText("请更新失效的对象参考")
+    if (draft.object_review_states?.[scene.id] === 'pending') return uiText("请采用对象或跳过")
+    const status = draft.object_task_statuses?.[scene.id]
+    return uiText(status === 'failed' ? "对象提取失败" : status === 'cancelled' ? "对象提取已取消" : "提取中")
+  }
+  const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false, heading = false) => {
     const scene = scenes[0]
     const reasons = compact && scene && draft.scene_blockers?.[scene.id]
     if (reasons && reasons.continuity && Object.keys(reasons).length === 1) {
@@ -383,7 +410,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </Button>
     }
     return <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
-      'aria-label': label, className: 'storyboard-blockers', items: scenes.flatMap(scene => Object.entries(draft.scene_blockers?.[scene.id] ?? {}).map(([kind, reason]) => {
+      'aria-label': label, className: 'storyboard-blockers', items: scenes.flatMap(scene => Object.entries(issuesFor(scene)).map(([kind, reason]) => {
         const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
         const target = previous || scene
         const control = previous ? 'storyboard-scene' : kind === 'references' ? 'context' : kind
@@ -391,7 +418,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           onClick: () => leaveNote(target.id, control + '-' + target.id) }
       })),
     }}>
-      <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={label}>
+      <Button className={heading ? 'storyboard-heading-warning' : undefined} icon={heading ? <WarningOutlined /> : undefined}
+        size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={label}>
         {compact ? <WarningOutlined /> : label}
       </Button>
     </Dropdown>
@@ -526,7 +554,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {progress ? <><Space wrap>{summary}
         {!!blockedScenes.length && blockers(uiText("受阻") + ' ' + blockedScenes.length)}
       </Space>{navigation}</> :
-        <StoryboardRange continuity={continuity} warning={scene => draft.blocked_scenes?.[scene.id] &&
+        <StoryboardRange continuity={continuity} warning={scene => issueLabel(scene) &&
           blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
@@ -574,15 +602,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const retry = extraction === 'failed' || extraction === 'cancelled'
         const shared = appliedNotes(draft.shooting_notes ?? [], scene)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
+        const warning = issueLabel(scene)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           {progress ? <header>
             <h3>{scene.title}</h3>
             {draft.scenes.length > 1 && pending.includes(scene) &&
               <Button disabled={!!unknown || busy || localChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>}
           </header> : <header className="storyboard-scene-tools" role="toolbar" aria-label={uiText("本场操作")}>
-            <Tooltip title={scene.title} trigger={['hover', 'focus', 'click']}>
-              <h3 tabIndex={0}><span>{draft.scenes.indexOf(scene) + 1}</span><span>{scene.title}</span></h3>
-            </Tooltip>
+            <div className="storyboard-scene-name">
+              <Tooltip title={scene.title} trigger={['hover', 'focus', 'click']}>
+                <h3 tabIndex={0}><span>{index + 1}</span><span>{scene.title}</span></h3>
+              </Tooltip>
+              {warning && blockers(warning, false, [scene], false, true)}
+            </div>
             <section aria-label={uiText("目标视频模型")}>
               <Button id={'model-' + scene.id} aria-label={uiText("更换模型")} disabled={busy || localChanged}
                 onClick={() => setModelTarget(scene)}>
@@ -609,7 +641,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </StoryboardMenu>
             </>}
           </header>}
-          {draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
+          {progress && draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
           {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&
             <Alert type="warning" message={uiText("视频模型「{{model}}」不可用，已完成的分镜可保留，生成视频前请更换模型。", { model: context?.model_name })} />}
@@ -702,8 +734,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </StoryboardReading>}
             {(progress || !reading) && <section>
-              {!progress && draft.scene_blockers?.[scene.id]?.references &&
-                <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
               <StoryboardReferences locate={target?.startsWith('view-object-') ? target.slice('view-object-'.length) : undefined}
                 projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} browsing={browsing} disabled={busy || supplement !== undefined}
