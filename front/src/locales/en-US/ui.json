@@ -1659,6 +1659,7 @@
   "取消中，等待任务终态": "Cancelling. Waiting for the final task status.",
   "取消交接": "Cancel handover",
   "取消提取": "Cancel extraction",
+  "查看候选": "View candidates",
   "候选只读": "Read-only candidates",
   "正在重新提取，上一批候选暂时只读": "Extracting again. The previous candidates are read-only for now.",
   "取消任务": "Cancel task",
