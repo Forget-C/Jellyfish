@@ -1753,6 +1753,7 @@ try {
     await button('本场对象').click()
     const references = page.getByRole('region', { name: '对象参考', exact: true })
     await references.getByRole('tab', { name: '已采用 20' }).click()
+    await references.getByRole('button', { name: '筛选（0）' }).click()
     await references.getByLabel('全部图片状态').click()
     await page.getByText('有参考图', { exact: true }).last().click()
     const adopted = references.getByRole('article', { name: '同名00 · 已采用' })
