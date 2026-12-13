@@ -193,6 +193,36 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
             assert latest[name][1]['text'] == '仍然换到左手'
             assert original_report[name] == report[name]
             assert len(calls) == 2 and '前段右手' in str(calls[-1]) and '仍然换到左手' in str(calls[-1])
+            plan = (await client.post(url + '/precheck', json={'card_id': 'other'})).raise_for_status().json()['data']
+            (await client.post(url + '/runs', json={'request_id': 'third', 'preview_token': plan['preview_token']})).raise_for_status()
+            await tick()
+            body['request_id'] = 'changed'
+            blocked = await client.post(endpoint, json=body)
+            assert blocked.status_code == 409, blocked.text
+            detail = blocked.json()['detail']
+            assert detail['code'] == 'CHECK_REPAIR_BASIS_CHANGED'
+            assert len(detail['target']['combination']) == 2
+            assert len(calls) == 2
+            body['confirmed_basis'] = detail['target']['basis_hash']
+            changed = await client.post(endpoint, json=body)
+            assert changed.is_success, changed.text
+            await tick()
+            fresh, _, prior = await get(url + '/checks/replacement/reports')
+            assert fresh[name][0]['result_set_id'] != report[name][0]['result_set_id']
+            assert fresh[name][1]['result_set_id'] == new['result_set_id']
+            assert not fresh.get('repair_id') and len(calls) == 3
+            assert prior['repairs'][0]['review_ids'] == [latest['id']]
+            current = await get(url)
+            draft = current['document']
+            draft['edges'] = [edge for edge in draft['edges'] if edge['source_card'] != 'other']
+            draft['input_order']['replacement']['check_basis'].remove('other')
+            await save_canvas(client, url, draft, current['revision'])
+            missing = await client.post(endpoint, json={**body, 'request_id': 'missing'})
+            assert missing.status_code == 409 and 'other' in missing.json()['detail']['message']
+            assert {entry['id'] for entry in await get(url + '/checks/replacement/reports')} <= {
+                latest['id'], fresh['id'], prior['id']}
+            await tick()
+            assert len(calls) == 3
             return
         assert latest['product']['run_id'] == new['run_id']
         assert latest['results'][0]['submitted_excerpt'] == '仍然换到左手'

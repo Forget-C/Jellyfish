@@ -8,7 +8,7 @@ from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointProduct, Can
 from app.schemas.generation_canvas import AcceptanceRequirement
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.errors import diagnostic
-from app.services.generation_canvas.material_checks import review_materials
+from app.services.generation_canvas.material_checks import review_link, review_materials
 from app.services.generation_canvas.post_checks import QUALITY_REVIEW
 
 
@@ -65,7 +65,7 @@ async def record_repair(db, turn, *, groups=(), state=None, revision=None):
 
 
 async def review_repair(service, canvas_id, card_id, report_id, repair_id, body):
-    """只接收用户点选的变更后新产物。接缝复验时保留另一侧原始产物。"""
+    """只接收用户点选的变更后新产物。复验只用当前组合。"""
     canvas = await service.checks.store.get(canvas_id, lock=True)
     row = await service.checks.followup_report(canvas_id, report_id)
     original, = await service.checks.read_reports([row])
@@ -90,14 +90,25 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
         side = int(body.joint_side == 'right')
         if not body.joint_side or pair[side].source.card_id != link.target_id:
             raise invalid
-        refs = [CanvasJointProduct(run_id=p.run_id, node_id=p.node_id, position=p.position) for p in pair]
-        refs[side] = CanvasJointProduct(run_id=body.run_id, node_id=body.node_id, position=body.position)
+        if pair[side].source.position != body.position:
+            raise invalid
+        choices = (await service.joint.choices(canvas_id, card_id)).products
+        refs = []
+        for prior in pair:
+            current = next((row for row in choices if row.source == prior.source), None)
+            if not current:
+                raise diagnostic('CHECK_REPAIR_UNAVAILABLE', f'{prior.source.card_id} 当前材料不可用，请核对文件和权限',
+                                 prior.source.model_dump(mode='json'), blocks=['check'])
+            refs.append(CanvasJointProduct(run_id=current.run_id, node_id=current.node_id, position=current.position))
         request = CanvasJointRequest(products=refs, check_model_id=body.check_model_id)
         preview = await service.joint.preview_joint(canvas_id, card_id, request)
+        if preview.reason:
+            raise diagnostic('CHECK_REPAIR_UNAVAILABLE', preview.reason, {'card_id': card_id}, blocks=['check'])
+        repair_id = review_link(pair, preview.products, pair[side].source, preview.basis_hash, link, body)
         review = await service.joint.run_joint(canvas_id, card_id, CanvasJointRun(request_id=body.request_id, **request.model_dump(),
-            basis_hash=preview.basis_hash, expected_calls=body.expected_calls), repair_id=link.id)
+            basis_hash=preview.basis_hash, expected_calls=body.expected_calls), repair_id=repair_id)
     else:
-        if body.joint_side:
+        if body.joint_side or not original.product or original.product.position != body.position:
             raise invalid
         finding = next(result for result in original.results if result.item_id == link.item_id)
         quality = item.standard is None and item.label == QUALITY_REVIEW
@@ -115,6 +126,8 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
                              {'report_id': report_id}, blocks=['check'])
         review = await service.post_checks.write_product_report(canvas_id, card, preview, requirements, model,
             item_id=preview.items[0].id, repair_id=link.id)
+    if not review.repair_id:
+        return review
     link.review_ids.append(review.id)
     row.report = {**row.report, 'repairs': [entry.model_dump(mode='json') for entry in original.repairs]}
     return review
