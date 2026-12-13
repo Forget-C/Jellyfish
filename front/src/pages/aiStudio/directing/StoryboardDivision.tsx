@@ -444,7 +444,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                 if (key === 'rename') setRenaming(scene.id)
                 else setEdit({ action: key as RangeEdit['action'], index: i, selection: span })
               } }}>
-                <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
+                <Button id={'continuity-menu-' + scene.id} type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
               </Dropdown>
             </article>)}
           </div>

@@ -273,7 +273,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + editor.review} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + (step === 'configure' ? editor.review : '')} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
               readingDraft={readingDraft} initialNotes={readingDraft.current === draft.id} destination={destination}
               onScene={(id, configure, control) => {
                 if (control && step !== 'configure') destination.current = control

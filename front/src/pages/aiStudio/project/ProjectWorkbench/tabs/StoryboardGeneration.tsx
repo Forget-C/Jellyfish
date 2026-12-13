@@ -57,6 +57,7 @@ type Props = {
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, browsing, retain, initialNotes, destination, readingDraft, onScene }: Props) {
   const uiText = useUiText()
   const compactObjects = Grid.useBreakpoint().xs
+  const chapterScene = useRef<string>()
   const [fullSource, setFullSource] = useState(false)
   const [target, setTarget] = useState(progress ? undefined : destination.current)
   const [reading, setReading] = useState(target ? /^(notes|edit-note|supplement)-/.test(target) : !!initialNotes)
@@ -86,6 +87,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [object, setObject] = useState<ReferenceTarget>()
   const lastCard = useRef<CardPosition>()
   const addedCard = useRef<string>()
+  const selected = draft.scenes.filter(scene => scene.selected !== false)
+  const [firstScene] = useState(selected[0]?.id)
+  const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const returnToCard = useRef<HTMLElement | null>()
   useLayoutEffect(() => {
     if (object || busy || returnToCard.current === undefined) return
@@ -96,7 +100,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       else document.getElementById('references-' + configured.id)?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [object, busy, sceneId])
+  }, [object, busy, configured.id])
   const closeObject = () => {
     if (!addedCard.current) returnToCard.current = object?.trigger ?? null
     setObject(undefined)
@@ -111,9 +115,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const noteTrigger = useRef<HTMLButtonElement>(null)
   const [supplement, setSupplement] = useState<string>()
   const [noteError, setNoteError] = useState('')
-  const selected = draft.scenes.filter(scene => scene.selected !== false)
-  const [firstScene] = useState(selected[0]?.id)
-  const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const openNote = (note: DraftShootingNote) => {
     noteRevision.current = draft.revision
     setEditingNote(note.id)
@@ -651,7 +652,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
             </section>
             </>}
-            {!progress && reading && <StoryboardReading initialNotes={!!target} draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
+            {!progress && reading && <StoryboardReading chapterScene={chapterScene} initialNotes={!!target} draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
               editId={editingNote} value={updatedNote} onEdit={openNote} disabled={busy || supplement !== undefined}
               error={noteError} save={saveNote} cancel={closeNote} field={noteField}
               change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
@@ -663,8 +664,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                       disabled={busy || !noteChanged} onClick={() => void saveNote()}>{uiText("保存共享解释")}</Button>
                   </Space>
                   {noteError && <Alert type="error" message={noteError} />}
-                  <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
-                    <StoryboardNotes analysis={report.analysis!} draft={draft} notes={sharedNotes} locate={locate}
+                  <fieldset disabled={busy && !browsing} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
+                    <StoryboardNotes readOnly={browsing} analysis={report.analysis!} draft={draft} notes={sharedNotes} locate={locate}
                       onChange={setSharedNotes} dirty={noteChanged} saveBatch={saveNote} />
                   </fieldset>
                 </div> : undefined}
