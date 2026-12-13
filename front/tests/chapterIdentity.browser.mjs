@@ -117,7 +117,7 @@ try {
     assert.equal(await cards.count(), 1)
     await last.getByRole('button', { name: '编辑' }).press('Enter')
     await page.getByLabel('甲七的项目参考').waitFor()
-    await page.getByRole('button', { name: '返回分镜配置' }).click()
+    await page.getByRole('button', { name: '返回对象列表' }).click()
     await last.getByRole('button', { name: '编辑' }).and(page.locator(':focus')).waitFor()
     await section.getByRole('button', { name: '确认采用' }).click()
     await section.getByRole('tab', { name: '待采用 1', selected: true }).waitFor()

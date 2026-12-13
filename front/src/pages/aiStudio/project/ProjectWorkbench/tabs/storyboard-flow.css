@@ -551,6 +551,23 @@
 .storyboard-reference-main small { font-size: 12px; }
 .storyboard-reference-description { font-size: 12px; line-height: 18px; display: -webkit-box; margin-block: 4px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .storyboard-object-detail { display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.storyboard-object-detail > header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -16px;
+  min-height: 50px;
+  background: var(--app-surface, #fff);
+  border-bottom: 1px solid var(--app-border, #e4e8ef);
+}
+.storyboard-object-detail > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35%; }
+.storyboard-object-detail > header small { margin-inline-end: auto; }
+.storyboard-object-detail > header span[role=alert], .storyboard-object-detail > [role=alert] { color: var(--app-danger, #ba3131); }
+.storyboard-object-detail summary { cursor: pointer; }
 .storyboard-object-detail :is(h4, p) { margin: 0; }
 .storyboard-object-detail .ant-select { width: min(220px, 100%); min-width: 160px; }
 .storyboard-object-detail .ant-space-item { min-width: 0; max-width: 100%; }

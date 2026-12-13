@@ -57,7 +57,7 @@ try {
     await detail.getByLabel('本场描述').fill('换上雨衣')
     await detail.getByLabel('小玉的故事身份').click()
     await page.getByText('第1场 · 阿玉', { exact: true }).last().click()
-    const confirm = button('确认采用')
+    const confirm = button('添加并采用')
     assert.ok(await confirm.isEnabled())
     await confirm.click()
     const selected = page.getByRole('article', { name: '小玉 · 已采用' })
@@ -75,7 +75,7 @@ try {
     assert.equal(yu.story_id, story)
     const list = await request(review)
     assert.equal(list.items.find(row => row.candidate.id === yu.id).candidate.span, null)
-    await button('返回分镜配置').click()
+    await button('返回对象列表').click()
     const addObject = async (kind, name, description, span, asset) => {
       const key = crypto.randomUUID()
       await request(path + '/context' + query, 'PUT', {

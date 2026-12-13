@@ -66,7 +66,7 @@ try {
     await page.getByText('第5场 · 阿同', { exact: true }).last().click()
   }
   await chooseIdentity('青衣')
-  await button('保存对象参考').click()
+  await button('保存修改').click()
   await button('查看青衣详情').waitFor()
   const linked = (await read()).contexts
   assert.deepEqual(linked.s4, original.s4)
@@ -80,12 +80,12 @@ try {
   await assert.rejects(invalid(original.s4.objects.find(item => item.kind !== 'character').id), /422/)
   await button('查看小双详情').click()
   await chooseIdentity('小双')
-  assert.ok(await button('保存对象参考').isDisabled())
+  assert.ok(await button('保存修改').isDisabled())
   await button('定位青衣').click()
   await button('放弃修改').click()
   await page.getByLabel('青衣的项目参考').click()
   await page.getByText('换装参考', { exact: true }).last().click()
-  await button('保存对象参考').click()
+  await button('保存修改').click()
   await button('查看青衣详情').waitFor()
   const changed = (await read()).contexts
   assert.deepEqual(changed.s1.objects, [{ ...first, asset_id: 'costume-character', image_file_id: 'costume-image' }, second])
@@ -150,7 +150,7 @@ try {
   await open.click()
   await page.getByLabel('青衣的故事身份').click()
   await page.getByText('独立身份', { exact: true }).last().click()
-  await button('保存对象参考').click()
+  await button('保存修改').click()
   await open.waitFor()
   const detached = (await read()).contexts
   assert.deepEqual(detached.s4, together.s4)
@@ -159,7 +159,7 @@ try {
   assert.equal(own.image_file_id, 'object-browser-image')
   await open.click()
   await chooseIdentity('青衣')
-  await button('保存对象参考').click()
+  await button('保存修改').click()
   await open.waitFor()
   assert.equal((await read()).contexts.s1.objects[0].story_id, null)
   console.log('Storyboard identity passed')

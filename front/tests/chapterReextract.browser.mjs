@@ -116,7 +116,7 @@ try {
     const detail = page.getByRole('region', { name: '对象详情' })
     assert.ok(await detail.getByLabel('本场描述').isDisabled())
     assert.ok(await detail.getByRole('button', { name: '确认采用' }).isDisabled())
-    await button('返回分镜配置').click()
+    await button('返回对象列表').click()
     await action('重新提取中').click()
     await cancel.click()
     await request(control, { hold_reference_update: false })
@@ -143,7 +143,7 @@ try {
     await field.and(page.locator(':focus')).waitFor()
     assert.equal(await field.inputValue(), '保持本场输入')
     assert.equal((await field.boundingBox()).y, top)
-    await button('保存本场对象').click()
+    await button('保存修改').click()
     await panel.getByRole('tab', { name: '已采用 1', selected: true }).waitFor()
   }
   const generate = button('生成分镜（1 场）')
