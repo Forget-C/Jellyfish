@@ -80,13 +80,22 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [objectChanged, setObjectChanged] = useState(false)
   const [object, setObject] = useState<ReferenceTarget>()
   const lastCard = useRef<CardPosition>()
-  const closeObject = () => {
-    setObject(undefined)
-    setObjectChanged(false)
-    requestAnimationFrame(() => {
-      if (object?.trigger?.isConnected) object.trigger.focus({ preventScroll: true })
+  const addedCard = useRef<string>()
+  const returnToCard = useRef<HTMLElement | null>()
+  useLayoutEffect(() => {
+    if (object || busy || returnToCard.current === undefined) return
+    const trigger = returnToCard.current
+    returnToCard.current = undefined
+    const frame = requestAnimationFrame(() => {
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
       else document.getElementById('references-' + configured.id)?.focus()
     })
+    return () => cancelAnimationFrame(frame)
+  }, [object, busy, sceneId])
+  const closeObject = () => {
+    if (!addedCard.current) returnToCard.current = object?.trigger ?? null
+    setObject(undefined)
+    setObjectChanged(false)
   }
   const report = useStoryboardAnalysis(projectId, chapterId, draft, reading && !progress)
   const manageTrigger = useRef<HTMLButtonElement>(null)
@@ -508,7 +517,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {object && <WorkspaceScrollPanel>
       <StoryboardObjectDetail key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
         busy={busy} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject}
-        onSaved={data => { onUpdate(data); closeObject() }} />
+        onSaved={data => {
+          if (object.adding) {
+            const previous = new Set(draft.contexts?.[configured.id]?.objects?.map(item => item.id))
+            addedCard.current = data.contexts?.[configured.id]?.objects?.find(item => !previous.has(item.id))?.id
+          }
+          onUpdate(data)
+          closeObject()
+        }} />
     </WorkspaceScrollPanel>}
     <WorkspaceScrollPanel hidden={!!referencePanel || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
@@ -657,7 +673,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {(progress || !reading) && <section>
               {!progress && draft.scene_blockers?.[scene.id]?.references &&
                 <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
-              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard}
+              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} disabled={busy || supplement !== undefined}
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}

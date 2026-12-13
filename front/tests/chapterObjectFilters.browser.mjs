@@ -86,4 +86,12 @@ try {
   await adopt.click()
   await section.getByText('已采用 20', { exact: true }).waitFor()
   assert.equal(await section.getByRole('tab').count(), 0)
+  await filter(0, '道具')
+  await button('添加对象').click()
+  const detail = page.getByRole('region', { name: '对象详情' })
+  await detail.getByLabel('本场名称').fill('新人物')
+  await detail.getByRole('button', { name: '确认采用' }).click()
+  await button('查看新人物详情').and(page.locator(':focus')).waitFor()
+  await section.getByText('已采用 21', { exact: true }).waitFor()
+  await button('筛选（0）').waitFor()
 } finally { await cleanup() }

@@ -74,6 +74,8 @@ try {
   assert.equal(zhang.asset_id, imports[0])
   assert.equal(zhang.image_file_id, 'costume-image')
   assert.equal(saved.contexts.group.pending_object_ids.length, 2)
+  await page.getByRole('tab', { name: '待采用 2', selected: true }).waitFor()
+  await page.getByRole('tab', { name: '已采用 1' }).click()
   const adopted = card('小张 · 已采用')
   const portrait = adopted.getByRole('img', { name: '小张已选参考图' })
   await portrait.evaluate(node => node.decode())
