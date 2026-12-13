@@ -53,8 +53,8 @@ try {
   await page.getByLabel('选择转场 · 阿青').waitFor()
   assert.ok(await page.getByLabel('选择开场 · 阿青').isChecked())
   await page.getByText('同一身份 · 开场、离场', { exact: true }).first().waitFor()
-  await page.getByRole('button', { name: '采用所选对象（2）' }).click()
-  await page.getByRole('button', { name: '确认采用' }).click()
+  await page.getByRole('button', { name: '确认采用（2）' }).click()
+  await page.getByRole('button', { name: '确认采用', exact: true }).click()
   await page.getByText('已采用 2 · 待核对 1', { exact: true }).waitFor()
   const linkedId = crypto.randomUUID()
   const sequence = '起身。转身。站定。'
