@@ -214,7 +214,7 @@ try {
   await scope.press('Enter')
   assert.equal(await scope.getAttribute('aria-expanded'), 'true')
   await button('原文与解释').tap()
-  await button('编辑共享解释').tap()
+  await button('选段与建议').tap()
   const note = flow.getByLabel('本场补充', { exact: true })
   const saveBasis = button('保存本场补充')
 

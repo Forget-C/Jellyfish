@@ -603,3 +603,65 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_shared_notes_follow_window_and_revision():
+    """逐条修改重叠解释，接管和并发重试均不覆盖其他输入。"""
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = '小雨。小雨。'
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '小雨',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': i * 3, 'end': i * 3 + 3}}
+                               for i, key in enumerate(['a', 'b'])]}
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            other = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(other, params=query, json=edit)).raise_for_status()
+            old, new = [{'X-Storyboard-Window': str(uuid4())} for _ in range(2)]
+            opened = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
+
+            async def read():
+                return (await client.get(path, params=query)).raise_for_status().json()['data']
+
+            async def save(window, revision, notes):
+                return await client.put(path + '/context', params=query, headers=window, json={
+                    'revision': revision, 'scene_id': 'a', 'scope': 'shared_notes', 'shooting_notes': notes})
+
+            initial = [{'id': uuid4().hex, 'text': key, 'scope': {'start': 1, 'end': 5}} for key in ['柔光', '低机位']]
+            (await save(old, (await read())['revision'], initial)).raise_for_status()
+            before = await read()
+            revision = before['revision']
+            first, second = before['shooting_notes']
+            take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+            changed = [{**first, 'excluded': ['a']}, second]
+            stale, current = await asyncio.gather(save(old, revision, [first]), save(new, revision, changed))
+            assert stale.status_code == 409
+            current.raise_for_status()
+            assert (await save(new, revision, changed)).status_code == 409
+            saved = await read()
+            assert saved['shooting_notes'] == changed
+            one, two = await asyncio.gather(save(new, saved['revision'], [{**changed[0], 'text': '暖光'}, second]),
+                                            save(new, saved['revision'], [changed[0], {**second, 'text': '平视'}]))
+            assert sorted([one.status_code, two.status_code]) == [200, 409]
+            winner = one if one.is_success else two
+            assert (await read())['shooting_notes'] == winner.json()['data']['shooting_notes']
+            assert not (await client.get(other, params=query)).raise_for_status().json()['data']['shooting_notes']
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        await engine.dispose()
