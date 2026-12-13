@@ -81,3 +81,13 @@ Q 编号对应本轮方案确认问题，与原票号及各规格内的用户故
 - 真实 Chrome、公开接口、隔离后端和实际 Worker 覆盖桌面、窄屏、接管、承接、跨页采用及混合交付。分镜阶段视频调用为零。隔离 MySQL 补验撤权、候选重提、解释冲突和交付重放。
 - 审查后修复全章切场、只读建议定位、承接菜单焦点、接口说明和规划时长一致性。恢复配置时保留生成步骤的镜头展开状态，完整交付回归通过。
 - 类型检查、前端单测、后端 Pylint、文档站构建通过。前端 lint 与基线相同，仍有 11 条诊断。后端全量测试 1949 项通过、90 项跳过，2 项文件服务测试在基线同样缺少 S3 桶名，指定临时桶名后该文件 4 项全部通过。审查修复后复测模型规划等 21 项通过。
+
+## 后续增量 · 分镜配置操作层级、响应式对象卡片与跨场修改保护
+
+第 9 份规格[分镜配置操作层级、响应式对象卡片与跨场修改保护](../chapter-canvas-storyboard-configuration-layout/spec.md)已发布，状态为 `ready-for-agent`。93 条用户故事对应本轮 Q1～Q93，包含修订后的动态分页与等宽卡片、任务反馈、子视图和跨场编辑保护。此前 8 份规格、119 张票据与验收记录保留原文。
+
+视觉与业务验收共用从章节「画布」进入的真实浏览器流程，覆盖七种视口、双主题、中英文长文案、接管恢复与实际交付。仅对取消竞争、迟到结果及跨场部分采用与并发修改，经同一公开接口配隔离 MySQL 补验。
+
+[本轮 32 张票据](../chapter-canvas-storyboard-configuration-layout/issues/)已发布，共 128 项待验收条件。票据按直接依赖编号，覆盖本轮全部 93 条用户故事。可先并行处理 [01 场次单行栏与三级操作](../chapter-canvas-storyboard-configuration-layout/issues/01-scene-bar.md)、[09 横向卡片与独立点击](../chapter-canvas-storyboard-configuration-layout/issues/09-card.md)、[18 单对象详情与提交](../chapter-canvas-storyboard-configuration-layout/issues/18-detail.md)、[20 原文与解释双栏](../chapter-canvas-storyboard-configuration-layout/issues/20-reading.md)、[24 跨场对象全宽核对](../chapter-canvas-storyboard-configuration-layout/issues/24-cross-list.md)、[26 部分采用与未提交修改保护](../chapter-canvas-storyboard-configuration-layout/issues/26-partial.md)。
+
+取消竞争、迟到结果及部分采用的并发验证分别归入 06、07、26。31 验证七种视口的布局稳定性，32 验证跨场编辑到画布交付，两项满足各自依赖后可并行验收。
