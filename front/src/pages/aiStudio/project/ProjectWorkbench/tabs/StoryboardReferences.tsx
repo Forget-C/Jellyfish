@@ -195,7 +195,14 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   </div>
   const matches = new Set(rows.map(row => row.item.id))
   const eligible = safe.filter(row => matches.has(row.candidate.id))
-  const marked = selected.filter(row => matches.has(row.candidate.id)).length
+  const hidden = selected.filter(row => !matches.has(row.candidate.id))
+  const marked = selected.length - hidden.length
+  const revealSelection = () => {
+    const id = hidden[0].candidate.id
+    const position = objects.findIndex(item => item.id === id)
+    setView({ ...defaultObjectFilters, page: Math.floor(position / pageSize) + 1 })
+    requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
+  }
   useLayoutEffect(() => {
     if (temporary || !objects.length || (editable && !capacity)) return
     previous.current = { size: pageSize, first: visible[0]?.item.id }
@@ -340,13 +347,16 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       {adopt && !saved && <div className="storyboard-object-tools">
         <Checkbox disabled={disabled || extracting || !eligible.length} checked={!!marked && marked === eligible.length}
           indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
-          {uiText("全选可采用对象")}
+          {uiText(filterCount ? "全选匹配项" : "全选")}
         </Checkbox>
-        <span role="status">{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
-          count: selected.length, hidden: selected.length - marked,
-        })}</span>
-        <Button type="primary" disabled={disabled || extracting || !selected.length}
-          onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>
+        <span role="status">{uiText("已选 {{count}}", { count: selected.length })}</span>
+        {!!hidden.length && <Button type="link" onClick={revealSelection}>
+          {uiText("筛选外 {{count}}", { count: hidden.length })}
+        </Button>}
+        <Button type="primary" aria-label={uiText("确认采用")} disabled={disabled || extracting || !selected.length}
+          onClick={() => adopt(selected)}>
+          {selected.length ? uiText("确认采用（{{count}}）", { count: selected.length }) : uiText("确认采用")}
+        </Button>
       </div>}
       <div ref={panel} className={adopt ? 'storyboard-object-viewport' : undefined}>
         {adopt && <div ref={measureGrid} aria-hidden="true" className="storyboard-reference-grid app-card-list-measure">
