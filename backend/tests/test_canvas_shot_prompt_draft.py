@@ -35,6 +35,18 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
                        'estimated_duration': {'text': '11 秒', 'state': 'proposal'},
                        'productions': [{'model_card_id': key, 'role': 'segment'} for key in plans]},
                       {'id': 'unused', 'type': 'content.text', 'text': '不要浏览其他内容'}], edges=[], input_order={})
+    doc['cards'].extend([
+        {'id': 'actor', 'type': 'content.character', 'object_id': 'actor', 'name': '林夏', 'text': '红围巾'},
+        {'id': 'coat', 'type': 'content.costume', 'object_id': 'coat', 'name': '风衣', 'text': '参考暖棕色'},
+    ])
+    doc['cards'][0]['input_bindings'] = [{'id': 'cast', 'input_port': 'participant', 'source': {
+        'canvas_id': runtime.canvas_id, 'card_id': 'actor', 'port_id': 'object', 'object_id': 'actor', 'position': 0}}]
+    doc['cards'][0]['narrative_role'] = {'state': 'fact', 'text': '参考配色', 'document': {'segments': [
+        {'kind': 'reference', 'id': 'color', 'source': {
+            'canvas_id': runtime.canvas_id, 'card_id': 'coat', 'port_id': 'text', 'position': 0}}]}}
+    for key, port, role in [('actor', 'object', 'participant'), ('coat', 'text', 'text'), ('unused', 'text', 'text')]:
+        doc['edges'].append({'id': key, 'source_card': key, 'source_port': port, 'target_card': 'shot', 'target_port': role})
+        doc['input_order'].setdefault('shot', {}).setdefault(role, []).append(key)
     for key, (_, seconds) in plans.items():
         upload = await client.post('/files/upload', files={'file': (key + '.png', key.encode(), 'image/png')},
                                    data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
@@ -106,6 +118,10 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
             continue
         assert reads and 'frame-one' in reads[-1] and 'frame-two' in reads[-1] and '不要浏览其他内容' not in reads[-1], reads
         assert 'native_audio_output' in reads[-1] and 'segment_index' in reads[-1]
+        page = json.loads(reads[-1])
+        assert page['production_context']['actor']['kind'] == 'participant'
+        assert page['production_context']['coat']['kind'] == 'shot_reference'
+        assert '红围巾' in reads[-1] and '参考暖棕色' in reads[-1]
         assert turn.detail['proposal'], turn.detail
         for edit in turn.detail['proposal']['groups'][0]['edits']:
             key = edit['card_id']
@@ -285,8 +301,10 @@ async def test_chapter_reads_only_applicable_explanations_and_previous_shot(canv
     page = pages[-1]
     assert page['target_card_ids'] == ['video']
     assert {card['id'] for card in page['cards']} == {
-        'video', 'shot', 'previous', 'scene', fixed['card_id'], 'actor', 'meaning', 'camera',
+        'video', 'shot', 'previous', 'scene', fixed['card_id'], 'meaning', 'camera',
     }
+    # 旧分镜索引中仍有角色，但镜头已解除其参与关系。
+    assert 'actor' not in page['production_context']
     assert page['production_context']['meaning']['kind'] == 'source_explanation'
     assert page['production_context']['camera']['kind'] == 'shooting_note'
     assert next(card['text'] for card in page['cards'] if card['id'] == fixed['card_id']) == raw[4:]
