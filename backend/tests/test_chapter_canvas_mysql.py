@@ -547,6 +547,38 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert not final['candidate_edits']
             assert (await stage(new, final['revision'], latest, name='已处理')).status_code == 409
 
+            # 当前批次放弃剩余项后，用旧批次补交也不能替换保留的正式对象。
+            discard = {'scope': 'references', 'scene_id': 'a', 'object_action': 'discard',
+                       'object_task': latest, 'revision': final['revision']}
+            (await client.put(path + '/context', params=query, headers=new, json=discard)).raise_for_status()
+            kept = await read()
+            assert kept['contexts']['a']['objects'] == [obj]
+            assert kept['object_review_states']['a'] == 'reviewed'
+            assert (await stage(new, kept['revision'], task, name='迟到')).status_code == 409
+
+            # 外部模型仍未返回时跳过本场，随后模型成功也不能复活待采用对象。
+            started.clear()
+            release.clear()
+            (await client.post(path + '/objects', headers=new, params={
+                **query, 'scene_id': 'a', 'request_id': str(uuid4())})).raise_for_status()
+            await worker.tick()
+            assert await asyncio.to_thread(started.wait, 5)
+            active = await read()
+            skip = {'scope': 'references', 'scene_id': 'a', 'object_action': 'skip', 'revision': active['revision']}
+            (await client.put(path + '/context', params=query, headers=new, json=skip)).raise_for_status()
+            release.set()
+            for _ in range(100):
+                await worker.tick()
+                skipped = await read()
+                if skipped['object_task_statuses']['a'] == 'succeeded':
+                    break
+                await asyncio.sleep(.05)
+            assert skipped['object_task_ids']['a'] == active['object_task_ids']['a']
+            assert skipped['object_task_statuses']['a'] == 'succeeded'
+            assert skipped['contexts']['a']['skipped_objects'] and not skipped['contexts']['a']['objects']
+            assert skipped['object_review_states']['a'] == 'reviewed'
+            assert not (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']['candidates']
+
             # 第二份草稿只采用一项，未选候选的暂存与正式采用争用同一修订。
             path = other
             editor = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})

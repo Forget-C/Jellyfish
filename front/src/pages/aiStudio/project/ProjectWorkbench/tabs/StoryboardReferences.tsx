@@ -1,8 +1,8 @@
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Checkbox, Tabs, Tooltip } from 'antd'
-import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
+import { Alert, Button, Checkbox, Popover, Tabs, Tooltip } from 'antd'
+import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, LockOutlined, UserOutlined } from '@ant-design/icons'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
@@ -256,7 +256,6 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         setTemporary(undefined)
       }}>{uiText("返回原列表")}</Button>} />}
     {error && <Alert type="error" message={error} />}
-    {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
     <div className="storyboard-object-tools">
       {mixed && !locating ? <Tabs activeKey={tab} tabBarGutter={12} items={[
         { key: 'pending', label: <Tooltip title={uiText("确认采用后才参与生成")}><span>{uiText("待采用")} {candidates.length}</span></Tooltip> },
@@ -268,6 +267,9 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       }} /> : objects.length > 0 ? <Tooltip title={uiText(saved ? "本次生成仅使用已采用对象" : "确认采用后才参与生成")}>
         <strong tabIndex={0}>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>
       </Tooltip> : <strong>{uiText("对象参考")}</strong>}
+      {extracting && pending && <Popover trigger="click" content={uiText("正在重新提取，上一批候选暂时只读")}>
+        <Button type="text" aria-label={uiText("候选只读")} icon={<LockOutlined />} />
+      </Popover>}
       {!locating && !!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
         {uiText("筛选（{{count}}）", { count: filterCount })}
       </Button>}
@@ -311,7 +313,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
               onChange={event => select([candidate], event.target.checked)} />}
             <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
-            <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={!browsing && (disabled || (!saved && extracting))}
+            <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={!browsing && disabled}
               aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
               <strong title={item.name}>{item.name}</strong>
               <small>{uiText(objectKinds[item.kind])}</small>

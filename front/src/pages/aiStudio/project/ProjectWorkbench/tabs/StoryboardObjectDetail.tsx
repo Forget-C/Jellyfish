@@ -27,7 +27,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -39,7 +39,11 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const current = { name: staged?.name ?? previous?.name ?? item.name,
     description: staged?.description ?? previous?.description ?? item.description }
   const [revision] = useState(draft.revision)
-  const outdated = !!review && draft.revision !== revision
+  const extraction = draft.object_task_statuses?.[scene.id]
+  const locked = !!review && (extraction === 'running' || extraction === 'queued')
+  const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
+  const busy = submitting || locked || replaced
+  const outdated = !!review && (draft.revision !== revision || replaced)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [name, setName] = useState(current.name)
@@ -172,6 +176,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         : <small>{uiText(objectKinds[item.kind])}</small>}
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
+    {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
     {outdated && <Alert type="warning" message={uiText("请刷新并核对最新对象候选")} />}
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
