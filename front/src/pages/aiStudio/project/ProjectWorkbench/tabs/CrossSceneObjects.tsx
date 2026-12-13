@@ -1,6 +1,5 @@
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
-import { createPortal } from 'react-dom'
 import { ObjectUpdateComparison } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -13,13 +12,13 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
-  actions: HTMLDivElement | null; blocked: boolean
+  blocked: boolean
   projectId: string; chapterId: string; draft: DraftRead
   back: () => void; onUpdate: (draft: DraftRead) => void
 }
 
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
-export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draft, back, onUpdate }: Props) {
+export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
@@ -120,23 +119,24 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false); confirm(undefined) }
   }
-  return <WorkspaceScrollPanel className="storyboard-cross-scene">
-    {actions && createPortal(<>
+  return <>
+    <header className="storyboard-cross-heading">
+      <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
+      <strong>{uiText("跨场对象")}</strong>
+      {canStage &&
+        <Button disabled={saving || blocked || !!duplicate} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Button type="primary" disabled={blocked || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
-        {allSafe ? uiText("采用全部无冲突对象（{{count}}）", { count: chosen.length })
-          : uiText("采用所选对象（{{count}}）", { count: chosen.length })}
+        {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
-    </>, actions)}
+    </header>
+    <WorkspaceScrollPanel className="storyboard-cross-scene">
     <Space wrap>
-      {canStage &&
-        <Button disabled={saving || blocked || !!duplicate} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
-      <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
     </Space>
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
-    {review && !items.length && <Empty description={uiText("请先提取所选场次的对象")} />}
+    {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")} />}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: name(duplicate) })}
       action={<Button onClick={() => document.getElementById('identity-' + id(duplicate))?.focus()}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
@@ -154,27 +154,33 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         {uiText("应用共享参考")}
       </Button>
     </Space>}
-    {[...items].sort((a, b) => Number(a.adopted) - Number(b.adopted) || a.candidate.name.localeCompare(b.candidate.name)).map(item => {
+    {[...items].sort((a, b) => Number(!!b.reason_code) - Number(!!a.reason_code) || Number(a.adopted) - Number(b.adopted)).map(item => {
       const value = id(item)
       const old = previous(item)
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
-      return <section key={value}>
+      return <article key={value} aria-label={name(item)}>
         <Checkbox id={'identity-' + value} disabled={item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
             if (!item.adopted) candidates.select([item], () => checked)
             select(checked ? [...selected, value] : selected.filter(key => key !== value))
             setShared(undefined)
-          }}>
-          {name(item)}
-        </Checkbox>
-        {item.adopted && <Tag color="success">{uiText("已采用")}</Tag>}
+          }} />
+        {reference?.main_image_file_id && !unresolved(item) ? <Image width={54} height={54} alt={reference.name}
+          src={buildFileDownloadUrl(reference.main_image_file_id)} /> : <span>{uiText("纯文字")}</span>}
+        <div>
+        <strong>{name(item)}</strong>
+        <Tag color={item.adopted ? 'success' : undefined}>{uiText(item.adopted ? "已采用" : "待采用")}</Tag>
         {unresolved(item) && <Tag color="warning">{uiText(item.reason!)}</Tag>}
-        <p>{item.candidate.description} · {item.candidate.excerpt || uiText("未关联原文")}</p>
+        <details>
+          <summary>{item.candidate.description || uiText("暂无描述")}</summary>
+          {item.candidate.excerpt || uiText("未关联原文")}
+        </details>
         {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
-        {chosen.includes(item) && <Space wrap>
+        </div>
+        {chosen.includes(item) ? <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row)) && row.scene_id !== item.scene_id &&
@@ -185,10 +191,10 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
           <Select allowClear aria-label={uiText("{{name}}的本场参考", { name: name(item) })} placeholder={uiText("纯文字")}
             value={asset(item) ?? undefined} options={options(item)}
             onChange={next => setAssets({ ...assets, [value]: next ?? null })} />
-        </Space>}
-        {reference?.main_image_file_id && <Image width={54} height={54} alt={reference.name}
-          src={buildFileDownloadUrl(reference.main_image_file_id)} />}
-      </section>
+        </Space> : <span>
+          {items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")} · {reference?.name ?? uiText("纯文字")}
+        </span>}
+      </article>
     })}
     <Modal open={!!confirmation} title={uiText("核对受影响的场次")} okText={uiText("确认采用")} cancelText={uiText("取消")}
       confirmLoading={saving} onCancel={() => confirm(undefined)} onOk={() => void save()}>
@@ -200,5 +206,6 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         return <p key={id(item)}>{name(item)} · {identity ? name(identity) : uiText("已确认身份")} · {resource(choice.asset_id)?.name ?? uiText("纯文字")}</p>
       })}</div>
     </Modal>
-  </WorkspaceScrollPanel>
+    </WorkspaceScrollPanel>
+  </>
 }

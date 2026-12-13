@@ -487,8 +487,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         <small>{uiText("补齐后请再次发起")}</small>
       </>}
     </div>
-  if (cross && !progress) return <WorkspaceLayout className="storyboard-generation">
-    <CrossSceneObjects actions={actions} blocked={busy} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+  if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("跨场对象")}>
+    <CrossSceneObjects blocked={busy} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       back={() => onCross(false)} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
