@@ -159,7 +159,38 @@
   .storyboard-range-tools > .ant-btn { display: none; }
   .storyboard-range-tools > span { display: inline-flex; }
 }
-.storyboard-continuity-node.ant-btn { width: 26px; padding: 0; flex: none; font-size: 13px; }
+.storyboard-continuity {
+  position: relative;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: none;
+  padding-left: 8px;
+  color: var(--app-accent, #245fc5);
+}
+.storyboard-continuity-node.ant-btn {
+  width: 32px;
+  height: 36px;
+  padding: 0;
+  flex-direction: column;
+  gap: 0;
+  font-size: 13px;
+  line-height: 16px;
+}
+.storyboard-continuity[data-related=true] .ant-btn { border-color: currentColor; color: inherit; }
+.storyboard-continuity[data-in=true]::before,
+.storyboard-continuity[data-out=true]::after {
+  content: '';
+  position: absolute;
+  right: 16px;
+  height: calc(50% - 18px);
+  border-left: 1px solid;
+}
+.storyboard-continuity::before { top: 0; }
+.storyboard-continuity::after { bottom: 0; }
+.storyboard-continuity i { position: absolute; inset: 0 auto 0 4px; width: 4px; border-left: 1px solid; }
+.storyboard-continuity i[data-start=true] { top: 50%; border-top: 1px solid; }
+.storyboard-continuity i[data-end=true] { bottom: 50%; border-bottom: 1px solid; }
 .storyboard-range-items > div {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;

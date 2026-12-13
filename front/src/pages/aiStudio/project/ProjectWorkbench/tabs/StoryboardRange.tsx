@@ -49,6 +49,10 @@ export function StoryboardRange({ draft, current, busy, continuity, choose, sele
     <div className="storyboard-range-mobile">
       <Select aria-label={uiText("当前场次")} value={current.id} onChange={choose}
         options={scenes.map((scene, index) => ({ value: scene.id, label: index + 1 + ' · ' + scene.title }))} />
+      <Button aria-label={uiText("当前场次承接")} onClick={() => {
+        setExpanded(true)
+        continuity.open(current)
+      }}>{uiText("承接")}</Button>
       <Button aria-expanded={expanded} onClick={toggle}>{uiText("生成范围")}</Button>
     </div>
     <div className="storyboard-range-items" data-expanded={expanded}>
