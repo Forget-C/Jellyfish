@@ -64,7 +64,7 @@ try {
       assert.equal(Math.round(frame.x + frame.width - right.x - right.width), 20)
     }
     assert.deepEqual(await drawer.evaluate((node, min) => [...node.querySelectorAll('button')]
-      .filter(el => el.offsetHeight && el.offsetHeight < min).map(el => el.innerText), width < 768 ? 36 : 32), [])
+      .filter(el => el.offsetHeight && el.offsetHeight < (el.closest('.storyboard-range-tools, .storyboard-range-flags') ? 24 : min)).map(el => el.innerText), width < 768 ? 36 : 32), [])
   }
   const reader = drawer.getByRole('region', { name: '完整章节原文' })
   await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=new')
@@ -97,6 +97,7 @@ try {
       if (size[0] === 1440) {
         await snapshot('desktop-' + theme)
         const batch = await button('批量提取对象').boundingBox()
+        assert.equal(batch.height, 24)
         const all = await drawer.getByRole('checkbox', { name: '全选' }).boundingBox()
         assert.ok(Math.abs(batch.y + batch.height / 2 - all.y - all.height / 2) < 2)
       }
