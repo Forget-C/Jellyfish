@@ -116,6 +116,11 @@ try {
   await button('定位对象 · 小玉').click({ timeout: 4000 })
   const focused = name => button(name).and(page.locator(':focus')).waitFor({ timeout: 4000 })
   await focused('查看小玉详情')
+  assert.equal(await page.getByText('已临时切换到目标对象所在页').count(), 0)
+  const located = page.getByRole('region', { name: '对象参考', exact: true })
+  const title = await located.getByText('小玉', { exact: true }).first().boundingBox()
+  const back = await button('返回原列表').boundingBox()
+  assert.ok(Math.abs(title.y + title.height / 2 - back.y - back.height / 2) < 3)
   await button('返回原列表').click()
   await focused('查看杯子详情')
   await button('筛选（1）').waitFor()
@@ -128,6 +133,29 @@ try {
     await page.waitForFunction(id => document.activeElement?.id === id, target, { timeout: 4000 })
     if (target === 'notes-b') await page.getByText('该解释已不在本场，请核对当前拍摄解释').waitFor({ timeout: 4000 })
   }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const extra = crypto.randomUUID()
+  await save({ scope: 'object', object_id: extra, object_action: 'add', object_name: '阿明',
+    object_kind: 'character', choices: { [extra]: 'object-browser-character' },
+    expected_images: { [extra]: 'object-browser-image' } })
+  for (const [resource, file_id] of [['costume-character', 'object-browser-image'], ['object-browser-character', 'costume-image']]) {
+    const images = studio + '/entities/character/' + resource + '/images'
+    await send(images + '/' + (await send(images)).items[0].id, { file_id }, 'PATCH')
+  }
+  await page.goto(url + '&step=configure&scene=b')
+  await page.reload()
+  await button('受阻 · 乙组').click()
+  await page.getByRole('menuitem', { name: '小玉' }).waitFor({ timeout: 4000 })
+  await page.getByRole('menuitem', { name: '阿明' }).click()
+  await focused('查看阿明详情')
+  await button('更多操作：阿明').click()
+  await page.getByRole('menuitem', { name: '移除对象' }).click()
+  await button('确认移除').click()
+  await page.getByText('对象已不存在').waitFor({ timeout: 4000 })
+  await focused('返回原列表')
+  await button('返回原列表').click()
+  await focused('查看杯子详情')
+  await button('筛选（1）').waitFor()
   console.log('Task evidence passed')
 } catch (error) {
   console.error(output)

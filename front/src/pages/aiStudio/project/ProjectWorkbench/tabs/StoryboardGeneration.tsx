@@ -19,7 +19,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip, message } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { FilmService, StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, SceneHistory, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -283,7 +283,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       if (object) closeObject()
       else closeNote()
       const resolving = control?.startsWith('resolve-')
-      setTarget(resolving ? control : undefined)
+      setTarget(resolving || control?.startsWith('view-object-') ? control : undefined)
       if (control) setReading(control.startsWith('notes-'))
       if (id) onScene(id, !!control, control)
       if (!progress && id && control === 'continuity-' + id) {
@@ -426,6 +426,18 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const status = draft.object_task_statuses?.[scene.id]
     return uiText(status === 'failed' ? "对象提取失败" : status === 'cancelled' ? "对象提取已取消" : "提取中")
   }
+  // 草稿只列出失效场次。仅多项关联时额外核对一次项目主图，避免重提候选覆盖已采用参考。
+  const ambiguous = draft.expired_reference_ids?.find(id =>
+    (draft.contexts?.[id]?.objects?.filter(item => item.asset_id).length ?? 0) > 1)
+  const [images, setImages] = useState<AssetSummary[]>()
+  useEffect(() => {
+    setImages(undefined)
+    if (!ambiguous) return
+    const request = StudioChaptersService.storyboardObjectOptions({ projectId, chapterId, draftId, sceneId: ambiguous })
+    void request.then(({ data }) => setImages(data?.assets ?? []))
+      .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [projectId, chapterId, draftId, draft.revision, ambiguous])
   const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false, heading = false) => {
     const entries = scenes.flatMap(scene => Object.entries(issuesFor(scene)).map(([kind, reason]) => {
       const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
@@ -433,6 +445,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       const control = previous ? 'storyboard-scene' : kind === 'model' ? 'resolve-model' : kind === 'references' ? 'context' : kind
       const key = scene.id + '-' + kind
       const description = scene.title + ' · ' + (previous ? uiText("请先核对「{{scene}}」", { scene: previous.title }) : uiText(reason))
+      if (kind === 'references' && draft.expired_reference_ids?.includes(scene.id)) {
+        const linked = draft.contexts?.[scene.id]?.objects?.filter(item => item.asset_id) ?? []
+        const expired = linked.filter(item => linked.length === 1 || images &&
+          images.find(asset => asset.kind === item.kind && asset.id === item.asset_id)?.main_image_file_id !== item.image_file_id)
+        const children = expired.map(item => ({
+          key: key + '-' + item.id, label: item.name, onClick: () => leaveNote(scene.id, 'view-object-' + item.id),
+        }))
+        if (children.length === 1) return { key, label: description, onClick: children[0].onClick }
+        if (children.length) return { key, label: description, children }
+      }
       if (kind === 'references' && !draft.expired_reference_ids?.includes(scene.id)) {
         const retry = ['failed', 'cancelled'].includes(draft.object_task_statuses?.[scene.id] ?? '')
         const pending = draft.object_review_states?.[scene.id] === 'pending'
@@ -790,7 +812,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </StoryboardReading>}
             {(progress || !reading) && <section>
-              <StoryboardReferences locate={target?.startsWith('view-object-') ? target.slice('view-object-'.length) : undefined}
+              <StoryboardReferences onReturn={() => setTarget(undefined)} locate={target?.startsWith('view-object-') ? target.slice('view-object-'.length) : undefined}
                 projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} browsing={browsing} disabled={busy || supplement !== undefined}
                 onUpdate={onUpdate} setBusy={setBusy}

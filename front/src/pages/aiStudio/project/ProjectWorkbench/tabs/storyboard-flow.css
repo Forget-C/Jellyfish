@@ -498,6 +498,7 @@
 .storyboard-object-tools .ant-tabs-nav { margin-bottom: 0; }
 .storyboard-object-tools .ant-tabs-tab { padding-block: 0; min-height: 28px; font-size: 13px; }
 .storyboard-object-tools > strong { display: flex; align-items: center; min-height: 28px; font-size: 13px; }
+.storyboard-object-tools > .storyboard-located-name { display: block; flex: 1 1 0; min-width: 0; line-height: 28px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .storyboard-object-actions .storyboard-extract { min-width: 112px; }
 .storyboard-object-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .storyboard-object-tools > .ant-btn-primary { margin-left: auto; }
