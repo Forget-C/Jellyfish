@@ -22,9 +22,9 @@ async def test_check_selection_survives_source_replacement_and_keeps_history(can
     connect_check(document)
     await save_canvas(client, url, document, 0)
     first = (await client.get(checks)).json()['data']
-    item, = (item for item in first['items'] if item['category'] == 'P06')
-    assert first['categories'][0]['id'] == 'P06' and first['categories'][0]['enabled']
-    original = (await client.post(append_canvas_path(checks, f'/runs'), json=run_request(first))).json()['data']
+    item, = (item for item in first['items'] if item['category'] == 'P01')
+    assert first['categories'][0]['id'] == 'P01' and first['categories'][0]['enabled']
+    original = (await client.post(append_canvas_path(checks, '/runs'), json=run_request(first))).raise_for_status().json()['data']
 
     document = (await client.get(url)).json()['data']['document']
     check = next(card for card in document['cards'] if card['id'] == 'check')
@@ -35,31 +35,26 @@ async def test_check_selection_survives_source_replacement_and_keeps_history(can
     document['input_order']['model']['text'] = [edge['id']]
     await save_canvas(client, url, document, 1)
     replacement = (await client.get(checks)).json()['data']
-    derived, = (item for item in replacement['items'] if item['category'] == 'P06')
+    derived, = (item for item in replacement['items'] if item['category'] == 'P01')
     assert derived['source']['card_id'] == 'unused' and derived['id'] != item['id']
     assert not derived['enabled'] and not replacement['categories'][0]['enabled']
     assert (await client.post(append_canvas_path(checks, f'/runs'), json=run_request(replacement))).status_code == 422
-    single = await client.post(append_canvas_path(checks, f'/runs'), json=run_request(replacement, item_id=derived['id']))
-    assert single.status_code == 200, single.text
-    assert single.json()['data']['scope'] == 'item'
-    assert [result['item_id'] for result in single.json()['data']['results']] == [derived['id']]
-
     document = (await client.get(url)).json()['data']['document']
     check = next(card for card in document['cards'] if card['id'] == 'check')
-    check['enabled_categories'] = ['P06']
+    check['enabled_categories'] = ['P01']
     edge = next(edge for edge in document['edges'] if edge['id'] == 'adopt')
     edge['source_card'] = 'shot'
     document['cards'][2]['input_bindings'][0]['source']['card_id'] = edge['source_card']
     await save_canvas(client, url, document, 2)
     restored = (await client.get(checks)).json()['data']
-    derived, = (item for item in restored['items'] if item['category'] == 'P06')
+    derived, = (item for item in restored['items'] if item['category'] == 'P01')
     assert restored['categories'][0]['enabled'] and not derived['enabled']
     assert derived['id'] == item['id'] and derived['scope_note'] == '核对本镜头'
     assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'][-1] == original
 
 
 @pytest.mark.asyncio
-async def test_missing_seconds_keeps_applicable_item_but_empty_duration_is_not_applicable(canvas_client):
+async def test_missing_seconds_do_not_derive_duration_checks(canvas_client):
     client = canvas_client
     canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '检查项适用性'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -70,18 +65,8 @@ async def test_missing_seconds_keeps_applicable_item_but_empty_duration_is_not_a
     await save_canvas(client, url, document, 0)
 
     preview = (await client.get(checks)).json()['data']
-    assert preview['categories'][0]['availability'] == 'unavailable'
-    item, = (item for item in preview['items'] if item['category'] == 'P06')
-    assert item['availability'] == 'unavailable' and item['reason'] == '请先填写本次生成时长'
-    assert (await client.post(append_canvas_path(checks, f'/runs'), json=run_request(preview, item_id=item['id']))).status_code == 422
-    assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == []
-
-    document = (await client.get(url)).json()['data']['document']
-    document['cards'][0]['estimated_duration'] = {'state': 'empty', 'text': ''}
-    await save_canvas(client, url, document, 1)
-    preview = (await client.get(checks)).json()['data']
-    assert preview['categories'][0]['availability'] == 'not_applicable'
-    assert preview['items'] == []
+    assert all(item['category'] != 'P06' for item in preview['items'])
+    assert (await client.get(append_canvas_path(checks, '/reports'))).json()['data'] == []
 
 
 @pytest.mark.asyncio
@@ -99,7 +84,5 @@ async def test_unrelated_shots_remain_unavailable_instead_of_compared_to_whole_d
     connect_check(document)
     await save_canvas(client, url, document, 0)
     preview = (await client.get((url + f'/checks/check'))).json()['data']
-    assert {item['source']['card_id'] for item in preview['items'] if item['category'] == 'P06'} == {'shot', 'unused'}
-    assert {item['availability'] for item in preview['items']} == {'unavailable'}
-    assert all('同一范围' in item['reason'] for item in preview['items'] if item['category'] == 'P06')
-    assert (await client.post((url + f'/checks/check/runs'), json=run_request(preview))).status_code == 422
+    assert {item['source']['card_id'] for item in preview['items'] if item['category'] == 'P01'} == {'shot', 'unused'}
+    assert all(item['category'] != 'P06' for item in preview['items'])

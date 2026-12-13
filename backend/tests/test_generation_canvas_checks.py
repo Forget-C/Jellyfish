@@ -20,7 +20,8 @@ def duration_canvas(document):
     document.update(cards=[
         {'id': 'shot', 'type': 'direction.shot', 'estimated_duration': {'text': '12 秒', 'state': 'proposal'}},
         {'id': 'unused', 'type': 'direction.shot', 'estimated_duration': {'text': '30 秒', 'state': 'fact'}},
-        {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}, 'input_bindings': [shot_binding(document)]},
+        {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}, 'input_bindings': [shot_binding(document)],
+         'prompt': {'segments': [{'id': 'rain', 'kind': 'text', 'text': '保留雨声'}]}},
         {'id': 'check', 'type': 'review.check'},
     ], edges=[
         {'id': 'adopt', 'source_card': 'shot', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'},
@@ -51,6 +52,7 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     checks = (url + f'/checks/check')
     document = duration_canvas(canvas['document'])
+    document['cards'][3]['enabled_categories'] = ['P08']
     await save_canvas(client, url, document, 0)
     compiled = (await client.get((url + f'/cards/model/compile'))).json()['data']
 
@@ -64,16 +66,16 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
     assert any(issue['code'] == 'MODEL_REQUIRED' for issue in basis['basis']['input']['diagnostics'])
     assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == []
 
-    item, = (item for item in basis['items'] if item['category'] == 'P06')
+    item, = (item for item in basis['items'] if item['category'] == 'P08')
     request = {'expected_revision': basis['basis']['revision'], 'basis_hash': basis['basis']['basis_hash']}
     response = await client.post(append_canvas_path(checks, f'/runs'), json={**request, 'request_id': 'initial'})
     assert response.status_code == 200, response.text
     first = response.json()['data']
     assert first['scope'] == 'all'
     result, = first['results']
-    assert result['outcome'] == 'risk'
+    assert result['outcome'] == 'indeterminate'
     assert result['item_id'] == item['id']
-    assert '12' in result['message'] and '5' in result['message']
+    assert '声音' in result['message']
 
     document = (await client.get(url)).json()['data']['document']
     document['cards'][0]['estimated_duration'] = {'text': '至少 12 秒', 'state': 'fact', 'purpose': 'constraint'}
@@ -87,7 +89,7 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
     assert response.status_code == 200, response.text
     second = response.json()['data']
     assert second['id'] != first['id'] and second['scope'] == 'item'
-    assert second['results'][0]['outcome'] == 'nonconforming'
+    assert second['results'][0]['outcome'] == 'indeterminate'
     assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == [second, first]
     assert (await client.get(canvas_url(f"/canvases/other/{canvas['id']}/checks/check/reports"))).status_code == 404
     assert (await client.get((url + f'/runtime'))).json()['data']['runs'] == []
@@ -122,11 +124,11 @@ async def test_disabling_business_check_does_not_bypass_invalid_generation_param
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = duration_canvas(canvas['document'])
     document['cards'][2].update(model_id='canvas-video', config={'seconds': 5, 'ratio': '16:9', 'seed': 4294967296})
-    document['cards'][3]['disabled_items'] = ['P06:shot:estimated_duration']
+    document['cards'][3]['disabled_items'] = ['P08:model:prompt']
     connect_check(document)
     await save_canvas(client, url, document, 0)
     preview = (await client.get((url + f'/checks/check'))).json()['data']
-    assert not preview['items'][0]['enabled']
+    assert not next(item for item in preview['items'] if item['category'] == 'P08')['enabled']
     basis = preview['basis']
     assert (await client.post((url + f'/checks/check/runs'), json={
         'request_id': 'initial',
@@ -148,9 +150,9 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = duration_canvas(canvas['document'])
     document['cards'][2].update(model_id='canvas-video', config={'seconds': 5, 'ratio': '16:9'})
-    document['cards'][3]['enabled_categories'] = ['P06']
+    document['cards'][3]['enabled_categories'] = ['P08']
     document['cards'] += [
-        {'id': 'second-model', 'type': 'model.video', 'input_bindings': [shot_binding(document, 'unused')],
+        {'id': 'second-model', 'type': 'model.video', 'prompt': deepcopy(document['cards'][2]['prompt']), 'input_bindings': [shot_binding(document, 'unused')],
          'model_id': 'canvas-video', 'config': {'seconds': 8, 'ratio': '16:9'}},
         {'id': 'second-check', 'type': 'review.check'},
     ]
@@ -176,6 +178,9 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
         assert response.status_code == 200, response.text
         return response.json()['data']
 
+    async def sound_item(card_id='check'):
+        return next(item for item in (await preview(card_id))['items'] if item['category'] == 'P08')
+
     first = await run(await preview())
     second = await run(await preview('second-check'), 'second-check')
     first_item, = first['items']
@@ -191,39 +196,38 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
         assert prepared['preview_token'], prepared['diagnostics']
         credentials.append(prepared['preview_token'])
     assert credentials[0] != credentials[1]
-    assert (await preview())['items'][0]['input_stamp'] == first_item['input_stamp']
+    assert (await sound_item())['input_stamp'] == first_item['input_stamp']
 
     document['name'] = '无关的画布名称'
-    document['cards'][0]['visible_result'] = {'text': '不改时长的内容', 'state': 'fact'}
     document['cards'][3]['disabled_items'] = [first_item['id']]
     await save_canvas(client, url, document, 1)
     changed_scope = await preview()
     assert changed_scope['basis']['revision'] != first['basis']['revision']
-    assert not changed_scope['items'][0]['enabled']
-    assert changed_scope['items'][0]['input_stamp'] == first_item['input_stamp']
+    assert not (await sound_item())['enabled']
+    assert (await sound_item())['input_stamp'] == first_item['input_stamp']
     single = await run(changed_scope, item_id=first_item['id'])
     assert single['enabled_item_ids'] == [] and single['scope'] == 'item'
     assert single['results'][0]['item_id'] == first_item['id']
 
     document['cards'][0]['estimated_duration']['text'] = '10 秒'
     await save_canvas(client, url, document, 2)
-    source_changed = (await preview())['items'][0]
+    source_changed = (await sound_item())
     assert source_changed['id'] == first_item['id']
     assert source_changed['input_stamp'] != first_item['input_stamp']
 
-    document['cards'][2]['config']['seconds'] = 10
+    document['cards'][2]['prompt']['segments'][0]['text'] = '保留风声'
     await save_canvas(client, url, document, 3)
     updated = await preview()
-    assert updated['items'][0]['input_stamp'] != source_changed['input_stamp']
-    assert (await preview('second-check'))['items'][0]['input_stamp'] == second_item['input_stamp']
+    assert (await sound_item())['input_stamp'] != source_changed['input_stamp']
+    assert (await sound_item('second-check'))['input_stamp'] == second_item['input_stamp']
 
     checked_again = await run(updated, item_id=first_item['id'])
-    assert checked_again['results'][0]['outcome'] == 'conforming'
+    assert checked_again['results'][0]['outcome'] == 'indeterminate'
     document['edges'][1]['source_card'] = 'second-model'
     await save_canvas(client, url, document, 4)
     retargeted = await preview()
     assert retargeted['basis']['target_card_id'] == 'second-model'
-    assert [item['id'] for item in retargeted['items'] if item['category'] == 'P06'] == [second_item['id']]
+    assert [item['id'] for item in retargeted['items'] if item['category'] == 'P08'] == [second_item['id']]
     reports = (await client.get((url + f'/checks/check/reports'))).json()['data']
     assert reports == [checked_again, single, second, first]
     assert (await client.get(url + '/checks/model/reports')).json()['data'] == [checked_again, single, first]
@@ -256,7 +260,7 @@ async def test_free_canvas_generation_card_checks_with_no_observer(canvas_client
     })
     report = response.raise_for_status().json()['data']
     assert report['basis']['target_card_id'] == 'model'
-    assert report['results'][0]['outcome'] == 'risk'
+    assert report['results'][0]['outcome'] == 'indeterminate'
     assert (await client.get(endpoint + '/reports')).json()['data'] == [report]
     assert (await client.get(url + '/checks/second/reports')).json()['data'] == []
     assert (await client.get(url + '/check-reports/archived')).json()['data'] == []

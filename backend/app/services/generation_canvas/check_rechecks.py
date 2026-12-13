@@ -17,7 +17,7 @@ from app.schemas.canvas_checks import (
 )
 from app.schemas.generation_canvas import MediaContentCard
 from app.services.generation_canvas.check_adoption import ADOPTION_CATEGORY
-from app.services.generation_canvas.check_duration import DURATION_CATEGORY, recheck_duration
+from app.services.generation_canvas.check_duration import DURATION_CATEGORY
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import PRODUCT_TEXT_CATEGORY
@@ -103,7 +103,9 @@ class CanvasCheckRechecks:
             content=original.content, materials=original.materials, items=[item], results=[], enabled_item_ids=original.enabled_item_ids,
             configuration=original.configuration, recheck=recheck)
         tasks = {}
-        rules = {DURATION_CATEGORY: recheck_duration, SOUND_CAPABILITY_CATEGORY: recheck_sound_capability}
+        rules = {SOUND_CAPABILITY_CATEGORY: recheck_sound_capability}
+        if item.category == DURATION_CATEGORY:
+            raise diagnostic('CHECK_RECHECK_UNAVAILABLE', '镜头时长检查已停用', {'item_id': item.id}, blocks=['check'])
         if item.category in rules and original_task_id is None:
             result = rules[item.category](original.basis, item)
             if result is None:

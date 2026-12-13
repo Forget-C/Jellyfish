@@ -531,7 +531,7 @@ class ControlledModel:
         if first_duration:
             return SimpleNamespace(content='malformed')
         return SimpleNamespace(content=json.dumps({
-            'outcome': 'conforming', 'message': '已传入本项设计',
+            'outcome': 'risk', 'message': '本项设计仍需核对',
             'submitted_excerpt': data['requirement']['text'],
         }))
 
