@@ -13,6 +13,7 @@ import type { CanvasCheckProduct } from './CanvasCheckProduct';
 import type { CanvasCheckRecheck } from './CanvasCheckRecheck';
 import type { CanvasCheckRepair } from './CanvasCheckRepair';
 import type { CanvasCheckResult } from './CanvasCheckResult';
+import type { CanvasJointContent } from './CanvasJointContent';
 /**
  * 固定本轮目标、依据、所选项目与结果；重查形成新身份。
  */
@@ -37,7 +38,7 @@ export type CanvasCheckReportRead = {
     content?: (CanvasCheckContent | null);
     repair_id?: (string | null);
     repairs?: Array<CanvasCheckRepair>;
-    joint_products?: Array<CanvasCheckProduct>;
+    joint_products?: Array<(CanvasCheckProduct | CanvasJointContent)>;
     recheck?: (CanvasCheckRecheck | null);
     automatic?: boolean;
 };

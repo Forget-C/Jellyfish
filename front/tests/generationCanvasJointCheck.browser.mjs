@@ -80,7 +80,9 @@ try {
   const card = page.getByRole('dialog', { name: '验收卡', exact: true })
   assert.equal(await card.getByRole('tab', { name: /联合验收|衔接检查/ }).count(), 0)
   await card.getByRole('tab', { name: '产物验收' }).click()
-  await card.getByRole('button', { name: '衔接检查', exact: true }).click()
+  await card.getByRole('combobox', { name: '验收方式' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('衔接检查', { exact: true }).click()
+  await card.getByRole('combobox', { name: '添加当前视频' }).waitFor()
   await card.getByRole('button', { name: '按制作片段预填' }).click()
   const list = card.getByRole('list', { name: '接缝顺序' }).getByRole('listitem')
   await list.last().getByRole('button', { name: '上移' }).click()
@@ -97,7 +99,9 @@ try {
   const dialog = card
   const rows = list
   await card.getByRole('tab', { name: '产物验收' }).click()
-  await card.getByRole('button', { name: '衔接检查', exact: true }).click()
+  await card.getByRole('combobox', { name: '验收方式' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('衔接检查', { exact: true }).click()
+  await card.getByRole('combobox', { name: '添加当前视频' }).waitFor()
   assert.equal(await rows.count(), 0, 'close clears unsubmitted joint choices')
   await dialog.getByRole('combobox', { name: '验收模型', exact: true }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
@@ -118,6 +122,7 @@ try {
   await refreshed
   // 候选读取后撤下第二份存储对象，历史记录仍在。预览应只标记该项。
   await dialog.getByRole('button', { name: '按制作片段预填' }).waitFor()
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="核对衔接检查"]')?.disabled)
   const media = join(output, 'media')
   const right = readFileSync(second)
   const stored = readdirSync(media).find(name => readFileSync(join(media, name)).equals(right))

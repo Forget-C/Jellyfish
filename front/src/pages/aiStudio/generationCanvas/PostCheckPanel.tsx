@@ -1,5 +1,4 @@
 import { submitCheck } from './submitCheck'
-import { JointCheckPanel } from './JointCheckPanel'
 import { postCategories } from './postCheckCategories'
 import { useUiText } from '../../../uiText'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
@@ -22,18 +21,19 @@ const qualityCategories: Record<NonNullable<CanvasCheckProduct['modality']>, Qua
 
 type Modality = NonNullable<CanvasCheckProduct['modality']>
 
-export function QualityChoices({ modalities, quality, running, chooseMode }: {
+export function QualityChoices({ modalities, quality, running, chooseMode, onJoint }: {
+  onJoint?: () => void
   modalities: Modality[]; quality?: Quality; running: boolean; chooseMode: (value?: Quality) => void
 }) {
   const uiText = useUiText()
   const modes = (Object.keys(qualityLabels) as Quality[]).map(mode => ({
     value: mode, label: uiText(qualityLabels[mode]),
-    disabled: modalities.some(modality => !qualityCategories[modality].includes(mode)),
+    disabled: !modalities.length || modalities.some(modality => !qualityCategories[modality].includes(mode)),
   }))
   return <label>{uiText("验收方式")}
-    <Select<Quality | 'standard'> aria-label={uiText("验收方式")} disabled={running} value={quality || 'standard'}
-      options={[{ value: 'standard', label: uiText("按要求验收") }, ...modes]}
-      onChange={value => chooseMode(value === 'standard' ? undefined : value)} />
+    <Select<Quality | 'standard' | 'joint'> aria-label={uiText("验收方式")} disabled={running} value={quality || 'standard'}
+      options={[{ value: 'standard', label: uiText("按要求验收") }, ...modes, ...onJoint ? [{ value: 'joint' as const, label: uiText("衔接检查") }] : []]}
+      onChange={value => value === 'joint' ? onJoint?.() : chooseMode(value === 'standard' ? undefined : value)} />
   </label>
 }
 
@@ -69,7 +69,7 @@ type Props = {
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
   const { document, targetId, modelOutputs, postSelection: { product: selection, quality },
-    updateSelection, joint, setJoint, setPostTarget } = useCheckCard()
+    updateSelection, setJoint, setPostTarget } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const selected = selection && productKey(selection)
@@ -156,7 +156,6 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       {pending ? <Button loading={cancelling} disabled={configDisabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void onCancel(pending.id)}>{uiText("取消本轮检查")}</Button>
         : <Button variant="primary" disabled={disabled || running || !fixed} loading={running} onClick={() => void submit()}>{fixed && !fixed.estimated_calls ? uiText("记录未执行原因") : quality ? uiText("开始审看") : alreadyChecked ? uiText("重新检查所选产物") : uiText("检查所选产物")}</Button>}
     </WorkbenchDialogActions>
-  if (joint) return <JointCheckPanel onBack={() => setJoint(false)} />
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("产物验收")}>
     {!quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
@@ -172,8 +171,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新当前输出和报告")}</Button>
-    {product && <QualityChoices modalities={[product.modality ?? 'text']} quality={quality} running={running} chooseMode={chooseMode} />}
-    <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
+    <QualityChoices modalities={product ? [product.modality ?? 'text'] : []} quality={quality} running={running}
+      chooseMode={chooseMode} onJoint={() => setJoint(true)} />
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
     {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
     {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}

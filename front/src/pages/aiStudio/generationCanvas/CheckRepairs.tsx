@@ -32,7 +32,7 @@ export function CheckRepairs({ report, itemId, repairContext }: { report: Canvas
   const index = report.items.findIndex(item => item.id === itemId)
   const pair = report.joint_products?.slice(index, index + 2) ?? []
   const targets = report.materials?.length ? report.materials.filter(row => row.result_set_id).map(row => row.source.card_id)
-    : pair.length ? pair.map(row => row.source.card_id) : report.content ? [] : [report.basis.target_card_id]
+    : pair.length ? pair.filter(row => 'run_id' in row).map(row => row.source.card_id) : report.content ? [] : [report.basis.target_card_id]
   return <div>
     {ask && repairContext && [...new Set(targets)].map(id => <Button key={id} variant="quiet" size="small" disabled={repairContext.disabled}
       onClick={() => { (repairContext.onAskRepair ?? editor?.onClose)?.(); ask(id, { report_id: report.id, item_id: itemId }) }}>
@@ -46,7 +46,7 @@ export function CheckRepairs({ report, itemId, repairContext }: { report: Canvas
 }
 
 function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onReport, openReview, reports, repairModelId, disabled }:
-  Props & { link: CanvasCheckRepair; pair: CanvasCheckProduct[] }) {
+  Props & { link: CanvasCheckRepair; pair: NonNullable<CanvasCheckReportRead['joint_products']> }) {
   const uiText = useUiText()
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const [choice, setChoice] = useState<string>()

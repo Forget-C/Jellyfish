@@ -2,7 +2,7 @@ import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCheckProduct, CanvasPostCheckRequest, CanvasContentCheckPreview, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
+import type { CanvasCheckProduct, CanvasJointChoices, CanvasPostCheckRequest, CanvasContentCheckPreview, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
 import { designFieldEntries, isReferenceDesign } from './designFieldReferences'
@@ -99,7 +99,7 @@ function useCheckSession(props: CheckSessionProps) {
   }))
   const contentQuality = contentTarget ? postSelection.quality : undefined
   const [joint, setJoint] = useState(false)
-  const [jointSelection, setJointSelection] = useState<CanvasCheckProduct[]>([])
+  const [jointSelection, setJointSelection] = useState<CanvasJointChoices["products"]>([])
   const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
   const observedKey = JSON.stringify(observedIds)
