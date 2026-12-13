@@ -33,13 +33,15 @@ export type ReferenceTarget = {
   trigger: HTMLElement | null
 }
 
+export type CardPosition = { sceneId: string; control: string; index: number; top: number }
+
 type Props = {
   projectId: string
   chapterId: string
   draft: DraftRead
   sceneId: string
   focusId?: string
-  lastCard: { current: string | undefined }
+  lastCard: { current: CardPosition | undefined }
   disabled: boolean
   tools: (candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
@@ -81,7 +83,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
   const mixed = adopted.length > 0 && candidates.length > 0
-  const saved = mixed ? tab !== 'pending' : adopted.length > 0
+  const saved = adopted.length > 0 && (!pending || tab === 'adopted')
   const objects: AdoptedObject[] = saved ? adopted : candidates
   const safe = review?.filter(row => !row.adopted && !row.reason_code && !row.read_only && row.story_id &&
     !adopted.some(obj => obj.id === row.candidate.id)) ?? []
@@ -109,14 +111,25 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     restore.current = false
     const target = lastCard.current
     lastCard.current = undefined
-    if (target) requestAnimationFrame(() => document.getElementById(target)?.focus())
+    if (target?.sceneId === sceneId) {
+      const nearby = visible[Math.min(target.index, visible.length - 1)]
+      requestAnimationFrame(() => {
+        const control = document.getElementById(target.control) ??
+          (nearby && document.getElementById('view-object-' + nearby.item.id)) ?? document.getElementById('references-' + sceneId)
+        const panel = control?.closest('.app-workspace-scroll')
+        if (panel) panel.scrollTop = target.top
+        control?.focus({ preventScroll: true })
+        control?.scrollIntoView({ block: 'nearest' })
+      })
+      return
+    }
     try {
       const id = localStorage.getItem(browseKey + ':card')
       if (id && visible.some(row => row.item.id === id)) {
         document.getElementById('object-' + id)?.scrollIntoView({ block: 'nearest' })
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
-  }, [browseKey, pending, review, visible, lastCard])
+  }, [browseKey, pending, review, visible, lastCard, sceneId])
   return <section className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
     {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
@@ -152,13 +165,14 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
         })}</span>
       </div>}
       <div className="storyboard-reference-grid">
-        {visible.map(({ item, reason, image }) => {
+        {visible.map(({ item, reason, image }, index) => {
           const candidate = reasons.get(item.id)
           const status = saved ? uiText("已采用") : uiText("待采用")
           const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
             review: saved ? undefined : candidate })
           return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
-            lastCard.current = event.target.id || 'object-' + item.id
+            lastCard.current = { sceneId, index, control: event.target.id || 'view-object-' + item.id,
+              top: event.currentTarget.closest('.app-workspace-scroll')?.scrollTop ?? 0 }
             try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
           }}>
             {adopt && !saved && candidate && <Checkbox aria-label={uiText("选择{{name}}", { name: item.name })}
