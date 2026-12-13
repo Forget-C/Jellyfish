@@ -83,7 +83,7 @@ async def _readable(checks, context, material, model, lock):
     return bool(clip)
 
 
-async def material_entries(checks, context, canvas, card_id, outputs, check_model_id, lock, versions):
+async def material_entries(checks, context, canvas, card_id, outputs, check_model_id, lock):
     """仅明确引用多个不同位置的问题进入此分支。缺失位置不能回退到一份材料。"""
     card = context.cards[card_id]
     entries = []
@@ -112,14 +112,13 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
             row = candidates.get(key)
             token = row.token if row and row.token else f'@{source.card_id}[{source.position + 1}]'
             tokens[key] = token
-            value = versions.get(key, row)
-            material = CanvasCheckMaterial(source=source, token=token, modality=value.modality if value else 'text',
-                text=value.text if value else None, file_id=value.file_id if value else None,
-                result_set_id=value.result_set_id if value else None)
+            material = CanvasCheckMaterial(source=source, token=token, modality=row.modality if row else 'text',
+                text=row.text if row else None, file_id=row.file_id if row else None,
+                result_set_id=row.result_set_id if row else None)
             materials.append(material)
             if not reason:
                 if key not in resolved:
-                    readable = (key in versions or row and row.available) and await _readable(checks, context, material, model, lock)
+                    readable = row and row.available and await _readable(checks, context, material, model, lock)
                     resolved[key] = material.duration_ms, readable
                 material.duration_ms, readable = resolved[key]
                 if not readable:

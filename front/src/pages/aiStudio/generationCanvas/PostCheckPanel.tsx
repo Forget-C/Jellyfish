@@ -84,7 +84,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       const rows = (response.data || []).filter(row => row.source.card_id === targetId)
       setProducts(rows)
     }).catch(() => {
-      if (current) { setProducts(undefined); setError(uiText("读取历史产物失败")) }
+      if (current) { setProducts(undefined); setError(uiText("读取当前输出失败")) }
     })
     return () => { current = false }
   }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active, targetId])
@@ -114,7 +114,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     setPreview(undefined)
     Canvases.canvasPostCheckPreview({ projectId, canvasId, cardId, runId, nodeId, position, checkModelId, quality }).then(response => {
       if (current) setPreview(response.data || undefined)
-    }).catch(() => { if (current) setError(uiText("读取所选历史产物失败")) })
+    }).catch(() => { if (current) setError(uiText("读取所选当前输出失败")) })
     return () => { current = false }
   }, [uiText, projectId, canvasId, cardId, savedRevision, runId, nodeId, position, refresh, active, checkModelId, quality])
   const fixed = product && preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
@@ -130,7 +130,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
           check_model_id: fixed.check_model_id, expected_calls: itemId ? 1 : fixed.estimated_calls, item_id: itemId } })
       if (response.data) onReport(response.data)
     } catch (issue) {
-      setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据或预计调用已变化，请重新确认") : uiText("历史产物检查未受理"))
+      setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据或预计调用已变化，请重新确认") : uiText("当前输出检查未受理"))
       setPreview(undefined)
       setRefresh(value => value + 1)
     } finally {
@@ -150,16 +150,16 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("产物验收")}>
     {!quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
-    <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>
+    <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
-    <label>{uiText("历史产物")}
-      <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
+    <label>{uiText("当前输出")}
+      <Select aria-label={uiText("当前输出")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
         disabled={running} onChange={value => { updateSelection({ product: products?.find(row => productKey(row) === value) }); chooseMode() }}
         options={products?.map(row => ({ value: productKey(row),
           label: productLabel(row) }))} />
     </label>
     <Button size="small" variant="quiet" disabled={running}
-      onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
+      onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新当前输出和报告")}</Button>
     <fieldset className="generation-check-post-scope">
       <legend>{uiText("专业质量审看")}</legend>
       {product && <QualityChoices modality={product.modality ?? 'text'} quality={quality} running={running} chooseMode={chooseMode} />}

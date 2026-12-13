@@ -115,19 +115,20 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
                 {'kind': 'text', 'id': 'words', 'text': ' 画面为红色'},
             ]})
             await save_canvas(client, url, document, 3)
-            previous = images[1]
+            old_rows = (await client.get(batch + '&stage=post')).raise_for_status().json()['data']
+            old, = [row for row in old_rows if not row.get('reason')]
             images[1] = solid_png((90, 10, 10))
             await accept(runtime, 'regenerate')
             await advance()
             versions = (await client.get(batch + '&stage=post')).raise_for_status().json()['data']
             available = [row for row in versions if not row.get('reason')]
-            assert len(available) == 2, [(row['target_card_id'], row.get('reason')) for row in versions]
-            assert all(row['product']['position'] == 1 and row['target_card_id'] == 'image' for row in available)
-            for row in sorted(available, key=lambda entry: entry['current']):
-                chosen = {'request_id': row['key'], **body, 'keys': [row['key']], 'expected_calls': 1}
-                report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
-                assert report['product']['file_id'] == row['product']['file_id']
-                await advance()
-            assert calls[7:] == [previous, images[1]]
+            row, = available
+            assert row['current'] and row['product']['position'] == 1 and row['target_card_id'] == 'image'
+            chosen = {'request_id': row['key'], **body, 'keys': [row['key']], 'expected_calls': 1}
+            assert (await client.post(batch + '/runs', json={**chosen, 'keys': [old['key']]})).status_code == 409
+            report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
+            assert report['product']['file_id'] == row['product']['file_id']
+            await advance()
+            assert calls[7:] == [images[1]]
         finally:
             worker.text_pool.shutdown(wait=False)
