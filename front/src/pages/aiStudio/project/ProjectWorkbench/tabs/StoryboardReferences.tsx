@@ -1,15 +1,17 @@
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
+import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Tabs } from 'antd'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
+import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { ResourceImage } from '../../../assets/components/ResourceImage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { CardListPagination } from '../../../../../components/layout/CardListPagination'
-import { defaultObjectFilters, ObjectFilters, objectKinds, objectPage, pageSize, readFilters } from '../../../directing/StoryboardObjectCards'
+import { defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize, readFilters } from '../../../directing/StoryboardObjectCards'
 
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
 
@@ -44,6 +46,8 @@ type Props = {
   lastCard: { current: CardPosition | undefined }
   addedCard: { current: string | undefined }
   disabled: boolean
+  onUpdate: (data: DraftRead) => void
+  setBusy: (busy: boolean) => void
   tools: (candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
   adopt?: (items: CrossSceneItem[]) => void
@@ -51,7 +55,7 @@ type Props = {
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove }: Props) {
+export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -62,6 +66,24 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const [review, setReview] = useState<CrossSceneItem[]>()
   const [error, setError] = useState('')
   const edits = useCandidateEdits(projectId, chapterId, draft, setError)
+  const confirmImpact = useStoryboardImpact(draft)
+  const [assets, setAssets] = useState<AssetSummary[]>([])
+  const location = { projectId, chapterId, draftId: draft.id, sceneId }
+  const reloadAssets = async () => {
+    const { data } = await StudioChaptersService.storyboardObjectOptions(location)
+    const fresh = data?.assets ?? []
+    setAssets(fresh)
+    return fresh
+  }
+  const editable = !!adopt
+  useEffect(() => {
+    if (!editable || (!task && !adopted.length && !pending)) return
+    const request = StudioChaptersService.storyboardObjectOptions({ projectId, chapterId, draftId: draft.id, sceneId })
+    void request.then(({ data }) => setAssets(data?.assets ?? []))
+      .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [editable, projectId, chapterId, draft.id, draft.revision, sceneId, task, pending, adopted.length])
+  const [refresh, setRefresh] = useState(0)
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
   const [filtering, setFiltering] = useState(false)
   const [view, setView] = useState(() => readFilters(browseKey))
@@ -80,12 +102,40 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     void request.then(({ data }) => setReview(data?.items.filter(row => row.scene_id === sceneId) ?? []))
       .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, taskStatus, expired])
+  }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, taskStatus, expired, refresh])
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
   const mixed = adopted.length > 0 && candidates.length > 0
   const saved = adopted.length > 0 && (!pending || tab === 'adopted')
   const objects: AdoptedObject[] = saved ? adopted : candidates
+  const attach = async (item: AdoptedObject, row: CrossSceneItem | undefined, asset?: AssetSummary) => {
+    setBusy(true)
+    setError('')
+    try {
+      const assetId = asset?.id ?? null
+      const image = asset?.main_image_file_id
+      if (!saved && row) {
+        const { data } = await edits.save([[row, { reference_changed: true, asset_id: assetId, image_file_id: image }]])
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        onUpdate(data)
+        setRefresh(value => value + 1)
+      } else if (saved) {
+        if (assetId === (item.asset_id ?? null) && (image ?? null) === (item.image_file_id ?? null)) return true
+        if (!await confirmImpact([sceneId])) return false
+        const { data } = await StudioChaptersService.saveStoryboardContext({
+          projectId, chapterId, draftId: draft.id, xStoryboardWindow,
+          requestBody: { revision: draft.revision, scope: 'object', scene_id: sceneId, object_id: item.id,
+            object_action: 'refresh', choices: { [item.id]: assetId }, expected_images: image ? { [item.id]: image } : {} },
+        })
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        onUpdate(data)
+      } else return false
+      return true
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+      return false
+    } finally { setBusy(false) }
+  }
   const safe = review?.filter(row => !row.adopted && !row.reason_code && !row.read_only && row.story_id &&
     !adopted.some(obj => obj.id === row.candidate.id)) ?? []
   const selected = safe.filter(row => row.selected !== false)
@@ -224,6 +274,11 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
             </button>
             <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
               onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
+            {adopt && <div className="storyboard-card-assets">
+              <ObjectResourceControls compact projectId={projectId} item={item} assets={assets}
+                assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
+                reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
+            </div>}
             {saved && remove && <StoryboardMenu menu={{ items: [
               { key: 'remove', label: uiText("移除对象"), danger: true, onClick: () => remove(item) },
             ] }}>
