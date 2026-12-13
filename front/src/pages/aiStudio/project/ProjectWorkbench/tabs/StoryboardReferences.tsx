@@ -1,9 +1,8 @@
-import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { EditOutlined, EyeOutlined, EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Tabs, Tooltip } from 'antd'
+import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
@@ -304,16 +303,10 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
               disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
             {adopt && !browsing && <div className="storyboard-card-assets">
-              <ObjectResourceControls compact projectId={projectId} item={item} assets={assets}
+              <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets}
                 assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                 reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
             </div>}
-            {saved && !browsing && remove && <StoryboardMenu menu={{ items: [
-              { key: 'remove', label: uiText("移除对象"), danger: true, onClick: () => remove(item) },
-            ] }}>
-              <Button type="text" className="storyboard-object-more" disabled={disabled}
-                aria-label={uiText("更多操作：{{name}}", { name: item.name })} icon={<MoreOutlined />} />
-            </StoryboardMenu>}
           </article>
         })}
       </div>

@@ -1,3 +1,5 @@
+import { MoreOutlined } from '@ant-design/icons'
+import { StoryboardMenu } from './StoryboardSecondary'
 import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Select, Space, Tag } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
@@ -184,7 +186,8 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   </section>
 }
 
-export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets, compact, expired }: {
+export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+  remove?: () => void
   compact?: boolean; expired?: boolean
   projectId: string
   item: Pick<Candidate, 'kind' | 'name' | 'description'>
@@ -195,6 +198,14 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   reloadAssets: Props['reloadAssets']
 }) {
   const uiText = useUiText()
+  const controls = useRef<HTMLDivElement>(null)
+  const [capacity, setCapacity] = useState(2)
+  useEffect(() => {
+    if (!controls.current) return
+    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width >= 140 ? 2 : 1))
+    observer.observe(controls.current)
+    return () => observer.disconnect()
+  }, [])
   const [picker, setPicker] = useState<'same' | 'all'>()
   const [editor, setEditor] = useState<{ assetId?: string; kind?: Candidate['kind']; name?: string; description?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
@@ -244,32 +255,49 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
       else if (await onChoose(null) !== false) setUnpictured(undefined)
     } catch (cause) { setFailure(apiErrorMessage(cause)) }
   }
-  return <Space wrap size={4}>
-    {!compact && <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
-      value={assetId || undefined} placeholder={uiText("不关联项目图片")}
-      options={related.map(row => ({ label: row.name, value: row.id }))}
-      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />}
-    {hasSame && !asset && <Button disabled={disabled} onClick={() => compact && same === false && matches.length === 1 ? void direct(matches[0].id) : open('same')}>{uiText("选用同名")}</Button>}
-    <Button disabled={disabled} aria-label={uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}
-      onClick={() => open('all')}>{uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}</Button>
-    {compact && (assetId || unpictured) && <Button disabled={disabled} onClick={() => void direct()}>
-      {uiText(assetId ? "清除关联" : "仅采用文字")}
-    </Button>}
-    {compact && expired && asset?.main_image_file_id && <Button disabled={disabled}
-      onClick={() => void direct(asset.id)}>{uiText("更新参考图")}</Button>}
+  const choose = { label: uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源"), onClick: () => open('all') }
+  const match = { label: uiText("选用同名"), onClick: () => compact && same === false && matches.length === 1 ? void direct(matches[0].id) : open('same') }
+  const prepare = { label: uiText("准备图片"), onClick: () => setEditor({ assetId: asset?.id }) }
+  const update = { label: uiText("更新参考图"), onClick: () => void direct(asset?.id) }
+  const create = { label: uiText("创建"), onClick: () => {
+    trigger.current = document.activeElement as HTMLElement
+    setEditor({ kind: item.kind, name: item.name, description: item.description })
+  } }
+  const actions = asset && !asset.main_image_file_id ? [prepare, choose]
+    : expired && asset ? [update, choose] : asset || assetId ? [choose] : hasSame ? [match, choose] : [choose, create]
+  const more = actions.slice(capacity)
+  if (unpictured || assetId) more.push({
+    label: uiText(unpictured ? "仅使用文字" : "清除关联"),
+    onClick: () => unpictured ? setUnpictured(undefined) : void direct(),
+  })
+  return <>
+    {compact ? <>
+      <div ref={controls} className="storyboard-resource-actions">
+        {actions.slice(0, capacity).map(action => <Button key={action.label} aria-label={action.label}
+          disabled={disabled} onClick={action.onClick}>{action.label}</Button>)}
+      </div>
+      {(!!more.length || remove) && <StoryboardMenu menu={{ items: [
+        ...more.map(action => ({ ...action, key: action.label })),
+        ...(remove && more.length ? [{ type: 'divider' as const }] : []),
+        ...(remove ? [{ key: 'remove', label: uiText("移除对象"), danger: true, onClick: remove }] : []),
+      ] }}>
+        <Button type="text" className="storyboard-object-more" disabled={disabled}
+          aria-label={uiText("更多操作：{{name}}", { name: item.name })} icon={<MoreOutlined />} />
+      </StoryboardMenu>}
+    </> : <Space wrap size={4}>
+      <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
+        value={assetId || undefined} placeholder={uiText("不关联项目图片")}
+        options={related.map(row => ({ label: row.name, value: row.id }))}
+        onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />
+      {hasSame && !asset && <Button disabled={disabled} onClick={match.onClick}>{match.label}</Button>}
+      <Button disabled={disabled} aria-label={choose.label} onClick={choose.onClick}>{choose.label}</Button>
+      <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
+        onCreate={() => setEditor({})} onCreated={attach}>
+        <Button disabled={disabled}>{uiText("新建资源")}</Button>
+      </ResourceCreateButton>
+      {asset && !asset.main_image_file_id && <Button disabled={disabled} onClick={prepare.onClick}>{prepare.label}</Button>}
+    </Space>}
     {failure && <Alert type="error" message={failure} />}
-    {compact && !hasSame && !assetId && !unpictured && <Button disabled={disabled} aria-label={uiText("创建")}
-      onClick={event => {
-        trigger.current = event.currentTarget
-        setEditor({ kind: item.kind, name: item.name, description: item.description })
-      }}>{uiText("创建")}</Button>}
-    {!compact && <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
-      onCreate={() => setEditor({})} onCreated={attach}>
-      <Button disabled={disabled}>{uiText("新建资源")}</Button>
-    </ResourceCreateButton>}
-    {asset && !asset.main_image_file_id && <Button disabled={disabled} onClick={() => setEditor({ assetId: asset.id })}>
-      {uiText("准备图片")}
-    </Button>}
     {picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
       objectName={item.name} sameName={picker === 'same'} assetId={assetId} disabled={disabled}
       onSave={attach} onClose={close} />}
@@ -284,5 +312,5 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
         if (compact) close()
       }}
       onClose={() => { close(); void reloadAssets().catch(cause => setFailure(apiErrorMessage(cause))) }} />}
-  </Space>
+  </>
 }
