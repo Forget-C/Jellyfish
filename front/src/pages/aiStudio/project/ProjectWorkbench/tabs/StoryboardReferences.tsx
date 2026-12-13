@@ -55,12 +55,13 @@ type Props = {
   setBusy: (busy: boolean) => void
   tools: (compact: boolean, candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
+  skip?: () => void
   adopt?: (items: CrossSceneItem[]) => void
   edit: (target: ReferenceTarget) => void
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
+export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, skip, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = useMemo(() => context?.objects ?? [], [context?.objects])
@@ -239,6 +240,12 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
   }, [temporary, browseKey, pending, review, visible, lastCard, sceneId, focusId])
+  const skipped = context?.skipped_objects && (task ?? null) === (context.reviewed_task ?? null)
+  const empty = pending && !review ? "正在加载候选对象" : extracting ? "正在提取对象，完成后可核对候选"
+    : skipped ? "已跳过对象参考，可直接生成分镜" : taskStatus === 'failed' ? "对象提取失败，可重试或跳过"
+      : taskStatus === 'cancelled' ? "对象提取已取消，可重新提取或跳过"
+        : draft.object_review_states?.[sceneId] === 'empty' ? "未识别到对象，可直接生成分镜"
+          : task ? "暂无对象，可添加对象或重新提取" : "尚未提取对象，可添加对象或跳过"
   return <section ref={section} className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
     {temporary && <Alert type="info" message={locating ? uiText("已临时切换到目标对象所在页") : uiText("该对象已不在本场，请核对当前对象参考")}
       action={<Button onClick={() => {
@@ -268,7 +275,11 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
       <div className="storyboard-object-actions">{tools(compact, pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}</div>
     </div>
-    {!objects.length ? uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
+    {!objects.length ? skip ? <div className="storyboard-object-empty">
+      <span role="status">{uiText(empty)}</span>
+      {!skipped && (!task || taskStatus === 'failed' || taskStatus === 'cancelled') &&
+        <Button type="link" disabled={disabled} onClick={skip}>{uiText("跳过对象参考")}</Button>}
+    </div> : uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
       {(filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
       {adopt && !saved && <div className="storyboard-object-tools">
         <Checkbox disabled={disabled || extracting || !eligible.length} checked={!!marked && marked === eligible.length}

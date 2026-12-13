@@ -422,6 +422,28 @@
   .storyboard-cross-scene > article > :last-child { grid-column: 2 / -1; }
 }
 
+@media (min-width: 768px) {
+  .storyboard-sidebar > .storyboard-range { flex: 1; }
+}
+.storyboard-progress > .app-workspace-scroll:not([hidden]):has(.storyboard-scene-tools),
+.storyboard-scene-overview:has(.storyboard-scene-tools),
+.storyboard-scene-tools ~ section:has(> .storyboard-references),
+.storyboard-scene-tools ~ section > .storyboard-references {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.storyboard-object-empty {
+  display: flex;
+  flex: 1;
+  min-height: 108px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--app-text-secondary);
+}
 .storyboard-references { container-type: inline-size; }
 .storyboard-object-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .storyboard-object-tools .ant-tabs-nav { margin-bottom: 0; }
