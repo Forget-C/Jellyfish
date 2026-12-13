@@ -7,7 +7,7 @@ import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTex
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { StoryboardReferences, type ReferenceTarget } from './StoryboardReferences'
-import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
+import { StoryboardMenu, StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { appliedNotes, notesChanged, StoryboardNotes } from '../../../directing/StoryboardNotes'
@@ -15,7 +15,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space } from 'antd'
+import { Alert, Button, Dropdown, Grid, Input, InputNumber, Modal, Popover, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -51,6 +51,7 @@ type Props = {
 
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, onScene }: Props) {
   const uiText = useUiText()
+  const compactObjects = Grid.useBreakpoint().xs
   const [fullSource, setFullSource] = useState(false)
   const [reading, setReading] = useState(!!initialNotes)
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
@@ -357,8 +358,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }}>
       <Button size="small" type="link" disabled={!scenes.length} aria-label={name}>{label}</Button>
     </Dropdown>
-  const manageObjects = (scene: DraftScene) =>
-    <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id} onClick={() => onContext(scene.id)}>{uiText("管理本场对象")}</Button>
+  const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
+    if (rows.length && !await confirmImpact([scene.id])) return
+    await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
+      scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: rows.length ? 'adopt' : 'skip',
+      object_task: rows[0]?.task_id, choices: Object.fromEntries(rows.map(row => [row.candidate.id, row.asset_id ?? null])),
+      story_ids: Object.fromEntries(rows.flatMap(row => row.story_id ? [[row.candidate.id, row.story_id]] : [])),
+      expected_images: Object.fromEntries(rows.flatMap(row => row.image_file_id ? [[row.candidate.id, row.image_file_id]] : [])),
+    } }))
+  }
   const submission =
     <div className="storyboard-submission">
       <strong>{uiText("本次新增授权 {{count}} 场", { count: starting.length })}
@@ -596,26 +604,37 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </StoryboardReading>}
             {(progress || !reading) && <section>
-              <Space wrap>
-                <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
-                {manageObjects(scene)}
-                {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
-                  adding: true, saved: false, trigger: event.currentTarget,
-                  item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
-                })}>{uiText("添加对象")}</Button>}
-                {!progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
-                  {uiText("跨场对象")}
-                </Button>}
-              </Space>
               {!progress && draft.scene_blockers?.[scene.id]?.references &&
                 <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
+              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard}
+                draft={draft} sceneId={scene.id} disabled={busy || supplement !== undefined}
+                adopt={progress ? undefined : rows => void adopt(scene, rows)}
+                edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
+                tools={<>
+                  {!progress && !draft.object_task_ids?.[scene.id] &&
+                    <Button disabled={busy} onClick={() => void extract([scene.id])}>{uiText("提取对象")}</Button>}
+                  {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
+                    adding: true, saved: false, trigger: event.currentTarget,
+                    item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
+                  })}>{uiText("添加对象")}</Button>}
+                  {compactObjects && !progress ? <StoryboardMenu menu={{ items: [
+                    { key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) },
+                    { key: 'references', label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
+                  ] }}>
+                    <Button id={'context-' + scene.id} disabled={busy} icon={<MoreOutlined />} aria-label={uiText("更多操作")} />
+                  </StoryboardMenu> : <>
+                  {!progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
+                    {uiText("跨场对象")}
+                  </Button>}
+                  <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
+                    onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>
+                  </>}
+                </>} />
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
-                draft.object_task_statuses?.[scene.id] === 'succeeded' ? <Space wrap>
+                draft.object_task_statuses?.[scene.id] === 'succeeded' && <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
-                <Button disabled={busy || scene.selected === false} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
-              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} draft={draft} sceneId={scene.id}
-                disabled={busy || supplement !== undefined}
-                edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)} />}
+                <Button disabled={busy} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
+              </Space>}
             </section>}
           </>}
       </section>})}

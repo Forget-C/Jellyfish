@@ -1,6 +1,7 @@
+import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
-import { Alert, Button, Tabs } from 'antd'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Alert, Button, Checkbox, Tabs } from 'antd'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -39,11 +40,13 @@ type Props = {
   focusId?: string
   lastCard: { current: string | undefined }
   disabled: boolean
+  tools: ReactNode
+  adopt?: (items: CrossSceneItem[]) => void
   edit: (target: ReferenceTarget) => void
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit }: Props) {
+export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit, tools, adopt }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -53,10 +56,11 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const pending = draft.object_review_states?.[sceneId] === 'pending'
   const [review, setReview] = useState<CrossSceneItem[]>()
   const [error, setError] = useState('')
+  const edits = useCandidateEdits(projectId, chapterId, draft, setError)
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
   const [view, setView] = useState(() => readFilters(browseKey))
   const [tab, setTab] = useState(() => {
-    try { return pending && localStorage.getItem(browseKey + ':tab') === 'pending' ? 'pending' : 'adopted' } catch { return 'adopted' }
+    try { return localStorage.getItem(browseKey + ':tab') === 'adopted' ? 'adopted' : 'pending' } catch { return 'pending' }
   })
   const expired = draft.expired_reference_ids?.includes(sceneId)
   useEffect(() => {
@@ -75,6 +79,13 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const mixed = adopted.length > 0 && candidates.length > 0
   const saved = mixed ? tab !== 'pending' : adopted.length > 0
   const objects: AdoptedObject[] = saved ? adopted : candidates
+  const safe = review?.filter(row => !row.adopted && !row.reason_code && !row.read_only && row.story_id &&
+    !adopted.some(obj => obj.id === row.candidate.id)) ?? []
+  const selected = safe.filter(row => row.selected !== false)
+  const select = (row: CrossSceneItem, checked: boolean) => {
+    setReview(current => current?.map(item => item === row ? { ...item, selected: checked } : item))
+    edits.select([row], () => checked)
+  }
   const reasons = new Map(review?.map(row => [row.candidate.id, row]))
   const { rows, page, visible } = objectPage(view, objects.map(item => {
     const row = reasons.get(item.id)
@@ -95,43 +106,55 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
   }, [browseKey, pending, review, visible, lastCard])
-  if (!objects.length && !error) return uiText(pending && !review ? "待采用对象" : "未指定")
-  return <section className="storyboard-references" aria-label={uiText("对象参考")}>
+  return <section className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
     {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&
       <p>{uiText("本次生成仅使用已采用对象")}</p>}
-    {mixed && <Tabs activeKey={tab} items={[
-      { key: 'adopted', label: uiText("已采用") + ' ' + adopted.length },
-      { key: 'pending', label: uiText("待采用") + ' ' + candidates.length },
-    ]} onChange={key => {
-      setTab(key)
-      setView(defaultObjectFilters)
-      try { localStorage.setItem(browseKey + ':tab', key) } catch { /* 本次切换仍然生效。 */ }
-    }} />}
-    <ObjectFilters view={view} setView={setView} count={rows.length} />
-    <div className="storyboard-reference-grid">
-      {visible.map(({ item, reason, image }) => {
-        const status = saved ? uiText("已采用") : uiText("待采用")
-        const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
-          review: saved ? undefined : review?.find(row => row.candidate.id === item.id) })
-        return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
-          lastCard.current = event.target.id || 'object-' + item.id
-          try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
-        }}>
-          <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
-          <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
-            aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
-            <strong title={item.name}>{item.name}</strong>
-            <small>{uiText(objectKinds[item.kind])}</small>
-            {reason && <span>{uiText(reason)}</span>}
-            <span className="storyboard-reference-description">{item.description}</span>
-          </button>
-          <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
-            onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
-        </article>
-      })}
+    <div className="storyboard-object-tools">
+      {mixed ? <Tabs activeKey={tab} items={[
+        { key: 'adopted', label: uiText("已采用") + ' ' + adopted.length },
+        { key: 'pending', label: uiText("待采用") + ' ' + candidates.length },
+      ]} onChange={key => {
+        setTab(key)
+        setView(defaultObjectFilters)
+        try { localStorage.setItem(browseKey + ':tab', key) } catch { /* 本次切换仍然生效。 */ }
+      }} /> : objects.length > 0 && <strong>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>}
+      {adopt && !saved && candidates.length > 0 && <Button type="primary" disabled={disabled || extracting || !selected.length}
+        onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>}
+      {tools}
+      {adopt && !pending && !adopted.length && !context?.skipped_objects &&
+        <Button disabled={disabled || extracting} onClick={() => adopt([])}>{uiText("跳过对象参考")}</Button>}
     </div>
-    {rows.length > pageSize && <CardListPagination label={uiText("本场对象分页")} compact disabled={false}
-      page={page} pageSize={pageSize} total={rows.length} onChange={page => setView({ ...view, page })} />}
+    {!objects.length ? uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
+      <ObjectFilters view={view} setView={setView} count={rows.length} />
+      <div className="storyboard-reference-grid">
+        {visible.map(({ item, reason, image }) => {
+          const candidate = reasons.get(item.id)
+          const status = saved ? uiText("已采用") : uiText("待采用")
+          const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
+            review: saved ? undefined : candidate })
+          return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
+            lastCard.current = event.target.id || 'object-' + item.id
+            try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
+          }}>
+            {adopt && !saved && candidate && <Checkbox aria-label={uiText("选择{{name}}", { name: item.name })}
+              disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
+              onChange={event => select(candidate, event.target.checked)} />}
+            <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
+            <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
+              aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
+              <strong title={item.name}>{item.name}</strong>
+              <small>{uiText(objectKinds[item.kind])}</small>
+              {reason && <span>{uiText(reason)}</span>}
+              <span className="storyboard-reference-description">{item.description || item.excerpt}</span>
+            </button>
+            <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
+              onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
+          </article>
+        })}
+      </div>
+      {rows.length > pageSize && <CardListPagination label={uiText("本场对象分页")} compact disabled={false}
+        page={page} pageSize={pageSize} total={rows.length} onChange={page => setView({ ...view, page })} />}
+    </>}
   </section>
 }
