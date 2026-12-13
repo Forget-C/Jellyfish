@@ -16,7 +16,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Grid, Input, InputNumber, Modal, Popover, Space } from 'antd'
+import { Alert, Button, Dropdown, Grid, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -581,7 +581,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {draft.scenes.length > 1 && pending.includes(scene) &&
               <Button disabled={!!unknown || busy || localChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>}
           </header> : <header className="storyboard-scene-tools" role="toolbar" aria-label={uiText("本场操作")}>
-            <h3 title={scene.title}>{scene.title}</h3>
+            <Tooltip title={scene.title} trigger={['hover', 'focus', 'click']}>
+              <h3 tabIndex={0}><span>{draft.scenes.indexOf(scene) + 1}</span><span>{scene.title}</span></h3>
+            </Tooltip>
             <section aria-label={uiText("目标视频模型")}>
               <Button id={'model-' + scene.id} aria-label={uiText("更换模型")} disabled={busy || localChanged}
                 onClick={() => setModelTarget(scene)}>
@@ -601,11 +603,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {pending.includes(scene) && <>
               <Button className="storyboard-scene-generate" disabled={!!unknown || busy || localChanged}
                 onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>
-              <Dropdown trigger={['click']} menu={{ items: [
+              <StoryboardMenu menu={{ items: [
                 { key: 'generate', label: uiText("生成本场分镜"), disabled: !!unknown || busy || localChanged, onClick: () => generate(scene.id) },
               ] }}>
                 <Button className="storyboard-scene-more" aria-label={uiText("本场操作")} icon={<MoreOutlined />} />
-              </Dropdown>
+              </StoryboardMenu>
             </>}
           </header>}
           {draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
