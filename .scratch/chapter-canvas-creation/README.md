@@ -76,6 +76,8 @@ Q 编号对应本轮方案确认问题，与原票号及各规格内的用户故
 
 ## 后续增量 · 分镜配置优化与智能跨场承接
 
-第 8 份规格[分镜配置优化与智能跨场承接](../chapter-canvas-storyboard-configuration-optimization/spec.md)已发布，状态为 `ready-for-agent`。80 条用户故事对应本轮 Q1～Q80，覆盖场次导航与承接、模型规划、对象卡片、原文与拍摄解释联动、窄屏及恢复。此前 7 份规格、89 张已完成票据及验收记录保留原文。
+第 8 份规格[分镜配置优化与智能跨场承接](../chapter-canvas-storyboard-configuration-optimization/spec.md)已完成，集成分支 `codex-storyboard-configuration-optimization`，验收修订 `81ec1b8e4`。[本轮 30 张票据](../chapter-canvas-storyboard-configuration-optimization/issues/)覆盖 80 条用户故事，120 项验收条件均已完成。此前 7 份规格、89 张票据及验收记录保留原文。
 
-[本轮 30 张票据](../chapter-canvas-storyboard-configuration-optimization/issues/)已发布，共 120 项待验收条件。可先处理 [01 双行场次与紧凑批量操作](../chapter-canvas-storyboard-configuration-optimization/issues/01-scene-list.md)、[02 生成范围与授权明细](../chapter-canvas-storyboard-configuration-optimization/issues/02-authorization.md) 和 [03 已有模型的分镜规划与交付](../chapter-canvas-storyboard-configuration-optimization/issues/03-video-planning.md)。各票按直接依赖推进，验收沿用本轮规格确认的浏览器、公开接口、隔离后端和实际 Worker，仅对指定竞争场景补充隔离 MySQL 验证。
+- 真实 Chrome、公开接口、隔离后端和实际 Worker 覆盖桌面、窄屏、接管、承接、跨页采用及混合交付。分镜阶段视频调用为零。隔离 MySQL 补验撤权、候选重提、解释冲突和交付重放。
+- 审查后修复全章切场、只读建议定位、承接菜单焦点、接口说明和规划时长一致性。恢复配置时保留生成步骤的镜头展开状态，完整交付回归通过。
+- 类型检查、前端单测、后端 Pylint、文档站构建通过。前端 lint 与基线相同，仍有 11 条诊断。后端全量测试 1949 项通过、90 项跳过，2 项文件服务测试在基线同样缺少 S3 桶名，指定临时桶名后该文件 4 项全部通过。审查修复后复测模型规划等 21 项通过。

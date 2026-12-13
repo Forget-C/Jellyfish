@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-storyboard-configuration-optimization
+
+Validated revision: 81ec1b8e4
+
 ## Problem Statement
 
 创作者打开「分镜配置」后，要先读完生成范围、模型、原文和拍摄解释才能看到对象卡片。列表里每场都用一行展示模型，却很难看出场次覆盖哪段原文、哪些情节需要连续拍摄。即使已经勾选场次，用户仍要分辨当前查看、批量配置和实际发起的范围。
