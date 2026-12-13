@@ -43,6 +43,7 @@ try {
       const difference = target - (await section.boundingBox()).width
       if (Math.abs(difference) < 0.5) break
       await page.setViewportSize({ width: Math.round(page.viewportSize().width + difference), height: 900 })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     }
     const width = (await section.boundingBox()).width
     assert.ok(Math.abs(width - target) <= 10, JSON.stringify({ target, width }))
@@ -57,6 +58,24 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 })
   await cards.nth(5).waitFor()
   await cards.nth(6).waitFor({ state: 'hidden' })
+  await button('下一页').click()
+  await button('下一页').click()
+  await pager.getByText('3 / 4').waitFor()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await pager.getByText('2 / 2').waitFor()
+  await button('查看道具12详情').waitFor()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await pager.getByText('3 / 4').waitFor({ timeout: 3000 })
+  await button('上一页').click()
+  const focused = button('查看道具10详情')
+  await focused.focus()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await pager.getByText('1 / 2').waitFor()
+  await focused.and(page.locator(':focus')).waitFor()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await pager.getByText('2 / 4').waitFor()
+  await focused.and(page.locator(':focus')).waitFor()
+  await button('上一页').click()
   const all = section.getByRole('checkbox', { name: '全选可采用对象' })
   const adopt = button('确认采用')
   const filter = async (n, kind) => {
@@ -163,4 +182,14 @@ try {
   await button('查看新人物详情').and(page.locator(':focus')).waitFor()
   await section.getByText('已采用 21', { exact: true }).waitFor()
   await button('筛选').waitFor()
+  await page.setViewportSize({ width: 1280, height: 680 })
+  await pager.getByText('6 / 6').waitFor()
+  assert.equal(await cards.count(), 1)
+  await button('更多操作：新人物').click()
+  await page.getByRole('menuitem', { name: '移除对象' }).click()
+  await globalButton('确认移除').click()
+  await pager.getByText('5 / 5').waitFor()
+  assert.equal(await cards.count(), 4)
+  await cards.last().getByRole('button', { name: /查看.+详情/ }).and(page.locator(':focus')).waitFor()
+  assert.equal((await request(path + query)).contexts.all.objects.length, 20)
 } finally { await cleanup() }

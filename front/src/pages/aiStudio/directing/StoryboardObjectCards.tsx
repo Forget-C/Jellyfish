@@ -45,10 +45,11 @@ export function readFilters(key: string) {
   } catch { return defaultObjectFilters }
 }
 
-export function objectPage<T extends { item: Candidate; image: string; association: string }>(view: typeof defaultObjectFilters, items: T[], capacity = pageSize) {
+export function objectPage<T extends { item: Candidate; image: string; association: string }>(view: typeof defaultObjectFilters, items: T[], capacity = pageSize, anchor?: string) {
   const rows = items.filter(row => (view.kind === 'all' || view.kind === row.item.kind) &&
     (view.association === 'all' || view.association === row.association) && (view.image === 'all' || view.image === row.image))
-  const page = Math.min(view.page, Math.max(1, Math.ceil(rows.length / capacity)))
+  const index = anchor ? rows.findIndex(row => row.item.id === anchor) : -1
+  const page = index < 0 ? Math.min(view.page, Math.max(1, Math.ceil(rows.length / capacity))) : Math.floor(index / capacity) + 1
   const visible = rows.slice((page - 1) * capacity, page * capacity)
   return { rows, page, visible }
 }

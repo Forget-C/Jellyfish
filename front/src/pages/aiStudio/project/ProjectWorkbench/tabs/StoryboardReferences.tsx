@@ -61,6 +61,10 @@ type Props = {
   edit: (target: ReferenceTarget) => void
 }
 
+function readAnchor(key: string) {
+  try { return localStorage.getItem(key + ':card') ?? undefined } catch { return undefined }
+}
+
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
 export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, skip, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
@@ -158,6 +162,13 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const reasons = new Map(review?.filter(row => row.adopted === saved).map(row => [row.candidate.id, row]))
   const { panel, measureGrid, measureCard, pageSize: capacity } = useCardPageSize(editable && !!objects.length)
   const pageSize = editable && capacity ? capacity : reviewPageSize
+  // 容量变化前保留正在操作的对象，否则用原页首项重算，不随轮询重新定位。
+  const previous = useRef<{ size: number; first?: string }>()
+  const resizing = previous.current && capacity && previous.current.size !== capacity
+  const restoring = !previous.current && capacity
+  const anchor = !temporary && !addedCard.current && (resizing || restoring)
+    ? (restoring ? focusId || readAnchor(browseKey) : panel.current?.contains(document.activeElement) && readAnchor(browseKey)) || previous.current?.first
+    : undefined
   const { rows, page, visible } = objectPage(locating
     ? { ...defaultObjectFilters, page: Math.floor(index / pageSize) + 1 } : view, objects.map(item => {
     const row = reasons.get(item.id)
@@ -167,7 +178,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     const code = stale ? 'image_changed' : row?.reason_code
     const image = code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
     return { item, reason: stale ? '参考图已变化' : row?.reason, code, image, association: item.asset_id ? 'linked' : 'unlinked' }
-  }), pageSize)
+  }), pageSize, anchor)
   const filterCount = [view.kind, view.image, view.association].filter(value => value !== 'all').length
   const closeFilters = () => {
     setFiltering(false)
@@ -185,9 +196,20 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const matches = new Set(rows.map(row => row.item.id))
   const eligible = safe.filter(row => matches.has(row.candidate.id))
   const marked = selected.filter(row => matches.has(row.candidate.id)).length
-  useEffect(() => {
-    if (!temporary && objects.length && view.page !== page) setView({ ...view, page })
-  }, [temporary, objects.length, view, page])
+  useLayoutEffect(() => {
+    if (temporary || !objects.length || (editable && !capacity)) return
+    previous.current = { size: pageSize, first: visible[0]?.item.id }
+    if (view.page !== page) setView({ ...view, page })
+  }, [temporary, objects.length, editable, capacity, pageSize, visible, view, page])
+  const removing = useRef<{ id: string; neighbor?: string }>()
+  useLayoutEffect(() => {
+    const target = removing.current
+    if (!target || disabled || adopted.some(item => item.id === target.id)) return
+    removing.current = undefined
+    const neighbor = target.neighbor && document.getElementById('view-object-' + target.neighbor)
+    const control = neighbor || section.current
+    control?.focus()
+  }, [adopted, disabled])
   const section = useRef<HTMLElement>(null)
   const [compact, setCompact] = useState(true)
   useLayoutEffect(() => {
@@ -200,7 +222,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   }, [])
   useLayoutEffect(() => {
     const id = addedCard.current
-    if (!id || disabled) return
+    if (!id || disabled || !capacity) return
     const index = adopted.findIndex(item => item.id === id)
     if (index === -1) return
     if (tab !== 'adopted') {
@@ -228,7 +250,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     return () => panel.removeEventListener('scroll', remember)
   }, [browseKey, temporary, editable])
   useLayoutEffect(() => {
-    if (temporary || !restore.current || (pending && !review)) return
+    if (temporary || !restore.current || (pending && !review) || (editable && objects.length && !capacity)) return
     restore.current = false
     const target = lastCard.current
     lastCard.current = undefined
@@ -366,7 +388,11 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
                 aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
                 disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
               {adopt && !browsing && <div className="storyboard-card-assets">
-                <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets}
+                <ObjectResourceControls compact remove={saved && remove ? () => {
+                  const position = (page - 1) * pageSize + index
+                  removing.current = { id: item.id, neighbor: (rows[position + 1] ?? rows[position - 1])?.item.id }
+                  remove(item)
+                } : undefined} projectId={projectId} item={item} assets={assets}
                   assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                   reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
               </div>}
@@ -376,6 +402,9 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       </div>
     </>}
     {(adopt || rows.length > pageSize) && <CardListPagination label={uiText("本场对象分页")} compact disabled={locating}
-        page={page} pageSize={pageSize} total={rows.length} onChange={page => setView({ ...view, page })} />}
+        page={page} pageSize={pageSize} total={rows.length} onChange={page => {
+          try { localStorage.removeItem(browseKey + ':card') } catch { /* 仍可翻页。 */ }
+          setView({ ...view, page })
+        }} />}
   </section>
 }
