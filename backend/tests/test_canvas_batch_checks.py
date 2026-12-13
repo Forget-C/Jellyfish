@@ -106,7 +106,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert by_id[second['id']]['executions'][0]['status'] == 'succeeded'
             assert len(calls) == 7 and calls[-1] == images[1]
 
-            # 按位置跟随重新生成，仍可明确选择同一位置的旧版，不随当前预览改写已受理记录。
+            # 按位置跟随重新生成，旧预览须重新确认，受理后的记录不被新结果改写。
             candidate = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates'][1]
             assert candidate['source']['card_id'] == 'image' and candidate['source']['position'] == 1
             requirement = document['cards'][-1]['acceptance_requirements'][0]
@@ -126,6 +126,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert row['current'] and row['product']['position'] == 1 and row['target_card_id'] == 'image'
             chosen = {'request_id': row['key'], **body, 'keys': [row['key']], 'expected_calls': 1}
             assert (await client.post(batch + '/runs', json={**chosen, 'keys': [old['key']]})).status_code == 409
+            assert len(calls) == 7
             report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
             assert report['product']['file_id'] == row['product']['file_id']
             await advance()

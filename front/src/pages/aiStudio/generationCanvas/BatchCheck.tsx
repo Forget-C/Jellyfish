@@ -122,6 +122,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
           onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
       </WorkbenchDialogActions>}>
       <Flex vertical gap="middle">
+        <strong>{t(stage === 'post' ? '产物验收' : '生成前检查')} · {t('按要求验收')}</strong>
         {error && <Alert type="warning" message={error} />}
         {busy && <Spin />}
         {!busy && !entries.length && !error && <p>{t(original ? "当前没有适用于原材料的要求，请核对连线和引用。" : "尚无生成结果")}</p>}
@@ -132,6 +133,10 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
         {!busy && entries.length > 0 && !available.length && <p role="status">{t('当前没有可执行的验收项目')}</p>}
         {entries.map((row, index) => {
           const product = row.product
+          const materials = product ? [product] : (row.materials || [])
+          const changedInput = materials.some(({ source, result_set_id }) => result_set_id &&
+            state.modelOutputs?.[source.card_id]?.some(output => output.result_set_id === result_set_id &&
+              output.source.position === source.position && output.basis_current === false))
           const reportId = reports?.get(row.key)
           const report = state.reports.find(item => item.id === reportId)
           const target = state.document.display_titles?.[`card:${row.target_card_id}`] || `${state.cardName(row.target_card_id)} · ${row.target_card_id.slice(0, 8)}`
@@ -153,6 +158,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
               <Button size="small" variant="quiet" disabled={busy} onClick={() => deselect(row.key)}>{t('本次取消该要求')}</Button>
             </Flex>}
             {!!row.materials?.length && <MaterialList materials={row.materials} active={open} />}
+            {changedInput && <Alert type="warning" showIcon message={t('生成输入已变化，仍按产出该结果时的输入验收。')} />}
             {row.reason && <p role="status">{row.reason}</p>}
             {row.basis && <details open={original ? true : undefined}>
               <summary>{state.modelName(row.check_model_id)} · {t(observationLabels[row.observation_method || 'text'])} · {t("{{count}} 次", { count: row.estimated_calls || 0 })}</summary>
