@@ -12,6 +12,10 @@ import { buildFileDownloadUrl } from '../../../assets/utils'
 import { CardListPagination } from '../../../../../components/layout/CardListPagination'
 import { defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize, readFilters } from '../../../directing/StoryboardObjectCards'
 
+const statusLabels = {
+  image_changed: '参考图失效', updated: '描述有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
+}
+
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
 
 export function ReferencePreview({ item, confirmed }: { item: AdoptedObject; confirmed?: boolean }) {
@@ -68,7 +72,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const [error, setError] = useState('')
   const edits = useCandidateEdits(projectId, chapterId, draft, setError)
   const confirmImpact = useStoryboardImpact(draft)
-  const [assets, setAssets] = useState<AssetSummary[]>([])
+  const [assets, setAssets] = useState<AssetSummary[]>()
   const location = { projectId, chapterId, draftId: draft.id, sceneId }
   const reloadAssets = async () => {
     const { data } = await StudioChaptersService.storyboardObjectOptions(location)
@@ -147,12 +151,16 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     setReview(current => current?.map(item => items.includes(item) ? { ...item, selected: checked } : item))
     edits.select(items, () => checked)
   }
-  const reasons = new Map(review?.map(row => [row.candidate.id, row]))
+  const reasons = new Map(review?.filter(row => row.adopted === saved).map(row => [row.candidate.id, row]))
   const { rows, page, visible } = objectPage(locating
     ? { ...defaultObjectFilters, page: Math.floor(index / pageSize) + 1 } : view, objects.map(item => {
     const row = reasons.get(item.id)
-    const image = row?.reason_code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
-    return { item, reason: row?.reason, image, association: item.asset_id ? 'linked' : 'unlinked' }
+    // 同一对象重提后概览只返回候选，已采用的旧参考仍须按其本身的资源核对。
+    const stale = saved && item.asset_id && assets &&
+      assets.find(asset => asset.kind === item.kind && asset.id === item.asset_id)?.main_image_file_id !== item.image_file_id
+    const code = stale ? 'image_changed' : row?.reason_code
+    const image = code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
+    return { item, reason: stale ? '参考图已变化' : row?.reason, code, image, association: item.asset_id ? 'linked' : 'unlinked' }
   }))
   const filterCount = [view.kind, view.image, view.association].filter(value => value !== 'all').length
   const matches = new Set(rows.map(row => row.item.id))
@@ -265,7 +273,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         })}</span>
       </div>}
       <div className="storyboard-reference-grid">
-        {visible.map(({ item, reason, image }, index) => {
+        {visible.map(({ item, reason, code, image }, index) => {
           const candidate = reasons.get(item.id)
           const status = saved ? uiText("已采用") : uiText("待采用")
           const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
@@ -287,14 +295,16 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
               <strong title={item.name}>{item.name}</strong>
               <small>{uiText(objectKinds[item.kind])}</small>
-              {reason && <span>{uiText(reason)}</span>}
+              {code && <span title={reason ? uiText(reason) : undefined}>{uiText(statusLabels[code])}</span>}
+              <span className="storyboard-missing-image">{uiText("待补图")}</span>
+              <span className="storyboard-image-failure">{uiText("图片加载失败")}</span>
               <span className="storyboard-reference-description">{item.description?.trim() || item.excerpt?.trim() || uiText("暂无描述")}</span>
             </button>
             <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="text"
               aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
               disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
             {adopt && !browsing && <div className="storyboard-card-assets">
-              <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets}
+              <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets ?? []}
                 assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                 reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
             </div>}

@@ -272,7 +272,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   })
   return <>
     {compact ? <>
-      <div ref={controls} className="storyboard-resource-actions">
+      <div ref={controls} className="storyboard-resource-actions" data-unpictured={!!unpictured}>
         {actions.slice(0, capacity).map(action => <Button key={action.label} aria-label={action.label}
           disabled={disabled} onClick={action.onClick}>{action.label}</Button>)}
       </div>

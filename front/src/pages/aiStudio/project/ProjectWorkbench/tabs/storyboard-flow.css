@@ -451,7 +451,11 @@
 .storyboard-reference-main::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
 .storyboard-reference-main:focus-visible::after { outline: 2px solid var(--app-accent, #245fc5); }
 .storyboard-reference-main strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 42px; }
-.storyboard-reference-main small + span:not(.storyboard-reference-description) { color: var(--app-warning, #995100); font-size: 12px; margin-left: 6px; }
+.storyboard-reference-image .resource-load-error,
+.storyboard-missing-image, .storyboard-image-failure { display: none; }
+.storyboard-references article:has([data-unpictured=true]) .storyboard-missing-image,
+.storyboard-references article:has([data-image-failed=true]) .storyboard-image-failure { display: inline; }
+.storyboard-reference-main small ~ span:not(.storyboard-reference-description) { color: var(--app-warning, #995100); font-size: 12px; margin-left: 6px; }
 .storyboard-references article[aria-current="true"] { animation: storyboard-locate 2s ease-out; }
 @keyframes storyboard-locate {
   from { box-shadow: 0 0 0 3px var(--app-accent, #245fc5); }
