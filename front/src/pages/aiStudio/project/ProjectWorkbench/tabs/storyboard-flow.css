@@ -467,11 +467,30 @@
 .storyboard-object-detail textarea { width: 100%; color: inherit; background: transparent; }
 .storyboard-references article:has(.storyboard-card-assets) { row-gap: 4px; }
 .storyboard-references article:has(.storyboard-card-assets) > :is(.anticon, .storyboard-reference-image) { grid-row: 1 / 3; }
-.storyboard-card-assets { grid-column: 2; position: relative; margin-right: 22px; min-width: 0; align-self: end; }
-.storyboard-card-assets .ant-space { max-width: 100%; }
-.storyboard-references .storyboard-card-assets .ant-btn { height: 26px; padding-inline: 6px; font-size: 12px; }
-.storyboard-references article > span:has(.storyboard-object-more) { position: absolute; right: 4px; bottom: 8px; }
-.storyboard-references article > .ant-btn { position: absolute; right: 8px; top: 12px; padding-inline: 4px; font-size: 13px; }
+.storyboard-card-assets { grid-column: 2; min-width: 0; align-self: end; }
+.storyboard-resource-actions { display: flex; gap: 4px; position: relative; }
+#storyboard-config .storyboard-references article .storyboard-resource-actions .ant-btn,
+#storyboard-config .storyboard-references article > .ant-btn,
+#storyboard-config .storyboard-references article .storyboard-object-more.ant-btn {
+  min-height: var(--resource-action-height, 24px);
+  height: 24px;
+  padding-inline: 5px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.storyboard-references article > .ant-btn,
+.storyboard-card-assets > span:has(.storyboard-object-more) {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}
+.storyboard-references article:has(.storyboard-object-more) > .ant-btn { right: 42px; }
+.storyboard-references article:has(.storyboard-object-more) strong { padding-right: 66px; }
+@media (pointer: coarse) {
+  #storyboard-config .storyboard-references article .ant-btn { min-width: 36px; --resource-action-height: 36px; }
+  .storyboard-references article:has(.storyboard-object-more) > .ant-btn { right: 46px; }
+  .storyboard-references article:has(.storyboard-object-more) strong { padding-right: 76px; }
+}
 .storyboard-reference-image { position: relative; z-index: 1; width: 84px; height: 84px; }
 .storyboard-reference-image .ant-image img { width: 84px; height: 84px; object-fit: cover; }
 .storyboard-reference-image > div > .ant-btn {
