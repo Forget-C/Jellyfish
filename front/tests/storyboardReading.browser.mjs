@@ -6,7 +6,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-reading-', port: 4971, apiPort: 8971, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
-  const page = await device()
+  const page = await device({ viewport: { width: 1440, height: 900 } })
   const send = async (url, data, method = 'POST') => {
     const response = await page.request.fetch(url, { method, data })
     assert.ok(response.ok(), await response.text())
@@ -16,11 +16,11 @@ try {
   const url = origin + '/projects/canvas-project?tab=chapters&canvases=reading&draft=' + id
   const draft = studio + '/chapters/reading/storyboard-drafts/' + id
   const query = '?project_id=canvas-project'
-  const text = '😀窗外\r\n雨。😀窗外\n雨。门开。'
+  const text = '😀窗外\r\n雨。😀窗外\n雨。门开。' + '长廊尽头。'.repeat(160)
   const scenes = [
     { id: 'a', title: '窗前', span: { start: 0, end: 7 } },
     { id: 'b', title: '窗后', span: { start: 7, end: 13 } },
-    { id: 'c', title: '门边', span: { start: 13, end: 16 } },
+    { id: 'c', title: '门边', span: { start: 13, end: Array.from(text).length } },
   ]
   await send(studio + '/chapters', { id: 'reading', project_id: 'canvas-project', index: 0, title: '阅读', raw_text: text })
   const initial = await send(draft + query, { revision: 0, stage: 'configure', scenes,
@@ -147,6 +147,30 @@ try {
   await button('定位原文 · 重叠解释').click()
   assert.deepEqual((await read()).shooting_notes.at(-1).scope, { start: 0, end: 8 })
   assert.equal((await highlighted.allTextContents()).join(''), '😀窗外\r\n雨。😀')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await source.evaluate(el => { el.scrollTop = 240 })
+  await button('拍摄解释').click()
+  await button('原文').click()
+  assert.equal(await source.evaluate(el => el.scrollTop), 240)
+  await button('拍摄解释').click()
+  const excerpt = button('定位原文 · 重叠解释')
+  await excerpt.click()
+  assert.equal((await highlighted.allTextContents()).join(''), '😀窗外\r\n雨。😀')
+  await button('拍摄解释').click()
+  await excerpt.and(page.locator(':focus')).waitFor()
+  await edit('重叠解释').click()
+  await content.fill('跨场表情重叠')
+  for (const width of [1366, 1024, 375]) {
+    await page.setViewportSize({ width, height: width === 1024 ? 440 : 768 })
+    await content.waitFor()
+    assert.equal(await content.inputValue(), '跨场表情重叠')
+    assert.ok(await notes.evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+  const before = await read()
+  await saveNote.click()
+  await edit('跨场表情重叠').waitFor()
+  assert.equal((await read()).revision, before.revision + 1)
+  await page.setViewportSize({ width: 1366, height: 768 })
   await button('查看场次 · 门边').click()
   assert.equal(await source.textContent(), text)
   await button('返回对象').click()

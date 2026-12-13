@@ -17,8 +17,11 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
   actions: ReactNode; children: ReactNode
 }) {
   const uiText = useUiText()
+  const [pane, setPane] = useState<'source' | 'notes'>('source')
+  const returnTo = useRef<HTMLElement>()
   const [size, setSize] = useState(16)
   const [all, setAll] = useState(false)
+  const [filter, setFilter] = useState<SourceSpan>()
   const normalFocus = useState<SourceSpan>()
   const suggestionFocus = useState<SourceSpan>()
   const [focus, setFocus] = suggestions ? suggestionFocus : normalFocus
@@ -57,24 +60,30 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
       document.removeEventListener('pointercancel', release)
     }
   }, [])
-  const add = (scope?: SourceSpan) => onEdit({ id: crypto.randomUUID(), text: '', choice: 'adopt', source: 'user', scope })
+  const edit = (note: DraftShootingNote) => {
+    setPane('notes')
+    onEdit(note)
+  }
+  const add = (scope?: SourceSpan) => edit({ id: crypto.randomUUID(), text: '', choice: 'adopt', source: 'user', scope })
   const choose = (button: HTMLElement) => {
     pending.current = undefined
+    setPane('source')
     trigger.current = button
     setSelecting(true)
     setMessage('')
   }
-  const close = () => {
+  const close = (restore = true) => {
     setSelecting(false)
     setMessage('')
-    trigger.current?.focus()
+    setPane('notes')
+    if (selecting && restore) requestAnimationFrame(() => trigger.current?.focus())
   }
   const confirm = (range?: SourceSpan) => {
     const input = keyboard.current
     const span = range ?? (input && textareaSpan(raw, input.selectionStart, input.selectionEnd))
     if (!span) return setMessage(uiText("请先选择一段原文"))
     const scope = chapterSpan(span)
-    close()
+    close(false)
     document.getSelection()?.removeAllRanges()
     if (value) update({ scope })
     else add(scope)
@@ -82,29 +91,45 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
   const cuts = [...new Set([start, end, scene.span.start, ...(focus ? [focus.start, focus.end] : []), ...notes.flatMap(note =>
     note.scope ? [note.scope.start, note.scope.end] : [])])].filter(n => n >= start && n <= end).sort((a, b) => a - b)
   const related = (span: SourceSpan, range: SourceSpan) => span.start < range.end && span.end > range.start
-  const visible = notes.filter(note => note.id === editId || (focus ? note.scope && related(note.scope, focus) : all || intersects(note, scene)))
+  const visible = notes.filter(note => note.id === editId || (filter ? note.scope && related(note.scope, filter) : all || intersects(note, scene)))
   const adding = value && !notes.some(item => item.id === editId)
   if (adding) visible.unshift(value)
   const update = (patch: Partial<DraftShootingNote>) => value && change({ ...value, ...patch })
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [normalFocus[0], scene.id, all])
+  }, [filter, scene.id, all])
   useLayoutEffect(() => {
     if (full || focus) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: 'nearest' })
     else if (source.current) source.current.scrollTop = 0
   }, [full, focus, scene.id])
   const locate = (span: SourceSpan) => {
+    returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    setPane('source')
     if (span.start < start || span.end > end) setFull(true)
-    setFocus(span)
+    setFocus({ ...span })
   }
-  return <section className="storyboard-reading">
-    <section>
+  const showNotes = (span?: SourceSpan) => {
+    if (span) {
+      setFocus(span)
+      if (!suggestions) setFilter(span)
+    }
+    setPane('notes')
+    if (!span && returnTo.current) requestAnimationFrame(() => returnTo.current?.focus({ preventScroll: true }))
+  }
+  return <section className="storyboard-reading" data-pane={pane}>
+    <div className="storyboard-reading-switch">
+      <Button aria-label={uiText("原文")} aria-pressed={pane === 'source'} type={pane === 'source' ? 'primary' : 'default'}
+        onClick={() => setPane('source')}>{uiText("原文")}</Button>
+      <Button aria-pressed={pane === 'notes'} type={pane === 'notes' ? 'primary' : 'default'} disabled={selecting}
+        onClick={() => showNotes()}>{uiText("拍摄解释")}</Button>
+    </div>
+    <section className="storyboard-source-pane">
       <Space wrap>
         <h4>{uiText("场次原文")}</h4>
-        <Button disabled={selecting} onClick={() => { setSelection(undefined); setFull(!full); setFocus(undefined) }}>{uiText(full ? "本场原文" : "全章原文")}</Button>
+        <Button disabled={selecting} onClick={() => { setSelection(undefined); setFull(!full); setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText(full ? "本场原文" : "全章原文")}</Button>
         <Select aria-label={uiText("原文字号")} value={size} onChange={setSize}
           options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
-        {focus && <Button onClick={() => setFocus(undefined)}>{uiText("清除定位")}</Button>}
+        {focus && <Button onClick={() => { setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText("清除定位")}</Button>}
         {selection && !selecting && <>
           <Button onMouseDown={event => event.preventDefault()} onClick={() => void navigator.clipboard.writeText(sourceSlice(raw, selection))
             .catch(() => setMessage(uiText("复制失败，可选中正文手动复制")))}>{uiText("复制选区")}</Button>
@@ -123,7 +148,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
           const input = keyboard.current
           pending.current = input && textareaSpan(raw, input.selectionStart, input.selectionEnd) || undefined
         }} onClick={() => confirm(pending.current)}>{uiText("确定选段")}</Button>
-          <Button onClick={close}>{uiText("取消选段")}</Button></Space>
+          <Button onClick={() => close()}>{uiText("取消选段")}</Button></Space>
       </div>}
       <div hidden={selecting} ref={source} onPointerDown={() => { dragging.current = true }} role="region" aria-label={uiText("原文正文")} className="chapter-source-text" style={{ fontSize: size }}>
         {cuts.slice(1).map((end, i) => {
@@ -138,9 +163,9 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
             pressed.current.removeAttribute('tabindex')
           }} key={end} aria-label={uiText("定位关联解释")}
             data-locate={target} aria-pressed={active} onClick={() => {
-              if (document.getSelection()?.isCollapsed !== false) locate(span)
+              if (document.getSelection()?.isCollapsed !== false) showNotes(span)
             }} onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); locate(span) }
+              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showNotes(span) }
             }}>{text}</mark>
         })}
       </div>
@@ -149,7 +174,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
     <section style={suggestions ? { display: 'none' } : undefined}>
       <Space wrap>
         <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
-        <Button onClick={() => { setFocus(undefined); setAll(!all) }}>{uiText(all ? "本场解释" : "全部解释")}</Button>
+        <Button onClick={() => { setFocus(undefined); setFilter(undefined); setAll(!all) }}>{uiText(all ? "本场解释" : "全部解释")}</Button>
         <Button disabled={disabled || !!editId || selecting} onClick={() => add()}>{uiText("添加全章解释")}</Button>
         <Button disabled={disabled || !!editId} onClick={event => choose(event.currentTarget)}>{uiText("添加选段解释")}</Button>
         {actions}
@@ -194,7 +219,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
                 <Button type="primary" disabled={disabled || selecting || (!!value && !value.text.trim())} onClick={() => void save()}>{uiText("保存共享解释")}</Button>
               </Space>
             </div> : <Button id={'edit-note-' + note.id} type="link" disabled={disabled || selecting || !!editId}
-              onClick={() => onEdit(note)}>{uiText("编辑解释")}</Button>}
+              onClick={() => edit(note)}>{uiText("编辑解释")}</Button>}
           </article>
         })}
         {children}

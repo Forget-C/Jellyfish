@@ -26,7 +26,11 @@
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.storyboard-reading-switch { display: none; }
 @container scene-tools (width < 760px) {
-  .storyboard-reading { grid-template-columns: minmax(0, 1fr); }
+  .storyboard-reading { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .storyboard-reading-switch { display: flex; gap: 8px; }
+  .storyboard-reading[data-pane=notes] > .storyboard-source-pane,
+  .storyboard-reading[data-pane=source] > section:not(.storyboard-source-pane) { display: none; }
   .storyboard-reading [role=region] { height: auto; max-height: 46dvh; }
 }
