@@ -73,3 +73,9 @@ Q 编号对应本轮方案确认问题，与原票号及各规格内的用户故
 - 真实 Chrome 经应用公开接口、隔离后端和实际 Worker 验证章节画布和完整交付套件，另复验分镜修改影响与窄屏布局。模型、媒体及存储使用测试替身。视觉验收覆盖七种视口和两种浅色背景。
 - 前端类型检查、单测、110 项后端分镜测试、Pylint、文档站构建通过。隔离 MySQL 迁移与 4 项结构及竞争测试通过。前端 lint 仍报告基线已有的 7 条诊断，剔除行号后逐条一致。
 - 审查修复覆盖批量操作的描述保护、跨场取消勾选、候选身份恢复、手动添加的资源选用以及文档链接与操作说明。经浏览器复现确认两个返回入口已有未保存保护，补充回归用例。
+
+## 后续增量 · 分镜配置优化与智能跨场承接
+
+第 8 份规格[分镜配置优化与智能跨场承接](../chapter-canvas-storyboard-configuration-optimization/spec.md)已发布，状态为 `ready-for-agent`。80 条用户故事对应本轮 Q1～Q80，覆盖场次导航与承接、模型规划、对象卡片、原文与拍摄解释联动、窄屏及恢复。此前 7 份规格、89 张已完成票据及验收记录保留原文。
+
+[本轮 30 张票据](../chapter-canvas-storyboard-configuration-optimization/issues/)已发布，共 120 项待验收条件。可先处理 [01 双行场次与紧凑批量操作](../chapter-canvas-storyboard-configuration-optimization/issues/01-scene-list.md)、[02 生成范围与授权明细](../chapter-canvas-storyboard-configuration-optimization/issues/02-authorization.md) 和 [03 已有模型的分镜规划与交付](../chapter-canvas-storyboard-configuration-optimization/issues/03-video-planning.md)。各票按直接依赖推进，验收沿用本轮规格确认的浏览器、公开接口、隔离后端和实际 Worker，仅对指定竞争场景补充隔离 MySQL 验证。
