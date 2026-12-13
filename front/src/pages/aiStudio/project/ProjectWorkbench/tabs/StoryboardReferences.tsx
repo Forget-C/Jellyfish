@@ -4,7 +4,7 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Tabs } from 'antd'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type AssetSummary, type AdoptedObject, type DraftRead, type CrossSceneItem } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -60,7 +60,7 @@ type Props = {
 export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
-  const adopted = context?.objects ?? []
+  const adopted = useMemo(() => context?.objects ?? [], [context?.objects])
   const task = draft.object_task_ids?.[sceneId]
   const taskStatus = draft.object_task_statuses?.[sceneId]
   const extracting = taskStatus === 'queued' || taskStatus === 'running'
@@ -213,7 +213,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       if (focusId) return
       const panel = section.current?.closest('.app-workspace-scroll')
       const top = localStorage.getItem(browseKey + ':top')
-      if (panel && top != null) {
+      if (panel && top !== null) {
         panel.scrollTop = Number(top) || 0
         return
       }

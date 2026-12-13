@@ -188,6 +188,8 @@ export class StudioGenerationCanvasesService {
     /**
      * Model Options
      * 查询两种画布可用的选模摘要，显式用途仅在入口要求时传入。
+     *
+     * video_planning=true 时只查询可规划分镜片段的视频模型，须指定 category=video 且不能传 purpose。
      * @returns ApiResponse_CanvasModelOptionPage_ Successful Response
      * @throws ApiError
      */
@@ -225,6 +227,8 @@ export class StudioGenerationCanvasesService {
     /**
      * Model Option
      * 读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。
+     *
+     * video_planning=true 时读取视频模型的分镜规划能力，不保证可运行，生成视频时仍需核对启用状态和凭据。
      * @returns ApiResponse_CanvasModelOptionDetail_ Successful Response
      * @throws ApiError
      */

@@ -9,12 +9,12 @@ export function useSceneContinuity(scenes: DraftScene[], disabled: boolean,
   detail?: (scene: DraftScene, previous: DraftScene, close: () => void) => ReactNode,
   beforeClose?: (close: () => void) => void) {
   const uiText = useUiText()
-  const [editing, setEditing] = useState<{ id: string; previous: string }>()
+  const [editing, setEditing] = useState<{ id: string; previous: string; menu: boolean }>()
   const index = scenes.findIndex(item => item.id === editing?.id)
   const scene = scenes[index]
   const label = uiText("场次承接")
   const title = (item: DraftScene, i: number) => String(i + 1).padStart(2, '0') + ' · ' + item.title
-  const open = (item: DraftScene) => setEditing({ id: item.id, previous: item.predecessor_id ?? '' })
+  const open = (item: DraftScene, menu = false) => setEditing({ menu, id: item.id, previous: item.predecessor_id ?? '' })
   const [hover, setHover] = useState<string>()
   const [focus, setFocus] = useState<string>()
   const active = scenes.find(item => item.id === (editing?.id ?? hover ?? focus))
@@ -24,16 +24,16 @@ export function useSceneContinuity(scenes: DraftScene[], disabled: boolean,
     return active && start !== undefined && end > start + 1 &&
       (item === active || item.predecessor_id === active.id) ? [{ start, end }] : []
   })
-  const locate = (target: DraftScene) => {
+  const locate = (target: DraftScene, menu = false) => {
     setHover(undefined)
     setEditing(undefined)
     requestAnimationFrame(() => {
-      const node = document.getElementById('continuity-node-' + target.id)
+      const node = document.getElementById((menu ? 'continuity-menu-' : 'continuity-node-') + target.id)
       node?.focus()
       node?.scrollIntoView({ block: 'nearest' })
     })
   }
-  const close = () => locate(scene)
+  const close = () => locate(scene, editing?.menu)
   const jump = (target: DraftScene) => beforeClose ? beforeClose(() => locate(target)) : locate(target)
   const cancel = () => beforeClose ? beforeClose(close) : close()
   const previousScene = scenes.find(item => item.id === scene?.predecessor_id)
@@ -72,7 +72,7 @@ export function useSceneContinuity(scenes: DraftScene[], disabled: boolean,
         </Button>
       </span>
     },
-    menu: (item: DraftScene) => ({ key: 'continuity', label, onClick: () => open(item) }),
+    menu: (item: DraftScene) => ({ key: 'continuity', label, onClick: () => open(item, true) }),
     panel: scene && editing && <div onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); cancel() }
     }}><Modal open zIndex={2000} title={label + ' · ' + title(scene, index)}

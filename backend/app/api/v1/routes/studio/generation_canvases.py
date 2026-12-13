@@ -66,7 +66,10 @@ async def model_options(category: ModelCategoryKey, video_planning: bool = False
                         purpose: CanvasModelPurpose | None = None, q: str = Query('', max_length=255),
                         cursor: str | None = Query(None, max_length=2048), page_size: int = Query(24, ge=1, le=100),
                         db: AsyncSession = Depends(get_db, scope='function')):
-    """查询两种画布可用的选模摘要，显式用途仅在入口要求时传入。"""
+    """查询两种画布可用的选模摘要，显式用途仅在入口要求时传入。
+
+    video_planning=true 时只查询可规划分镜片段的视频模型，须指定 category=video 且不能传 purpose。
+    """
     return success_response(await list_canvas_model_options(
         db, category=category, purpose=purpose, q=q, cursor=cursor, page_size=page_size, video_planning=video_planning))
 
@@ -74,7 +77,10 @@ async def model_options(category: ModelCategoryKey, video_planning: bool = False
 @router.get('/models/{model_id}/capability', response_model=ApiResponse[CanvasModelOptionDetail],
             operation_id='canvas_model_option')
 async def model_option(model_id: str, video_planning: bool = False, db: AsyncSession = Depends(get_db, scope='function')):
-    """读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。"""
+    """读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。
+
+    video_planning=true 时读取视频模型的分镜规划能力，不保证可运行，生成视频时仍需核对启用状态和凭据。
+    """
     if video_planning:
         return success_response(await get_video_planning_option(db, model_id))
     return success_response(await get_canvas_model_option(db, model_id))

@@ -7,8 +7,9 @@ import { readSourceSelection, sourceSlice, textareaSpan } from './sourceSelectio
 import './storyboard-reading.css'
 
 /** 在原始字符边界上切段，同一段可命中多条解释。装饰和操作不写入正文。 */
-export function StoryboardReading({ initialNotes, draft, scene, full, setFull, actions, suggestions, children,
+export function StoryboardReading({ chapterScene, initialNotes, draft, scene, full, setFull, actions, suggestions, children,
   editId, value, onEdit, disabled, change, save, cancel, error, field }: {
+  chapterScene: MutableRefObject<string | undefined>
   initialNotes?: boolean
   editId?: string; value?: DraftShootingNote; onEdit: (note: DraftShootingNote) => void
   disabled: boolean; change: (value?: DraftShootingNote) => void; save: () => Promise<boolean>
@@ -18,6 +19,7 @@ export function StoryboardReading({ initialNotes, draft, scene, full, setFull, a
   actions: ReactNode; children: ReactNode
 }) {
   const uiText = useUiText()
+  const [previousScene] = useState(chapterScene.current)
   const [pane, setPane] = useState<'source' | 'notes'>(initialNotes ? 'notes' : 'source')
   const returnTo = useRef<HTMLElement>()
   const [size, setSize] = useState(16)
@@ -110,9 +112,11 @@ export function StoryboardReading({ initialNotes, draft, scene, full, setFull, a
   }, [filter, notesKey, all])
   useLayoutEffect(() => {
     const top = position(textKey)
-    if (focus || (full && !top)) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: 'nearest' })
+    const changed = previousScene && previousScene !== scene.id
+    if (full) chapterScene.current = scene.id
+    if (focus || (full && (!top || changed))) source.current?.querySelector('[data-locate=true]')?.scrollIntoView({ block: focus ? 'nearest' : 'start' })
     else if (source.current) source.current.scrollTop = top
-  }, [full, focus, textKey])
+  }, [full, focus, textKey, chapterScene, scene.id, previousScene])
   const locate = (span: SourceSpan) => {
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     setPane('source')

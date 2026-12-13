@@ -155,6 +155,17 @@ def canvas_video_modes(
     }) for mode, rule in modes.items()}
 
 
+def video_planning_seconds(capability: CanvasModelCapability, rule: VideoModeDeclaration, resolution: str | None) -> list[int]:
+    """分镜选模和制作共用声明范围、分辨率限制与单段 600 秒上限。"""
+    if capability.modality != 'video' or not rule.supported:
+        return []
+    if not rule.duration_by_resolution and (capability.min_seconds is None or capability.max_seconds is None):
+        return []
+    low = max(1, capability.min_seconds or 1)
+    high = min(600, capability.max_seconds if capability.max_seconds is not None else 600)
+    return [seconds for seconds in range(low, high + 1) if not video_output_issue(rule, resolution, seconds)]
+
+
 def video_timing(capability: CanvasModelCapability) -> dict:
     """Project the frozen duration limits and mode-specific options for shot planning."""
     return capability.model_dump(mode='json', include={

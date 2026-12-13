@@ -85,7 +85,7 @@ export function StoryboardRange({ draft, current, busy, continuity, choose, sele
             data-individual={!!context?.individual_model} icon={<VideoCameraOutlined />}
             aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model} />
           <Dropdown trigger={['click']} menu={{ items: [continuity.menu(scene)] }}>
-            <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: index + 1 })} icon={<MoreOutlined />} />
+            <Button id={'continuity-menu-' + scene.id} type="text" aria-label={uiText("场次 {{n}} 操作", { n: index + 1 })} icon={<MoreOutlined />} />
           </Dropdown>
         </div>
         {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"

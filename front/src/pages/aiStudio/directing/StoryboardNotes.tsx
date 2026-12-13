@@ -52,8 +52,8 @@ export function useStoryboardAnalysis(projectId: string, chapterId: string, draf
   return { analysis, busy, error: error || analysis?.error, analyze }
 }
 
-export function StoryboardNotes({ analysis, draft, notes, onChange, locate, saveBatch, dirty }: {
-  analysis: DraftAnalysis; draft: DraftRead; dirty: boolean
+export function StoryboardNotes({ analysis, draft, notes, onChange, locate, saveBatch, dirty, readOnly }: {
+  analysis: DraftAnalysis; draft: DraftRead; dirty: boolean; readOnly: boolean
   notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
   locate: (scope: SourceSpan) => void; saveBatch: (items: DraftShootingNote[]) => Promise<boolean>
 }) {
@@ -109,14 +109,14 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
   const batch = suggestions.filter(item => item.batch)
   return <>
     {error && <Alert type="error" message={error} />}
-    {!!batch.length && !confirming && <Button disabled={dirty} onClick={() => setConfirming(true)}>
+    {!!batch.length && !confirming && <Button disabled={dirty || readOnly} onClick={() => setConfirming(true)}>
       {uiText("采用无冲突建议（{{count}}）", { count: batch.length })}
     </Button>}
     {confirming && <div>
       <ul>{batch.map(({ issue }) => <li key={issue.id}>{issue.suggestion}</li>)}</ul>
       <Space wrap>
         <Button onClick={() => setConfirming(false)}>{uiText("取消采用")}</Button>
-        <Button type="primary" onClick={() => void saveBatch([...notes, ...batch.map(item => item.decision('adopt'))])}>
+        <Button type="primary" disabled={readOnly} onClick={() => void saveBatch([...notes, ...batch.map(item => item.decision('adopt'))])}>
           {uiText("确认采用")}
         </Button>
       </Space>
@@ -137,12 +137,12 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
       {issue.kind === 'conflict' && <strong>{uiText("需要核对")}</strong>}
       {issue.proposed_change && <Space wrap>
         {missing && <>
-          <Button onClick={event => { opener.current = event.currentTarget; setSelecting(issue.id) }}>{uiText("补充范围")}</Button>
-          <Button onClick={() => setRanges(new Map(ranges).set(issue.id, null))}>{uiText("适用全章")}</Button>
+          <Button disabled={readOnly} onClick={event => { opener.current = event.currentTarget; setSelecting(issue.id) }}>{uiText("补充范围")}</Button>
+          <Button disabled={readOnly} onClick={() => setRanges(new Map(ranges).set(issue.id, null))}>{uiText("适用全章")}</Button>
         </>}
-        <Button disabled={!canApply} onClick={() => apply('adopt')}>{uiText("采用解释")}</Button>
-        <Button disabled={!canApply} onClick={() => apply('delegate')}>{uiText("交由生成设计")}</Button>
-        <Button aria-label={uiText("忽略")} onClick={() => apply('skip')}>{uiText("忽略")}</Button>
+        <Button disabled={readOnly || !canApply} onClick={() => apply('adopt')}>{uiText("采用解释")}</Button>
+        <Button disabled={readOnly || !canApply} onClick={() => apply('delegate')}>{uiText("交由生成设计")}</Button>
+        <Button disabled={readOnly} aria-label={uiText("忽略")} onClick={() => apply('skip')}>{uiText("忽略")}</Button>
       </Space>}
     </article>)}
     {analysis?.report && !analysis.report.issues?.length && <p>{uiText("暂无建议")}</p>}
@@ -153,13 +153,13 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
     }}>
       <textarea autoFocus ref={source} readOnly style={{ width: '100%', color: 'inherit', background: 'transparent' }}
         aria-label={uiText("解释范围原文")} rows={5} value={draft.raw_text} />
-      <Space><Button onClick={select}>{uiText("确定选段")}</Button>
+      <Space><Button disabled={readOnly} onClick={select}>{uiText("确定选段")}</Button>
         <Button onClick={closeReader}>{uiText("收起原文")}</Button></Space>
     </div>}
     {notes.map(note => {
       if (note.source === 'check' && note.choice === 'skip') return <p key={note.id}>
         {uiText("已忽略")} · {note.text}
-        <Button type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
+        <Button disabled={readOnly} type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
       </p>
       return <div key={note.id}>
         {note.source === 'check' && note.excerpt && !note.scope && <p>{uiText("原文依据")} · {note.excerpt}</p>}

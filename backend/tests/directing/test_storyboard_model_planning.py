@@ -357,6 +357,10 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             cards = {card['id']: card for card in document['cards']}
             videos = [cards[key] for shot in shots for key in shot['model_card_ids']]
             assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
+            planning = data(await client.get('/api/v1/studio/generation-canvases/models/planning-vidu/capability',
+                                             params={'video_planning': True}))
+            declared = planning['capability']['video_modes']['text_to_video']['duration_by_resolution']
+            assert all(video['config']['seconds'] in declared[video['config']['resolution']] for video in videos)
             if misfiled:
                 assert sum('supported_design_fields' in call for call in calls) == 1
                 text = ''.join(part['text'] for v in videos for part in v['prompt']['segments'])

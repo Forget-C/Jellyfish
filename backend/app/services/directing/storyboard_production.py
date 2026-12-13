@@ -6,12 +6,12 @@ from collections import Counter
 from app.core.contracts.directing.scene_storyboard import (
     StoryboardOrganization, StoryboardOrganizedShot, StoryboardProductionConflict, StoryboardProductionSegment,
 )
-from app.schemas.generation_canvas import CanvasModelCapability, VideoModelCard
+from app.schemas.generation_canvas import CanvasModelCapability
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_scope import StoryboardDesignPlan
 from app.services.generation_canvas.capabilities import (
-    canvas_video_ratios, parameter_diagnostics, video_mode_reference_issues,
+    canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
 )
 
 
@@ -139,18 +139,9 @@ class StoryboardProductionPlanner:
             return []
         default = capability.video_default_outputs.get(mode)
         resolutions = sorted(rule.duration_by_resolution, key=lambda value: (not default or value != default.resolution, value))
-        if not resolutions:
-            if capability.min_seconds is None or capability.max_seconds is None:
-                return []
-            resolutions = [default.resolution if default else None]
         options = []
-        for resolution in resolutions:
-            card = VideoModelCard(id='production', config={'ratio': ratios[0], 'resolution': resolution})
-            allowed = []
-            for seconds in range(1, min(600, capability.max_seconds or 600) + 1):
-                card.config.seconds = seconds
-                if not parameter_diagnostics(card, capability, video_mode=mode):
-                    allowed.append(seconds)
+        for resolution in resolutions or [default.resolution if default else None]:
+            allowed = video_planning_seconds(capability, rule, resolution)
             if allowed:
                 options.append({'mode': mode, 'resolution': resolution, 'ratios': ratios, 'seconds': allowed})
         return options
