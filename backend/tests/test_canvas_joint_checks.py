@@ -232,5 +232,39 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert unlinked['segment_order'] == []
             assert {row['run_id'] for row in unlinked['products']} == set(versions)
             assert len(calls) == 5
+            # 再生成后，按旧顺序提交的预览和受理都不能沿用已替换的版本。
+            clips.append((tmp_path / 'green.mp4').read_bytes())
+            preview = (await client.post(url + '/precheck', json={'card_id': 'alt'})).json()['data']
+            (await client.post(url + '/runs', json={'request_id': 'again', 'preview_token': preview['preview_token']})).raise_for_status()
+            await advance()
+            await advance()
+            assert (await client.post(endpoint + '/preview', json=request)).status_code == 409
+            assert (await client.post(endpoint + '/runs', json={**approved, 'request_id': 'old'})).status_code == 409
+            saved = (await client.get(url)).json()['data']
+            document['cards'].extend([{'id': 'clip', 'type': 'content.video', 'file_id': old['file_id']},
+                                      {'id': 'note', 'type': 'content.text', 'text': '参考'}])
+            for key in ('clip', 'note'):
+                document['edges'].append({'id': key, 'source_card': key, 'source_port': 'check_basis',
+                                          'target_card': 'review', 'target_port': 'check_basis'})
+                document['input_order']['review']['check_basis'].append(key)
+            await save_canvas(client, url, document, saved['revision'])
+            choices = (await client.get(endpoint)).json()['data']['products']
+            assert {row['source']['card_id'] for row in choices} == {'alt', 'a', 'b', 'clip'}
+            ref = {'card_id': 'clip', 'file_id': old['file_id']}
+            assert (await client.post(endpoint + '/preview', json={'products': [ref]})).status_code == 422
+            invalid = {'products': [{**ref, 'card_id': 'note'}, selected[1]]}
+            assert (await client.post(endpoint + '/preview', json=invalid)).status_code == 422
+            mixed = {'products': [ref, selected[1]]}
+            plan = (await client.post(endpoint + '/preview', json=mixed)).raise_for_status().json()['data']
+            assert plan['estimated_calls'] == 1
+            response = await client.post(endpoint + '/runs', json={**mixed, 'request_id': 'mixed',
+                'basis_hash': plan['basis_hash'], 'expected_calls': 1})
+            response.raise_for_status()
+            await advance()
+            latest = (await client.get(url + '/checks/review/reports')).json()['data'][0]
+            first, second = latest['joint_products']
+            assert first['source']['card_id'] == 'clip' and 'run_id' not in first
+            assert [first['file_id'], second['file_id']] == [old['file_id'], other['file_id']]
+            assert len(latest['results']) == 1
         finally:
             worker.text_pool.shutdown(wait=False)

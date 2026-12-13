@@ -1,6 +1,6 @@
 import { uiText, useUiText } from '../../../uiText'
 import { useState } from 'react'
-import type { CanvasCheckProduct } from '../../../services/generated'
+import type { CanvasCheckProduct, CanvasJointContent } from '../../../services/generated'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { ImageContentReader } from './ImageContentReader'
 import { PlaybackContent } from './MediaContentEditor'
@@ -8,7 +8,8 @@ import { PlaybackContent } from './MediaContentEditor'
 const productLabels = { text: '文字', image: '图片', video: '视频' }
 const statuses = { succeeded: '完整交付', failed: '生成失败 · 保留片段', cancelled: '生成取消 · 保留片段' }
 
-export function historicalProductOptionLabel(product: CanvasCheckProduct) {
+export function historicalProductOptionLabel(product: CanvasCheckProduct | CanvasJointContent) {
+  if (!('run_id' in product)) return uiText("视频") + ' · ' + product.source.card_id
   return uiText("{{value1}} · 修订 {{revision}} · {{value3}} · 运行 {{value4}} · 位置 {{value5}}", { value1: uiText(productLabels[product.modality ?? 'text']), revision: product.revision, value3: uiText(statuses[product.generation_status]), value4: product.run_id.slice(0, 8), value5: product.position + 1 })
 }
 

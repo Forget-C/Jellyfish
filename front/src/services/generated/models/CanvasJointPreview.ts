@@ -3,9 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanvasCheckProduct } from './CanvasCheckProduct';
+import type { CanvasJointContent } from './CanvasJointContent';
 export type CanvasJointPreview = {
     basis_hash: string;
-    products: Array<CanvasCheckProduct>;
+    products: Array<(CanvasCheckProduct | CanvasJointContent)>;
     check_model_id: (string | null);
     check_model_name: (string | null);
     method: 'sequence' | 'frames' | 'text' | 'image';

@@ -1,4 +1,5 @@
 import { AcceptanceCandidates } from './AcceptanceCandidates'
+import { JointCheckPanel } from './JointCheckPanel'
 import { BatchCheck } from './BatchCheck'
 import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
@@ -19,7 +20,7 @@ import { checkApplicability, productApplicability, reportPending, useCheckCard }
 import './checkCard.css'
 
 function isPostReport(report: CanvasCheckReportRead) {
-  return !!(report.product || report.content || report.materials?.length)
+  return !!(report.joint_products?.length || report.product || report.content || report.materials?.length)
 }
 
 export function checkReportLabel(report: CanvasCheckReportRead) {
@@ -260,11 +261,12 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> },
           ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
-          ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
+          ...state.joint ? [{ key: 'post', label: uiText("产物验收"), children: <JointCheckPanel onBack={() => state.setJoint(false)} /> }]
+          : contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
               <QualityChoices modalities={[contentTarget.type === 'content.video' ? 'video' : contentTarget.type === 'content.image' ? 'image' : 'text']}
-                running={running} quality={state.postSelection.quality} chooseMode={quality => state.updateSelection({ quality })} />
+                running={running} onJoint={() => state.setJoint(true)} quality={state.postSelection.quality} chooseMode={quality => state.updateSelection({ quality })} />
               {state.postSelection.quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
               {state.preview?.content?.file_id
                 ? <FixedContent content={state.preview.content} active={visible && tab === 'post'} />
@@ -299,10 +301,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           value={state.checkModelId} placeholder={state.preview?.check_model_id ? state.modelName(state.preview.check_model_id) : uiText("沿用默认验收模型")}
           options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} />
         </label>
-        {state.targets.length > 0 && (tab === 'pre' || tab === 'post') && <BatchCheck key={tab} stage={tab} />}
+        {state.targets.length > 0 && !(tab === 'post' && state.joint) && (tab === 'pre' || tab === 'post') && <BatchCheck key={tab} stage={tab} />}
       </div>}
       <div ref={setFooter}>
-        {(tab === 'pre' || (tab === 'post' && contentTarget)) && action}
+        {(tab === 'pre' || (tab === 'post' && !state.joint && contentTarget)) && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}
       </div>
     </footer>
