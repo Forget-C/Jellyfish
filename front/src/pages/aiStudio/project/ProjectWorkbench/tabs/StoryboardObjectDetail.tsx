@@ -16,6 +16,7 @@ type Props = {
   target: ReferenceTarget
   projectId: string
   chapterId: string
+  retain?: (input: string) => void
   busy: boolean
   setBusy: (value: boolean) => void
   onDirty: (dirty: boolean) => void
@@ -26,7 +27,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -59,6 +60,10 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || textChanged || assetId !== (item.asset_id ?? null)
+  useLayoutEffect(() => {
+    if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
+      identity, span && sourceSlice(adding ? raw : draft.raw_text, span)].filter(Boolean).join('\n'))
+  }, [retain, dirty, scene.title, kind, name, description, asset, assetId, identity, span, adding, raw, draft.raw_text, uiText])
   const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
@@ -141,7 +146,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   }
   const disabled = busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
   const leave = useWorkspaceDraft({
-    name: uiText("对象详情"), dirty, busy: saving, discard: back,
+    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving, discard: back,
     save: () => save(review ? 'stage' : 'save'),
     saveBlockedReason: disabled && !saving ? uiText("请先核对本场名称、身份和参考。") : undefined,
     exitLabels: { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),

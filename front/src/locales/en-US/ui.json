@@ -5434,6 +5434,7 @@
   "放弃临时修改": "Discard temporary changes",
   "编辑权已转移，当前窗口只读，未保存的输入仍在此处。": "Another window has taken over editing. This window is now read-only. Your unsaved input is still here.",
   "另一窗口正在编辑，当前窗口只读。": "Another window is editing this draft. This window is read-only.",
+  "核对未保存输入": "Review unsaved input",
   "接管编辑": "Take over editing",
   "临时编辑保存失败": "Failed to save temporary changes",
   "分镜临时编辑": "Temporary storyboard changes",
