@@ -7,8 +7,9 @@ import { readSourceSelection, sourceSlice, textareaSpan } from './sourceSelectio
 import './storyboard-reading.css'
 
 /** 在原始字符边界上切段，同一段可命中多条解释。装饰和操作不写入正文。 */
-export function StoryboardReading({ draft, scene, full, setFull, actions, suggestions, children,
+export function StoryboardReading({ initialNotes, draft, scene, full, setFull, actions, suggestions, children,
   editId, value, onEdit, disabled, change, save, cancel, error, field }: {
+  initialNotes?: boolean
   editId?: string; value?: DraftShootingNote; onEdit: (note: DraftShootingNote) => void
   disabled: boolean; change: (value?: DraftShootingNote) => void; save: () => Promise<boolean>
   cancel: () => void; error: string; field: MutableRefObject<HTMLElement | undefined>
@@ -17,7 +18,7 @@ export function StoryboardReading({ draft, scene, full, setFull, actions, sugges
   actions: ReactNode; children: ReactNode
 }) {
   const uiText = useUiText()
-  const [pane, setPane] = useState<'source' | 'notes'>('source')
+  const [pane, setPane] = useState<'source' | 'notes'>(initialNotes ? 'notes' : 'source')
   const returnTo = useRef<HTMLElement>()
   const [size, setSize] = useState(16)
   const [all, setAll] = useState(false)

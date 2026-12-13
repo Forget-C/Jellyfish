@@ -42,6 +42,7 @@ type Props = {
   chapterId: string
   draft: DraftRead
   sceneId: string
+  locate?: string
   focusId?: string
   lastCard: { current: CardPosition | undefined }
   addedCard: { current: string | undefined }
@@ -55,7 +56,7 @@ type Props = {
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
+export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -106,7 +107,10 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
   const mixed = adopted.length > 0 && candidates.length > 0
-  const saved = adopted.length > 0 && (!pending || tab === 'adopted')
+  const [temporary, setTemporary] = useState(locate)
+  const index = temporary ? adopted.findIndex(item => item.id === temporary) : -1
+  const locating = index >= 0
+  const saved = locating || adopted.length > 0 && (!pending || tab === 'adopted')
   const objects: AdoptedObject[] = saved ? adopted : candidates
   const attach = async (item: AdoptedObject, row: CrossSceneItem | undefined, asset?: AssetSummary) => {
     setBusy(true)
@@ -144,7 +148,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     edits.select(items, () => checked)
   }
   const reasons = new Map(review?.map(row => [row.candidate.id, row]))
-  const { rows, page, visible } = objectPage(view, objects.map(item => {
+  const { rows, page, visible } = objectPage(locating
+    ? { ...defaultObjectFilters, page: Math.floor(index / pageSize) + 1 } : view, objects.map(item => {
     const row = reasons.get(item.id)
     const image = row?.reason_code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
     return { item, reason: row?.reason, image, association: item.asset_id ? 'linked' : 'unlinked' }
@@ -154,8 +159,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const eligible = safe.filter(row => matches.has(row.candidate.id))
   const marked = selected.filter(row => matches.has(row.candidate.id)).length
   useEffect(() => {
-    if (objects.length && view.page !== page) setView({ ...view, page })
-  }, [objects.length, view, page])
+    if (!temporary && objects.length && view.page !== page) setView({ ...view, page })
+  }, [temporary, objects.length, view, page])
   const section = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const id = addedCard.current
@@ -177,6 +182,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   }, [addedCard, adopted, browseKey, disabled, rows, tab, view, visible])
   const restore = useRef(true)
   useEffect(() => {
+    if (temporary || !editable) return
     const panel = section.current?.closest('.app-workspace-scroll')
     if (!panel) return
     const remember = () => {
@@ -184,9 +190,9 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     }
     panel.addEventListener('scroll', remember)
     return () => panel.removeEventListener('scroll', remember)
-  }, [browseKey])
+  }, [browseKey, temporary, editable])
   useLayoutEffect(() => {
-    if (!restore.current || (pending && !review)) return
+    if (temporary || !restore.current || (pending && !review)) return
     restore.current = false
     const target = lastCard.current
     lastCard.current = undefined
@@ -215,14 +221,22 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
         document.getElementById('object-' + id)?.scrollIntoView({ block: 'nearest' })
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
-  }, [browseKey, pending, review, visible, lastCard, sceneId, focusId])
+  }, [temporary, browseKey, pending, review, visible, lastCard, sceneId, focusId])
   return <section ref={section} className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
+    {temporary && <Alert type="info" message={locating ? uiText("已临时切换到目标对象所在页") : uiText("该对象已不在本场，请核对当前对象参考")}
+      action={<Button onClick={() => {
+        try {
+          lastCard.current = { sceneId, index: 0, control: localStorage.getItem(browseKey + ':control') ?? '',
+            top: Number(localStorage.getItem(browseKey + ':top')) || 0 }
+        } catch { /* 未保存浏览位置时返回对象列表。 */ }
+        setTemporary(undefined)
+      }}>{uiText("返回原列表")}</Button>} />}
     {error && <Alert type="error" message={error} />}
     {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
     {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&
       <p>{uiText("本次生成仅使用已采用对象")}</p>}
     <div className="storyboard-object-tools">
-      {mixed ? <Tabs activeKey={tab} items={[
+      {mixed && !locating ? <Tabs activeKey={tab} items={[
         { key: 'adopted', label: uiText("已采用") + ' ' + adopted.length },
         { key: 'pending', label: uiText("待采用") + ' ' + candidates.length },
       ]} onChange={key => {
@@ -232,10 +246,10 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       }} /> : objects.length > 0 && <strong>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>}
       {adopt && !saved && candidates.length > 0 && <Button type="primary" disabled={disabled || extracting || !selected.length}
         onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>}
-      {!!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+      {!locating && !!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
         {uiText("筛选（{{count}}）", { count: filterCount })}
       </Button>}
-      {!!filterCount && rows.length > 0 && <Button type="link"
+      {!locating && !!filterCount && rows.length > 0 && <Button type="link"
         onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
       {tools(pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}
     </div>
@@ -257,9 +271,13 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
           const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
             review: saved ? undefined : candidate })
           return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
+            if (temporary || !editable) return
             lastCard.current = { sceneId, index, control: event.target.id || 'view-object-' + item.id,
               top: event.currentTarget.closest('.app-workspace-scroll')?.scrollTop ?? 0 }
-            try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
+            try {
+              localStorage.setItem(browseKey + ':card', item.id)
+              localStorage.setItem(browseKey + ':control', lastCard.current.control)
+            } catch { /* 仍可继续浏览。 */ }
           }}>
             {adopt && !saved && candidate && <Checkbox aria-label={uiText("选择{{name}}", { name: item.name })}
               disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
@@ -288,7 +306,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
           </article>
         })}
       </div>
-      {rows.length > pageSize && <CardListPagination label={uiText("本场对象分页")} compact disabled={false}
+      {rows.length > pageSize && <CardListPagination label={uiText("本场对象分页")} compact disabled={locating}
         page={page} pageSize={pageSize} total={rows.length} onChange={page => setView({ ...view, page })} />}
     </>}
   </section>
