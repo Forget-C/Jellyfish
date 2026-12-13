@@ -5269,6 +5269,7 @@
   "{{value}} 号": "Size {{value}}",
   "并入场次 {{n}}": "Merge into scene {{n}}",
   "复制选区": "Copy selection",
+  "选区操作": "Selection actions",
   "取消选区": "Clear selection",
   "拆分场次": "Split scene",
   "与后场合并": "Merge with next scene",
