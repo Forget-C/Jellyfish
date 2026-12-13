@@ -504,3 +504,102 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypatch):
+    """在模型边界暂停前场，对照改选、撤权和未撤销时的受理结果。"""
+    import json
+    from threading import Event
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from app import task_worker
+
+    entered, release = Event(), Event()
+    calls = []
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'continuity-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            args = json.loads(messages[1].content)
+            result = {'issues': []}
+            if 'storyboard_draft' not in args:
+                source = args['script_text']
+                calls.append(source)
+                if source == '起身。':
+                    entered.set()
+                    assert release.wait(20)
+                result = {'shots': [{'id': 'entry', 'excerpt': source, 'visible_result': {
+                    'state': 'fact', 'text': source, 'excerpt': source}}]}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result, ensure_ascii=False)))])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            raw = '起身。站定。挥手。'
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '承接',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 3, 'end': i * 3 + 3},
+                       'selected': i != 1, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
+            for action in ('stop', 'replace', 'keep'):
+                path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+                edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure', 'scenes': scenes}
+                draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+                body = {'revision': draft['revision'], 'request_id': str(uuid4())}
+                entered.clear()
+                release.clear()
+                calls.clear()
+                start = (await client.post(path + '/generate', params=query, json=body)).raise_for_status().json()['data']
+                assert start['waiting_scene_ids'] == ['2']
+                for _ in range(100):
+                    await worker.tick()
+                    if entered.is_set():
+                        break
+                    await asyncio.sleep(.05)
+                assert entered.is_set()
+                if action == 'stop':
+                    (await client.post(path + '/stop', params=query, json={
+                        'revision': body['revision'], 'task_id': None})).raise_for_status()
+                elif action == 'replace':
+                    replacement = [*scenes[:2], {**scenes[2], 'predecessor_id': '1'}]
+                    (await client.put(path, params=query, json={
+                        **edit, 'revision': body['revision'], 'scenes': replacement})).raise_for_status()
+                release.set()
+                for _ in range(150):
+                    await worker.tick()
+                    state = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    if not state['waiting_scene_ids'] and all(run['review_status'] == 'passed' for run in state['runs']):
+                        break
+                    await asyncio.sleep(.05)
+                assert not state['waiting_scene_ids']
+                assert all(run['review_status'] == 'passed' for run in state['runs'])
+                expected = ['0', '2'] if action == 'keep' else ['0']
+                assert [run['scene_id'] for run in state['runs']] == expected
+                assert calls.count('挥手。') == int(action == 'keep')
+                replay = await asyncio.gather(*(client.post(path + '/generate', params=query, json=body) for _ in range(2)))
+                for response in replay:
+                    assert response.raise_for_status().json()['data']['runs'] == state['runs']
+    finally:
+        release.set()
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
+        await engine.dispose()

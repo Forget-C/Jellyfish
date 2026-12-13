@@ -1,4 +1,4 @@
-import { useSceneContinuity } from '../../../directing/useSceneContinuity'
+import type { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { Button, Checkbox, Dropdown, Modal, Radio, Select, Space, Tooltip } from 'antd'
 import { MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
@@ -8,9 +8,9 @@ import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, saveScenes, choose, select, extract, changeModel, warning, summary, children }: {
+export function StoryboardRange({ draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, children }: {
   changeModel: (scene: DraftScene) => void
-  saveScenes: (scenes: DraftScene[]) => Promise<boolean>
+  continuity: ReturnType<typeof useSceneContinuity>
   warning: (scene: DraftScene) => ReactNode
   summary: ReactNode
   children: ReactNode
@@ -38,7 +38,6 @@ export function StoryboardRange({ draft, current, busy, saveScenes, choose, sele
       cancelText: uiText("取消"), onOk: () => extract([scene.id]) })
   }
   const scenes = draft.scenes
-  const continuity = useSceneContinuity(scenes, busy, saveScenes)
   const count = scenes.filter(scene => scene.selected !== false).length
   return <nav className="storyboard-range" aria-label={uiText("场次范围")}>
     {summary}

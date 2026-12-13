@@ -1,3 +1,4 @@
+import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { ArrowLeftOutlined, InfoCircleOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
@@ -210,6 +211,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       else closeNote()
       if (control) setReading(control.startsWith('notes-'))
       if (id) onScene(id, !!control, control)
+      if (id && control === 'continuity-' + id) {
+        const scene = draft.scenes.find(item => item.id === id)
+        if (scene) continuity.open(scene)
+      }
       if (control) requestAnimationFrame(() => document.getElementById(control)?.focus())
     }
     transition(leave)
@@ -242,6 +247,27 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setNotes({})
     return true
   }
+  const continuityEditor = (scene: DraftScene, previous: DraftScene, close?: () => void) => {
+    if (scene.selected === false || draft.runs?.some(item => item.scene_id === scene.id) || (close && scene.continuity_text && previous.selected === false)) return null
+    const prior = draft.runs?.find(run => run.scene_id === previous.id)
+    return <ContinuityEditor scene={scene} previous={previous} prior={prior} focus={!!close}
+      busy={busy || detailChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
+      note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
+      onInclude={async () => {
+        if (await saveScenes(draft.scenes.map(item => item.id === previous.id ? { ...item, selected: true } : item))) {
+          setNotes({})
+          close?.()
+        }
+      }} onConfirm={async text => {
+        if (previous.selected === false) {
+          if (await saveContinuity(scene, text)) close?.()
+        } else if (prior) {
+          close?.()
+          generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
+        }
+      }} />
+  }
+  const continuity = useSceneContinuity(draft.scenes, busy || localChanged, saveScenes, draft.scenes, continuityEditor, transition)
   const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, task_id: taskId },
   }))
@@ -285,8 +311,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const generateLabel = !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余分镜（{{count}} 场）", { count: starting.length })
       : uiText("生成分镜（{{count}} 场）", { count: starting.length })
-  const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false) =>
-    <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
+  const blockers = (label: string, primary = false, scenes = blockedScenes, compact = false) => {
+    const scene = scenes[0]
+    const reasons = compact && scene && draft.scene_blockers?.[scene.id]
+    if (reasons && reasons.continuity && Object.keys(reasons).length === 1) {
+      return <Button size="small" type="link" aria-label={label} onClick={() => leaveNote(scene.id, 'continuity-' + scene.id)}>
+        <WarningOutlined />
+      </Button>
+    }
+    return <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
       'aria-label': label, className: 'storyboard-blockers', items: scenes.flatMap(scene => Object.entries(draft.scene_blockers?.[scene.id] ?? {}).map(([kind, reason]) => {
         const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
         const target = previous || scene
@@ -299,6 +332,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {compact ? <WarningOutlined /> : label}
       </Button>
     </Dropdown>
+  }
   const group = (label: string, scenes: DraftScene[], reason?: (scene: DraftScene) => string, name = label) =>
     <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
       'aria-label': name, items: scenes.map(scene => ({ key: scene.id, label: reason ? scene.title + ' · ' + reason(scene) : scene.title })),
@@ -385,7 +419,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange saveScenes={saveScenes} warning={scene => draft.blocked_scenes?.[scene.id] &&
+        <StoryboardRange continuity={continuity} warning={scene => draft.blocked_scenes?.[scene.id] &&
           blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
@@ -439,7 +473,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const context = draft.contexts?.[scene.id]
         const shared = appliedNotes(draft.shooting_notes ?? [], scene)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
-        const prior = draft.runs?.find(run => run.scene_id === previous?.id)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           {progress ? <header>
             <h3>{scene.title}</h3>
@@ -486,7 +519,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           </>}
           {!run && evidence && <>{evidence}<h4>{uiText("当前配置")}</h4></>}
           {(!progress || !run) && <>
-            {(progress || previous) && <div className="storyboard-scene-settings">
+            {progress && <div className="storyboard-scene-settings">
               {progress && <section aria-label={uiText("目标视频模型")}>
                 <h4>{uiText("目标视频模型")}</h4>
                 <Space wrap>
@@ -495,19 +528,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 </Space>
                 <VideoModelInfo compact model={context?.model_id} />
               </section>}
-              {index > 0 && previous && <section>
+              {index > 0 && previous && scene.selected !== false && <section>
                 <h4>{uiText("场次承接")}</h4>
                 {continuityScene === scene && <p role="status">{uiText("切换前请确认承接说明。")}</p>}
-                {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || detailChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
-                    note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
-                    onInclude={() => select(true, previous.id)} onConfirm={text => {
-                      if (previous.selected === false) {
-                        void saveContinuity(scene, text)
-                      } else if (prior) {
-                        generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
-                      }
-                    }} />}
+                {continuityEditor(scene, previous)}
               </section>}
             </div>}
             {(progress || reading) && <>
@@ -701,10 +725,11 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
 
 
 /** 未勾选前场时允许手填依据，勾选后须等前场结果通过。 */
-function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onInclude, onConfirm }: {
+function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange, onInclude, onConfirm }: {
   scene: DraftScene
   previous: DraftScene
   prior?: SceneRun
+  focus: boolean
   busy: boolean
   note: string
   onChange: (value: string) => void
@@ -722,7 +747,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
       {uiText("补选「{{scene}}」", { scene: previous.title })}
     </Button>}
     {manual && scene.continuity_text ? <span>{scene.continuity_text}</span> : <>
-      <Input id={'continuity-' + scene.id} aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
+      <Input autoFocus={focus} id={'continuity-' + scene.id} aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
         placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
         value={note} onChange={event => onChange(event.target.value)} />
       <Button disabled={busy || !note.trim()} onClick={() => onConfirm(note.trim())}>
