@@ -98,9 +98,10 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     }
   }, [targetReportId, targetSerial, reports, products])
   const currentOutputs = targetId ? modelOutputs?.[targetId] : undefined
+  const currentOutput = (row: CanvasCheckProduct) => currentOutputs?.find(output => row.result_set_id &&
+    output.result_set_id === row.result_set_id && output.source.position === row.source.position)
   const productLabel = (row: CanvasCheckProduct) => {
-    const current = row.result_set_id && currentOutputs?.some(output =>
-      output.result_set_id === row.result_set_id && output.source.position === row.source.position)
+    const current = currentOutput(row)
     return (current ? uiText('当前输出') + ' · ' : '') + historicalProductOptionLabel(row)
   }
   const product = products?.find(row => productKey(row) === selected)
@@ -150,6 +151,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("产物验收")}>
     {!quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
+    {product && currentOutput(product)?.basis_current === false &&
+      <Alert type="warning" showIcon message={uiText('生成输入已变化，仍按产出该结果时的输入验收。')} />}
     <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("当前输出")}
