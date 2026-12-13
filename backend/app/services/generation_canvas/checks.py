@@ -21,7 +21,6 @@ from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_text
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, reference_checks
 from app.services.generation_canvas.check_selection import check_items, describe_category, select_check_items
-from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY
 from app.services.generation_canvas.current_state import CanvasCurrentState
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
@@ -71,13 +70,6 @@ def bind_check_plan(basis, card, model, items):
                                [item.model_dump(mode='json') for item in items]])
 
 
-def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
-    """Known rule results can be recomputed without a worker task."""
-    concluded = {row.item_id for row in report.results}
-    return [item.id for item in report.items if item.id in concluded and not report.product
-            and item.category == SOUND_CAPABILITY_CATEGORY]
-
-
 def check_targets(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, list[str]]:
     """只读取当前画布的直接观察连线，不沿生成输入或镜头归属扩展目标。"""
     card = context.cards.get(card_id)
@@ -104,7 +96,6 @@ def changed_check_connections(previous: CanvasDocument, current: CanvasDocument)
 
 async def persist_check_report(db: AsyncSession, canvas_id: str, report: CanvasCheckReportRead, tasks: dict[str, str]):
     """Publish the fixed public report and its private task index in the admission transaction."""
-    report.recheck_item_ids = _rule_rechecks(report)
     stored = report.model_dump(mode='json')
     if report.joint_products:
         stored['_joint_targets'] = {product.source.card_id: True for product in report.joint_products}
@@ -363,7 +354,6 @@ class CanvasChecks:
         reports = []
         for row in rows:
             report = CanvasCheckReportRead.model_validate(row.report)
-            report.recheck_item_ids = _rule_rechecks(report)
             for execution in report.executions:
                 task_id = row.report.get('_tasks', {}).get(execution.item_id)
                 fact = tasks.get((report.id, task_id))
@@ -377,12 +367,10 @@ class CanvasChecks:
                         result = results.get(execution.item_id) if isinstance(results, dict) else fact.result
                         if result:
                             report.results.append(CanvasCheckResult.model_validate(result))
-                            report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
             retired = row.report.get('_retired_items', ())
             if retired:
-                report.recheck_item_ids = [key for key in report.recheck_item_ids if key not in retired]
                 for item in report.items:
                     if item.id in retired:
                         item.availability, item.reason = 'unavailable', '原设计卡已退役，仅可查看历史结论。'

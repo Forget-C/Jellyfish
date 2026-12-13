@@ -1,4 +1,4 @@
-"""同一历史图片分别按原始证据复核、按新标准重验，且不能代用当前预览。"""
+"""历史图片报告保持只读，重验取当前图片和当前要求。"""
 from uuid import uuid4
 import asyncio
 import base64
@@ -104,47 +104,36 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
             document['cards'][1]['acceptance_requirements'][0]['content'] = '伞为蓝色'
             await save_canvas(client, url, document, 2)
             await generate('blue')
-            current, historical = await get(checks + '/products')
-            assert current['file_id'] != product['file_id'] and historical == product
+            current, = await get(checks + '/products')
+            assert current['file_id'] != product['file_id']
             assert '红伞' in generated[0] and '蓝伞' in generated[1]
             saved = await get(url)
             recheck = checks + f"/reports/{original['id']}/recheck"
             payload = {'item_id': original['items'][0]['id'], 'clarification': '请看伞面'}
             assert (await client.post(recheck.replace('/checks/check/', '/checks/image/'), json={**payload, 'request_id': 'other'})).status_code == 404
-            await execute(recheck, {**payload, 'request_id': 'repeat'})
-            repeated, retained = await get(checks + '/reports')
-            assert retained == original and repeated['product'] == original['product']
-            assert repeated['basis'] == original['basis'] and repeated['items'] == original['items']
-            assert calls[1][0]['recheck']['original_result'] == original['results'][0]
-            assert calls[1][0]['recheck']['clarification'] == '请看伞面'
-            assert calls[1][0]['requirements'] == calls[0][0]['requirements']
-            assert calls[1][1] == red
-
-            preview = await get(checks + suffix + '&check_model_id=vision')
-            assert preview['product'] == original['product'] and '红伞' in preview['basis']['input']['text']
-            fresh = await review(checks + suffix, preview)
+            assert (await client.post(recheck, json={**payload, 'request_id': 'repeat'})).status_code == 404
+            assert await get(checks + '/reports') == [original]
+            assert len(calls) == 1
+            assert (await client.get(checks + suffix)).status_code == 409
+            now = checks + f"/products/{current['run_id']}/{current['node_id']}/0"
+            preview = await get(now)
+            assert preview['product']['file_id'] == current['file_id'] and '蓝伞' in preview['basis']['input']['text']
+            fresh = await review(now, preview)
             assert fresh['items'][0]['standard']['content'] == '伞为蓝色'
-            assert calls[2][1] == red and 'recheck' not in calls[2][0]
-            assert [item['text'] for item in calls[2][0]['requirements']] == ['伞为蓝色']
-            assert (await get(checks + '/reports')) == [fresh, repeated, original]
+            assert calls[1][1] == blue and 'recheck' not in calls[1][0]
+            assert [item['text'] for item in calls[1][0]['requirements']] == ['伞为蓝色']
+            assert await get(checks + '/reports') == [fresh, original]
             assert await get(url) == saved
 
             async with runtime.sessions.begin() as db:
                 file = await db.get(FileItem, product['file_id'])
                 key = file.storage_key
                 original_image = image_storage.pop(key)
-            await execute(recheck, {**payload, 'request_id': 'missing'})
-            missing = (await get(checks + '/reports'))[0]
-            assert missing['results'][0]['outcome'] == 'indeterminate'
-            assert not missing['results'][0].get('observed_media') and len(calls) == 3
-
+            assert (await get(checks + '/reports'))[-1] == original
             image_storage[key] = original_image
             async with runtime.sessions.begin() as db:
                 await db.execute(delete(FileUsage).where(FileUsage.file_id == product['file_id']))
-            restricted = await execute(recheck, {**payload, 'request_id': 'restricted'})
-            assert restricted['results'][0]['outcome'] == 'indeterminate'
-            assert '未观察原媒体' in restricted['results'][0]['message']
-            assert not restricted['results'][0].get('observed_media') and len(calls) == 3
+            assert len(calls) == 2
             assert (await get(checks + '/reports'))[-1] == original
         finally:
             worker.text_pool.shutdown(wait=False)

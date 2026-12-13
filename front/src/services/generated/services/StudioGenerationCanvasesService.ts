@@ -38,7 +38,6 @@ import type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentC
 import type { CanvasAssistantApprovalSetting } from '../models/CanvasAssistantApprovalSetting';
 import type { CanvasAssistantModelSelection } from '../models/CanvasAssistantModelSelection';
 import type { CanvasBatchRun } from '../models/CanvasBatchRun';
-import type { CanvasCheckRecheckRequest } from '../models/CanvasCheckRecheckRequest';
 import type { CanvasCheckRequest } from '../models/CanvasCheckRequest';
 import type { CanvasCreate } from '../models/CanvasCreate';
 import type { CanvasDraftSave } from '../models/CanvasDraftSave';
@@ -1606,43 +1605,6 @@ export class StudioGenerationCanvasesService {
             mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Recheck Canvas Report
-     * Run one completed finding against the evidence of its original report.
-     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
-     * @throws ApiError
-     */
-    public static canvasCheckRecheck({
-        canvasId,
-        cardId,
-        reportId,
-        requestBody,
-        projectId = '',
-    }: {
-        canvasId: string,
-        cardId: string,
-        reportId: string,
-        requestBody: CanvasCheckRecheckRequest,
-        projectId?: string,
-    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/reports/{report_id}/recheck',
-            path: {
-                'canvas_id': canvasId,
-                'card_id': cardId,
-                'report_id': reportId,
-            },
-            query: {
-                'project_id': projectId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Unprocessable Entity`,
             },
         });
     }

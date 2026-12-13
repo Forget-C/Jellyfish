@@ -82,14 +82,6 @@ class CanvasCheckRequest(_CheckRequest):
     target_card_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
-class CanvasCheckRecheckRequest(BaseModel):
-    """One supplemental lead for one completed result in a pinned report."""
-    model_config = ConfigDict(extra='forbid')
-    request_id: str = Field(min_length=1, max_length=64)
-    item_id: str = Field(min_length=1, max_length=256)
-    clarification: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
-
-
 class CanvasCheckTextEvidence(BaseModel):
     """Exact excerpt and location in a frozen check input."""
     source: OutputIdentity
@@ -301,7 +293,6 @@ class CanvasCheckReportRead(BaseModel):
     omitted: list[CanvasCheckOmission] = Field(default_factory=list)
     check_model_id: str | None = None
     configuration: CanvasCheckConfiguration | None = None
-    recheck_item_ids: list[str] = Field(default_factory=list)
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None

@@ -447,7 +447,7 @@ async def get_archived_canvas_check_reports(canvas_id: str,
     return success_response(await canvas_check_runs(db, project_id).archived_reports(canvas_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasRepairReview
+from app.schemas.canvas_checks import CanvasRepairReview
 
 
 @router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/repairs/{repair_id}/review',
@@ -457,12 +457,3 @@ async def canvas_repair_review(canvas_id: str, card_id: str, report_id: str, rep
     """将新产物独立复验关联到原问题和已写入的建议。"""
     return success_response(await canvas_check_runs(db, project_id).review_repair(
         canvas_id, card_id, report_id, repair_id, body))
-
-
-@router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/recheck',
-             response_model=ApiResponse[CanvasCheckReportRead], operation_id='canvas_check_recheck',
-             responses={422: {'model': CanvasError}})
-async def recheck_canvas_report(canvas_id: str, card_id: str, report_id: str,
-                                body: CanvasCheckRecheckRequest, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """Run one completed finding against the evidence of its original report."""
-    return success_response(await canvas_check_runs(db, project_id).recheck(canvas_id, card_id, report_id, body))
