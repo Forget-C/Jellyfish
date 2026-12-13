@@ -58,6 +58,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const [error, setError] = useState('')
   const edits = useCandidateEdits(projectId, chapterId, draft, setError)
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
+  const [filtering, setFiltering] = useState(false)
   const [view, setView] = useState(() => readFilters(browseKey))
   const [tab, setTab] = useState(() => {
     try { return localStorage.getItem(browseKey + ':tab') === 'adopted' ? 'adopted' : 'pending' } catch { return 'pending' }
@@ -82,9 +83,9 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const safe = review?.filter(row => !row.adopted && !row.reason_code && !row.read_only && row.story_id &&
     !adopted.some(obj => obj.id === row.candidate.id)) ?? []
   const selected = safe.filter(row => row.selected !== false)
-  const select = (row: CrossSceneItem, checked: boolean) => {
-    setReview(current => current?.map(item => item === row ? { ...item, selected: checked } : item))
-    edits.select([row], () => checked)
+  const select = (items: CrossSceneItem[], checked: boolean) => {
+    setReview(current => current?.map(item => items.includes(item) ? { ...item, selected: checked } : item))
+    edits.select(items, () => checked)
   }
   const reasons = new Map(review?.map(row => [row.candidate.id, row]))
   const { rows, page, visible } = objectPage(view, objects.map(item => {
@@ -92,6 +93,13 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     const image = row?.reason_code === 'image_changed' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
     return { item, reason: row?.reason, image, association: item.asset_id ? 'linked' : 'unlinked' }
   }))
+  const filterCount = [view.kind, view.image, view.association].filter(value => value !== 'all').length
+  const matches = new Set(rows.map(row => row.item.id))
+  const eligible = safe.filter(row => matches.has(row.candidate.id))
+  const marked = selected.filter(row => matches.has(row.candidate.id)).length
+  useEffect(() => {
+    if (objects.length && view.page !== page) setView({ ...view, page })
+  }, [objects.length, view, page])
   const restore = useRef(true)
   useLayoutEffect(() => {
     if (!restore.current || (pending && !review)) return
@@ -121,12 +129,26 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       }} /> : objects.length > 0 && <strong>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>}
       {adopt && !saved && candidates.length > 0 && <Button type="primary" disabled={disabled || extracting || !selected.length}
         onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>}
+      {!!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+        {uiText("筛选（{{count}}）", { count: filterCount })}
+      </Button>}
+      {!!filterCount && rows.length > 0 && <Button type="link"
+        onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
       {tools}
       {adopt && !pending && !adopted.length && !context?.skipped_objects &&
         <Button disabled={disabled || extracting} onClick={() => adopt([])}>{uiText("跳过对象参考")}</Button>}
     </div>
     {!objects.length ? uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
-      <ObjectFilters view={view} setView={setView} count={rows.length} />
+      {(filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
+      {adopt && !saved && <div className="storyboard-object-tools">
+        <Checkbox disabled={disabled || extracting || !eligible.length} checked={!!marked && marked === eligible.length}
+          indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
+          {uiText("全选可采用对象")}
+        </Checkbox>
+        <span role="status">{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
+          count: selected.length, hidden: selected.length - marked,
+        })}</span>
+      </div>}
       <div className="storyboard-reference-grid">
         {visible.map(({ item, reason, image }) => {
           const candidate = reasons.get(item.id)
@@ -139,7 +161,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
           }}>
             {adopt && !saved && candidate && <Checkbox aria-label={uiText("选择{{name}}", { name: item.name })}
               disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
-              onChange={event => select(candidate, event.target.checked)} />}
+              onChange={event => select([candidate], event.target.checked)} />}
             <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
             <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
               aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>

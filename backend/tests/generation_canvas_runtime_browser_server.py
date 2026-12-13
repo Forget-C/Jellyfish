@@ -308,6 +308,10 @@ class ControlledModel:
             if 'video_timing' in args:
                 shot['estimated_seconds'] = 5
             return SimpleNamespace(content=json.dumps({'shots': [shot]}))
+        if args.get('script_text', '').startswith('戊组。') and 'mode' not in args:
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character' if name.startswith('人物') else 'prop', 'name': name, 'excerpt': name + '。'}
+                for name in args['script_text'].rstrip('。').split('。')[1:]]}))
         if args.get('script_text', '').startswith('丁组。') and 'mode' not in args:
             known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
             return SimpleNamespace(content=json.dumps({'objects': [

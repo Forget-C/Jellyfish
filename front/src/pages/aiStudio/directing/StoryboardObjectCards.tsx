@@ -108,14 +108,24 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
     return { item, asset, image, association: id ? 'linked' : 'unlinked' }
   })
   const { rows, page, visible } = objectPage(view, items)
+  const matching = new Set(rows.map(row => row.item.id))
+  const eligible = ready.filter(row => matching.has(row.candidate.id))
+  const marked = eligible.filter(row => row.candidate.id in choices).length
   return <section className="storyboard-object-cards" aria-label={uiText("本场对象")}>
     {!!review?.length && <Space wrap>
-      <Checkbox checked={!!ready.length && selectedCount === ready.length} disabled={!ready.length}
-        indeterminate={!!selectedCount && selectedCount < ready.length}
-        onChange={event => onChoices(event.target.checked ? Object.fromEntries(ready.map(row => {
-          const id = row.candidate.id
-          return [id, id in choices ? choices[id] : defaultAsset(row)]
-        })) : {})}>{uiText("全选可采用对象")}</Checkbox>
+      <Checkbox checked={!!marked && marked === eligible.length} disabled={!eligible.length}
+        indeterminate={!!marked && marked < eligible.length} onChange={event => {
+          const next = { ...choices }
+          for (const row of eligible) {
+            const id = row.candidate.id
+            if (!event.target.checked) delete next[id]
+            else if (!(id in next)) next[id] = defaultAsset(row)
+          }
+          onChoices(Object.fromEntries(candidates.filter(item => item.id in next).map(item => [item.id, next[item.id]])))
+        }}>{uiText("全选可采用对象")}</Checkbox>
+      {selectedCount > marked && <span>{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
+        count: selectedCount, hidden: selectedCount - marked,
+      })}</span>}
       <span role="status">{uiText("可采用 {{ready}} · 已选 {{selected}} · 待核对 {{pending}}", {
         ready: ready.length, selected: selectedCount, pending: pending.length,
       })}</span>

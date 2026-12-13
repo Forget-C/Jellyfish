@@ -3936,6 +3936,7 @@
   "等待服务端接收后可请求停止。": "You can request a stop once the server accepts the request.",
   "筛选": "Filter",
   "筛选已生效": "Filters applied",
+  "已选 {{count}} · 隐藏 {{hidden}}": "Selected {{count}} · Hidden {{hidden}}",
   "筛选（{{count}}）": "Filters ({{count}})",
   "简介": "Summary",
   "简述": "Brief description",
