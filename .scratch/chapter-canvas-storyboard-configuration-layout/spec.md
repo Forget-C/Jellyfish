@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-storyboard-configuration-layout
+
+Validated revision: 4f77069ee
+
 ## Problem Statement
 
 创作者核对对象时，提取进度、生成受阻原因和已采用对象的说明会把正在操作的卡片推下去。筛选、添加和确认采用挤在一起，卡片中的按钮有时比流程提交按钮更显眼。很难一眼看出哪个操作影响单个对象、当前场次或整份方案。

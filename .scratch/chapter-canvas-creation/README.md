@@ -84,10 +84,8 @@ Q 编号对应本轮方案确认问题，与原票号及各规格内的用户故
 
 ## 后续增量 · 分镜配置操作层级、响应式对象卡片与跨场修改保护
 
-第 9 份规格[分镜配置操作层级、响应式对象卡片与跨场修改保护](../chapter-canvas-storyboard-configuration-layout/spec.md)已发布，状态为 `ready-for-agent`。93 条用户故事对应本轮 Q1～Q93，包含修订后的动态分页与等宽卡片、任务反馈、子视图和跨场编辑保护。此前 8 份规格、119 张票据与验收记录保留原文。
+第 9 份规格[分镜配置操作层级、响应式对象卡片与跨场修改保护](../chapter-canvas-storyboard-configuration-layout/spec.md)已完成，集成分支 `codex-storyboard-configuration-layout`，验收修订 `4f77069ee`。[本轮 32 张票据](../chapter-canvas-storyboard-configuration-layout/issues/)覆盖 93 条用户故事和 128 项验收条件。此前 8 份规格、119 张票据与验收记录保留原文。
 
-视觉与业务验收共用从章节「画布」进入的真实浏览器流程，覆盖七种视口、双主题、中英文长文案、接管恢复与实际交付。仅对取消竞争、迟到结果及跨场部分采用与并发修改，经同一公开接口配隔离 MySQL 补验。
-
-[本轮 32 张票据](../chapter-canvas-storyboard-configuration-layout/issues/)已发布，共 128 项待验收条件。票据按直接依赖编号，覆盖本轮全部 93 条用户故事。可先并行处理 [01 场次单行栏与三级操作](../chapter-canvas-storyboard-configuration-layout/issues/01-scene-bar.md)、[09 横向卡片与独立点击](../chapter-canvas-storyboard-configuration-layout/issues/09-card.md)、[18 单对象详情与提交](../chapter-canvas-storyboard-configuration-layout/issues/18-detail.md)、[20 原文与解释双栏](../chapter-canvas-storyboard-configuration-layout/issues/20-reading.md)、[24 跨场对象全宽核对](../chapter-canvas-storyboard-configuration-layout/issues/24-cross-list.md)、[26 部分采用与未提交修改保护](../chapter-canvas-storyboard-configuration-layout/issues/26-partial.md)。
-
-取消竞争、迟到结果及部分采用的并发验证分别归入 06、07、26。31 验证七种视口的布局稳定性，32 验证跨场编辑到画布交付，两项满足各自依赖后可并行验收。
+- 真实 Chrome 经公开接口、隔离后端与实际 Worker 验证配置到交付。两种背景、中英文和七视口共 28 组布局通过，触屏和高倍缩放采用浏览器模拟。隔离 MySQL 8.0.39 补验取消、迟到结果及部分采用竞争。
+- 审查修复后 12 项 Chrome 复测、类型检查、前端单测、83 项后端分镜测试、Pylint 和文档站构建通过。修复覆盖触控筛选和热区、卡片间距、受阻标签、描述对照、暂存保护及待核对计数。
+- 前端 lint 仍有原基线 11 条诊断。额外兼容性用例 project-resources 第 102 行和 canvas-locale 第 53 行在 e075acc69 复现相同失败。项目列表、资产详情、画布删除等回归通过。
