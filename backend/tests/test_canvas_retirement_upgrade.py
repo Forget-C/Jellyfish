@@ -171,7 +171,7 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
     assert stored['basis']['input']['used'][0]['source'] == source
     assert stored['basis']['input']['used'][0]['payload'] == {'kind': 'text', 'text': '推近'}
     response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'request_id': 'retired-recheck', 'item_id': 'lost', 'clarification': '再核对'})
-    assert response.status_code == 409 and '退役' in response.text, response.text
+    assert response.status_code == 404, response.text
 
 
 async def manual_upgrade(client):

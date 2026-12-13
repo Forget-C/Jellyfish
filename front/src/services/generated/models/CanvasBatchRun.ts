@@ -8,6 +8,7 @@
 export type CanvasBatchRun = {
     request_id: string;
     stage: 'pre' | 'post';
+    quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null);
     check_model_id?: (string | null);
     keys: Array<string>;
     version_keys?: Array<string>;

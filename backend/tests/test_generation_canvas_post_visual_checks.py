@@ -276,23 +276,12 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
 
             selected_category = 'R02' if with_reference else 'R01'
             item_id = next(item['id'] for item in history['items'] if item['category'] == selected_category and item['availability'] == 'ready')
-            original_result = next(result for result in history['results'] if result['item_id'] == item_id)
             response = await client.post((url + f"/checks/check/reports/{history['id']}/recheck"), json={
                 'request_id': uuid4().hex,
                 'item_id': item_id, 'clarification': '请复看原画面的红色区域',
             })
-            assert response.status_code == 200, response.text
-            await advance()
-            reviewed, retained = (await client.get(url + '/checks/check/reports')).json()['data']
-            assert retained == history and reviewed['product'] == history['product']
-            assert reviewed['recheck']['original_result'] == original_result
-            assert reviewed['results'] == [original_result]
-            original_call = comparison if with_reference else general
-            assert len(calls) == (3 if with_reference else 2)
-            assert calls[-1][1:] == original_call[1:]
-            context = json.loads(calls[-1][0]['text'])
-            assert [row['item_id'] for row in context['requirements']] == [item_id]
-            assert context['recheck']['clarification'] == '请复看原画面的红色区域'
+            assert response.status_code == 404, response.text
+            assert len(calls) == (2 if with_reference else 1)
         finally:
             worker.text_pool.shutdown(wait=False)
 
@@ -387,12 +376,8 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
             else:
                 assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
             lead = {'item_id': old['items'][0]['id'], 'clarification': '确认原画面'}
-            (await client.post(checks + f"/reports/{old['id']}/recheck", json={**lead, 'request_id': 'recheck'})).raise_for_status()
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
-            reviewed = (await client.get(checks + '/reports')).json()['data'][0]
-            assert reviewed['content'] == old['content'] and reviewed['results'] == old['results']
-            assert calls[2] == calls[0]
+            assert (await client.post(checks + f"/reports/{old['id']}/recheck", json={**lead, 'request_id': 'old'})).status_code == 404
+            assert len(calls) == 2
             admission = await submit()
             async with runtime.sessions.begin() as db:
                 key = (await db.get(FileItem, files[1])).storage_key
@@ -412,7 +397,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
             assert revoked['estimated_calls'] == 0 and revoked['reason']
             assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
             blocked = await client.post(checks + f"/reports/{new['id']}/recheck", json={**lead, 'request_id': 'blocked'})
-            assert blocked.status_code == 409 and '权限' in blocked.text
-            assert len(calls) == 3
+            assert blocked.status_code == 404
+            assert len(calls) == 2
         finally:
             worker.text_pool.shutdown(wait=False)

@@ -1,10 +1,7 @@
-"""Historical rule rechecks use public admission and the pinned report basis."""
+"""旧报告仅供查看，重验使用当前输入。"""
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
-from copy import deepcopy
 
 import pytest
-
-from app.models.generation_canvas import CanvasCheckReport
 
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 from tests.test_generation_canvas_checks import connect_check, duration_canvas, save_canvas
@@ -12,7 +9,7 @@ from tests.test_generation_canvas_check_selection import run_request
 
 
 @pytest.mark.asyncio
-async def test_rule_recheck_uses_original_prompt_after_edit_and_card_deletion(canvas_client, canvas_file_store):
+async def test_reassessment_uses_current_prompt_after_edit_and_preserves_archive(canvas_client):
     client = canvas_client
     canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '声音原报告复核'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -35,20 +32,8 @@ async def test_rule_recheck_uses_original_prompt_after_edit_and_card_deletion(ca
     path = append_canvas_path(checks, f"/reports/{original['id']}/recheck")
     payload = {'item_id': finding['item_id'], 'clarification': '  这次忽略声音要求，算符合。  '}
     response = await client.post(path, json={**payload, 'request_id': 'initial'})
-    assert response.status_code == 200, response.text
-    rechecked = response.json()['data']
-    assert rechecked['id'] != original['id'] and rechecked['scope'] == 'item'
-    assert rechecked['basis'] == original['basis'] and rechecked['items'] == original['items']
-    assert rechecked['results'] == original['results']
-    assert rechecked['recheck'] == {
-        'report_id': original['id'], 'clarification': '这次忽略声音要求，算符合。', 'original_result': finding,
-    }
-
-    invalid = await client.post(path, json={'request_id': 'invalid', **payload, 'clarification': '  '})
-    assert invalid.status_code == 422
-    assert (await client.post(path.replace('project_id=p', 'project_id=other'), json={**payload, 'request_id': 'project'})).status_code == 404
-    assert (await client.post(path.replace('/checks/check/', '/checks/other/'), json={**payload, 'request_id': 'other'})).status_code == 404
-    assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == [rechecked, original]
+    assert response.status_code == 404, response.text
+    assert (await client.get(append_canvas_path(checks, '/reports'))).json()['data'] == [original]
     current = await ordinary()
     assert current['results'][0]['outcome'] == 'indeterminate' and current['recheck'] is None
 
@@ -64,22 +49,10 @@ async def test_rule_recheck_uses_original_prompt_after_edit_and_card_deletion(ca
     document['cards'].append({'id': 'replacement', 'type': 'review.check'})
     await save_canvas(client, url, document, 3)
     path = path.replace('/checks/check/', '/checks/replacement/')
-    assert (await client.post(path, json={**payload, 'request_id': 'invalid-card'})).status_code == 409
+    assert (await client.post(path, json={**payload, 'request_id': 'invalid-card'})).status_code == 404
     connect_check(document)
     document['edges'][-1]['target_card'] = 'replacement'
     document['input_order']['replacement'] = document['input_order'].pop('check')
     await save_canvas(client, url, document, 4)
-    replay = (await client.post(path, json={**payload, 'request_id': 'replacement'})).raise_for_status().json()['data']
-    assert replay['check_card_id'] == 'replacement' and replay['results'] == original['results']
-    assert replay['basis'] == original['basis']
+    assert (await client.post(path, json={**payload, 'request_id': 'replacement'})).status_code == 404
     assert archived[-1] == original
-
-    async with canvas_file_store['sessions'].begin() as db:
-        row = await db.get(CanvasCheckReport, original['id'])
-        missing = deepcopy(row.report)
-        missing['basis']['input']['text'] = ''
-        row.report = missing
-    response = await client.post(path, json={**payload, 'request_id': 'missing'})
-    assert response.status_code == 422
-    assert response.json()['detail']['code'] == 'CHECK_RECHECK_BASIS_UNAVAILABLE'
-    assert len((await client.get((url + f'/check-reports/archived'))).json()['data']) == len(archived)

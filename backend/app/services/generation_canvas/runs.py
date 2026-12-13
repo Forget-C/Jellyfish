@@ -15,13 +15,12 @@ from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.schemas.canvas_checks import CanvasRepairReview, CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 from app.services.generation_canvas.batch_checks import CanvasBatchChecks
-from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasQualityCategory, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
 )
 from app.schemas.task import TaskCreatedRead
-from app.services.generation_canvas.check_rechecks import CanvasCheckRechecks
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
 from app.services.generation_canvas.check_repairs import review_repair
@@ -77,7 +76,7 @@ class CanvasCheckRuns(Protocol):
     """在画布当前生成依据或历史成果上明确执行检查。"""
 
     async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
-                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
+                            version_keys: list[str] | None = None, quality: CanvasQualityCategory | None = None) -> list[CanvasBatchEntry]:
         ...
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
@@ -116,12 +115,6 @@ class CanvasCheckRuns(Protocol):
 
     async def cancel_check(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReportRead:
         ...
-
-    async def recheck(
-        self, canvas_id: str, card_id: str, report_id: str, body: CanvasCheckRecheckRequest,
-    ) -> CanvasCheckReportRead:
-        ...
-
 
 class StoryboardRuns(Protocol):
     """场次业务对分镜提取、候选和连续性检查的运行入口。"""
@@ -211,7 +204,6 @@ class _ScopedCanvasCheckRuns:
         self.post_checks = CanvasPostChecks(db, project_id)
         self.batch = CanvasBatchChecks(db, project_id)
         self.joint = CanvasJointChecks(db, project_id)
-        self.rechecks = CanvasCheckRechecks(db, project_id)
 
     async def _submit(self, operation, canvas_id, card_id, *args):
         """在画布锁内复用原报告，重试不能扩大原先确认的范围。"""
@@ -241,8 +233,8 @@ class _ScopedCanvasCheckRuns:
         return result
 
     async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
-                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
-        return await self.batch.preview(canvas_id, card_id, stage, check_model_id, version_keys=version_keys)
+                            version_keys: list[str] | None = None, quality: CanvasQualityCategory | None = None) -> list[CanvasBatchEntry]:
+        return await self.batch.preview(canvas_id, card_id, stage, check_model_id, version_keys=version_keys, quality=quality)
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
         return await self._submit(self.batch.run, canvas_id, card_id, body)
@@ -280,12 +272,6 @@ class _ScopedCanvasCheckRuns:
 
     async def cancel_check(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReportRead:
         return await self.checks.cancel(canvas_id, card_id, report_id)
-
-    async def recheck(
-        self, canvas_id: str, card_id: str, report_id: str, body: CanvasCheckRecheckRequest,
-    ) -> CanvasCheckReportRead:
-        return await self._submit(self.rechecks.run, canvas_id, card_id, report_id, body)
-
 
 def canvas_runs(db: AsyncSession, project_id: str | None) -> CanvasRuns:
     """使用调用方已授权的项目，空项目表示自由画布。"""

@@ -1,4 +1,4 @@
-"""单项复核固定原观察，新要求另行预览并明确选择本轮材料。"""
+"""历史依据只读，重验重新核对当前材料与要求。"""
 from uuid import uuid4
 import asyncio
 import json
@@ -14,7 +14,7 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('multiple', [False, True])
-async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_versions(runtime, monkeypatch, multiple):
+async def test_history_is_read_only_and_reassessment_uses_current_materials(runtime, monkeypatch, multiple):
     client, url, doc = runtime.client, runtime.url, runtime.document
     standards = [{'id': 'color', 'content': '保持红色'}, {'id': 'hand', 'content': '右手握伞'}]
     check = {'type': 'review.check', 'id': 'check', 'check_model_id': runtime.model_id, 'acceptance_requirements': standards}
@@ -70,23 +70,14 @@ async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_v
         await save_canvas(client, url, doc, 2)
         endpoint = f"/reports/{original['id']}/recheck"
         body = {'item_id': original['items'][-1]['id'], 'clarification': '只看握伞的手'}
-        repeated = await execute(endpoint, body)
+        assert (await client.post(path + endpoint, json={**body, 'request_id': 'old'})).status_code == 404
         key = 'materials' if multiple else 'content'
-        assert repeated[key] == original[key] and repeated['items'] == original['items'][-1:]
-        assert repeated['results'] == original['results'][-1:]
-        assert repeated['recheck']['report_id'] == original['id']
-        model, observation = calls[0]
-        assert calls[1][0] == model
-        assert calls[1][1] == {**observation, 'requirements': observation['requirements'][-1:], 'recheck': repeated['recheck']}
+        assert len(calls) == 1
         fresh = await review()
         assert fresh[key] != original[key] and fresh['recheck'] is None
-        assert '改为左手' in str(calls[2]) and '左手握蓝伞' in str(calls[2]) and '只看握伞的手' not in str(calls[2])
-        assert (await client.get(path + '/reports')).json()['data'] == [fresh, repeated, original]
-        async with runtime.sessions.begin() as db:
-            (await db.get(Model, runtime.model_id)).name = 'different'
-        blocked = await client.post(path + endpoint, json={**body, 'request_id': 'blocked'})
-        assert blocked.status_code == 409 and '原验收模型' in blocked.text
-        assert len(calls) == 3
+        assert '改为左手' in str(calls[1]) and '左手握蓝伞' in str(calls[1]) and '只看握伞的手' not in str(calls[1])
+        assert (await client.get(path + '/reports')).json()['data'] == [fresh, original]
+        assert len(calls) == 2
     finally:
         worker.text_pool.shutdown(wait=True)
         if worker.client:

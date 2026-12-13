@@ -275,3 +275,55 @@ async def test_unavailable_explicit_output_does_not_expand_to_input(runtime):
     preview = (await client.get(url + '/checks/check')).raise_for_status().json()['data']
     assert preview['estimated_calls'] == 0
     assert not any(row.get('standard') and row['availability'] == 'ready' for row in preview['items'])
+
+
+@pytest.mark.asyncio
+async def test_single_quality_for_selected_current_contents(runtime, monkeypatch):
+    client, url, document = runtime.client, runtime.url, runtime.document
+    document.update(cards=[
+        {'id': 'first', 'type': 'content.text', 'text': '雨夜'},
+        {'id': 'next', 'type': 'content.text', 'text': '雪天'},
+        {'id': 'picture', 'type': 'content.image'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id},
+    ], edges=[], input_order={})
+    for key in ('first', 'next', 'picture'):
+        connect_check(document, key, edge_id=key)
+    await save_canvas(client, url, document, 1)
+    endpoint = url + '/checks/check/batch'
+    plan = (await client.get(endpoint + '&stage=post&quality=consistency')).raise_for_status().json()['data']
+    assert [row['estimated_calls'] for row in plan] == [1, 1, 0]
+    assert '适用' in plan[-1]['reason']
+    assert (await client.get(endpoint + '&stage=pre&quality=consistency')).status_code == 422
+    request = {'request_id': 'review', 'stage': 'post', 'quality': 'consistency',
+               'keys': [row['key'] for row in plan], 'expected_calls': 2}
+    assert (await client.post(endpoint + '/runs', json=request)).status_code == 409
+    request['keys'].pop()
+    assert (await client.post(endpoint + '/runs', json={**request, 'quality': 'artifacts'})).status_code == 409
+    assert not (await client.get(url + '/checks/check/reports')).json()['data']
+    calls = []
+
+    class Provider:
+        def __init__(self, **_params):
+            pass
+
+        async def ainvoke(self, messages):
+            observation = json.loads(messages[1].content)
+            calls.append(observation)
+            requirement, = observation['requirements']
+            return SimpleNamespace(content=json.dumps({'results': [{
+                'item_id': requirement['item_id'], 'outcome': 'risk', 'message': '请核对天气',
+                'suggestion': '确认前文', 'submitted_excerpt': observation['output_text'],
+            }]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Provider)
+    response = (await client.post(endpoint + '/runs', json=request)).raise_for_status().json()['data']
+    assert len(response) == 2
+    worker = TaskWorker(runtime.sessions)
+    try:
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        assert sorted(call['output_text'] for call in calls) == ['雨夜', '雪天']
+        assert all(call['requirements'][0]['quality_review'] for call in calls)
+        assert not any(row['estimated_calls'] for row in (await client.get(endpoint + '&stage=post')).json()['data'])
+    finally:
+        worker.text_pool.shutdown(wait=False)

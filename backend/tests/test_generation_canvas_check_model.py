@@ -150,30 +150,17 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         assert timed_out['executions'][0]['reason'] == '任务执行超时'
         assert len(calls) == 5
 
-        original_result = next(row for row in finished['results'] if row['item_id'] == visible_result['id'])
-        async with runtime.sessions.begin() as db:
-            (await db.get(Model, runtime.model_id)).name = 'frozen-model'
         path = append_canvas_path(checks, f"/reports/{finished['id']}/recheck")
         response = await client.post(path, json={'request_id': uuid4().hex, 'item_id': visible_result['id'], 'clarification': '实际房间已经全黑'})
-        assert response.status_code == 200, response.text
-        rechecked = response.json()['data']
-        await worker.tick()
-        await asyncio.gather(*worker.jobs.values())
-        latest = (await history())[0]
-        assert latest['id'] == rechecked['id'] and latest['basis'] == finished['basis']
-        assert latest['results'][0]['outcome'] == 'indeterminate'
-        assert latest['recheck']['original_result'] == original_result
-        params, body = calls[-1]
-        assert params['model'] == 'frozen-model' and params['api_key'] == 'changed-secret'
-        assert body['recheck']['original_result'] == original_result
-        assert body['requirement']['text'] == '关门但不关灯' and '已修改的内容' not in body['submitted_text']
+        assert response.status_code == 404, response.text
+        assert len(calls) == 5
 
         async with runtime.sessions.begin() as db:
             (await db.get(Model, runtime.model_id)).name = 'changed-model'
         await run((await preview())['basis'], failed['item_id'])
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
-        assert len(calls) == 7
+        assert len(calls) == 6
         assert 'recheck' not in calls[-1][1] and calls[-1][0]['model'] == 'changed-model'
         assert next(row for row in await history() if row['id'] == finished['id']) == finished
     finally:
@@ -205,7 +192,7 @@ async def test_adoption_check_does_not_enforce_tentative_content(runtime, monkey
 
 
 @pytest.mark.asyncio
-async def test_check_and_recheck_use_current_key_and_original_report_basis(runtime):
+async def test_check_uses_current_key_and_report_is_read_only(runtime):
     import httpx
 
     from tests.test_generation_canvas_check_consistency import save_requirements
@@ -252,25 +239,19 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
                 'request_id': uuid4().hex,
                 'item_id': item['id'], 'clarification': '再核对机位',
             })
-            assert reviewed.status_code == 200, reviewed.text
-            async with runtime.sessions.begin() as db:
-                (await db.get(Provider, runtime.provider_id)).api_key = 'recheck-rotated'
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
+            assert reviewed.status_code == 404, reviewed.text
         finally:
             worker.text_pool.shutdown(wait=True)
-    latest, unchanged = (await client.get(append_canvas_path(checks, '/reports'))).json()['data']
-    assert unchanged == original and latest['basis'] == original['basis']
-    assert latest['results'] == original['results']
-    assert [key for key, _ in calls] == ['Bearer check-rotated', 'Bearer recheck-rotated']
-    assert [body['temperature'] for _, body in calls] == [0.3, 0.3]
+    assert (await client.get(append_canvas_path(checks, '/reports'))).json()['data'] == [original]
+    assert [key for key, _ in calls] == ['Bearer check-rotated']
+    assert [body['temperature'] for _, body in calls] == [0.3]
     async with runtime.sessions() as db:
         from sqlalchemy import select
         from app.models.task import Task
 
         snapshots = list(await db.scalars(select(Task.input_snapshot).where(Task.kind == 'canvas_check')))
-    assert len(snapshots) == 2
-    assert not any(secret in str(snapshots) for secret in ('private-secret', 'check-rotated', 'recheck-rotated'))
+    assert len(snapshots) == 1
+    assert not any(secret in str(snapshots) for secret in ('private-secret', 'check-rotated'))
 
 
 @pytest.mark.asyncio

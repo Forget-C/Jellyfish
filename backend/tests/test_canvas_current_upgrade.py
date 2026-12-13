@@ -1,12 +1,13 @@
 """隔离库升级后，检查配置只退役明确时长比对。"""
 from pathlib import Path
 import runpy
+from datetime import UTC, datetime
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 import pytest
 
-from app.models.generation_canvas import GenerationCanvas
+from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
 from app.models.task import Task
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
@@ -43,6 +44,30 @@ async def test_remove_only_duration_check_settings(runtime):
     assert mix['disabled_items'] == ['P01:a:b'] and mix['scope_notes'] == {'P01:a:b': '保留'}
     again = await upgrade(runtime)
     assert again['document'] == current['document'] and again['revision'] == current['revision']
+
+
+@pytest.mark.asyncio
+async def test_upgrade_preserves_original_duration_evidence_and_recheck_note(runtime):
+    now = datetime.now(UTC)
+    result = {'item_id': 'P06:shot:duration', 'outcome': 'risk', 'message': '预计十秒', 'boundary': '原镜头'}
+    report = {'id': 'duration-history', 'check_card_id': 'archive', 'created_at': now.isoformat(), 'scope': 'item',
+              'basis': {'target_card_id': 'm', 'revision': 1, 'basis_hash': 'original', 'model_id': None,
+                        'parameters': {}, 'input': {'card_id': 'm', 'text': '第一段'}},
+              'items': [{'id': result['item_id'], 'category': 'P06', 'label': '时长', 'field_id': 'estimated_duration',
+                         'source': {'canvas_id': runtime.canvas_id, 'card_id': 'shot', 'port_id': 'text', 'position': 0},
+                         'requirement': '预计十秒', 'enabled': True}], 'results': [result],
+              'recheck_item_ids': [result['item_id']],
+              'recheck': {'report_id': 'original', 'clarification': '仅看第一段', 'original_result': result}}
+    async with runtime.sessions.begin() as db:
+        db.add(CanvasCheckReport(id=report['id'], canvas_id=runtime.canvas_id, check_card_id='archive',
+                                 created_at=now.replace(tzinfo=None), report=report))
+    for _ in range(2):
+        await upgrade(runtime)
+        saved, = (await runtime.client.get(runtime.url + '/check-reports/archived')).raise_for_status().json()['data']
+        assert saved['items'][0]['category'] == 'P06'
+        assert saved['results'][0]['message'] == '预计十秒'
+        assert saved['recheck']['clarification'] == '仅看第一段'
+        assert 'recheck_item_ids' not in saved
 
 
 @pytest.mark.asyncio

@@ -158,21 +158,13 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
             assert all('视频序列' in item['reason'] for item in limited['items'] if item['availability'] == 'unavailable')
 
             invalid_range = False
-            for item_id, media_type in [(ids['end_frame'], 'image_url'), (ids['change'], 'video_url')]:
+            for item_id in [ids['end_frame'], ids['change']]:
                 call_count = len(calls)
                 response = await client.post(append_canvas_path(checks, f"/reports/{report['id']}/recheck"), json={
                     'request_id': uuid4().hex,
                     'item_id': item_id, 'clarification': '请复看原视频中对应的画面依据',
                 })
-                assert response.status_code == 200, response.text
-                await advance()
-                records = await get(checks + '/reports')
-                reviewed = next(entry for entry in records if entry['id'] == response.json()['data']['id'])
-                assert reviewed['product'] == report['product'] and reviewed['results'] == [results[item_id]]
-                assert reviewed['recheck']['original_result'] == results[item_id]
-                assert len(calls) == call_count + 1
-                kind, observed_requirements = calls[-1]
-                assert kind == media_type
-                assert [row['item_id'] for row in observed_requirements] == [item_id]
+                assert response.status_code == 404, response.text
+                assert len(calls) == call_count
         finally:
             worker.text_pool.shutdown(wait=False)

@@ -50,8 +50,6 @@
 .generation-card-editor[data-narrow="true"]:has(.design-title-host) > .wb-details-header { flex-wrap: wrap; }
 .generation-card-editor[data-narrow="true"] .generation-editor-heading[data-name-editor="true"] { flex-basis: 100%; }
 
-.design-preset-candidates .shot-add-reference.wb-action { width: 64px; min-width: 0; padding-inline: 4px; height: 36px; white-space: normal; }
-.design-preset-candidates .canvas-associations-row:has(.shot-add-reference):not(:has(.canvas-association-group)) { height: auto; }
 .shot-productions { width: 100%; margin-top: 12px; }
 .shot-production-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .shot-production-row > span[title] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
