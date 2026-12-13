@@ -67,6 +67,13 @@ try {
   assert.equal(await cross.getByRole('article').count(), 20)
   await cross.getByRole('article').last().scrollIntoViewIfNeeded()
   assert.equal((await submit.boundingBox()).y, top)
+  for (const [label, value] of [['全部类型', '道具'], ['所属场次', '合影'], ['处理状态', '待采用']]) {
+    await cross.getByLabel(label, { exact: true }).click()
+    await page.getByText(value, { exact: true }).last().click()
+  }
+  assert.equal(await cross.getByRole('article').count(), 15)
+  await cross.getByRole('button', { name: '筛选外 3' }).click()
+  assert.equal(await cross.getByRole('article').count(), 20)
   await cross.getByRole('button', { name: '本场对象', exact: true }).click()
   await originCard.and(page.locator(':focus')).waitFor()
   assert.ok(Math.abs((await originCard.boundingBox()).y - before) < 3)
