@@ -42,10 +42,12 @@ type Props = {
   seed?: { name?: string; description?: string; visual_style?: '现实' | '动漫'; style?: string }
   onClose: () => void; onSaved?: (resource: Resource) => void | Promise<void>
   onMainImageSaved?: () => void
+  objectKind?: 'character' | 'scene' | 'prop'
+  onKindChange?: (kind: 'character' | 'scene' | 'prop', name: string, description: string) => void
 }
 
 /** 新建和详情共用对象草稿，生成设置只保留在本次打开的编辑器内。 */
-export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, initialPage = 'editor', inline, fullDetails = false, renderToolbar }: Props) {
+export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', inline, fullDetails = false, renderToolbar }: Props) {
   const uiText = useUiText()
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   useEffect(() => {
@@ -656,7 +658,17 @@ export function ResourceEditorDrawer({ open, kind, projectId, assetId, seed, onC
       <Image width={112} src={buildFileDownloadUrl(candidate.fileId)} alt={uiText("待采用候选")} /><Button disabled={busy} onClick={async () => { if (!resource) return; setBusy(true); try { await StudioEntitiesApi.createImage(kind, resource.id, { file_id: candidate.fileId, view_angle: candidate.angle }); await reloadImages(resource.id) } catch { setImageError(uiText("采用候选失败，请重试")) } finally { setBusy(false) } }}>{uiText("加入视角文件夹")}</Button>
     </div>)}</>}
     status={angle => { const task = tasks[angle as Angle]; return task ? <>{task.error ?? uiText(({ queued: '排队中', running: '生成中', submitting: '正在提交', succeeded: '生成成功', failed: '生成失败', cancelled: '已取消' } as Record<string,string>)[task.status])}{(task.status === 'failed') && <Button size="small" onClick={() => { acceptedAngles.current.delete(angle as Angle); void generate([angle as Angle], editingGeneration) }}>{uiText("重试")}</Button>}</> : null }} onGenerate={openGeneration} />
-  const detailBody = <AssetDetailLayout compact={detailCompact} fields={detailFields} pictures={detailPictures} />
+  const detailBody = <AssetDetailLayout compact={detailCompact} fields={<>
+    {objectKind && onKindChange && !resource && <>
+      <label>{uiText("资源类型")}
+        <Select aria-label={uiText("资源类型")} value={kind === 'actor' || kind === 'costume' ? objectKind : kind} disabled={busy || generating || analysisBusy}
+          options={(['character', 'scene', 'prop'] as const).map(value => ({ value, label: uiText(labels[value]) }))}
+          onChange={value => onKindChange(value, name, description)} />
+      </label>
+      {objectKind !== kind && <Alert type="warning" message={uiText("资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。")} />}
+    </>}
+    {detailFields}
+  </>} pictures={detailPictures} />
   return <>
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
