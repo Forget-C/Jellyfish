@@ -6,7 +6,7 @@ import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../.
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
-import { StoryboardReferences, type ReferenceTarget } from './StoryboardReferences'
+import { StoryboardReferences, type CardPosition, type ReferenceTarget } from './StoryboardReferences'
 import { StoryboardMenu, StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
@@ -75,7 +75,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     && draft.runs?.every(run => run.review_status === 'passed')
   const [objectChanged, setObjectChanged] = useState(false)
   const [object, setObject] = useState<ReferenceTarget>()
-  const lastCard = useRef<string>()
+  const lastCard = useRef<CardPosition>()
   const closeObject = () => {
     setObject(undefined)
     setObjectChanged(false)
