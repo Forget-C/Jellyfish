@@ -87,7 +87,7 @@ try {
   await button('查看小张详情').click()
   assert.equal(await page.getByLabel('本场名称').inputValue(), '小张')
   assert.equal(await page.getByLabel('本场描述').inputValue(), before)
-  await button('返回分镜配置').click()
+  await button('返回对象列表').click()
   const xia = page.getByRole('article', { name: '阿霞 · 待采用' })
   await xia.getByRole('button', { name: '选用同名' }).click()
   const picker = page.getByRole('dialog', { name: '选用同名资源' })

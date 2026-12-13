@@ -88,6 +88,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const lastField = useRef<HTMLElement>()
   const save = async (action: 'keep' | 'stage' | 'save' = 'save') => {
+    if (saving || busy || outdated) return false
     const keep = action === 'keep'
     setBusy(true)
     setSaving(true)
@@ -160,24 +161,23 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")} onFocusCapture={event => {
     if (event.target.matches('input,textarea')) lastField.current = event.target
   }}>
-    <Space wrap role="toolbar" aria-label={uiText("对象详情")}>
-      <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回分镜配置")}</Button>
+    <header role="toolbar" aria-label={uiText("对象详情")}>
+      <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
       <strong>{adding ? uiText("添加对象") : item.name}</strong>
-      <Button disabled={saving} onClick={back}>{uiText("取消编辑")}</Button>
+      <small>{uiText(objectKinds[kind])}</small>
+      {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {review && <Button disabled={disabled || !changed}
-        onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}
+        onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
-        onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
-    </Space>
+        onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : "确认采用")}</Button>
+    </header>
     <Space wrap>
-      {adding ? <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
+      {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
-        onChange={value => { setKind(value); choose(null); setIdentity('') }} />
-        : <small>{uiText(objectKinds[item.kind])}</small>}
+        onChange={value => { setKind(value); choose(null); setIdentity('') }} />}
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
-    {outdated && <Alert type="warning" message={uiText("请刷新并核对最新对象候选")} />}
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
       <p>{uiText("新描述")} · {item.description}</p>
@@ -187,12 +187,37 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       </Space>
     </div>}
     <label>{uiText("本场名称")}
-      <Input maxLength={255} disabled={busy} value={name} onChange={event => setName(event.target.value)} />
+      <Input status={!name.trim() && name ? "error" : undefined} maxLength={255} disabled={busy} value={name} onChange={event => setName(event.target.value)} />
     </label>
+    {!!name && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
       <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description}
         onChange={event => setDescription(event.target.value)} />
     </label>
+    <h4>{uiText("项目参考")}</h4>
+    {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
+    {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
+    {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
+    {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
+    {image && <Image width={100} height={100} style={{ objectFit: 'contain' }}
+      src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
+    {assets && <Space wrap>
+      <ObjectResourceControls projectId={projectId} item={adding ? { ...item, name, description } : item}
+        assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
+          choose(id)
+          if (adding && !name.trim() && resource) setName(resource.name)
+        }} reloadAssets={reloadAssets} />
+      {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
+    </Space>}
+    <h4>{uiText("故事身份")}</h4>
+    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy} value={identity}
+      style={{ width: '100%' }} onChange={setIdentity} options={[
+        { label: uiText("独立身份"), value: '' },
+        ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
+          .map(peer => ({ label: peer.scene.title + ' · ' + peer.obj.name, value: peer.value })),
+      ]} />
+    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
+      action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
     {adding ? <>
       <h4>{uiText("本场原文")} · {uiText("可选")}</h4>
       <textarea ref={source} readOnly rows={4} aria-label={uiText("本场原文")} value={raw} />
@@ -214,36 +239,14 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         locateButton.current?.focus()
       }}>{uiText("收起原文")}</Button>
     </>}
-    <h4>{uiText("故事身份")}</h4>
-    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy} value={identity}
-      style={{ width: '100%' }} onChange={setIdentity} options={[
-        { label: uiText("独立身份"), value: '' },
-        ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
-          .map(peer => ({ label: peer.scene.title + ' · ' + peer.obj.name, value: peer.value })),
-      ]} />
-    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
-      action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
-    <h4>{uiText("项目参考")}</h4>
-    {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
-    {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
-    {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
-    {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
-    {image && <Image width={100} height={100} style={{ objectFit: 'contain' }}
-      src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
-    {assets && <Space wrap>
-      <ObjectResourceControls projectId={projectId} item={adding ? { ...item, name, description } : item}
-        assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
-          choose(id)
-          if (adding && !name.trim() && resource) setName(resource.name)
-        }} reloadAssets={reloadAssets} />
-      {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
-    </Space>}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
-    {!!related.length && <h4>{uiText("同一身份")}</h4>}
+    {!!related.length && <details open={!!duplicate}>
+      <summary>{uiText("其他场次（{{count}}）", { count: related.length })}</summary>
     {related.map(({ scene, obj }) => <div key={scene.id + obj.id}>
       {obj.image_file_id && <Image width={84} height={84} style={{ objectFit: 'cover' }}
         src={buildFileDownloadUrl(obj.image_file_id)} alt={uiText("{{name}}已选参考图", { name: obj.name })} />}
       <p>{scene.title} · {obj.description}</p>
     </div>)}
+    </details>}
   </section>
 }

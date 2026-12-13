@@ -55,7 +55,7 @@ try {
   const detail = page.getByRole('region', { name: '对象详情', exact: true })
   await detail.getByLabel('本场名称').fill('守门人')
   await detail.getByLabel('本场描述').fill('戴灰帽')
-  await detail.getByRole('button', { name: '确认采用' }).click()
+  await detail.getByRole('button', { name: '添加并采用' }).click()
   await button('查看守门人详情').waitFor()
   await button('查看场次 · 场景2').click()
   await button('更换模型').click()

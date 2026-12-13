@@ -187,7 +187,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.ant-image-preview').waitFor({ state: 'hidden' })
   assert.equal(await note.inputValue(), '深色外套')
-  await button('返回分镜配置').tap()
+  await button('返回对象列表').tap()
   await button('放弃修改').click()
   await card.and(page.locator(':focus')).waitFor()
   assert.deepEqual(await card.boundingBox(), before)
