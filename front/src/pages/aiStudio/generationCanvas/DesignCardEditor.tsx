@@ -9,7 +9,7 @@ import type { ShotDesignCard } from '../../../services/generated'
 import { useGraphRules } from './CanvasCatalogContext'
 import { DesignNameField } from './DesignNameField'
 import { DesignReferenceContext, ReferencedDesignFieldEditor } from './DesignReferenceEditor'
-import { DesignScopePopover } from './DesignScopePopover'
+import { DesignMetadataLine } from './DesignMetadataLine'
 import { ShotProductions } from './ShotProductions'
 import { designFieldEntries } from './designFieldReferences'
 import type { CardRendererProps } from './rendererRegistry'
@@ -57,9 +57,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
     <DesignNameField label={uiText('镜头名称')} placeholder={uiText("例如：手部取钥匙特写")}
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
-    <div className="design-preset-advanced-heading">
-      <DesignScopePopover card={card} disabled={disabled} onChange={onChange} editorOpen={editorOpen} />
-    </div>
+    {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">
           {shotFields.flatMap(id => definitions.filter(field => field.id === id)).map(({ id, label }) => <ReferencedDesignFieldEditor compact key={id} label={uiText(label)}

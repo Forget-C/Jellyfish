@@ -922,7 +922,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     if (readonly || !catalog.cards.some(card => card.type === type)) return
     const card = (type === 'content.text' || type === 'content.basis') ? { id: crypto.randomUUID(), type, type_version: 1, text: '' }
       : ['content.character', 'content.prop', 'content.costume', 'content.place'].includes(type) ? { id: crypto.randomUUID(), type, type_version: 1, object_id: null, name: '', category: type.split('.')[1], text: '', source_locator: '' }
-      : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [], scope: {} }
+      : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [] }
       : type.startsWith('reference.') ? { id: crypto.randomUUID(), type, type_version: 2, name: '', angle: '正面' }
       : type.startsWith('processor.') ? { id: crypto.randomUUID(), type, type_version: 1 }
       : type === 'review.check' ? { id: crypto.randomUUID(), type, type_version: 1, disabled_items: [] }

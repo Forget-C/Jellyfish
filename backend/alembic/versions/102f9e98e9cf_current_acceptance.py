@@ -1,7 +1,8 @@
-"""清理当前画布中的镜头时长检查配置。"""
+"""转换旧镜头范围并清理时长检查配置。"""
 from alembic import op
 from sqlalchemy import MetaData, Table, select
 
+from app.core.contracts.generation_canvas import move_shot_scope
 from app.services.generation_canvas.retirement_upgrade import protect_retired_writes
 
 revision = '102f9e98e9cf'
@@ -31,6 +32,10 @@ def upgrade():
     affected = {}
     for key, doc in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
         ids = {card['id'] for card in doc['cards'] if _retire_duration(card)}
+        for index, card in enumerate(doc['cards']):
+            if card['type'] == 'direction.shot' and 'scope' in card:
+                doc['cards'][index] = move_shot_scope(card)
+                ids.add(card['id'])
         if ids:
             documents[key] = doc
             affected[key] = ids

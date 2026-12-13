@@ -3,8 +3,6 @@
 .design-preset-editor h3 { margin: 0 0 12px; font-size: 14px; font-weight: 550; }
 /* Keep the 3px outer focus ring inside the scroll viewport without shifting field alignment. */
 .design-preset-advanced { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; min-height: 0; padding: 0 6px 4px 4px; margin-left: -4px; }
-.design-preset-advanced-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-bottom: 8px; }
-.design-preset-advanced-heading h3 { margin: 0; font-size: 13px; }
 .design-preset-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
 .design-preset-fields > section { min-width: 0; }
 .design-preset-fields > section:last-child:nth-child(odd) { grid-column: 1 / -1; }
@@ -15,8 +13,6 @@
 }
 
 
-.static-design-scope { margin-top: 16px; }
-.static-design-scope label { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--wb-muted); }
 .static-design-relations { margin-top: 16px; }
 
 
@@ -85,7 +81,6 @@
   height: auto;
 }
 .generation-card-editor[data-card-type="direction.shot"] :is(.wb-details-body, .generation-card-body, .design-preset-editor, .design-preset-advanced) { flex: 0 1 auto; }
-.generation-card-editor[data-card-type="direction.shot"] .design-preset-advanced-heading { justify-content: flex-end; }
 .generation-card-editor[data-card-type="direction.shot"] .design-title-heading { font-size: 16px; font-weight: 600; }
 .generation-card-editor[data-card-type="direction.shot"] :is(.design-field-metadata, .design-reference-hint) { font-size: 12px; }
 .generation-card-editor[data-card-type="direction.shot"] .wb-action.ant-btn { font-size: 13px; }
@@ -143,11 +138,6 @@
   .movement-frame-select { width: 72px; }
   .movement-phase-tab { max-width: 240px; }
 }
-.design-scope-trigger { position: relative; }
-.design-scope-trigger > i { position: absolute; right: 4px; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--wb-text); pointer-events: none; }
-.design-scope-panel { width: min(300px, calc(100vw - 80px)); }
-.design-scope-panel .static-design-scope { grid-template-columns: minmax(0, 1fr); margin: 0; }
-.design-scope-panel > p { color: var(--wb-muted); font-size: 12px; margin: 16px 0 0; }
 
 .design-preset-fields section > strong.design-field-label-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .design-composition-fields.design-preset-fields section > strong { display: flex; align-items: center; height: 24px; }
