@@ -88,7 +88,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     : report.joint_products?.length ? report.joint_products.every(row => state.targets.includes(row.source.card_id))
     : state.targets.includes(report.basis.target_card_id))
   const recheck = { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
-    onAskRepair, reports, openReview: state.openReport, repairModels: models }
+    onAskRepair, reports, openReview: state.openReport, repairModelId: card.check_model_id ?? state.preview?.check_model_id }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
     if (!visible) return
