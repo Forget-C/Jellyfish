@@ -81,15 +81,17 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
     }
   })
   const renderDetails = (entry: AssociationEntry, { close }: AssociationDetailContext) => {
+    const object = entry.outputs.some(output => output.source.port_id === 'object')
     return <>{entry.outputs.map(item => {
       const key = sourceKey(item.source), candidate = candidates.find(value => sourceKey(value.source) === key)
       if (!candidate) return null
+      if (item.source.port_id === 'object') return onChange && <DesignCandidateRelations key={key} card={card} document={document} item={item} disabled={disabled} onChange={onChange} />
       const usages = usageFor(key)
       const state = usages.length ? usages.join('；') : uiText("候选")
       const reference = <WorkbenchButton disabled={disabled || !focused.current?.current || !candidate.available} onClick={() => {
         close(false)
         focused.current?.current?.insertReference(item.source)
-      }}>{uiText("引用当前字段")}{focusedLabel.current ? `「${focusedLabel.current}」` : uiText("（请先选择字段）")}</WorkbenchButton>
+      }}>{object ? uiText("引用到正文") : uiText("引用当前字段")}{focusedLabel.current ? `「${focusedLabel.current}」` : uiText("（请先选择字段）")}</WorkbenchButton>
       return <div className="canvas-association-output" key={key}>
         <strong>{candidate.name}</strong><p>{state}</p>
         {candidate.disabledReason && <p>{candidate.disabledReason}</p>}
@@ -97,7 +99,6 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
           : <CanvasTextPreview text={item.text || candidate.disabledReason || '来源尚未提供可用内容'} label={uiText("来源内容")} lines={6} />}
         {onChange && <>
           {reference}
-          <DesignCandidateRelations card={card} document={document} item={item} disabled={disabled} onChange={onChange} />
         </>}
       </div>
     })}

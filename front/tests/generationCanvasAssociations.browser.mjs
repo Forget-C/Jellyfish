@@ -43,6 +43,7 @@ try {
     { id: 'stack-mate', type: 'content.text', text: '堆叠中的另一张卡' },
     { id: 'diagnostic-model', type: 'model.text', prompt: { segments: [{ id: 'prompt', kind: 'text', text: '诊断导航验证' }] } },
     ...Array.from({ length: 12 }, (_, index) => ({ id: `text-${index}`, type: 'content.text', text: `参考文本 ${index}` })),
+    { id: 'cast', type: 'direction.shot', name: '确定参与对象' },
     { id: 'person', type: 'content.character', object_id: 'actor', name: '林夏', text: '街角停步' },
     ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.shot', name: `镜头${index}` })),
     { id: 'criterion', type: 'review.check', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
@@ -52,6 +53,7 @@ try {
   const link = (source_card, source_port, target_card, target_port) => ({ id: `${source_card}-${target_card}-${source_port}`, source_card, source_port, target_card, target_port })
   document.edges = [
     ...Array.from({ length: 12 }, (_, index) => link(`text-${index}`, 'text', 'movement', 'text')),
+    link('person', 'text', 'cast', 'text'), link('person', 'object', 'cast', 'participant'),
     link('person', 'text', 'movement', 'text'), link('person', 'object', 'movement', 'participant'),
     link('missing', 'image', 'movement', 'image'),
     link('missing', 'image', 'broken-shot', 'image'),
@@ -94,6 +96,29 @@ try {
   assert.equal(await picker.getByRole('button', { name: /主体清晰/ }).count(), 0)
   await picker.getByRole('button', { name: /text-1 · 连接提供候选/ }).click()
   await closeCanvasDetails(page)
+  const cast = page.locator('[data-card-id="cast"]')
+  const person = strip.getByRole('button', { name: /候选 林夏/ })
+  const savedCast = (participant, referenced) => poll(state => {
+    const shot = state.document.cards.find(card => card.id === 'cast')
+    return !!shot.input_bindings?.some(binding => binding.input_port === 'participant' && binding.source.card_id === 'person') === participant &&
+      !!shot.visible_result?.document?.segments?.some(segment => segment.source?.card_id === 'person') === referenced
+  })
+  await cast.press('Enter')
+  await heading.click()
+  await person.click()
+  const participate = page.getByRole('button', { name: '设为参与对象', exact: true })
+  assert.equal(await participate.count(), 1)
+  await participate.click()
+  await savedCast(true, false)
+  await page.getByRole('button', { name: /引用到正文/ }).click()
+  await savedCast(true, true)
+  await closeCanvasDetails(page)
+  await cast.press('Enter')
+  await person.click()
+  await page.getByRole('button', { name: '解除参与对象' }).click()
+  await savedCast(false, true)
+  await page.keyboard.press('Escape')
+  await closeCanvasDetails(page)
   await page.locator('[data-card-id="movement"]').press('Enter')
   await strip.waitFor()
   await delay(300)
@@ -110,7 +135,7 @@ try {
   const list = page.locator('.canvas-association-list:visible')
   assert.equal(await list.getByRole('button', { name: /候选 林夏/ }).count(), 1, 'object identity and text share one source entry')
   await list.getByRole('button', { name: /候选 林夏/ }).click()
-  await page.getByRole('button', { name: /用作参与对象/ }).waitFor()
+  await page.getByRole('button', { name: /设为参与对象/ }).waitFor()
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-association-more') === 'material')
   assert.equal(await materialMore.evaluate(el => document.activeElement === el), true)
