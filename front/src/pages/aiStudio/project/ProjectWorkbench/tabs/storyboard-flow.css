@@ -293,8 +293,7 @@
 
 .storyboard-impact { max-height: 16dvh; overflow: auto; }
 .storyboard-impact p { margin-block: 4px; }
-.storyboard-submission { padding-block: 8px; overflow-wrap: anywhere; }
-.storyboard-submission summary { cursor: pointer; font-weight: 600; }
+.storyboard-submission { max-width: min(420px, 80vw); max-height: 60vh; overflow-y: auto; overflow-wrap: anywhere; }
 .storyboard-submission div { margin-top: 4px; }
 .ant-dropdown .storyboard-blockers.ant-dropdown-menu { max-height: 55dvh; max-width: min(440px, 90vw); overflow: auto; }
 .ant-dropdown .storyboard-blockers .ant-dropdown-menu-item { white-space: normal; overflow-wrap: anywhere; }

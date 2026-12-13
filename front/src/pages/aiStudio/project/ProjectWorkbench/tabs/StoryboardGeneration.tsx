@@ -12,7 +12,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -48,6 +48,7 @@ type Props = {
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [submitting, setBusy] = useState(false)
   const busy = submitting || !!draft.delivering || blocked || temporary.pending
   const [error, setError] = useState('')
@@ -296,10 +297,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </Dropdown>
   const manageObjects = (scene: DraftScene) =>
     <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id} onClick={() => onContext(scene.id)}>{uiText("管理本场对象")}</Button>
-  const submission = !!unstarted.length && draft.scenes.length > 1 &&
-    <details className="storyboard-submission">
-      <summary>{uiText("本次新增授权 {{count}} 场", { count: starting.length })}
-        {!!blockedScenes.length && ' · ' + uiText("受阻 {{count}} 场不授权", { count: blockedScenes.length })}</summary>
+  const submission =
+    <div className="storyboard-submission">
+      <strong>{uiText("本次新增授权 {{count}} 场", { count: starting.length })}
+        {!!blockedScenes.length && ' · ' + uiText("受阻 {{count}} 场不授权", { count: blockedScenes.length })}</strong>
       <div>{uiText("立即生成（{{count}} 场）", { count: pending.length })} · {pending.map(scene => scene.title).join('、') || uiText("无")}</div>
       {!!joining.length && <div>{uiText("授权等待（{{count}} 场）", { count: joining.length })} · {joining.map(scene => scene.title).join('、')}</div>}
       {!!authorized.length && <div>{uiText("已授权等待（{{count}} 场）", { count: authorized.length })} · {authorized.map(scene => scene.title).join('、')}</div>}
@@ -307,7 +308,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         <div>{uiText("暂不生成（{{count}} 场）", { count: blockedScenes.length })} · {blockedScenes.map(scene => scene.title).join('、')}</div>
         <small>{uiText("补齐后请再次发起")}</small>
       </>}
-    </details>
+    </div>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation">
     <CrossSceneObjects actions={actions} blocked={busy} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       back={() => onCross(false)} />
@@ -319,15 +320,22 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           ...(authorized.length || draft.runs?.some(item => item.status === 'queued')
             ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []),
         ]} />}
+      {!!unstarted.length && <Popover trigger="click" onOpenChange={setDetailsOpen} placement="bottomRight" content={submission}>
+        <Button type="link">{uiText("查看生成明细")}</Button>
+      </Popover>}
       {unknown ? <Button type="primary" disabled={busy} title={uiText("发起结果未知，请核实原请求")}
         onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>
         : progress && nextTodo
         ? <Button type="primary" onClick={() => onScene(nextTodo.scene.id)}>{uiText("处理待办（{{count}}）", { count: todoCount })}</Button>
         : !starting.length && blockedScenes.length
         ? blockers(uiText("处理受阻（{{count}} 场）", { count: blockedScenes.length }), true)
-        : (!draft.canvas_id || starting.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || localChanged || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
-        {generateLabel}
-      </Button>}
+        : (!draft.canvas_id || starting.length > 0 || !selected.length) &&
+          <Popover trigger={['hover', 'focus']} placement="bottomRight" content={detailsOpen ? null : submission}>
+            <Button aria-label={generateLabel} disabled={busy || localChanged || !!unknown || !starting.length}
+              type="primary" loading={submitting} onClick={() => generate()}>
+              {generateLabel}
+            </Button>
+          </Popover>}
       {progress && !nextTodo && !starting.length && !blockedScenes.length && completed < selected.length &&
         <span role="status">{uiText("分镜生成进度 {{done}}/{{total}}", { done: completed, total: selected.length })}</span>}
       {!unknown && progress && !!selected.length && completed === selected.length && ready && <Space wrap>
@@ -372,7 +380,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {group(uiText("立即") + ' ' + pending.length, pending, undefined, uiText("立即生成") + ' ' + pending.length)}
             {group(uiText("等待") + ' ' + waiting.length, waiting,
               scene => uiText("等待{{scene}}", { scene: selected.find(item => item.id === scene.predecessor_id)!.title })
-                + (authorized.includes(scene) ? ' · ' + uiText("已授权") : ''), uiText("等待承接") + ' ' + waiting.length)}
+                + ' · ' + (authorized.includes(scene) ? uiText("已授权") : uiText("本次新增")), uiText("等待承接") + ' ' + waiting.length)}
             {blockers(uiText("受阻") + ' ' + blockedScenes.length)}
           </div>}>
           <StoryboardBatchActions error={error} draft={draft} busy={busy || localChanged} extract={extract}
@@ -405,7 +413,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <WorkspaceScrollPanel hidden={!!referencePanel || !!sharedNotes || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && hasCandidateChanges(draft) && <span role="status">{uiText("有未采用修改")}</span>}
-      {!progress && submission}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
         message={uiText("项目参考已失效，请更新对象参考")} action={<Space wrap>
           {selected.filter(scene => draft.expired_reference_ids?.includes(scene.id)).map(scene =>
@@ -583,7 +590,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           <SceneHistory run={run} />
         </section>}
       </>}
-      {progress && submission}
     </WorkspaceScrollPanel>
     </div>
   </WorkspaceLayout>
