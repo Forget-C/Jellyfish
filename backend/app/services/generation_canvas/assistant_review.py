@@ -70,15 +70,16 @@ async def _acceptance_plan(db, project_id, entry, result):
     targets = {edge.target_card for edge in document.edges
                if edge.source_card == entry.card_id and edge.target_port == 'check_basis'}
     plans = []
+    current = False
     for card in document.cards:
         if card.id not in targets or card.type != 'review.check':
             continue
         rows = await runs.preview_batch(canvas.id, card.id, 'post', None)
         products = [row for row in rows if row.product and row.product.run_id == result.run_id
                     and row.target_card_id == entry.card_id]
-        older = [row.key for row in products if not row.current]
-        if older and any(row.materials for row in rows):
-            rows = await runs.preview_batch(canvas.id, card.id, 'post', None, version_keys=older)
+        if not products:
+            continue
+        current = True
         model, reason = await checks.check_model(card)
         for row in rows:
             product = row.product and row.product.run_id == result.run_id and row.target_card_id == entry.card_id
@@ -91,6 +92,8 @@ async def _acceptance_plan(db, project_id, entry, result):
                     plans.append(f'验收卡 {card.id} · {row.reason or reason}')
                 else:
                     plans.append(f'验收卡 {card.id} · {describe_entry(row)} · 验收模型 {model.model_name}，预计调用 {row.estimated_calls} 次。')
+    if targets and not current:
+        return f'运行 {result.run_id} 的产物已替换或不再可用，请重新核对当前材料。'
     if plans:
         return '验收计划：' + '；'.join(plans) + '请在对话中指定验收卡及结果，确认后才会提交验收。'
     return f'运行 {result.run_id} 暂无可执行的产物验收计划，请先为 {entry.card_id} 准备验收卡和要求。'
