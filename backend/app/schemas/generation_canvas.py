@@ -563,12 +563,23 @@ class CheckCard(CardDefinition):
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     legacy_criterion: LegacyCriterion | None = Field(default=None, exclude_if=lambda value: value is None)
     # Read pre-category documents with their original selection; new cards are initialized on save.
-    enabled_categories: list[str] = Field(default_factory=lambda: ['P06'], max_length=64)
+    enabled_categories: list[str] = Field(default_factory=list, max_length=64)
     post_check_categories: list[str] = Field(default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=64)
     check_model_id: str | None = Field(default=None, min_length=1, max_length=255, exclude_if=lambda value: value is None)
     disabled_items: list[str] = Field(default_factory=list)
     scope_notes: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
     input_ports: ClassVar[tuple[str, ...]] = ('check_basis',)
+
+    @model_validator(mode='after')
+    def without_duration_checks(self):
+        """旧客户端重存时不让已退役的时长项重新进入活动配置。"""
+        if 'P06' in self.enabled_categories:
+            self.enabled_categories = [value for value in self.enabled_categories if value != 'P06']
+        if self.disabled_items:
+            self.disabled_items = [value for value in self.disabled_items if not value.startswith('P06:')]
+        if self.scope_notes:
+            self.scope_notes = {key: value for key, value in self.scope_notes.items() if not key.startswith('P06:')}
+        return self
 
 
 class CanvasFixedSource(BaseModel):

@@ -17,7 +17,6 @@ from app.schemas.canvas_checks import (
 )
 from app.schemas.generation_canvas import CheckCard, CanvasDocument, ModelCard, TextModelCard
 from app.services.generation_canvas.check_requirements import observation_groups, requirement_items
-from app.services.generation_canvas.check_duration import DURATION_CATEGORY
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_text
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, reference_checks
@@ -76,7 +75,7 @@ def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
     """Known rule results can be recomputed without a worker task."""
     concluded = {row.item_id for row in report.results}
     return [item.id for item in report.items if item.id in concluded and not report.product
-            and item.category in (DURATION_CATEGORY, SOUND_CAPABILITY_CATEGORY)]
+            and item.category == SOUND_CAPABILITY_CATEGORY]
 
 
 def check_targets(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, list[str]]:
