@@ -90,6 +90,9 @@ try {
   }
   assert.equal(await editor.getByText('专业质量审看', { exact: true }).count(), 0)
   await chooseMode(editor, '画面异常')
+  await editor.getByRole('combobox', { name: '当前输出', exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/位置 3$/).click()
+  await editor.getByText('画面异常', { exact: true }).waitFor()
   const review = page.getByRole('button', { name: '开始审看', exact: true })
   await review.waitFor()
   assert.deepEqual((await request(`${api}/test/image-controls`)).check_calls, [])

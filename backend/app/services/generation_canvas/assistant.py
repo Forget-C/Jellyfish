@@ -40,7 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_checks import assistant_check_tool
+from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
 )
@@ -1682,7 +1682,7 @@ class CanvasAssistant:
                                  'request_canvas_check 的 card_id 必须是该验收卡 ID。常规检查传 stage 和选定的 keys，顺序即验收顺序。限定多材料问题范围时用 material_tokens 列出本次所选材料的 token，禁止自行补齐、跳过或拆分。'
                                  '读取按本卡或全局配置。代选或更换模型时仅向 request_canvas_check 传 check_model_id 请求确认保存，保存后须重新读取并核对验收计划。无验收卡时只准备建卡连线提案。生成后验收须等待实际结果并重新确认。单次专项传 target_card_id 和 focus，'
                                  '只传本次明确要求。检查产物先 read_canvas(view="detail", include_history=true)，'
-                                 '传入对应的 run_id、node_id 和从零开始的 position。专业审看用 quality 指定 consistency 文字一致性、motion 动作自然度、artifacts 画面异常、continuity 穿帮。'
+                                 f'传入对应的 run_id、node_id 和从零开始的 position。专业审看用 quality 指定 {QUALITY_GUIDANCE}。'
                                  '不要自拟标准。用户主动要求按镜头衔接检查时，指定直连这些片段的验收卡，传 joint=true，不传单个产物或 focus。普通连续性要求不能改成衔接检查。'
                                  '专项材料用 materials 按顺序传全部当前产物的 run_id、node_id、position，或独立内容的 card_id、file_id，独立文本只传卡 ID。'
                                  '旧报告只读，不能按原依据复核。重验需重新读取当前要求和材料并确认。'

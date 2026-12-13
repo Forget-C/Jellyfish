@@ -68,8 +68,9 @@ type Props = {
 /** Preview the chosen product before any provider work, with the call count visible. */
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
-  const { document, targetId, modelOutputs, postSelection: { product: selection, quality },
+  const { document, targetId, modelOutputs, postSelection,
     updateSelection, setJoint, setPostTarget } = useCheckCard()
+  const { product: selection, quality } = postSelection
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const selected = selection && productKey(selection)
@@ -96,6 +97,12 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active, targetId])
 
   useEffect(() => {
+    if (active && products?.length === 1 && !('product' in postSelection) && !targetReportId) {
+      updateSelection({ product: products[0] })
+    }
+  }, [active, products, postSelection, targetReportId, updateSelection])
+
+  useEffect(() => {
     if (!targetReportId || !products) return
     const report = reports.find(row => row.id === targetReportId)
     if (report?.product?.source.card_id === targetId) {
@@ -112,7 +119,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   }
   const product = products?.find(row => productKey(row) === selected)
   const unavailable = !!selection && !!products && !product
-  const runId = product?.run_id
+  const incompatible = !!quality && !!product && !qualityCategories[product.modality ?? 'text'].includes(quality)
+  const runId = incompatible ? undefined : product?.run_id
   const nodeId = product?.node_id
   const position = product?.position
   useEffect(() => {
@@ -124,7 +132,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     }).catch(() => { if (current) setError(uiText("读取所选当前输出失败")) })
     return () => { current = false }
   }, [uiText, projectId, canvasId, cardId, savedRevision, runId, nodeId, position, refresh, active, checkModelId, quality])
-  const fixed = product && preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
+  const fixed = !incompatible && product && preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
   const alreadyChecked = reports.some(report => report.product && productKey(report.product) === selected)
   const submit = async (itemId?: string) => {
     if (disabled || running || !fixed) return
@@ -165,7 +173,11 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("当前输出")}
       <Select aria-label={uiText("当前输出")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
-        disabled={running} onChange={value => { updateSelection({ product: products?.find(row => productKey(row) === value) }); chooseMode() }}
+        disabled={running} onChange={value => {
+          updateSelection({ product: products?.find(row => productKey(row) === value) })
+          setPreview(undefined)
+          setError('')
+        }}
         options={products?.map(row => ({ value: productKey(row),
           label: productLabel(row) }))} />
     </label>
@@ -176,7 +188,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
     {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
     {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
-    {selected && !unavailable && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
+    {incompatible && <Alert type="warning" message={uiText('所选材料与验收方式不兼容，请调整选择')} />}
+    {selected && !unavailable && !incompatible && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
     {fixed && <>
       <HistoricalCheckProduct product={fixed.product} active={active} />
       {fixed.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}

@@ -20,6 +20,7 @@ from app.services.generation_canvas.assistant_targets import explicit_generation
 
 _Material = CanvasJointProduct | CanvasJointContentRef | str
 _QUALITY = {'consistency': '文字一致性', 'artifacts': '画面异常', 'continuity': '穿帮', 'motion': '动作自然度'}
+QUALITY_GUIDANCE = '、'.join(f'{key} {label}' for key, label in _QUALITY.items())
 _METHODS = {'text': '文字', 'image': '图片', 'video_sequence': '连续视频画面', 'video_frame': '视频静帧，不含音轨', 'video_mixed': '混合视频观察', 'materials': '按顺序联合观察'}
 
 

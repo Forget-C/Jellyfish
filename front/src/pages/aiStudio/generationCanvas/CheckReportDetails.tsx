@@ -52,12 +52,11 @@ export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label:
   </details>
 }
 
-export function CheckReportDetails({ report, applicability, retry, repairContext, itemId, models, showContext = !itemId, sourceAction, active }: {
+export function CheckReportDetails({ report, applicability, repairContext, itemId, models, showContext = !itemId, sourceAction, active }: {
   itemId?: string
   models?: ModelRead[]
   report: CanvasCheckReportRead
   applicability?: (item: CanvasCheckItem | undefined) => string
-  retry?: (itemId: string) => ReactNode
   repairContext?: RepairContext
   showContext?: boolean
   sourceAction?: (item: CanvasCheckItem) => ReactNode
@@ -101,7 +100,6 @@ export function CheckReportDetails({ report, applicability, retry, repairContext
           {!!report.joint_products?.length && item && <p>{item.requirement}</p>}
           {execution.reason && ` · ${execution.reason}`}
           {!selected && item && !report.results.some(result => result.item_id === item.id) && sourceAction?.(item)}
-          {execution.status === 'failed' && retry?.(execution.item_id)}
         </li>
       })}
     </ul>}

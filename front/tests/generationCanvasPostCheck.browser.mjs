@@ -90,13 +90,8 @@ try {
   const editor = page.locator('.generation-card-editor:visible')
   await editor.getByRole('tab', { name: '产物验收', exact: true }).click()
   const panel = page.getByRole('region', { name: '产物验收', exact: true })
-  assert.equal(await editor.getByRole('button', { name: '检查所选产物', exact: true }).isDisabled(), true)
-  const choose = async label => {
-    await panel.getByRole('combobox', { name: '当前输出', exact: true }).click()
-    await page.locator('.ant-select-dropdown:visible').getByText(label).click()
-  }
   const currentBefore = (await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs
-  await choose(/当前输出.*修订 1.*完整交付/)
+  await panel.getByText(/当前输出.*修订 1.*完整交付/).waitFor()
   const changedInput = '生成输入已变化，仍按产出该结果时的输入验收。'
   await panel.getByText(changedInput, { exact: true }).waitFor()
   await editor.getByRole('switch', { name: '多选材料' }).click()

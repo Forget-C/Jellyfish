@@ -222,8 +222,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               state.openItem(item.id)
             }}>{uiText("定位检查项")}</Button>}
           {!item.standard && sourceAction(item, true)}
-        </>}
-        retry={id => !isPostReport(report) && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
+        </>} />
         : <p role="status">{uiText("指定报告条目暂不可用")}</p>}
       {selectedItemId && <Button variant="quiet" onClick={() => selectReport(report.id)}>{uiText("查看整份报告")}</Button>}
       {reports[0] && report.id !== reports[0].id && <Button variant="quiet" onClick={() => { setFilter('all'); state.openReport(reports[0].id) }}>{uiText("查看最新报告")}</Button>}

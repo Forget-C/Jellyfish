@@ -229,7 +229,9 @@ async def test_shared_criteria_upgrade_keeps_exact_targets_and_read_only_history
     saved = upgraded['document']
     cards = {card['id']: card for card in saved['cards']}
     assert len(cards) == len(saved['cards']) == 7
-    assert existing.items() <= cards['check'].items() and cards['shot']['scope'] == scope
+    assert existing.items() <= cards['check'].items()
+    assert 'scope' not in cards['shot']
+    assert cards['shot']['visible_result']['text'] == '适用范围：旧整卡限制\n制作阶段：生成前\n适用条件：仅雨天'
     assert saved['input_order'] == {'shared': {'check_basis': ['m', 'second']}, 'check': {'check_basis': ['keep']}}
     assert [(edge['source_card'], edge['target_card']) for edge in saved['edges']] == [
         ('m', 'shared'), ('second', 'shared'), ('m', 'check')]

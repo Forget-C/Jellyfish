@@ -5,7 +5,7 @@ status: accepted
 
 # 验收卡围绕当前材料发起检查
 
-本决策已确认，待实施。它调整 [ADR 0038](0038-manual-canvas-acceptance.md) 中的历史产物选择、原依据复核和镜头整卡限制。现行行为见[生成画布架构](../architecture/generation-canvas.md#检查依据报告及媒体观察)。
+本决策已实施。它调整 [ADR 0038](0038-manual-canvas-acceptance.md) 中的历史产物选择、原依据复核和镜头整卡限制。现行行为见[生成画布架构](../architecture/generation-canvas.md#检查依据报告及媒体观察)。
 
 ## 验收对象与原报告
 
