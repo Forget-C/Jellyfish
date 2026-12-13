@@ -757,9 +757,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 </div> : undefined}
               actions={<>
                 <Button loading={report.busy} disabled={busy || supplement !== undefined || !!editingNote}
-                  onClick={() => void report.analyze()}>{uiText("分析全章")}</Button>
-                {report.analysis?.report && <Button type="link" ref={manageTrigger} disabled={(busy && !browsing) || supplement !== undefined || !!editingNote}
-                  onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")}</Button>}
+                  onClick={() => void report.analyze()}>{report.analysis?.report ? uiText("重新分析") : uiText("智能分析")}</Button>
+                {report.analysis?.report && <Button type="link" aria-label={uiText("查看建议")} ref={manageTrigger} disabled={(busy && !browsing) || supplement !== undefined || !!editingNote}
+                  onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")} ({report.analysis.report.issues?.length ?? 0})</Button>}
                 {report.error && <Alert type="error" message={report.error} />}
               </>}>
               {target?.startsWith('edit-note-') && !shared.some(note => 'edit-note-' + note.id === target) &&
