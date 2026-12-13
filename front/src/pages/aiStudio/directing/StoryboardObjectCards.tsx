@@ -1,4 +1,4 @@
-import { MoreOutlined } from '@ant-design/icons'
+import { LoadingOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons'
 import { StoryboardMenu } from './StoryboardSecondary'
 import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Select, Space, Tag } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -191,7 +191,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   compact?: boolean; expired?: boolean
   projectId: string
   item: Pick<Candidate, 'kind' | 'name' | 'description'>
-  assets: AssetSummary[]
+  assets?: AssetSummary[]
   assetId?: string | null
   disabled: boolean
   onChoose: (id: string | null, resource?: AssetSummary) => void | Promise<boolean>
@@ -210,7 +210,8 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   const [editor, setEditor] = useState<{ assetId?: string; kind?: Candidate['kind']; name?: string; description?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
   const trigger = useRef<HTMLElement>()
-  const [same, setSame] = useState<boolean>()
+  const [same, setSame] = useState<boolean | 'failed'>()
+  const [attempt, setAttempt] = useState(0)
   const [unpictured, setUnpictured] = useState<AssetSummary>()
   const [failure, setFailure] = useState('')
   useEffect(() => {
@@ -220,13 +221,13 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
       entityType: item.kind === 'character' ? 'actor' : item.kind, exactName: item.name, pageSize: 1,
     })
     void lookup.then(({ data }) => setSame(!!data?.pagination.total))
-      .catch(() => { if (!lookup.isCancelled) setSame(undefined) })
+      .catch(() => { if (!lookup.isCancelled) setSame('failed') })
     return () => lookup.cancel()
-  }, [item.kind, item.name])
-  const related = assets.filter(row => row.kind === item.kind)
+  }, [item.kind, item.name, attempt])
+  const related = (assets ?? []).filter(row => row.kind === item.kind)
   const asset = unpictured ?? related.find(row => row.id === assetId)
   const matches = related.filter(row => row.name === item.name)
-  const hasSame = same || matches.length > 0
+  const hasSame = same === true || matches.length > 0
   const close = () => {
     setPicker(undefined)
     setEditor(undefined)
@@ -263,8 +264,13 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     trigger.current = document.activeElement as HTMLElement
     setEditor({ kind: item.kind, name: item.name, description: item.description })
   } }
-  const actions = asset && !asset.main_image_file_id ? [prepare, choose]
-    : expired && asset ? [update, choose] : asset || assetId ? [choose] : hasSame ? [match, choose] : [choose, create]
+  const lookup = {
+    label: uiText(same === 'failed' ? "重试同名查询" : "同名查询中"),
+    disabled: same !== 'failed', onClick: () => setAttempt(value => value + 1),
+  }
+  const actions: { label: string; disabled?: boolean; onClick: () => void }[] = asset && !asset.main_image_file_id ? [prepare, choose]
+    : expired && asset ? [update, choose] : asset || assetId ? [choose]
+    : typeof same !== 'boolean' || !assets ? [choose, lookup] : hasSame ? [match, choose] : [choose, create]
   const more = actions.slice(capacity)
   if (unpictured || assetId) more.push({
     label: uiText(unpictured ? "仅使用文字" : "清除关联"),
@@ -274,7 +280,10 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     {compact ? <>
       <div ref={controls} className="storyboard-resource-actions" data-unpictured={!!unpictured}>
         {actions.slice(0, capacity).map(action => <Button key={action.label} aria-label={action.label}
-          disabled={disabled} onClick={action.onClick}>{action.label}</Button>)}
+          disabled={disabled || action.disabled} onClick={action.onClick}
+          title={action.label} icon={action === lookup ? (lookup.disabled ? <LoadingOutlined /> : <ReloadOutlined />) : undefined}>
+          {action !== lookup && action.label}
+        </Button>)}
       </div>
       {(!!more.length || remove) && <StoryboardMenu menu={{ items: [
         ...more.map(action => ({ ...action, key: action.label })),

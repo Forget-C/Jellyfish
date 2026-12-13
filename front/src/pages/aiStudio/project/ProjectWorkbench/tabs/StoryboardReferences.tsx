@@ -313,7 +313,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
               disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
             {adopt && !browsing && <div className="storyboard-card-assets">
-              <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets ?? []}
+              <ObjectResourceControls compact remove={saved && remove ? () => remove(item) : undefined} projectId={projectId} item={item} assets={assets}
                 assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                 reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
             </div>}
