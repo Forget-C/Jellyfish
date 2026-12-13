@@ -1,7 +1,7 @@
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { StoryboardReading } from '../../../directing/StoryboardReading'
-import { ArrowLeftOutlined, InfoCircleOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, InfoCircleOutlined, LoadingOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
@@ -16,7 +16,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip, message } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -137,6 +137,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const localChanged = detailChanged || !!continuityScene
   const retrySave = !!draft.delivery_failed && ready
   const draftId = draft.id
+  const lastExtraction = useRef(draft)
+  useEffect(() => {
+    const previous = lastExtraction.current
+    lastExtraction.current = draft
+    if (previous.id !== draft.id) return
+    for (const scene of draft.scenes) {
+      const task = draft.object_task_ids?.[scene.id]
+      if (task && draft.object_task_statuses?.[scene.id] === 'succeeded' &&
+        (previous.object_task_ids?.[scene.id] !== task || previous.object_task_statuses?.[scene.id] !== 'succeeded')) {
+        void message.success({ key: task, content: scene.title + ' · ' + uiText("对象提取完成") })
+      }
+    }
+  }, [draft, uiText])
   const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
@@ -599,7 +612,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const taskId = draft.object_task_ids?.[scene.id]
         const extraction = draft.object_task_statuses?.[scene.id]
         const extracting = extraction === 'queued' || extraction === 'running'
-        const retry = extraction === 'failed' || extraction === 'cancelled'
+        const extractionLabel = extraction === 'queued' ? "排队中" : extraction === 'running'
+          ? draft.object_review_states?.[scene.id] ? "重新提取中" : "提取中"
+          : extraction === 'failed' ? "重试提取" : taskId ? "重新提取" : "提取对象"
         const shared = appliedNotes(draft.shooting_notes ?? [], scene)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const warning = issueLabel(scene)
@@ -742,10 +757,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
                 tools={(compactObjects, candidateTask) => <>
-                  {!progress && <Button disabled={busy} onClick={() => taskId && extracting
-                    ? void cancelExtraction(taskId) : extractScene(scene.id)}>
-                    {uiText(extracting ? "取消提取" : retry ? "重试提取" : taskId ? "重新提取" : "提取对象")}
-                  </Button>}
+                  {!progress && (taskId && extracting ? <StoryboardMenu menu={{ items: [
+                    { key: 'cancel', label: uiText("取消提取"), onClick: () => void cancelExtraction(taskId) },
+                  ] }}>
+                    <Button className="storyboard-extract" disabled={busy} icon={<LoadingOutlined />}
+                      aria-label={uiText(extractionLabel)}>{uiText(extractionLabel)}</Button>
+                  </StoryboardMenu> : <Button className="storyboard-extract" disabled={busy}
+                    onClick={() => extractScene(scene.id)}>{uiText(extractionLabel)}</Button>)}
                   {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
                     adding: true, saved: false, trigger: event.currentTarget,
                     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
