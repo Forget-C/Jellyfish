@@ -151,7 +151,11 @@ try {
     }
     const generate = button('生成本场分镜')
     const range = page.getByRole('navigation', { name: '场次范围' })
-    await commit(() => more('跳过对象参考'))
+    const viewport = page.viewportSize()
+    await page.setViewportSize({ width: 1024, height: 440 })
+    await commit(() => button('跳过对象参考').click())
+    await page.getByText('已跳过对象参考，可直接生成分镜').waitFor()
+    await page.setViewportSize(viewport)
     await page.reload()
     await edit.waitFor()
     assert.equal((await read()).contexts.door.skipped_objects, true)
