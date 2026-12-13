@@ -1,6 +1,6 @@
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
-import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Image, Input, Select, Space } from 'antd'
+import { useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { Alert, Button, Image, Input, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -47,7 +47,9 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [name, setName] = useState(current.name)
-  const [description, setDescription] = useState(current.description)
+  const [decision, setDecision] = useState(previous && staged?.description == null ? 'keep' : 'custom')
+  const [custom, setCustom] = useState(current.description)
+  const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
   const [assetId, choose] = useState(item.asset_id ?? null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -87,9 +89,11 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   }
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const lastField = useRef<HTMLElement>()
-  const save = async (action: 'keep' | 'stage' | 'save' = 'save') => {
+  const save = async (action: 'stage' | 'save' = 'save') => {
     if (saving || busy || outdated) return false
-    const keep = action === 'keep'
+    const keep = previous && name.trim() === previous.name && description.trim() === previous.description &&
+      (identity || item.id) === (previous.story_id || previous.id) && (assetId ?? null) === (previous.asset_id ?? null) &&
+      (image ?? null) === (previous.image_file_id ?? null)
     setBusy(true)
     setSaving(true)
     setError('')
@@ -168,8 +172,8 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {review && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
-        onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : "确认采用")}</Button>
+      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
+        onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
     </header>
     <Space wrap>
       {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
@@ -181,18 +185,19 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
       <p>{uiText("新描述")} · {item.description}</p>
-      <Space wrap>
-        <Button disabled={busy || outdated || dirty} onClick={() => void save('keep')}>{uiText("保留当前描述")}</Button>
-        <Button disabled={busy} onClick={() => setDescription(item.description)}>{uiText("采用新描述")}</Button>
-      </Space>
+      <Radio.Group value={decision} disabled={busy} onChange={event => setDecision(event.target.value)}>
+        <Radio value="keep">{uiText("保留当前描述")}</Radio>
+        <Radio value="new">{uiText("使用新描述")}</Radio>
+        <Radio value="custom">{uiText("自定义描述")}</Radio>
+      </Radio.Group>
     </div>}
     <label>{uiText("本场名称")}
       <Input status={!name.trim() && name ? "error" : undefined} maxLength={255} disabled={busy} value={name} onChange={event => setName(event.target.value)} />
     </label>
     {!!name && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
-      <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description}
-        onChange={event => setDescription(event.target.value)} />
+      <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description} readOnly={decision !== 'custom'}
+        onChange={event => setCustom(event.target.value)} />
     </label>
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
