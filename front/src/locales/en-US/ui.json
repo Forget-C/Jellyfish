@@ -121,6 +121,8 @@
   "关联目标": "Linked targets",
   "关联目标 {{count}} 张": "{{count}} linked targets",
   "添加要求": "Add requirement",
+  "在要求 {{index}} 后添加": "Add after requirement {{index}}",
+  "移除要求 {{index}}": "Remove requirement {{index}}",
   "要求内容 {{index}}": "Requirement {{index}}",
   "共享验收要求": "Shared acceptance requirements",
   "检查阶段": "Check stage",
