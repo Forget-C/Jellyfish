@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.contracts.generation_canvas import OutputIdentity
 from app.core.contracts.video_generation import AudioCapability
-from app.schemas.canvas_checks import CanvasCheckBasis, CanvasCheckItem, CanvasCheckResult, CanvasCheckTextEvidence
+from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckResult, CanvasCheckTextEvidence
 from app.schemas.generation_canvas import CheckCard, VideoModelCard
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 
@@ -143,13 +143,3 @@ def parse_sound_capability(item_id: str, observation: dict, content: object) -> 
         return _evaluate(item_id, observation, (), '未能在已采用文字中定位明确的本次声音能力要求。', None)
     needs = tuple(key for key in _CAPABILITY_NAMES if key in answer.needs)
     return _evaluate(item_id, observation, needs, None, quote)
-
-
-def recheck_sound_capability(basis: CanvasCheckBasis, item: CanvasCheckItem) -> CanvasCheckResult | None:
-    """Replay the original metadata-only P08 rule from its archived item and model capability."""
-    observation = _sound_observation(item.source, basis.input.text, basis.capability, basis.model_id)
-    if item.input_stamp != digest(observation):
-        return None
-    needs, note = _explicit_needs(observation['requirement'])
-    return SoundCapabilityCheck(item.id, observation, needs, note or (
-        '原采用文字无法可靠分类。' if not needs else None)).evaluate()

@@ -194,14 +194,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             recheck_path = (url + f"/checks/check/reports/{report['id']}/recheck")
             clarification = {'item_id': activity['id'], 'clarification': '请复看红色转蓝色的原区间'}
             response = await client.post(recheck_path, json={**clarification, 'request_id': 'recheck'})
-            assert response.status_code == 200, response.text
-            await advance()
-            reviewed, _, retained = (await client.get(url + '/checks/check/reports')).json()['data']
-            assert retained == report and reviewed['product'] == report['product']
-            assert reviewed['results'] == [result]
-            assert reviewed['recheck']['original_result'] == result
-            assert len(calls) == 3 and calls[-1][1] == calls[0][1]
-            assert calls[-1][0]['recheck']['clarification'] == clarification['clarification']
+            assert response.status_code == 404, response.text
 
             image_storage.clear()
             response = await client.post(inspection + '/runs', json={'request_id': 'unreadable', 'expected_revision': preview['revision'],
@@ -210,16 +203,11 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             await advance()
             unreadable, *_ = (await client.get(url + '/checks/check/reports')).json()['data']
             result, = unreadable['results']
-            assert result['outcome'] == 'indeterminate' and not result['observed_media'] and len(calls) == 3
+            assert result['outcome'] == 'indeterminate' and not result['observed_media'] and len(calls) == 2
 
             response = await client.post(recheck_path, json={**clarification, 'request_id': 'unavailable'})
-            assert response.status_code == 200, response.text
-            await advance()
-            unavailable, *_ = (await client.get(url + '/checks/check/reports')).json()['data']
-            unavailable_result, = unavailable['results']
-            assert unavailable_result['outcome'] == 'indeterminate'
-            assert not unavailable_result['observed_media'] and '视频序列' in unavailable_result['message']
-            assert len(calls) == 3
+            assert response.status_code == 404, response.text
+            assert len(calls) == 2
 
             document['cards'][1]['check_model_id'] = 'image-check'
             await save_canvas(client, url, document, 3)

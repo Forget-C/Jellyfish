@@ -328,7 +328,7 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
     return success_response(await canvas_check_runs(db, project_id).run_check(canvas_id, card_id, body))
 
 
-from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasQualityCategory
 
 
 @router.get('/{canvas_id}/checks/{card_id}/batch', response_model=ApiResponse[list[CanvasBatchEntry]],
@@ -336,9 +336,10 @@ from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun
 async def preview_check_batch(canvas_id: str, card_id: str, stage: str = Query(pattern='^(pre|post)$'),
                               check_model_id: str | None = Query(None, min_length=1, max_length=64),
                               version_keys: list[str] | None = Query(None),
+                              quality: CanvasQualityCategory | None = None,
                               project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """按阶段列出逐份验收材料、实际依据、可用性与预计调用。"""
-    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id, version_keys))
+    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id, version_keys, quality))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/batch/runs', response_model=ApiResponse[list[CanvasCheckReportRead]],
@@ -357,7 +358,7 @@ async def get_canvas_check_reports(canvas_id: str, card_id: str,
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory
+from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest
 from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 
 
@@ -447,7 +448,7 @@ async def get_archived_canvas_check_reports(canvas_id: str,
     return success_response(await canvas_check_runs(db, project_id).archived_reports(canvas_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasRepairReview
+from app.schemas.canvas_checks import CanvasRepairReview
 
 
 @router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/repairs/{repair_id}/review',
@@ -457,12 +458,3 @@ async def canvas_repair_review(canvas_id: str, card_id: str, report_id: str, rep
     """将新产物独立复验关联到原问题和已写入的建议。"""
     return success_response(await canvas_check_runs(db, project_id).review_repair(
         canvas_id, card_id, report_id, repair_id, body))
-
-
-@router.post('/{canvas_id}/checks/{card_id}/reports/{report_id}/recheck',
-             response_model=ApiResponse[CanvasCheckReportRead], operation_id='canvas_check_recheck',
-             responses={422: {'model': CanvasError}})
-async def recheck_canvas_report(canvas_id: str, card_id: str, report_id: str,
-                                body: CanvasCheckRecheckRequest, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """Run one completed finding against the evidence of its original report."""
-    return success_response(await canvas_check_runs(db, project_id).recheck(canvas_id, card_id, report_id, body))

@@ -38,13 +38,13 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             {'model_card_id': 'a', 'role': 'segment'}]},
         *[{'id': key, 'type': 'model.video', 'model_id': runtime.model_id, 'config': {'ratio': '16:9', 'seconds': 5},
            'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': key}]}} for key in ('a', 'b', 'alt')],
-        {'id': 'review', 'type': 'review.check'},
-        {'id': 'single', 'type': 'review.check'},
+        {'id': 'review', 'type': 'review.check', 'check_model_id': 'joint'},
+        {'id': 'single', 'type': 'review.check', 'check_model_id': 'joint'},
     ]
     document['edges'] = [{'id': key, 'source_card': origin, 'source_port': 'check_basis', 'target_card': target,
                           'target_port': 'check_basis'} for key, origin, target in (
-        ('a', 'a', 'review'), ('b', 'b', 'review'), ('only', 'a', 'single'))]
-    document['input_order'] = {'review': {'check_basis': ['a', 'b']}, 'single': {'check_basis': ['only']}}
+        ('alt', 'alt', 'review'), ('a', 'a', 'review'), ('b', 'b', 'review'), ('only', 'a', 'single'))]
+    document['input_order'] = {'review': {'check_basis': ['alt', 'a', 'b']}, 'single': {'check_basis': ['only']}}
     await save_canvas(client, url, document, 1)
     calls, clips = [], []
     for color in ('red', 'blue', 'green'):
@@ -91,7 +91,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             clock[0] += timedelta(seconds=10)
         try:
             versions = []
-            for index, target in enumerate(('a', 'b', 'a')):
+            for index, target in enumerate(('alt', 'b', 'a')):
                 preview = (await client.post(url + '/precheck', json={'card_id': target})).json()['data']
                 received = await client.post(url + '/runs', json={'request_id': str(index), 'preview_token': preview['preview_token']})
                 assert received.is_success, received.text
@@ -105,7 +105,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             choices = response.json()['data']
             assert choices['segment_order'] == ['b', 'a']
             old, other, current = sorted(choices['products'], key=lambda row: versions.index(row['run_id']))
-            assert current['source']['card_id'] == old['source']['card_id'] == 'a'
+            assert current['source']['card_id'] == 'a' and old['source']['card_id'] == 'alt'
             selected = [{key: product[key] for key in ('run_id', 'node_id', 'position')} for product in (old, other)]
             request = {'products': selected, 'check_model_id': 'joint'}
             limited = url + '/checks/single/joint'
@@ -148,6 +148,8 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert 'base64' not in str(report)
             assert (await client.get(url + '/checks/b/reports')).json()['data'] == [report]
             for model_id, method in [('joint', 'sequence'), ('frames', 'frames')]:
+                document['cards'][-2]['check_model_id'] = model_id
+                await save_canvas(client, url, document, (await client.get(url)).json()['data']['revision'])
                 selected_model = {**request, 'check_model_id': model_id}
                 plan = (await client.post(endpoint + '/preview', json=selected_model)).json()['data']
                 assert plan['method'] == method
@@ -163,17 +165,12 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 else:
                     assert not finding['observed_media']
 
-            assert report['recheck_item_ids'] == ['joint:0']
+            assert 'recheck_item_ids' not in report
             clarification = {'request_id': 'recheck', 'item_id': 'joint:0', 'clarification': '核对持物手'}
             review = await client.post(url + f"/checks/review/reports/{report['id']}/recheck", json=clarification)
-            assert review.is_success, review.text
-            await advance()
-            reviewed = (await client.get(url + '/checks/review/reports')).json()['data'][0]
-            assert reviewed['joint_products'] == [old, other]
-            assert reviewed['items'] == report['items'] and reviewed['results'] == [result]
-            assert calls[-1]['recheck']['clarification'] == '核对持物手'
-            assert calls[-1]['recheck']['original_result']['message'] == '接缝换手'
-
+            assert review.status_code == 404 and len(calls) == 3
+            document['cards'][-2]['check_model_id'] = 'joint'
+            await save_canvas(client, url, document, (await client.get(url)).json()['data']['revision'])
             triple = {**request, 'products': [*selected, {key: current[key] for key in selected[0]}]}
             plan = (await client.post(endpoint + '/preview', json=triple)).raise_for_status().json()['data']
             assert plan['estimated_calls'] == 2
@@ -218,7 +215,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 assert done['type'] == 'turn.completed', done
             queued = (await client.get(url + '/checks/review/reports')).json()['data'][0]
             assert queued['joint_products'] == [other, current] and queued['id'] in done['detail']['reply']
-            assert len(calls) == 6
+            assert len(calls) == 5
 
             # 调整制作不改历史证据。转走后不再用旧片段或备选补齐。
             revision = saved['revision']
@@ -234,6 +231,6 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             unlinked = (await client.get(endpoint)).json()['data']
             assert unlinked['segment_order'] == []
             assert {row['run_id'] for row in unlinked['products']} == set(versions)
-            assert len(calls) == 6
+            assert len(calls) == 5
         finally:
             worker.text_pool.shutdown(wait=False)

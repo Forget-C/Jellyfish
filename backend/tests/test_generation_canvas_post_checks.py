@@ -131,27 +131,19 @@ async def test_text_product_check_retains_original_basis_and_rejects_partial(run
             'request_id': 'recheck',
             'item_id': original['item_id'], 'clarification': '核对门边物件',
         })
-        assert response.status_code == 200, response.text
-        accepted_recheck = response.json()['data']
-        await advance()
-        reviewed = (await get(checks + '/reports'))[0]
-        assert reviewed['id'] == accepted_recheck['id']
-        assert reviewed['product'] == historical['product'] and reviewed['basis'] == historical['basis']
-        assert reviewed['results'] == [original]
-        assert len(calls[-1]['requirements']) == 1 and calls[-1]['requirements'][0]['text'] == '红伞留在门边'
-        assert calls[-1]['recheck']['original_result'] == original
-        assert calls[-1]['output_text'] == '门边放着一把红伞。'
+        assert response.status_code == 404, response.text
+        assert await get(checks + '/reports') == [historical]
 
         fail_check = True
         failed_check = await submit(old_url, fixed)
         await advance()
-        failure, rechecked, old_complete = await get(checks + '/reports')
-        assert rechecked == reviewed and 'recheck' not in calls[-1]
+        failure, old_complete = await get(checks + '/reports')
+        assert 'recheck' not in calls[-1]
         assert old_complete == historical
         assert failure['id'] == failed_check['id'] and failure['results'] == []
         assert failure['executions'][0]['status'] == 'failed'
         assert failure['executions'][0]['reason'] == '检查模型返回无法解析'
-        assert len(calls) == 3
+        assert len(calls) == 2
         fail_check, malformed_item = False, True
         mixed = await submit(old_url, fixed)
         await advance()
@@ -159,7 +151,7 @@ async def test_text_product_check_retains_original_basis_and_rejects_partial(run
         assert mixed_report['id'] == mixed['id']
         assert len(mixed_report['results']) == 1
         assert {entry['status'] for entry in mixed_report['executions']} == {'succeeded', 'failed'}
-        assert len(calls) == 4
+        assert len(calls) == 3
         generations = {run['id']: run['nodes'][0]['status'] for run in (await get(url + '/runtime'))['runs']}
         assert generations == {old_run['run_id']: 'succeeded', partial_run['run_id']: 'failed'}
 
@@ -182,7 +174,7 @@ async def test_text_product_check_retains_original_basis_and_rejects_partial(run
         assert unavailable['results'] == [] and unavailable['executions'] == []
         assert '依据缺失' in unavailable['omitted'][0]['reason']
         await advance()
-        assert len(calls) == 4
+        assert len(calls) == 3
 
         document = (await get(url))['document']
         document['cards'][2]['acceptance_requirements'] = [

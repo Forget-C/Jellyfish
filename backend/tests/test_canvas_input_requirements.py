@@ -106,9 +106,8 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
             'request_id': 'recheck',
             'item_id': items['右手握伞']['id'], 'clarification': '只核对握伞的手',
         })
-        assert recheck.is_success, recheck.text
-        await tick()
-        assert len(checks) == 2 and [row['text'] for row in checks[1]['requirements']] == ['右手握伞']
+        assert recheck.status_code == 404
+        assert len(checks) == 1
         await accept(runtime, 'generate')
         await tick()
         assert generated == [['人物左手持伞']]

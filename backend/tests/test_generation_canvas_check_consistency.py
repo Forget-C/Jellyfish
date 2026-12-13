@@ -54,14 +54,8 @@ async def check_category(runtime, checks, category, *, recheck=False, source_car
                 'request_id': uuid4().hex,
                 'item_id': item['id'], 'clarification': '再核对同一范围',
             })
-            assert response.status_code == 200, response.text
-            accepted = response.json()['data']
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
-            reviewed, original = (await client.get(append_canvas_path(checks, f'/reports'))).json()['data']
-            assert original == report and reviewed['id'] == accepted['id']
-            assert reviewed['basis'] == report['basis'] and reviewed['results'] == [result]
-            assert reviewed['recheck']['original_result'] == result
+            assert response.status_code == 404, response.text
+            assert (await client.get(append_canvas_path(checks, '/reports'))).json()['data'][0] == report
         return result
     finally:
         worker.text_pool.shutdown(wait=False)

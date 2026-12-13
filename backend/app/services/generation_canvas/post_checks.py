@@ -43,9 +43,13 @@ _QUALITY_TOPICS = {
 }
 
 
+def supports_quality(modality, quality):
+    return modality in _QUALITY_TOPICS[quality][0]
+
+
 def _quality_scope(card, modality, quality):
-    modalities, topic = _QUALITY_TOPICS[quality]
-    if modality not in modalities:
+    topic = _QUALITY_TOPICS[quality][1]
+    if not supports_quality(modality, quality):
         raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card.id}, blocks=['check'])
     focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
     return card.model_copy(update={'post_check_categories': [PRODUCT_TEXT_CATEGORY], 'disabled_items': []}), focus

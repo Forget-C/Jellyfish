@@ -8,13 +8,24 @@ import { CanvasEditorTitle } from './CanvasCardEditor'
 import { submitCheck } from './submitCheck'
 import { CheckRepairContext } from './PromptEditingContext'
 import { historicalProductOptionLabel } from './HistoricalCheckProduct'
-import type { RecheckContext } from './CheckRecheckForm'
+
+export type RepairContext = {
+  onAskRepair?: () => void
+  reports?: CanvasCheckReportRead[]
+  openReview?: (id: string) => void
+  repairModelId?: string | null
+  cardId: string
+  projectId: string
+  canvasId: string
+  disabled?: boolean
+  onReport: (report: CanvasCheckReportRead) => void
+}
 
 const productKey = (row: CanvasCheckProduct) => JSON.stringify([row.run_id, row.node_id, row.position])
 const states = { pending: '待审批', rejected: '已拒绝', applied: '已应用', conflict: '写入冲突', failed: '写入失败', no_change: '未产生修改', superseded: '已替代' }
-type Props = RecheckContext & { report: CanvasCheckReportRead; itemId: string }
+type Props = RepairContext & { report: CanvasCheckReportRead; itemId: string }
 
-export function CheckRepairs({ report, itemId, recheck }: { report: CanvasCheckReportRead; itemId: string; recheck?: RecheckContext }) {
+export function CheckRepairs({ report, itemId, repairContext }: { report: CanvasCheckReportRead; itemId: string; repairContext?: RepairContext }) {
   const editor = useContext(CanvasEditorTitle)
   const uiText = useUiText()
   const ask = useContext(CheckRepairContext)
@@ -23,13 +34,13 @@ export function CheckRepairs({ report, itemId, recheck }: { report: CanvasCheckR
   const targets = report.materials?.length ? report.materials.filter(row => row.result_set_id).map(row => row.source.card_id)
     : pair.length ? pair.map(row => row.source.card_id) : report.content ? [] : [report.basis.target_card_id]
   return <div>
-    {ask && recheck && [...new Set(targets)].map(id => <Button key={id} variant="quiet" size="small" disabled={recheck.disabled}
-      onClick={() => { (recheck.onAskRepair ?? editor?.onClose)?.(); ask(id, { report_id: report.id, item_id: itemId }) }}>
+    {ask && repairContext && [...new Set(targets)].map(id => <Button key={id} variant="quiet" size="small" disabled={repairContext.disabled}
+      onClick={() => { (repairContext.onAskRepair ?? editor?.onClose)?.(); ask(id, { report_id: report.id, item_id: itemId }) }}>
       {uiText('请助手修改 · {{id}}', { id })}</Button>)}
     {report.repairs?.filter(link => link.item_id === itemId).map(link => <details key={link.id}>
       <summary>{uiText(states[link.state || 'pending'])} · {link.suggestion}</summary>
       {link.changes.map((change, i) => <p key={i}>{change}</p>)}
-      {recheck && link.state === 'applied' && <ReviewProduct {...recheck} report={report} itemId={itemId} link={link} pair={pair} />}
+      {repairContext && link.state === 'applied' && <ReviewProduct {...repairContext} report={report} itemId={itemId} link={link} pair={pair} />}
     </details>)}
   </div>
 }

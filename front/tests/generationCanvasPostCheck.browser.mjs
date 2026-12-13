@@ -151,19 +151,8 @@ try {
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
   await report.getByText('生成后', { exact: true }).waitFor()
   await report.getByText('第一段第二段第三段', { exact: true }).filter({ visible: true }).waitFor()
-  await report.getByRole('button', { name: '补充说明后重新检查', exact: true }).click()
-  const lead = report.getByRole('textbox', { name: '本次复核说明', exact: true })
-  await lead.fill('请重新核对原产物第三段')
-  await report.getByRole('button', { name: '按原报告复核', exact: true }).click()
-  await report.getByRole('button', { name: '查看最新报告', exact: true }).click()
-  await report.getByText(/原报告复核 · /).click()
-  await report.getByText('本次复核说明 请重新核对原产物第三段', { exact: true }).waitFor()
-  await report.getByText('第一段第二段第三段', { exact: true }).filter({ visible: true }).waitFor()
-  const afterReview = await request(storyboardCanvasApi(base, canvas.id, `/checks/check/reports`))
-  assert.equal(afterReview[0].product.run_id, original.run_id)
-  assert.equal(afterReview[0].recheck.report_id, history[0].id)
-  assert.deepEqual(afterReview[1], history[0])
-  assert.equal((await request(controlUrl)).check_calls.length, 2)
+  assert.equal(await report.getByRole('button', { name: '补充说明后重新检查' }).count(), 0)
+  assert.equal((await request(controlUrl)).check_calls.length, 1)
   const free = await request(base, 'POST', { name: '独立文本验收' })
   const freeUrl = base + '/' + free.id
   const text = { id: 'brief', type: 'content.text', text: '她用右手握伞。' }
@@ -200,7 +189,7 @@ try {
   await reassess.getByRole('button', { name: '确认逐份验收' }).click()
   await reassess.getByRole('button', { name: '查看报告' }).click()
   await report.locator('blockquote').filter({ hasText: '她换成左手握伞。' }).waitFor()
-  console.log('historical text, one-shot pinned recheck, and rejected partial text passed')
+  console.log('historical text, read-only evidence, and rejected partial text passed')
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error

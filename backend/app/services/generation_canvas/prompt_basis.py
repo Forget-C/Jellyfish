@@ -1,6 +1,7 @@
 """按制作归属整理只读创作上下文。记录采纳来源时不创建生成输入。"""
 
 from app.schemas.generation_canvas import ModelCard, PromptBasis, PromptBasisStatus, ShotDesignCard
+from app.services.generation_canvas.design_references import design_field_references
 from app.services.generation_canvas.execution_basis import digest
 
 
@@ -26,6 +27,17 @@ def production_scope(document, targets, request):
         if shot.id in selected and requests_prompt(request):
             targets.extend(key for key in roles if key in cards and key not in targets)
         details[shot.id] = {'kind': 'shot_intent'}
+        # 镜头编辑后，以当前明确采用的对象为准，交付索引中的旧名单不再补回。
+        for binding in shot.input_bindings:
+            if binding.input_port == 'participant' and binding.source.canvas_id == document.id:
+                details[binding.source.card_id] = {'kind': 'participant'}
+        for reference, _, _ in design_field_references(shot, effective=True):
+            source = reference.source
+            if source.canvas_id == document.id and any(
+                edge.target_card == shot.id and edge.source_card == source.card_id
+                and edge.source_port == source.port_id for edge in document.edges
+            ):
+                details.setdefault(source.card_id, {'kind': 'shot_reference'})
         sequence = [key for key, role in roles.items() if role == 'segment']
         for key, role in roles.items():
             if key not in targets or key not in cards:
@@ -48,13 +60,6 @@ def production_scope(document, targets, request):
             original = details.setdefault(document.fixed_source.card_id, {'kind': 'original'})
             if scene and document.fixed_source.whole_chapter:
                 original.setdefault('ranges', []).append([scene.start, scene.end])
-        selected_segments = [seg for seg in record.segments
-                             if seg.model_card_id in targets and roles.get(seg.model_card_id) == 'segment']
-        participants = (set(record.object_ids) if shot.id in selected or not selected_segments
-                        else {key for seg in selected_segments for key in seg.object_ids})
-        for obj in board.objects:
-            if obj.object_id in participants:
-                details[obj.description_card_id] = {'kind': 'participant'}
         for key, origin in board.origins.items():
             prefix = origin.semantic_key.partition(':')[0]
             if prefix not in ('note', 'source_explanation'):

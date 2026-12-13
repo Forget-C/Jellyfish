@@ -14,21 +14,27 @@ import type { CanvasCheckProduct, CanvasCheckReportRead, CanvasPostCheckPreview,
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 
-type Quality = NonNullable<CanvasPostCheckRequest['quality']>
-const qualityLabels = { artifacts: '画面异常', continuity: '穿帮', motion: '动作自然度', consistency: '文字一致性' }
+export type Quality = NonNullable<CanvasPostCheckRequest['quality']>
+const qualityLabels = { artifacts: '画面异常', continuity: '穿帮', motion: '动作自然度', consistency: '文本一致性' }
 const qualityCategories: Record<NonNullable<CanvasCheckProduct['modality']>, Quality[]> = {
   text: ['consistency'], image: ['artifacts', 'continuity'], video: ['artifacts', 'continuity', 'motion'],
 }
 
-export function QualityChoices({ modality, quality, running, chooseMode }: {
-  modality: NonNullable<CanvasCheckProduct['modality']>; quality?: Quality; running: boolean; chooseMode: (value?: Quality) => void
+type Modality = NonNullable<CanvasCheckProduct['modality']>
+
+export function QualityChoices({ modalities, quality, running, chooseMode }: {
+  modalities: Modality[]; quality?: Quality; running: boolean; chooseMode: (value?: Quality) => void
 }) {
   const uiText = useUiText()
-  return <>{[undefined, ...qualityCategories[modality]].map(mode =>
-    <Button key={mode ?? 'standard'} size="small" variant={quality === mode ? 'secondary' : 'quiet'}
-      aria-pressed={quality === mode} disabled={running} onClick={() => { if (mode !== quality) chooseMode(mode) }}>
-      {mode ? uiText(qualityLabels[mode]) : uiText("按要求验收")}
-    </Button>)}</>
+  const modes = (Object.keys(qualityLabels) as Quality[]).map(mode => ({
+    value: mode, label: uiText(qualityLabels[mode]),
+    disabled: modalities.some(modality => !qualityCategories[modality].includes(mode)),
+  }))
+  return <label>{uiText("验收方式")}
+    <Select<Quality | 'standard'> aria-label={uiText("验收方式")} disabled={running} value={quality || 'standard'}
+      options={[{ value: 'standard', label: uiText("按要求验收") }, ...modes]}
+      onChange={value => chooseMode(value === 'standard' ? undefined : value)} />
+  </label>
 }
 
 export const observationLabels: Record<string, string> = {
@@ -129,7 +135,10 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       const response = await submitCheck(Canvases.canvasPostCheckRun, { projectId, canvasId, cardId, runId: selectedRun, nodeId: selectedNode,
         position: selectedPosition, requestBody: { quality, expected_revision: fixed.revision, basis_hash: fixed.basis.basis_hash,
           check_model_id: fixed.check_model_id, expected_calls: itemId ? 1 : fixed.estimated_calls, item_id: itemId } })
-      if (response.data) onReport(response.data)
+      if (response.data) {
+        onReport(response.data)
+        if (quality) chooseMode()
+      }
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据或预计调用已变化，请重新确认") : uiText("当前输出检查未受理"))
       setPreview(undefined)
@@ -140,7 +149,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   }
 
   const report = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected
-    && (quality ? row.basis.basis_hash === fixed?.basis.basis_hash : !row.items.some(item => item.label === '专业审看')))
+    && (quality ? row.basis.basis_hash === fixed?.basis.basis_hash : true))
   const pending = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && reportPending(row))
   const selectedCategories = card.post_check_categories ?? postCategories.map(item => item.id)
   const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{pending ? uiText("正在检查所选产物") : fixed ? <>{modelName(fixed.check_model_id)} · {uiText("产物 1 份 · {{value1}} · 预计调用 {{estimated_calls}} 次", { value1: uiText(observationLabels[fixed.observation_method ?? 'text']), estimated_calls: fixed.estimated_calls })}</> : uiText("请选择具体产物")}{fixed?.reason && <small>{fixed.reason}</small>}</div>}>
@@ -163,11 +172,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新当前输出和报告")}</Button>
-    <fieldset className="generation-check-post-scope">
-      <legend>{uiText("专业质量审看")}</legend>
-      {product && <QualityChoices modality={product.modality ?? 'text'} quality={quality} running={running} chooseMode={chooseMode} />}
-      <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
-    </fieldset>
+    {product && <QualityChoices modalities={[product.modality ?? 'text']} quality={quality} running={running} chooseMode={chooseMode} />}
+    <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
     {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
     {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
@@ -186,7 +192,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
           const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
-          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={{ projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport, reports, openReview: onOpenReport, repairModelId: fixed.check_model_id }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
+          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} repairContext={{ projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport, reports, openReview: onOpenReport, repairModelId: fixed.check_model_id }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}
         {item.availability === 'ready' ? <small>{uiText("单项预计调用 1 次")}</small> : <p>{uiText("无法判断 ·")} {item.reason}</p>}
@@ -196,7 +202,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
 
     </>}
     {report && <section aria-label={uiText("所选产物检查结果")} className="generation-check-item-result">
-      {quality && <CheckReportDetails report={report} applicability={previous => productApplicability(report, previous, document)} />}
+      {report.items.some(item => item.label === '专业审看') && <CheckReportDetails report={report} applicability={previous => productApplicability(report, previous, document)} />}
       <p>{uiText("最近一次")}{report.scope === 'item' ? uiText("单项") : uiText("整份产物")}{uiText("检查 ·")} {report.results.length} {uiText("项结论，仅适用于所选固定产物")}</p>
       <Button variant="quiet" onClick={() => onOpenReport(report.id)}>{uiText("查看对应报告")}</Button>
     </section>}

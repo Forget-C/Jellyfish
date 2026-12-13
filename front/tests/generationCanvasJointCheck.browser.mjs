@@ -51,7 +51,7 @@ try {
     { id: 'shot', type: 'direction.shot', productions: ['b', 'a'].map(model_card_id => ({ model_card_id, role: 'segment' })) },
     ...['a', 'b'].map(id => ({ id, type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 },
       prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] } })),
-    { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] },
+    { id: 'check', type: 'review.check', check_model_id: 'joint-vl', acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] },
   ], edges: ['a', 'b'].map(id => ({ id, source_card: id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })),
   input_order: { check: { check_basis: ['a', 'b'] } } }
   await send(url, { request_id: 'seed', expected_revision: canvas.revision, document }, 'PUT')
@@ -146,14 +146,7 @@ try {
   assert.equal(reports.length, 1)
   assert.deepEqual(reports[0].joint_products.map(item => item.run_id), versions)
   assert.deepEqual(reports[0].results[0].observed_media.map(item => item.description), ['左手持物', '右手持物'])
-  await dialog.getByRole('button', { name: '补充说明后重新检查' }).click()
-  await dialog.getByRole('textbox', { name: '本次复核说明' }).fill('核对持物手')
-  await dialog.getByRole('button', { name: '按原报告复核' }).click()
-  await dialog.getByRole('button', { name: '查看最新报告' }).click()
-  await dialog.getByText(/原报告复核 ·/).click()
-  await dialog.getByText(/本次复核说明.*核对持物手/).waitFor()
-  await dialog.getByText('接缝处换手', { exact: true }).waitFor()
-  assert.deepEqual(await controls(), [['video_url', 'video_url'], ['video_url', 'video_url']])
+  assert.equal(await dialog.getByRole('button', { name: '补充说明后重新检查' }).count(), 0)
   await page.reload()
   await openCanvasCard(page, 'check')
   await card.getByRole('tab', { name: '检查记录' }).click()
