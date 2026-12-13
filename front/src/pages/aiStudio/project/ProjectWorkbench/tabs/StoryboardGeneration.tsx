@@ -11,7 +11,7 @@ import { StoryboardReferences, type CardPosition, type ReferenceTarget } from '.
 import { StoryboardMenu, StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
-import { appliedNotes, notesChanged, StoryboardNotes, useStoryboardAnalysis } from '../../../directing/StoryboardNotes'
+import { appliedNotes, notesChanged, pendingSuggestions, StoryboardNotes, useStoryboardAnalysis } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
@@ -765,23 +765,26 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               error={noteError} save={saveNote} cancel={closeNote} field={noteField}
               change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
               suggestions={sharedNotes && !editingNote && report.analysis ? locate =>
-                <div role="region" aria-label={uiText("管理解释")}>
-                  <Space wrap>
+                <>
+                  <Space wrap role="toolbar" aria-label={uiText("建议操作")}>
                     <Button autoFocus disabled={submitting} onClick={() => leaveNote()}>{uiText("返回解释")}</Button>
-                    <Button type="primary" aria-label={uiText("保存共享解释")} loading={submitting}
-                      disabled={busy || !noteChanged} onClick={() => void saveNote()}>{uiText("保存共享解释")}</Button>
+                    <span>{uiText("{{count}} 条建议", { count: pendingSuggestions(report.analysis!, sharedNotes).length })}</span>
+                    <Button type="primary" aria-label={uiText("保存修改")} loading={submitting}
+                      disabled={busy || !noteChanged} onClick={() => void saveNote()}>{uiText("保存修改")}</Button>
                   </Space>
                   {noteError && <Alert type="error" message={noteError} />}
-                  <fieldset disabled={busy && !browsing} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
-                    <StoryboardNotes readOnly={browsing} analysis={report.analysis!} draft={draft} notes={sharedNotes} locate={locate}
-                      onChange={setSharedNotes} dirty={noteChanged} saveBatch={saveNote} />
-                  </fieldset>
-                </div> : undefined}
+                  <div role="region" aria-label={uiText("管理解释")}>
+                    <fieldset disabled={busy && !browsing} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
+                      <StoryboardNotes readOnly={browsing} analysis={report.analysis!} draft={draft} notes={sharedNotes} locate={locate}
+                        onChange={setSharedNotes} dirty={noteChanged} saveBatch={saveNote} />
+                    </fieldset>
+                  </div>
+                </> : undefined}
               actions={<>
                 <Button loading={report.busy} disabled={busy || supplement !== undefined || !!editingNote}
                   onClick={() => void report.analyze()}>{report.analysis?.report ? uiText("重新分析") : uiText("智能分析")}</Button>
                 {report.analysis?.report && <Button type="link" aria-label={uiText("查看建议")} ref={manageTrigger} disabled={(busy && !browsing) || supplement !== undefined || !!editingNote}
-                  onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")} ({report.analysis.report.issues?.length ?? 0})</Button>}
+                  onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("查看建议")} ({pendingSuggestions(report.analysis, draft.shooting_notes ?? []).length})</Button>}
                 {report.error && <Alert type="error" message={report.error} />}
               </>}>
               {target?.startsWith('edit-note-') && !shared.some(note => 'edit-note-' + note.id === target) &&

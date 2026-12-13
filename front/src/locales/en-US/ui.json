@@ -5269,6 +5269,8 @@
   "{{value}} 号": "Size {{value}}",
   "并入场次 {{n}}": "Merge into scene {{n}}",
   "复制选区": "Copy selection",
+  "建议操作": "Suggestion actions",
+  "{{count}} 条建议": "{{count}} suggestions",
   "解释操作": "Note actions",
   "智能分析": "Analyze chapter",
   "重新分析": "Analyze again",
