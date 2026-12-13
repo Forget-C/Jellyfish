@@ -169,9 +169,23 @@ class CanvasCheckProduct(BaseModel):
     file_id: str | None = None
 
 
+class CanvasJointContent(BaseModel):
+    """独立视频的实际身份与文件，不附加生成运行信息。"""
+    source: OutputIdentity
+    file_id: str
+    revision: int
+    modality: Literal['video'] = 'video'
+
+
+class CanvasJointContentRef(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    card_id: str = Field(min_length=1, max_length=64)
+    file_id: str = Field(min_length=1, max_length=128)
+
+
 class CanvasJointChoices(BaseModel):
-    """只提供可选历史产物和当前镜头已明确标记的连续片段顺序。"""
-    products: list[CanvasCheckProduct]
+    """可用的当前视频和镜头已明确标记的连续片段顺序。"""
+    products: list[CanvasCheckProduct | CanvasJointContent]
     segment_order: list[str]
 
 
@@ -184,7 +198,7 @@ class CanvasJointProduct(BaseModel):
 
 class CanvasJointRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    products: list[CanvasJointProduct] = Field(min_length=2)
+    products: list[CanvasJointProduct | CanvasJointContentRef] = Field(min_length=2)
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
@@ -196,7 +210,7 @@ class CanvasJointRun(CanvasJointRequest):
 
 class CanvasJointPreview(BaseModel):
     basis_hash: str
-    products: list[CanvasCheckProduct]
+    products: list[CanvasCheckProduct | CanvasJointContent]
     check_model_id: str | None
     check_model_name: str | None
     method: Literal['sequence', 'frames', 'text', 'image']
@@ -301,7 +315,7 @@ class CanvasCheckReportRead(BaseModel):
     content: CanvasCheckContent | None = Field(default=None, exclude_if=lambda value: value is None)
     repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
     repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
-    joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
+    joint_products: list[CanvasCheckProduct | CanvasJointContent] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False
 

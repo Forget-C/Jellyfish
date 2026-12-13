@@ -81,9 +81,11 @@ export function CheckReportDetails({ report, applicability, retry, repairContext
     </details>}
     {showContext && report.automatic && <p>{uiText("完整交付后自动检查")}</p>}
     {showContext && (report.joint_products?.length ? <ol aria-label={uiText("接缝顺序")}>
-      {report.joint_products.map((product, index) => <li key={`${product.node_id}:${product.position}`}>
-        {index + 1} · {product.source.card_id} · {product.run_id.slice(0, 8)}
-        <HistoricalCheckProduct product={product} active={active} />
+      {report.joint_products.map((product, index) => <li key={index}>
+        {index + 1} · {product.source.card_id}
+        {'run_id' in product ? <> · {product.run_id.slice(0, 8)}
+          <HistoricalCheckProduct product={product} active={active} /></>
+          : <FixedContent content={{ ...product, modality: "video", card_id: product.source.card_id }} active={active} />}
       </li>)}
     </ol> : report.product && <HistoricalCheckProduct product={report.product} active={active} />)}
     {showContext && selected && !report.results.some(result => result.item_id === selected.id) && <>

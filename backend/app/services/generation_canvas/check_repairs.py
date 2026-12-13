@@ -4,7 +4,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.models.generation_canvas import CanvasCheckReport
-from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
+from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointContent, CanvasJointContentRef, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
 from app.schemas.generation_canvas import AcceptanceRequirement
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.errors import diagnostic
@@ -24,7 +24,7 @@ async def issue_context(db, canvas, issue, context):
     targets = {report.basis.target_card_id}
     if report.joint_products and item:
         index = report.items.index(item)
-        targets = {p.source.card_id for p in report.joint_products[index:index + 2]}
+        targets = {p.source.card_id for p in report.joint_products[index:index + 2] if not isinstance(p, CanvasJointContent)}
     if report.materials:
         targets = {entry.source.card_id for entry in report.materials if entry.result_set_id}
     if not item or not result or result.outcome == 'conforming' or target not in targets:
@@ -99,7 +99,8 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
             if not current:
                 raise diagnostic('CHECK_REPAIR_UNAVAILABLE', f'{prior.source.card_id} 当前材料不可用，请核对文件和权限',
                                  prior.source.model_dump(mode='json'), blocks=['check'])
-            refs.append(CanvasJointProduct(run_id=current.run_id, node_id=current.node_id, position=current.position))
+            refs.append(CanvasJointContentRef(card_id=current.source.card_id, file_id=current.file_id)
+                        if isinstance(current, CanvasJointContent) else CanvasJointProduct(run_id=current.run_id, node_id=current.node_id, position=current.position))
         request = CanvasJointRequest(products=refs, check_model_id=body.check_model_id)
         preview = await service.joint.preview_joint(canvas_id, card_id, request)
         if preview.reason:
