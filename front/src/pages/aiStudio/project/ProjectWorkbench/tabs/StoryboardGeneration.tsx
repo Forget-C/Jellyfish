@@ -84,6 +84,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     })
   }
   const manageTrigger = useRef<HTMLButtonElement>(null)
+  const [editingNote, setEditingNote] = useState<string>()
+  const noteRevision = useRef<number>()
   const [sharedNotes, setSharedNotes] = useState<DraftShootingNote[]>()
   const noteField = useRef<HTMLElement>()
   const noteTrigger = useRef<HTMLButtonElement>(null)
@@ -92,7 +94,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
-  const noteChanged = sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
+  const openNote = (note: DraftShootingNote) => {
+    noteRevision.current = draft.revision
+    setEditingNote(note.id)
+    const items = draft.shooting_notes ?? []
+    setSharedNotes(items.some(item => item.id === note.id) ? items : [...items, note])
+  }
+  const updatedNote = sharedNotes?.find(item => item.id === editingNote)
+  const newNote = !!editingNote && !draft.shooting_notes?.some(item => item.id === editingNote)
+  const noteChanged = newNote ? !!updatedNote?.text.trim() : sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
     : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
   const continuityScene = draft.scenes.find(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
@@ -161,7 +171,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const confirmImpact = useStoryboardImpact(draft)
   const closeNote = () => {
     if (supplement !== undefined) requestAnimationFrame(() => noteTrigger.current?.focus())
-    if (sharedNotes) requestAnimationFrame(() => manageTrigger.current?.focus({ preventScroll: true }))
+    if (sharedNotes) requestAnimationFrame(() => {
+      const trigger = (editingNote && document.getElementById('edit-note-' + editingNote)) || manageTrigger.current
+      trigger?.focus({ preventScroll: true })
+    })
+    setEditingNote(undefined)
+    noteRevision.current = undefined
     setSharedNotes(undefined)
     setSupplement(undefined)
     setNoteError('')
@@ -174,7 +189,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       const affected = sharedNotes ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], sharedNotes, item)) : [configured]
       if (!await confirmImpact(affected.map(item => item.id))) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
-        ...location, requestBody: { revision: draft.revision, scene_id: configured.id,
+        ...location, requestBody: { revision: noteRevision.current ?? draft.revision, scene_id: configured.id,
           scope: sharedNotes ? 'shared_notes' : 'note', note: supplement, shooting_notes: sharedNotes },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
@@ -436,7 +451,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         </StoryboardRange>}
     </div>
     {referencePanel}
-    {sharedNotes && <WorkspaceScrollPanel>
+    {sharedNotes && !editingNote && <WorkspaceScrollPanel>
       <section aria-label={uiText("管理解释")} onFocusCapture={event => {
         if (event.target.matches('input,textarea')) noteField.current = event.target
       }}>
@@ -449,7 +464,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {noteChanged && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
         {noteError && <Alert type="error" message={noteError} />}
         <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
-          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} scene={configured} notes={sharedNotes} onChange={setSharedNotes} />
+          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} onAdd={openNote} changed={noteChanged} notes={sharedNotes} onChange={setSharedNotes} />
         </fieldset>
       </section>
     </WorkspaceScrollPanel>}
@@ -458,7 +473,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         busy={busy} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject}
         onSaved={data => { onUpdate(data); closeObject() }} />
     </WorkspaceScrollPanel>}
-    <WorkspaceScrollPanel hidden={!!referencePanel || !!sharedNotes || !!object} key={progress ? current?.scene.id : configured.id}>
+    <WorkspaceScrollPanel hidden={!!referencePanel || (!!sharedNotes && !editingNote) || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && hasCandidateChanges(draft) && <span role="status">{uiText("有未采用修改")}</span>}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
@@ -553,12 +568,18 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </section>
             </>}
             {!progress && reading && <StoryboardReading draft={draft} scene={scene} full={fullSource} setFull={setFullSource}
-              actions={<Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined}
-                onClick={() => setSharedNotes(draft.shooting_notes ?? [])}>{uiText("编辑共享解释")}</Button>}>
+              editId={editingNote} value={updatedNote} onEdit={openNote} disabled={busy || supplement !== undefined}
+              error={noteError} save={saveNote} cancel={closeNote} field={noteField}
+              change={value => setSharedNotes(sharedNotes?.flatMap(item => item.id !== editingNote ? [item] : value ? [value] : []))}
+              actions={<Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined || !!editingNote}
+                onClick={() => { noteRevision.current = draft.revision; setSharedNotes(draft.shooting_notes ?? []) }}>{uiText("选段与建议")}</Button>}>
               <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}
-                <Button ref={noteTrigger} type="link" disabled={busy} onClick={() => setSupplement(context?.note ?? '')}>
+                <Button ref={noteTrigger} type="link" disabled={busy || !!editingNote} onClick={() => {
+                  noteRevision.current = draft.revision
+                  setSupplement(context?.note ?? '')
+                }}>
                   {uiText("编辑本场补充")}
                 </Button>
               </> : <>
