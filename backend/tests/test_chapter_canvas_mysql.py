@@ -661,6 +661,23 @@ async def test_shared_notes_follow_window_and_revision():
             assert sorted([one.status_code, two.status_code]) == [200, 409]
             winner = one if one.is_success else two
             assert (await read())['shooting_notes'] == winner.json()['data']['shooting_notes']
+
+            state = await read()
+            manual = state['shooting_notes']
+            batch = [{**second, 'id': uuid4().hex, 'text': text, 'source': 'check'} for text in ['淡入', '远景']]
+            proposal = manual + batch
+            modified = [manual[0], {**manual[1], 'text': '抬头'}]
+            revision = state['revision']
+            accepted, edited = await asyncio.gather(save(new, revision, proposal), save(new, revision, modified))
+            assert sorted([accepted.status_code, edited.status_code]) == [200, 409]
+            assert (await save(new, revision, proposal)).status_code == 409
+            latest = await read()
+            assert latest['shooting_notes'] == (proposal if accepted.is_success else modified)
+            if edited.is_success:
+                retry = modified + batch
+                (await save(new, latest['revision'], retry)).raise_for_status()
+                assert (await save(new, latest['revision'], retry)).status_code == 409
+                assert (await read())['shooting_notes'] == retry
             assert not (await client.get(other, params=query)).raise_for_status().json()['data']['shooting_notes']
     finally:
         app.dependency_overrides.pop(get_db, None)

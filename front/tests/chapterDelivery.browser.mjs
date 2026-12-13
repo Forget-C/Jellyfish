@@ -391,8 +391,8 @@ try {
   await page.setViewportSize({ width: 1366, height: 768 })
   if (context) {
     await button('原文与解释').click()
+    await button('分析全章').click()
     await button('查看建议').click()
-    await button('分析全章解释').click()
     await page.getByRole('article', { name: '注意前景' }).getByRole('button', { name: '交由生成设计' }).click()
     await button('保存共享解释').click()
     await button('编辑解释').click()
