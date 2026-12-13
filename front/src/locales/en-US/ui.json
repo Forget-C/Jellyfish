@@ -5193,6 +5193,8 @@
   "生成依据": "Generation inputs",
   "「{{name}}」的项目参考已失效": "Project reference for “{{name}}” is outdated",
   "请更新参考图、改选资源或跳过对象参考。": "Update the reference image, choose another asset or skip object references.",
+  "资源类型": "Asset type",
+  "资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。": "This asset type differs from the scene object and cannot be linked automatically. Select the original type to link it.",
   "清除关联": "Clear link",
   "仅采用文字": "Use text only",
   "更新参考图": "Update reference image",

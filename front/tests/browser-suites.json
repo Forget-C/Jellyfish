@@ -29,6 +29,7 @@
     "storyboard-preset": { "file": "storyboardPreset.browser.mjs", "ports": [4788, 8788], "timeoutMs": 180000 },
     "storyboard-range-continuity": { "file": "storyboardRangeContinuity.browser.mjs", "ports": [4919, 8919], "timeoutMs": 120000 },
     "storyboard-predecessor": { "file": "storyboardPredecessor.browser.mjs", "ports": [4915, 8915], "timeoutMs": 120000 },
+    "storyboard-resource-create": { "file": "storyboardResourceCreate.browser.mjs", "ports": [4978, 8978], "timeoutMs": 120000 },
     "storyboard-reading": { "file": "storyboardReading.browser.mjs", "ports": [4971, 8971], "timeoutMs": 120000 },
     "storyboard-range": { "file": "storyboardRange.browser.mjs", "ports": [4911, 8911], "timeoutMs": 120000 },
     "storyboard-responsive": { "file": "storyboardResponsive.browser.mjs", "ports": [4828, 8828], "timeoutMs": 120000 },
