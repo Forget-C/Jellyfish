@@ -89,7 +89,7 @@ try {
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=issues&draft=' + id + '&step=configure')
     const blocked = button('受阻 2')
     await blocked.waitFor()
-    const scope = page.getByText('本次新增授权 1 场 · 受阻 2 场不授权')
+    const scope = button('查看生成明细')
     assert.equal(await page.getByText('立即生成（1 场） · 换装').isVisible(), false)
     await scope.click()
     await page.getByText('立即生成（1 场） · 换装').waitFor()
