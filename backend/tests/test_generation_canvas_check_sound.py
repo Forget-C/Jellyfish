@@ -96,12 +96,7 @@ async def test_sound_text_classifier_needs_real_source_evidence_and_uses_frozen_
             'request_id': 'recheck',
             'item_id': original['items'][0]['id'], 'clarification': '根据原文字核对输出声轨开关',
         })
-        assert response.status_code == 200, response.text
-        await worker.tick()
-        await asyncio.gather(*worker.jobs.values())
-        latest = (await runtime.client.get(append_canvas_path(checks, f'/reports'))).json()['data'][0]
-        assert latest['results'][0]['outcome'] == 'risk'
-        assert latest['basis']['model_id'] == 'seedance' and len(calls) == 3
-        assert calls[-1]['recheck']['original_result'] == original['results'][0]
+        assert response.status_code == 404, response.text
+        assert len(calls) == 2
     finally:
         worker.text_pool.shutdown(wait=False)

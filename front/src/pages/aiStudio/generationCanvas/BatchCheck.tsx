@@ -67,6 +67,9 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
       const rows = (response.data || []).filter(row => {
         if (!original) return true
+        if (original.product) return original.product.source.card_id === row.product?.source.card_id
+          && original.product.source.position === row.product.source.position
+        if (stage === 'pre') return original.basis.target_card_id === row.target_card_id
         if (original.content) return original.content.card_id === row.content?.card_id
         const before = original.materials || []
         return !!row.materials?.length && before.length === row.materials.length && before.every(({ source }) =>

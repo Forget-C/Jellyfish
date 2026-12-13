@@ -87,7 +87,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const connected = report && (report.materials?.length ? report.materials.every(row => state.targets.includes(row.source.card_id))
     : report.joint_products?.length ? report.joint_products.every(row => state.targets.includes(row.source.card_id))
     : state.targets.includes(report.basis.target_card_id))
-  const recheck = { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
+  const repairContext = { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
     onAskRepair, reports, openReview: state.openReport, repairModelId: card.check_model_id ?? state.preview?.check_model_id }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
@@ -188,7 +188,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 {!enabled || !included(item.id) ? <p>{uiText("未纳入整卡检查，仍可明确执行单项检查。")}</p> : null}
                 {item.availability === 'unavailable' && <p>{item.reason}</p>}
                 {item.scope_editable && <label>{uiText("检查范围说明")}<Input.TextArea rows={2} maxLength={500} disabled={disabled || running} value={card.scope_notes?.[item.id] || ''} onChange={event => updateScope(item.id, event.currentTarget.value)} /></label>}
-                {previous && <div className="generation-check-item-result"><strong>{uiText("最近检查结果")}</strong><CheckReportDetails report={previous} itemId={item.id} applicability={applicability(previous)} recheck={recheck} />
+                {previous && <div className="generation-check-item-result"><strong>{uiText("最近检查结果")}</strong><CheckReportDetails report={previous} itemId={item.id} applicability={applicability(previous)} repairContext={repairContext} />
                   <Button size="small" variant="quiet" onClick={() => state.openReport(previous.id, item.id)}>{uiText("查看对应报告")}</Button></div>}
               </div>
             </div>
@@ -207,13 +207,9 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     {report ? <>
       <ReportChanges report={report} />
       {reportPending(report) && <Button size="small" loading={cancelling} disabled={disabled || cancelling} onClick={() => void cancel(report.id)}>{uiText("取消本轮检查")}</Button>}
-      {!connected && <p role="status">{uiText("请在连接全部原目标的验收卡中复核。")}</p>}
-      {connected && (!!report.materials?.length || report.content) && <BatchCheck key={report.id} stage="post" original={report} />}
-      {connected && report.product && !report.joint_products?.length && <Button size="small" disabled={!!documentPending}
-        onClick={() => { state.setTargetId(report.basis.target_card_id); state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
-        {uiText("按当前标准重验此产物")}
-      </Button>}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={isPostReport(report) ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} recheck={connected ? recheck : undefined}
+      {!connected && <p role="status">{uiText("请在连接全部原目标的验收卡中重验。")}</p>}
+      {connected && !report.joint_products?.length && <BatchCheck key={report.id} stage={isPostReport(report) ? 'post' : 'pre'} original={report} />}
+      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={isPostReport(report) ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} repairContext={connected ? repairContext : undefined}
         sourceAction={item => <>
           {!isPostReport(report) && state.targets.includes(report.basis.target_card_id) &&
             <Button size="small" variant="quiet" onClick={() => {

@@ -217,7 +217,7 @@ async def test_p03_uses_explicit_object_mapping_and_text_reference_and_keeps_uns
 
 
 @pytest.mark.asyncio
-async def test_p03_recheck_uses_original_image_and_model_after_replacement_and_card_deletion(runtime, image_storage):
+async def test_p03_history_keeps_original_image_after_replacement_and_card_deletion(runtime, image_storage):
     red = await prepare(runtime, image_storage)
     client, url = runtime.client, runtime.url
     checks = (url + f'/checks/check')
@@ -267,25 +267,10 @@ async def test_p03_recheck_uses_original_image_and_model_after_replacement_and_c
             await save_canvas(client, url, document, 3)
             path = path.replace('/checks/check/', '/checks/replacement/')
             response = await client.post(path, json={**body, 'request_id': 'second'})
-            assert response.status_code == 200, response.text
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
-            reviewed, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
-            assert reviewed['basis'] == old['basis'] and retained == old
-            assert reviewed['id'] != old['id'] and reviewed['recheck']['report_id'] == old['id']
-            assert reviewed['results'][0]['observed_media'][0]['file_id'] == 'red'
-            assert len(calls) == 2 and calls[-1]['recheck']['clarification'] == body['clarification']
-
+            assert response.status_code == 404, response.text
             del image_storage['key-red']
-            response = await client.post(path, json={**body, 'request_id': 'third'})
-            assert response.status_code == 200, response.text
-            await worker.tick()
-            await asyncio.gather(*worker.jobs.values())
-            unavailable, _, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
-            result, = unavailable['results']
-            assert result['outcome'] == 'indeterminate' and not result['observed_media']
-            assert '无法读取' in result['message']
-            assert retained == old and len(calls) == 2
+            retained, = (await client.get(url + '/checks/replacement/reports')).json()['data']
+            assert retained == old and len(calls) == 1
         finally:
             worker.text_pool.shutdown(wait=False)
 

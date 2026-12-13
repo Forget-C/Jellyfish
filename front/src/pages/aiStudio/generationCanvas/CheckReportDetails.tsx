@@ -3,8 +3,7 @@ import { useUiText } from '../../../uiText'
 import type { ReactNode } from 'react'
 import type { CanvasCheckBasis, CanvasCheckContent, CanvasCheckMaterial, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
 import { CheckRepairs } from './CheckRepairs'
-import { CheckRecheckForm } from './CheckRecheckForm'
-import type { RecheckContext } from './CheckRecheckForm'
+import type { RepairContext } from './CheckRepairs'
 import { HistoricalCheckProduct } from './HistoricalCheckProduct'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import './checkCard.css'
@@ -53,13 +52,13 @@ export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label:
   </details>
 }
 
-export function CheckReportDetails({ report, applicability, retry, recheck, itemId, models, showContext = !itemId, sourceAction, active }: {
+export function CheckReportDetails({ report, applicability, retry, repairContext, itemId, models, showContext = !itemId, sourceAction, active }: {
   itemId?: string
   models?: ModelRead[]
   report: CanvasCheckReportRead
   applicability?: (item: CanvasCheckItem | undefined) => string
   retry?: (itemId: string) => ReactNode
-  recheck?: RecheckContext
+  repairContext?: RepairContext
   showContext?: boolean
   sourceAction?: (item: CanvasCheckItem) => ReactNode
   active?: boolean
@@ -138,9 +137,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
           </li>)}
         </ul>}
         <small>{result.boundary}</small>
-        {result.outcome !== 'conforming' && <CheckRepairs key={`repairs-${report.id}`} report={report} itemId={result.item_id} recheck={recheck} />}
-        {recheck && report.recheck_item_ids?.includes(result.item_id)
-          && <CheckRecheckForm key={report.id} {...recheck} reportId={report.id} itemId={result.item_id} />}
+        {result.outcome !== 'conforming' && <CheckRepairs key={`repairs-${report.id}`} report={report} itemId={result.item_id} repairContext={repairContext} />}
       </article>
     })}
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>

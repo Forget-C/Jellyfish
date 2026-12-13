@@ -78,7 +78,7 @@ export function CheckArchive({ projectId, canvasId, revision, targetReportId }: 
             {report.executions?.some(execution => (execution.status === 'queued' || execution.status === 'running') && !execution.cancel_requested)
               && <Button size="small" variant="quiet" loading={cancelling === report.id} disabled={!!cancelling}
                 onClick={() => void cancel(report)}>{uiText("取消本轮检查")}</Button>}
-            <p>{uiText("如需复核，请在连接全部原目标的验收卡中打开检查记录。")}</p>
+            <p>{uiText("如需重验，请在连接全部原目标的验收卡中打开检查记录。")}</p>
             <CheckReportDetails report={report} active={open} />
           </div>
         </details>)}
