@@ -442,7 +442,10 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 pytest.fail('提取未完成')
 
             task = await extract(old)
+            late = await client.post(f'http://test/api/v1/film/tasks/{task}/cancel', json={})
+            assert late.raise_for_status().json()['data']['status'] == 'succeeded'
             original = await read()
+            assert original['object_task_ids']['a'] == task and original['object_task_statuses']['a'] == 'succeeded'
             review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
             key = review['items'][0]['candidate']['id']
 
@@ -482,7 +485,13 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert await asyncio.to_thread(started.wait, 5)
             running = (await read())['object_task_ids']['a']
             assert (await stage(new, restored['revision'], task, name='旧候选')).status_code == 409
-            (await client.post(f'http://test/api/v1/film/tasks/{running}/cancel', json={})).raise_for_status()
+            task_path = f'http://test/api/v1/film/tasks/{running}'
+            cancellations = await asyncio.gather(*(client.post(task_path + '/cancel', json={}) for _ in range(2)))
+            for response in cancellations:
+                receipt = response.raise_for_status().json()['data']
+                assert receipt['task_id'] == running and receipt['cancel_requested']
+            intent = (await client.get(task_path + '/status')).raise_for_status().json()['data']
+            assert intent['cancel_requested'] and intent['status'] == 'running'
             rename = {'expected_revision': restored['revision'], 'name': '保留这份修订'}
             (await client.patch(path + '/name', params=query, headers=new, json=rename)).raise_for_status()
             release.set()
@@ -493,6 +502,9 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                     break
                 await asyncio.sleep(.05)
             assert cancelled['object_task_statuses']['a'] == 'cancelled'
+            assert cancelled['object_task_ids']['a'] == running
+            replay = (await client.post(task_path + '/cancel', json={})).raise_for_status().json()['data']
+            assert replay['status'] == 'cancelled' and replay['task_id'] == running
             assert cancelled['candidate_edits'] == restored['candidate_edits']
             assert cancelled['name'] == '保留这份修订'
             (await stage(new, cancelled['revision'], task, name='雨儿新装')).raise_for_status()
