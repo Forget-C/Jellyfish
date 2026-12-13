@@ -225,7 +225,21 @@ async def test_storyboard_first_delivery(monkeypatch):
                         'scenes': [{'id': 'rain', 'title': '下雨', 'span': {'start': 4, 'end': 7}}]}
                 draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
                 revision = draft['revision']
-                (await client.post(path + '/generate', params=query, json={'revision': revision})).raise_for_status()
+                if not index:
+                    object_id = uuid4().hex
+                    manual = {'revision': revision, 'scene_id': 'rain', 'scope': 'object', 'object_action': 'add',
+                              'object_id': object_id, 'object_name': '红伞', 'object_kind': 'prop', 'choices': {object_id: None}}
+                    results = await asyncio.gather(*[client.put(path + '/context', params=query, json=manual) for _ in range(2)])
+                    assert sorted(result.status_code for result in results) == [200, 409]
+                    accepted = next(result.json()['data'] for result in results if result.is_success)
+                    revision = accepted['revision']
+                    assert [item['name'] for item in accepted['contexts']['rain']['objects']] == ['红伞']
+                generate = {'revision': revision, 'request_id': str(uuid4())}
+                queued = (await client.post(path + '/generate', params=query, json=generate)).raise_for_status().json()['data']
+                if not index:
+                    replay = (await client.post(path + '/generate', params=query, json=generate)).raise_for_status().json()['data']
+                    assert replay['canvas_id'] == queued['canvas_id']
+                    assert replay['runs'] == queued['runs']
                 for _ in range(120):
                     await worker.tick()
                     state = (await client.get(path, params=query)).raise_for_status().json()['data']
@@ -342,10 +356,14 @@ async def test_storyboard_first_delivery(monkeypatch):
                     assert replay == first.json()['data']
                     if not index:
                         assert replay == second.json()['data']
+                        assert latest['delivered_tasks'] == {'rain': queued['runs'][0]['task_id']}
+                        assert len(state['contexts']['rain']['objects']) == len(state['runs']) == 1
                     assert replay['canvas_id'] == state['canvas_id']
                     doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
                     assert [card['text'] for card in doc['cards'] if card['type'] == 'content.basis'] == [raw]
                     assert doc['storyboard']['scenes'][0]['task_id'] == run['task_id']
+                    if not index:
+                        assert len(doc['storyboard']['objects']) == len(doc['storyboard']['shots']) == 1
                 else:
                     assert (await client.post(target, params=query, json=payload)).status_code == 409
     finally:
