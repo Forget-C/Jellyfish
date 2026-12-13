@@ -5336,6 +5336,8 @@
   "暂不生成（{{count}} 场）": "Not ready to generate ({{count}} scenes)",
   "补齐后请再次发起": "Start generation again after resolving these issues",
   "旧镜头 · 仅供对照": "Previous shots · For comparison only",
+  "原文与解释": "Source and notes",
+  "本场操作": "Scene actions",
   "更多能力": "More capabilities",
   "{{count}} 字 · 第 {{first}}–{{end}} 字": "{{count}} chars · {{first}}–{{end}}",
   "无承接": "No predecessor",
