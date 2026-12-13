@@ -1,5 +1,6 @@
+import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
+import { EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Tabs } from 'antd'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -40,13 +41,14 @@ type Props = {
   focusId?: string
   lastCard: { current: string | undefined }
   disabled: boolean
-  tools: ReactNode
+  tools: (candidateTask?: string) => ReactNode
+  remove?: (item: AdoptedObject) => void
   adopt?: (items: CrossSceneItem[]) => void
   edit: (target: ReferenceTarget) => void
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit, tools, adopt }: Props) {
+export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit, tools, adopt, remove }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -136,9 +138,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       </Button>}
       {!!filterCount && rows.length > 0 && <Button type="link"
         onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
-      {tools}
-      {adopt && !pending && !adopted.length && !context?.skipped_objects &&
-        <Button disabled={disabled || extracting} onClick={() => adopt([])}>{uiText("跳过对象参考")}</Button>}
+      {tools(pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}
     </div>
     {!objects.length ? uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
       {(filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
@@ -174,6 +174,12 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
             </button>
             <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
               onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
+            {saved && remove && <StoryboardMenu menu={{ items: [
+              { key: 'remove', label: uiText("移除对象"), danger: true, onClick: () => remove(item) },
+            ] }}>
+              <Button type="text" className="storyboard-object-more" disabled={disabled}
+                aria-label={uiText("更多操作：{{name}}", { name: item.name })} icon={<MoreOutlined />} />
+            </StoryboardMenu>}
           </article>
         })}
       </div>
