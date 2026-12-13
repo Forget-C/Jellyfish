@@ -9,5 +9,6 @@ export type CanvasRepairReview = {
     request_id: string;
     check_model_id: string;
     expected_calls: number;
+    confirmed_basis?: (string | null);
     joint_side?: ('left' | 'right' | null);
 };

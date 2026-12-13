@@ -7,11 +7,12 @@ import { Alert, Select } from 'antd'
 import { useUiText } from '../../../uiText'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCheckProduct, CanvasJointChoices, CanvasJointPreview } from '../../../services/generated'
+import type { CanvasJointChoices, CanvasJointPreview } from '../../../services/generated'
 import { useCheckCard } from './CheckCardSession'
 import { historicalProductOptionLabel } from './HistoricalCheckProduct'
 
-const identity = (item: CanvasCheckProduct) => `${item.run_id}:${item.node_id}:${item.position}`
+type JointClip = CanvasJointChoices['products'][number]
+const identity = (item: JointClip) => 'run_id' in item ? `${item.run_id}:${item.node_id}:${item.position}` : JSON.stringify([item.source.card_id, item.file_id])
 
 export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   const uiText = useUiText()
@@ -42,13 +43,13 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
     setChoices(undefined)
     Canvases.canvasJointChoices({ projectId, canvasId, cardId }).then(response => {
       if (current && response.data) setChoices(response.data)
-    }).catch(() => { if (current) setError(uiText("读取历史产物失败")) })
+    }).catch(() => { if (current) setError(uiText("读取当前视频失败")) })
     return () => { current = false }
   }, [projectId, canvasId, cardId, uiText, active, state.savedRevision, checkModelId, refresh])
 
   const suggestions = choices?.segment_order.map(id => available.find(row =>
-    row.source.card_id === id && row.generation_status === 'succeeded')) ?? []
-  const label = (row: CanvasCheckProduct) => `${cardName(row.source.card_id)} · ${historicalProductOptionLabel(row)}`
+    row.source.card_id === id && 'run_id' in row && row.generation_status === 'succeeded')) ?? []
+  const label = (row: JointClip) => `${cardName(row.source.card_id)} · ${historicalProductOptionLabel(row)}`
   const move = (index: number, step: number) => {
     const order = [...selected]
     order.splice(index + step, 0, ...order.splice(index, 1))
@@ -57,7 +58,9 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   const review = async () => {
     setBusy(true)
     setError('')
-    const products = selected.map(({ run_id, node_id, position }) => ({ run_id, node_id, position }))
+    const products = selected.map(row => 'run_id' in row
+      ? { run_id: row.run_id, node_id: row.node_id, position: row.position }
+      : { card_id: row.source.card_id, file_id: row.file_id })
     const options = { projectId, canvasId, cardId }
     try {
       if (!plan) {
@@ -71,6 +74,9 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
           products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
         } })
         if (data) {
+          state.setJoint(false)
+          setSelected([])
+          state.updateSelection({ quality: undefined })
           state.showReport(data)
           state.openReport(data.id)
         }
@@ -86,11 +92,11 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("衔接检查")}>
     <Button size="small" variant="quiet" disabled={busy} onClick={onBack}>{uiText("返回单份产物")}</Button>
     <strong>{uiText("专业质量审看")} · {uiText("衔接检查")}</strong>
-    <p>{uiText("从本卡直连目标中按播放顺序选择至少两份产物，只检查相邻接缝。")}</p>
+    <p>{uiText("请按播放顺序选择至少两份当前视频，只检查相邻接缝。")}</p>
     {error && !missing && <Alert type="warning" showIcon message={error} />}
     {!plan && <>
-      <label>{uiText("添加历史产物")}
-        <Select aria-label={uiText("添加历史产物")} showSearch optionFilterProp="label" value={null}
+      <label>{uiText("添加当前视频")}
+        <Select aria-label={uiText("添加当前视频")} showSearch optionFilterProp="label" value={null}
           disabled={busy} loading={!choices && !error} placeholder={uiText("请选择要检查的具体产物")}
           options={available.filter(row => !selected.some(item => identity(item) === identity(row))).map(row => ({ value: identity(row), label: label(row) }))}
           onChange={key => {
@@ -99,7 +105,7 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
           }} />
       </label>
       {suggestions.length >= 2 && <Button variant="quiet" size="small" disabled={busy || suggestions.some(row => !row)}
-        onClick={() => setSelected(suggestions.filter((row): row is CanvasCheckProduct => !!row))}>{uiText("按制作片段预填")}</Button>}
+        onClick={() => setSelected(suggestions.filter((row): row is JointClip => !!row))}>{uiText("按制作片段预填")}</Button>}
     </>}
     <ol aria-label={uiText("接缝顺序")}>
       {selected.map((row, index) => <li key={identity(row)} className="generation-check-item">

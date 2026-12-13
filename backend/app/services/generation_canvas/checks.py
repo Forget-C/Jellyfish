@@ -303,7 +303,7 @@ class CanvasChecks:
 
     @staticmethod
     def followup_context(canvas, card_id, original, item):
-        """原依据复核和返工复验都要求当前验收卡直接连接问题涉及的全部目标。"""
+        """返工复验要求当前验收卡直接连接问题涉及的全部目标。"""
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
         card = context.cards.get(card_id)
         if not isinstance(card, CheckCard):
@@ -313,8 +313,9 @@ class CanvasChecks:
         if original.joint_products:
             index = original.items.index(item)
             required.update(entry.source.card_id for entry in original.joint_products[index:index + 2])
-        if not (required or {original.basis.target_card_id}).issubset(targets):
-            raise diagnostic('INVALID_CHECK_TARGET', '当前验收卡未连接全部原目标，请核对连线',
+        missing = (required or {original.basis.target_card_id}).difference(targets)
+        if missing:
+            raise diagnostic('INVALID_CHECK_TARGET', f'当前验收卡未连接 {"、".join(sorted(missing))}，请核对连线',
                              {'card_id': card_id, 'report_id': original.id}, status=409, blocks=['check'])
         return context
 

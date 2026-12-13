@@ -274,6 +274,8 @@ export type { CanvasFrameSelection } from './models/CanvasFrameSelection';
 export type { CanvasImageModeCapability } from './models/CanvasImageModeCapability';
 export type { CanvasInputPortDefinition } from './models/CanvasInputPortDefinition';
 export type { CanvasJointChoices } from './models/CanvasJointChoices';
+export type { CanvasJointContent } from './models/CanvasJointContent';
+export type { CanvasJointContentRef } from './models/CanvasJointContentRef';
 export type { CanvasJointPreview } from './models/CanvasJointPreview';
 export type { CanvasJointProduct } from './models/CanvasJointProduct';
 export type { CanvasJointRequest } from './models/CanvasJointRequest';
