@@ -6,6 +6,7 @@ import { useUiText } from '../../../uiText'
 import { ResourceCreateButton } from '../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../assets/components/ResourceEditorDrawer'
 import { buildFileDownloadUrl } from '../assets/utils'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { ObjectAssociationEditor } from './ObjectAssociationEditor'
 
 type Candidate = AdoptedObject
@@ -183,13 +184,14 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   </section>
 }
 
-export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets }: {
+export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets, compact, expired }: {
+  compact?: boolean; expired?: boolean
   projectId: string
   item: Pick<Candidate, 'kind' | 'name' | 'description'>
   assets: AssetSummary[]
   assetId?: string | null
   disabled: boolean
-  onChoose: (id: string | null, resource?: AssetSummary) => void
+  onChoose: (id: string | null, resource?: AssetSummary) => void | Promise<boolean>
   reloadAssets: Props['reloadAssets']
 }) {
   const uiText = useUiText()
@@ -197,19 +199,23 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   const [editor, setEditor] = useState<{ assetId?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
   const trigger = useRef<HTMLElement>()
-  const [same, setSame] = useState(false)
+  const [same, setSame] = useState<boolean>()
+  const [unpictured, setUnpictured] = useState<AssetSummary>()
+  const [failure, setFailure] = useState('')
   useEffect(() => {
     if (!item.name.trim()) { setSame(false); return }
+    setSame(undefined)
     const lookup = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
       entityType: item.kind === 'character' ? 'actor' : item.kind, exactName: item.name, pageSize: 1,
     })
     void lookup.then(({ data }) => setSame(!!data?.pagination.total))
-      .catch(() => { if (!lookup.isCancelled) setSame(false) })
+      .catch(() => { if (!lookup.isCancelled) setSame(undefined) })
     return () => lookup.cancel()
   }, [item.kind, item.name])
   const related = assets.filter(row => row.kind === item.kind)
-  const asset = related.find(row => row.id === assetId)
-  const hasSame = same || related.some(row => row.name === item.name)
+  const asset = unpictured ?? related.find(row => row.id === assetId)
+  const matches = related.filter(row => row.name === item.name)
+  const hasSame = same || matches.length > 0
   const close = () => {
     setPicker(undefined)
     setEditor(undefined)
@@ -223,20 +229,39 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     const fresh = await reloadAssets()
     const resource = fresh.find(row => row.id === id && row.kind === item.kind)
     if (!resource) return false
-    onChoose(id, resource)
-    return true
+    if (compact && !resource.main_image_file_id) {
+      setUnpictured(resource)
+      return true
+    }
+    const result = await onChoose(id, resource)
+    if (result !== false) setUnpictured(undefined)
+    return result !== false
   }
-  return <Space wrap>
-    <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
+  const direct = async (id?: string) => {
+    setFailure('')
+    try {
+      if (id) await attach(id)
+      else if (await onChoose(null) !== false) setUnpictured(undefined)
+    } catch (cause) { setFailure(apiErrorMessage(cause)) }
+  }
+  return <Space wrap size={4}>
+    {!compact && <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
       value={assetId || undefined} placeholder={uiText("不关联项目图片")}
       options={related.map(row => ({ label: row.name, value: row.id }))}
-      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />
-    {hasSame && !asset && <Button disabled={disabled} onClick={() => open('same')}>{uiText("选用同名")}</Button>}
-    <Button disabled={disabled} onClick={() => open('all')}>{asset ? uiText("重新选用") : uiText("选用资源")}</Button>
-    <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
+      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />}
+    {hasSame && !asset && <Button disabled={disabled} onClick={() => compact && same === false && matches.length === 1 ? void direct(matches[0].id) : open('same')}>{uiText("选用同名")}</Button>}
+    <Button disabled={disabled} aria-label={uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}
+      onClick={() => open('all')}>{uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}</Button>
+    {compact && (assetId || unpictured) && <Button disabled={disabled} onClick={() => void direct()}>
+      {uiText(assetId ? "清除关联" : "仅采用文字")}
+    </Button>}
+    {compact && expired && asset?.main_image_file_id && <Button disabled={disabled}
+      onClick={() => void direct(asset.id)}>{uiText("更新参考图")}</Button>}
+    {failure && <Alert type="error" message={failure} />}
+    {!compact && <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
       onCreate={() => setEditor({})} onCreated={attach}>
       <Button disabled={disabled}>{uiText("新建资源")}</Button>
-    </ResourceCreateButton>
+    </ResourceCreateButton>}
     {asset && !asset.main_image_file_id && <Button disabled={disabled} onClick={() => setEditor({ assetId: asset.id })}>
       {uiText("准备图片")}
     </Button>}
@@ -245,6 +270,6 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
       onSave={attach} onClose={close} />}
     {editor && <ResourceEditorDrawer open kind={item.kind} assetId={editor.assetId} projectId={projectId} seed={seed}
       onSaved={async resource => { await attach(resource.id) }}
-      onClose={() => { close(); void reloadAssets() }} />}
+      onClose={() => { close(); void reloadAssets().catch(cause => setFailure(apiErrorMessage(cause))) }} />}
   </Space>
 }
