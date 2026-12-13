@@ -23,7 +23,8 @@ try {
   const source_version = createHash('sha256').update(text).digest('hex')
   await send(studio + '/chapters', { id: 'costume', project_id: project, title: '换装', index: 0, raw_text: text,
     source_explanations: [{ id: 'rain', policy_version: 2, source_version, excerpt: '窗', start: 9, end: 10, text: '窗是旧木窗' }] })
-  await send(path + query, { revision: 0, stage: 'configure', source_version,
+  const desktopId = crypto.randomUUID()
+  for (const draftId of [desktopId, id]) await send(path.replace(id, draftId) + query, { revision: 0, stage: 'configure', source_version,
     scenes: [{ id: 'a', title: '甲组' + 'LongSceneName'.repeat(6), span: { start: 0, end: 6 } },
       { id: 'b', title: '乙组', span: { start: 6, end: text.length } }] }, 'PUT')
   const save = async data => send(path + '/context' + query, { revision: (await read()).revision, scene_id: 'b', ...data }, 'PUT')
@@ -42,6 +43,32 @@ try {
   const drawer = page.getByRole('dialog', { name: /生成分镜/ })
   const snapshot = name => page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
   const scenes = drawer.getByRole('navigation', { name: '场次范围' })
+  const desktop = await device({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  await desktop.goto(url.replace(id, desktopId) + '&step=configure&scene=a')
+  const tools = desktop.getByRole('toolbar', { name: '本场操作' })
+  await tools.waitFor()
+  const measure = async name => desktop.getByRole('button', { name, exact: true }).evaluate(el =>
+    [el.offsetHeight, getComputedStyle(el).fontSize, getComputedStyle(el).paddingInlineStart])
+  assert.deepEqual(await measure('原文与解释'), [28, '13px', '8px'])
+  assert.deepEqual(await measure('分镜配置'), [32, '13px', '12px'])
+  assert.deepEqual(await measure('批量提取对象'), [24, '12px', '6px'])
+  for (const width of [1920, 1440, 1366, 1024, 390, 375]) {
+    await desktop.setViewportSize({ width, height: width === 1920 ? 1080 : 768 })
+    await desktop.screenshot({ path: join(output, 'scene-' + width + '.png'), animations: 'disabled' })
+    const number = tools.getByText('1', { exact: true })
+    assert.ok(await number.isVisible(), '场次序号 ' + width)
+    const buttons = tools.getByRole('button')
+    for (const box of await buttons.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))) {
+      const frame = await tools.boundingBox()
+      assert.ok(Math.abs(box.y + box.height / 2 - frame.y - frame.height / 2) <= 1, JSON.stringify({ box, frame, width }))
+    }
+    if (width <= 390) {
+      await tools.getByRole('button', { name: '本场操作' }).press('Enter')
+      await desktop.getByRole('menuitem', { name: '生成本场分镜' }).waitFor()
+      await desktop.keyboard.press('Escape')
+    }
+  }
+  await desktop.close()
   const sizes = [[1440, 900], [1366, 768], [1024, 440], [768, 760], [767, 760], [390, 844], [375, 768]]
   const geometry = async (start, width, height) => {
     await page.setViewportSize({ width, height })
@@ -120,7 +147,7 @@ try {
       if (size[0] === 1440) {
         await snapshot('desktop-' + theme)
         const batch = await button('批量提取对象').boundingBox()
-        assert.equal(batch.height, 24)
+        assert.equal(batch.height, 36)
         const all = await drawer.getByRole('checkbox', { name: '全选' }).boundingBox()
         assert.ok(Math.abs(batch.y + batch.height / 2 - all.y - all.height / 2) < 2)
       }
@@ -171,10 +198,15 @@ try {
   await button('拍摄解释').tap()
   await button('编辑本场补充').tap()
   await page.getByLabel('本场补充', { exact: true }).fill('窗前静候')
-  assert.ok(await button('生成本场分镜').isDisabled())
+  const generate = page.getByRole('menuitem', { name: '生成本场分镜' })
+  await button('本场操作').tap()
+  assert.ok(await generate.isDisabled())
+  await page.keyboard.press('Escape')
+  await generate.waitFor({ state: 'hidden' })
   await button('保存本场补充').tap()
   await page.getByText('窗前静候', { exact: true }).waitFor()
-  await button('生成本场分镜').tap()
+  await button('本场操作').tap()
+  await generate.tap()
   const progress = drawer.locator('.storyboard-sidebar')
   const selector = drawer.getByRole('combobox', { name: '查看场次' })
   await selector.waitFor()
