@@ -1,3 +1,4 @@
+import { useSceneContinuity } from './useSceneContinuity'
 import { useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
 import { useStoryboardImpact } from './useStoryboardImpact'
@@ -214,7 +215,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     const affected = initial.scenes.filter(old => !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
     const { ids, message } = lostCandidates(values)
-    if (!await confirmImpact(affected.map(item => item.id), undefined, gaps.length ? '' : message)) return
+    if (!await confirmImpact(affected.map(item => item.id), undefined, gaps.length ? '' : message, values)) return
     setSaving(true)
     setError('')
     try {
@@ -248,6 +249,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const reason = span || edit ? uiText("请先完成或取消当前操作") : invalid ? uiText(invalid) : ''
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
   const locked = saving || readOnly
+  const continuity = useSceneContinuity(scenes, locked || !valid, setScenes, initial.scenes)
   const impact = (proposal: DraftRead['scenes']) => {
     const kept = new Set<string>()
     const dependent: string[] = []
@@ -400,6 +402,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </div>}
             {scenes.map((scene, i) => <article key={scene.id} id={'division-row-' + scene.id}
               aria-label={uiText("场次 {{n}}", { n: i + 1 })} data-active={focus === scene.id}>
+              {continuity.node(scene, i)}
               {renaming === scene.id ? (
                 <Input autoFocus disabled={locked} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
                   onBlur={event => {
@@ -414,19 +417,20 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               ) : (
                 <button type="button" className="storyboard-scene-link" aria-pressed={focus === scene.id}
                   aria-label={uiText("定位场次 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(scene.span, scene.id)}>
-                  <strong>{i + 1}</strong>
                   <b title={scene.title}>{scene.title}</b>
                   <small>{uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
                   <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
                 </button>
               )}
               <Dropdown trigger={['click']} disabled={locked || !valid} menu={{ items: [
+                continuity.menu(scene),
                 { key: 'rename', label: uiText("编辑场次名称") },
                 { key: 'range', label: uiText("调整范围") },
                 { key: 'split', label: uiText("拆分场次") },
                 { key: 'merge', label: uiText("与后场合并"), disabled: !scenes[i + 1] },
                 { key: 'remove', label: uiText("移除场次"), danger: true },
               ], onClick: ({ key }) => {
+                if (key === 'continuity') return
                 if (key === 'rename') setRenaming(scene.id)
                 else setEdit({ action: key as RangeEdit['action'], index: i, selection: span })
               } }}>
@@ -436,6 +440,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           </div>
         </section>
       </div>
+      {continuity.panel}
       {edit && <StoryboardRangeReview readOnly={readOnly} scenes={scenes} raw={initial.raw_text} edit={edit} onCancel={() => setEdit(undefined)}
         onApply={values => {
           persist(values)
