@@ -78,6 +78,18 @@ try {
       assert.equal(await row(index + 1).textContent(), '')
       if (index < 14) assert.equal(await row(index + 2).textContent(), '第' + (index + 1) + '处动作')
       await dialog.getByText('启用 12 条 · 共 15 条').waitFor()
+      if (index === 7) {
+        await row(8).fill('保存中的要求')
+        const before = await list.evaluate(node => node.scrollTop)
+        for (const name of ['产物验收', '检查记录', '验收要求']) {
+          await dialog.getByRole('tab', { name }).click()
+        }
+        assert.equal(await row(8).textContent(), '保存中的要求')
+        assert.equal(await list.evaluate(node => node.scrollTop), before)
+        await row(8).focus()
+        assert.ok(await row(8).evaluate(node => node.contains(document.activeElement)))
+        await row(8).fill('')
+      }
       await remove(index + 1).click()
       assert.equal(await row(15).count(), 0)
     }

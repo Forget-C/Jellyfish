@@ -25,7 +25,7 @@ function usableSingle(rows: CanvasBatchEntry[]) {
 }
 
 function selectionIdentity(row: CanvasBatchEntry) {
-  return JSON.stringify([row.target_card_id, row.product, row.content, row.materials, row.check_model_id,
+  return JSON.stringify([row.target_card_id, row.product, row.content, row.materials,
     row.items?.filter(item => item.enabled).map(item => [item.id, item.requirement]), row.estimated_calls])
 }
 
@@ -71,13 +71,16 @@ export function BatchCheck({ stage, original, onClose }: { onClose?: () => void;
     const singles = new Set(next.filter(row => !row.materials?.length).flatMap(materialKeys))
     setCompletedGroups(next.filter(row => materialKeys(row).some(source => !singles.has(source))).map(row => row.key))
   }
-  const preview = async (refresh = false, mode?: Quality) => {
+  const previewSerial = useRef(0)
+  const preview = async (refresh = false, mode?: Quality, conflict = false) => {
+    const serial = ++previewSerial.current
     const switching = quality !== mode
     setOpen(true); setBusy(true); setReports(undefined)
     setError('')
     if (!refresh && !switching) { setEntries([]); setKeys([]); setItems({}); setCompletedGroups([]) }
     try {
       const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage, quality: mode })
+      if (previewSerial.current !== serial) return
       const rows = (response.data || []).filter(row => {
         if (!original) return true
         if (original.product) return original.product.source.card_id === row.product?.source.card_id
@@ -98,22 +101,24 @@ export function BatchCheck({ stage, original, onClose }: { onClose?: () => void;
         setKeys(active.length || selected.length ? active.map(row => row.key) : usableSingle(rows))
         return
       }
-      const previous = new Map(selected.map(row => [selectionIdentity(row), items[row.key]]))
+      const previous = new Map(selected.map(row => [selectionIdentity(row), row.key]))
       const usable = rows.filter(row => !row.reason)
       const single = usableSingle(rows).length > 0
-      const kept = usable.filter(row => refresh ? previous.has(selectionIdentity(row)) : single)
+      const kept = refresh ? rows.filter(row => previous.has(selectionIdentity(row))) : single ? usable : []
       setKeys(kept.map(row => row.key))
       if (refresh) {
-        setCompletedGroups(completedGroups.filter(key => kept.some(row => row.key === key)))
-        setItems(Object.fromEntries(kept.map(row => [row.key, previous.get(selectionIdentity(row)) || ''])))
+        const oldKey = (row: CanvasBatchEntry) => previous.get(selectionIdentity(row))!
+        setCompletedGroups(kept.filter(row => completedGroups.includes(oldKey(row))).map(row => row.key))
+        setItems(Object.fromEntries(kept.map(row => [row.key, items[oldKey(row)] || ''])))
         const removed = selected.filter(old => !kept.some(row => selectionIdentity(row) === selectionIdentity(old)))
         const targets = removed.map(row => row.materials?.map(material => material.token).join(' · ')
           || (row.product && historicalProductOptionLabel(row.product)) || state.cardName(row.target_card_id))
-        setError([t("检查依据已变，请核对更新后的内容再重查"), ...targets].join(' · '))
+        if (conflict || removed.length) setError([t("检查依据已变，请核对更新后的内容再重查"), ...targets].join(' · '))
       }
     } catch {
+      if (previewSerial.current !== serial) return
       setEntries([]); setKeys([]); setError(t("读取检查依据或报告失败，请重试"))
-    } finally { setBusy(false) }
+    } finally { if (previewSerial.current === serial) setBusy(false) }
   }
   const submit = async () => {
     if (busy || submitting.current || !selected.length || missing.size || unavailable || reports) return
@@ -130,18 +135,20 @@ export function BatchCheck({ stage, original, onClose }: { onClose?: () => void;
     } catch (issue) {
       if (issue instanceof ApiError && issue.status === 409) {
         setError(t("检查依据已变，请核对更新后的内容再重查"))
-        await preview(true, quality)
+        await preview(true, quality, true)
       } else {
         setError(t("本次检查未完成，历史报告保留"))
         state.refresh()
       }
     } finally { submitting.current = false; setBusy(false) }
   }
-  const load = useRef(preview)
-  load.current = preview
+  const load = useRef<() => void>()
+  load.current = () => {
+    if (!reports && !submitting.current) void preview(entries.length > 0, quality)
+  }
   const inline = !original
   useEffect(() => {
-    if (inline) void load.current()
+    if (inline) load.current?.()
   }, [inline, stage, checkModelId, state.savedRevision])
   const close = () => {
     if (busy) return
