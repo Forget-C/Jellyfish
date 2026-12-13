@@ -145,8 +145,11 @@ class CanvasPlanningTools:
                                  mode='json', include={'source', 'file_id', 'text', 'modality'}))
                                          for index, output in enumerate(node.outputs)]}
                             for run in reversed(snapshot.runs) for node in run.nodes if node.card_id == card['id']]
+                    card = {**card, 'recent_runs': runs[:3]}
+                if (snapshot and options.include_history and card['id'] in self.context.target_card_ids
+                        and (card['type'].startswith('model.') or card['type'] == 'review.check')):
                     reports = await CanvasChecks(db, self.project_id).reports(self.canvas_id, card['id'])
-                    card = {**card, 'recent_runs': runs[:3], 'recent_reports': [
+                    card = {**card, 'recent_reports': [
                         {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
                          'position': report.product.position if report.product else None,
                          'checks': [item.label for item in report.items], 'results': [item.model_dump(include={'outcome', 'message', 'boundary'})

@@ -8,17 +8,18 @@ from pydantic import StringConstraints
 
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.generation_canvas import CanvasCheckReport
-from app.schemas.canvas_checks import CanvasBatchRun, CanvasCheckRequest, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
+from app.schemas.canvas_checks import CanvasBatchRun, CanvasCheckRequest, CanvasJointContent, CanvasJointContentRef, CanvasJointProduct, CanvasJointRequest, CanvasJointRun, CanvasQualityCategory
 from app.schemas.generation_canvas import AcceptanceRequirement, CanvasDocument, CanvasSave, CheckCard
 from app.services.generation_canvas.checks import CanvasChecks, public_check_basis
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.joint_checks import CanvasJointChecks
-from app.services.generation_canvas.post_checks import QUALITY_REVIEW, CanvasPostChecks
+from app.services.generation_canvas.post_checks import CanvasPostChecks
 from app.services.generation_canvas.runs import canvas_check_runs
 from app.services.generation_canvas.assistant_targets import explicit_generation_quantity
 
-_QUALITY = '仅提出有依据的专业风险和改进建议。核查穿帮、动作自然度、画面异常或文字前后不一致'
+_Material = CanvasJointProduct | CanvasJointContentRef | str
+_QUALITY = {'consistency': '文字一致性', 'artifacts': '画面异常', 'continuity': '穿帮', 'motion': '动作自然度'}
 _METHODS = {'text': '文字', 'image': '图片', 'video_sequence': '连续视频画面', 'video_frame': '视频静帧，不含音轨', 'video_mixed': '混合视频观察', 'materials': '按顺序联合观察'}
 
 
@@ -28,7 +29,7 @@ def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, 
         return '请指定完整的运行、节点和从零开始的输出位置。'
     if joint and (product or quality or focus):
         return '镜头衔接检查请仅指定验收卡和验收模型。'
-    if (quality and (focus or not product)) or (product and not (focus or quality)):
+    if (quality and focus) or (product and not (focus or quality)):
         return '请指定单次要求，或为一个具体产物选择专业审看。'
     if not any(card['id'] == card_id and card['type'] == 'review.check' for card in context.cards
                if card['id'] in context.target_card_ids):
@@ -37,6 +38,13 @@ def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, 
 
 
 def _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
+    if re.search(r'(?:原依据|原始依据|旧依据|历史产物|旧版本|旧报告|历史报告).*(?:复核|重验|复查|验收)|(?:复核|重验|复查|验收).*(?:旧报告|历史报告|旧版本|历史产物)', user):
+        return '请查看旧报告，当前不支持按原依据复核。如需重验，请重新确认当前材料和要求。'
+    if quality and not any(word in user.replace('文本一致性', '文字一致性')
+                           for word in ('专业审看', '专业质量审看', _QUALITY[quality])):
+        return '请明确是否进行专业审看及具体方式，未提交验收。'
+    if joint and '衔接' not in user:
+        return '请明确是否进行衔接检查，未提交验收。'
     if explicit_generation_quantity(user):
         return '请等待生成完成，核对实际结果后再确认验收。'
     if re.search(r'只(?:分析|建议|准备|讨论)|不(?:要|用|必)?(?:执行|提交|验收)|暂不', user):
@@ -51,16 +59,24 @@ def assistant_check_tool(planning, turn_id, checkpoint):
     @tool(return_direct=True)
     async def request_canvas_check(runtime: ToolRuntime, card_id: str,
                                    focus: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None,
-                                   quality: bool = False, run_id: str | None = None, node_id: str | None = None,
+                                   quality: CanvasQualityCategory | None = None, run_id: str | None = None, node_id: str | None = None,
                                    position: int | None = None, joint: bool = False,
                                    check_model_id: str | None = None, target_card_id: str | None = None,
                                    stage: Literal['pre', 'post'] = 'pre', keys: list[str] | None = None,
-                                   material_tokens: list[str] | None = None) -> str:
-        """选择真实验收卡。常规检查传 stage 和 check_plans 中按顺序选择的 keys。限定多材料要求的范围时用 material_tokens 传所选材料 token。专项填 focus 和 target_card_id，产物需运行、节点、位置。专业审看用 quality，衔接用 joint。"""
+                                   material_tokens: list[str] | None = None, materials: list[_Material] | None = None) -> str:
+        """选择真实验收卡。常规检查传 stage 和 check_plans 中按顺序选择的 keys。限定多材料要求的范围时用 material_tokens 传所选材料 token。专项填 focus 和 target_card_id，产物需运行、节点、位置。专业审看用 quality，衔接用 joint。materials 按顺序指定产物运行节点位置、内容卡和文件，纯文本内容卡只填卡 ID。"""
         user = planning.planner.user_request.strip()
         context = planning.context
         if reason := _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
             return reason
+        if materials is not None and (not materials or not (joint or quality) or run_id or target_card_id):
+            return '请明确指定本次专项审看的有序材料，勿混用单个目标。'
+        if (joint or quality) and (material_tokens is not None or target_card_id):
+            return '请按顺序指定本次审看的全部材料。'
+        if quality and not materials:
+            if run_id is None:
+                return '请指定本次审看的当前材料。'
+            materials = [CanvasJointProduct(run_id=run_id, node_id=node_id, position=position)]
         canvas_id = planning.canvas_id
         async with planning.sessions() as db:
             checks = CanvasChecks(db, planning.project_id)
@@ -87,12 +103,12 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                     if check_model_id != effective.check_model_id:
                         return await _confirm_model(checks, canvas, saved, card, check_model_id, report_id)
                 if joint:
-                    result = await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
-                elif focus or quality:
-                    result = await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
+                    result = await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id, materials)
+                elif focus:
+                    result = await _review(checks, canvas, card_id, report_id, receipt, focus,
                                            run_id, node_id, position, check_model_id, target_card_id)
                 else:
-                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens)
+                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens, quality, materials)
                 await db.commit()
                 return result
             except CanvasDomainError as error:
@@ -118,12 +134,11 @@ async def _confirm_model(checks, canvas, saved, card, model_id, request_id):
     return '已保存验收模型，请刷新画布后重新核对验收计划。本次未提交验收。'
 
 
-async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, run_id, node_id, position, check_model_id, target_card_id):
+async def _review(checks, canvas, card_id, report_id, receipt, focus, run_id, node_id, position, check_model_id, target_card_id):
     canvas_id = canvas.id
     product = run_id is not None
-    standard = AcceptanceRequirement(id=report_id, content=_QUALITY if quality else focus,
-        stage='post' if product else 'pre', source=QUALITY_REVIEW if quality else '本次专项',
-        importance='advisory' if quality else 'required')
+    standard = AcceptanceRequirement(id=report_id, content=focus,
+        stage='post' if product else 'pre', source='本次专项', importance='required')
     if product:
         service = CanvasPostChecks(checks.db, checks.project_id)
         card, preview, observations, model = await service._prepare(
@@ -166,25 +181,33 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
     return receipt
 
 
-async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id):
+async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id, materials):
     service = CanvasJointChecks(checks.db, checks.project_id)
-    choices = await service.choices(canvas_id, card_id)
-    if len(choices.segment_order) < 2:
-        return '当前镜头没有可预填的连续片段，请在验收卡的专业质量审看中手动选择产物。'
-    products = [next(row for row in choices.products if row.source.card_id == key) for key in choices.segment_order]
-    refs = [CanvasJointProduct(run_id=row.run_id, node_id=row.node_id, position=row.position) for row in products]
+    if materials is None:
+        choices = await service.choices(canvas_id, card_id)
+        if len(choices.segment_order) < 2:
+            return '当前镜头没有完整的连续片段，请按顺序指定至少两份当前视频。'
+        materials = []
+        for key in choices.segment_order:
+            candidates = [row for row in choices.products if row.source.card_id == key]
+            if len(candidates) != 1:
+                return '请明确选择每份视频的输出位置。'
+            row, = candidates
+            materials.append(CanvasJointProduct(run_id=row.run_id, node_id=row.node_id, position=row.position))
+    if len(materials) < 2 or any(isinstance(ref, str) for ref in materials):
+        return '衔接检查至少需要两份当前视频，请核对顺序。'
     preview = await service.preview_joint(canvas_id, card_id, CanvasJointRequest(
-        products=refs, check_model_id=check_model_id))
+        products=materials, check_model_id=check_model_id))
     if preview.reason:
         return preview.reason
-    order = ' → '.join(f'{row.source.card_id}（修订 {row.revision}，运行 {row.run_id}，位置 {row.position + 1}）'
-                       for row in products)
-    answer = interrupt({'text': f'衔接检查顺序 {order}。{preview.scope}验收模型 {preview.check_model_name}，'
-                                f'预计调用 {preview.estimated_calls} 次。可在验收卡的专业质量审看中调整顺序和版本。是否提交？',
+    order = ' → '.join(f'{row.source.card_id} 文件 {row.file_id}' if isinstance(row, CanvasJointContent)
+                       else _describe_product(row) for row in preview.products)
+    answer = interrupt({'text': f'验收卡 {card_id} · 产物验收 · 衔接检查顺序 {order}。{preview.scope}验收模型 {preview.check_model_name}，'
+                                f'预计调用 {preview.estimated_calls} 次。可在验收卡中调整顺序。是否提交？',
                         'options': ['确认衔接检查', '暂不验收'], 'check_signature': preview.basis_hash})
     if answer != {'answer': '确认衔接检查', 'check_signature': preview.basis_hash}:
         return '未确认当前衔接检查范围，未提交任务。'
-    await service.run_joint(canvas_id, card_id, CanvasJointRun(request_id=report_id, products=refs, check_model_id=check_model_id,
+    await service.run_joint(canvas_id, card_id, CanvasJointRun(request_id=report_id, products=materials, check_model_id=check_model_id,
         basis_hash=preview.basis_hash, expected_calls=preview.estimated_calls), report_id=report_id)
     return receipt
 
@@ -217,9 +240,29 @@ def describe_entry(row):
     return ' · '.join(filter(None, (target, method, items)))
 
 
-async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens):
+async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens, quality, materials):
     runs = canvas_check_runs(checks.db, checks.project_id)
-    available = await runs.preview_batch(canvas.id, card_id, stage, check_model_id)
+    if quality:
+        stage = 'post'
+    available = await runs.preview_batch(canvas.id, card_id, stage, check_model_id, quality=quality)
+    if quality:
+        candidates = {}
+        for row in available:
+            if row.product:
+                ref = CanvasJointProduct(run_id=row.product.run_id, node_id=row.product.node_id, position=row.product.position)
+            elif row.content:
+                ref = CanvasJointContentRef(card_id=row.target_card_id, file_id=row.content.file_id) if row.content.file_id else row.target_card_id
+            else:
+                continue
+            candidates[ref] = row
+        keys = []
+        for ref in materials:
+            row = candidates.get(ref)
+            if not row:
+                return '请重新选择当前直连材料，历史结果或失效位置不能参加审看。'
+            if row.reason:
+                return f'{row.target_card_id}：{row.reason}'
+            keys.append(row.key)
     by_key = {row.key: row for row in available if not row.reason and row.basis}
     if not keys or len(set(keys)) != len(keys) or not set(keys).issubset(by_key):
         return '请选择当前验收卡可用的验收计划，材料或配置变化后需重新核对。'
@@ -248,7 +291,9 @@ async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_i
     if calls and not model:
         return reason
     method = f'验收模型 {model.model_name}' if calls else '仅执行确定性规则，无需验收模型'
-    body = CanvasBatchRun(request_id=request_id, stage=stage, keys=keys, expected_calls=calls, check_model_id=check_model_id)
+    body = CanvasBatchRun(request_id=request_id, stage=stage, keys=keys, quality=quality, expected_calls=calls, check_model_id=check_model_id)
+    if quality:
+        method = f'专业审看 · {_QUALITY[quality]} · {len(rows)} 份材料 · {method}'
     summary = ('验收卡 ' + card_id + ' · ' + ('生成前检查' if stage == 'pre' else '产物验收') + ' · '
                + '；'.join(map(describe_entry, rows)) + f'。{method}，预计调用 {calls} 次。')
     command = (rf'(?:请|帮我)?(?:使用|用)验收卡\s*{re.escape(card_id)}\s*按(?:已有|当前|现有)配置'

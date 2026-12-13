@@ -189,10 +189,12 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 db.add(ModelSettings(id=1, default_text_model_id='joint', default_check_model_id='joint'))
             original_send = httpx.AsyncClient.send
 
+            arguments = {'card_id': 'review', 'joint': True, 'materials': [
+                {key: product[key] for key in ('run_id', 'node_id', 'position')} for product in (current, other)]}
+
             async def reply(http, request, **kwargs):
                 if request.url.host != 'vision.test':
                     return await original_send(http, request, **kwargs)
-                arguments = {'card_id': 'review', 'joint': True}
                 message = {'role': 'assistant', 'tool_calls': [{'id': 'order', 'type': 'function',
                     'function': {'name': 'request_canvas_check', 'arguments': json.dumps(arguments)}}]}
                 return httpx.Response(200, request=request, json={'id': 'proposal', 'object': 'chat.completion',
@@ -202,11 +204,11 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             with monkeypatch.context() as chat:
                 chat.setattr(httpx.AsyncClient, 'send', reply)
                 saved = (await client.get(url)).json()['data']
-                proposal = await observe_canvas_turn(client, url, json={'request_id': 'order', 'text': '按镜头制作片段衔接检查',
+                proposal = await observe_canvas_turn(client, url, json={'request_id': 'order', 'text': '按 a 然后 b 的顺序衔接检查',
                     'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'canvas'}})
                 assert proposal.event['type'] == 'question.asked', proposal.detail
                 question = proposal.detail['question']
-                assert question['text'].index(versions[1]) < question['text'].index(versions[2])
+                assert question['text'].index(versions[2]) < question['text'].index(versions[1])
                 assert versions[0] not in question['text']
                 answered = await client.post(session + '/turns/order/answer', json={
                     'question_id': question['id'], 'answer': '确认衔接检查'})
@@ -214,7 +216,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 done = await wait_for_chat_event(client, session, 'order', 'turn.completed', 'turn.interrupted')
                 assert done['type'] == 'turn.completed', done
             queued = (await client.get(url + '/checks/review/reports')).json()['data'][0]
-            assert queued['joint_products'] == [other, current] and queued['id'] in done['detail']['reply']
+            assert queued['joint_products'] == [current, other] and queued['id'] in done['detail']['reply']
             assert len(calls) == 5
 
             # 调整制作不改历史证据。转走后不再用旧片段或备选补齐。
@@ -241,6 +243,13 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert (await client.post(endpoint + '/preview', json=request)).status_code == 409
             assert (await client.post(endpoint + '/runs', json={**approved, 'request_id': 'old'})).status_code == 409
             saved = (await client.get(url)).json()['data']
+            with monkeypatch.context() as chat:
+                chat.setattr(httpx.AsyncClient, 'send', reply)
+                arguments['materials'] = selected
+                denied = await observe_canvas_turn(client, url, json={'request_id': 'stale', 'text': '检查两段视频的衔接',
+                    'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'canvas'}})
+                assert denied.event['type'] == 'turn.completed' and '视频已更新' in denied.detail['reply'], denied.detail
+            assert (await client.get(url + '/checks/review/reports')).json()['data'][0]['id'] == queued['id']
             document['cards'].extend([{'id': 'clip', 'type': 'content.video', 'file_id': old['file_id']},
                                       {'id': 'note', 'type': 'content.text', 'text': '参考'}])
             for key in ('clip', 'note'):
