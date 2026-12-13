@@ -214,6 +214,7 @@ try {
   await scope.press('Enter')
   assert.equal(await scope.getAttribute('aria-expanded'), 'true')
   await button('原文与解释').tap()
+  await button('拍摄解释').tap()
   const note = flow.getByLabel('本场补充', { exact: true })
   const saveBasis = button('保存本场补充')
 
@@ -231,6 +232,7 @@ try {
   await text.press('Shift+ArrowRight')
   assert.deepEqual(await text.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), ['🌧雨。', 0, 2])
   await button('确定选段').tap()
+  await flow.getByLabel('解释内容').and(page.locator(':focus')).waitFor()
   await flow.getByLabel('解释内容').fill('本场首字')
   await button('取消编辑').tap()
   await review.tap()
@@ -246,6 +248,7 @@ try {
   assert.equal(await scope.getAttribute('aria-expanded'), 'true')
   await page.reload()
   await button('原文与解释').tap()
+  await button('拍摄解释').tap()
   await review.press('Enter')
   assert.equal(await note.inputValue(), '机位保持不动')
   await page.setViewportSize({ width: 1366, height: 768 })

@@ -383,6 +383,7 @@ try {
       return after
     }
     await button('原文与解释').click()
+    await button('拍摄解释').click()
     const pendingNotes = await editLighting('自然光偏冷')
     await editNote.click()
     await note.fill('停在门前')

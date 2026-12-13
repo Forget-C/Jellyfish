@@ -20,7 +20,7 @@ try {
     id: 's' + i, title, selected: true, span: { start: i * 3, end: i * 3 + 3 },
   }))
   await request(path, 'PUT', { revision: 0, stage: 'configure', scenes, source_version: createHash('sha256').update(raw).digest('hex') })
-  const page = await device()
+  const page = await device({ viewport: { width: 1440, height: 900 } })
   page.on('pageerror', error => console.error(error.message))
   page.setDefaultTimeout(10000)
   const button = name => page.getByRole('button', { name, exact: true })

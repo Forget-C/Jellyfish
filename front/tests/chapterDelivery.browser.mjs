@@ -1696,6 +1696,7 @@ try {
     const fullSource = page.getByRole('region', { name: '原文正文' })
     assert.equal(await fullSource.textContent(), groups[0])
     assert.ok(await fullSource.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await button('拍摄解释').click()
     await button('编辑本场补充').click()
     const longNote = '现场使用柔光。'.repeat(50)
     await page.getByLabel('本场补充', { exact: true }).fill(longNote)

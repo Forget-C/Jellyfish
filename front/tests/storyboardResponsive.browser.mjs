@@ -102,7 +102,19 @@ try {
       assert.equal(await drawer.getByRole('heading', { name: '场次原文' }).count(), 0)
       assert.ok((await button('查看小玉详情').boundingBox()).y < size[1])
       await button('原文与解释').click()
-      await drawer.getByRole('heading', { name: '场次原文' }).waitFor()
+      const reader = drawer.getByRole('region', { name: '原文正文' })
+      const explanations = drawer.getByRole('region', { name: '解释列表' })
+      await reader.waitFor()
+      const available = await reader.evaluate(el => el.closest('.storyboard-scene-overview').clientWidth)
+      assert.equal(await explanations.isVisible(), available >= 760)
+      if (available < 760) {
+        await button('拍摄解释').tap()
+        await explanations.waitFor()
+        assert.ok(!await reader.isVisible())
+        assert.ok(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth))
+        await button('原文').press('Enter')
+        await reader.waitFor()
+      }
       await button('返回对象').click()
       assert.equal((await read()).runs.length, 0)
       if (size[0] === 1440) {
@@ -156,6 +168,7 @@ try {
   const control = async data => assert.ok((await page.request.post(controls, { data })).ok())
   await control({ storyboard_release: 10, storyboard_review_release: 0, storyboard_review_fail_on: 1 })
   await button('原文与解释').tap()
+  await button('拍摄解释').tap()
   await button('编辑本场补充').tap()
   await page.getByLabel('本场补充', { exact: true }).fill('窗前静候')
   assert.ok(await button('生成本场分镜').isDisabled())

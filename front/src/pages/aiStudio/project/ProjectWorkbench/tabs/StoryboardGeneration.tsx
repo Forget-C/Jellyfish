@@ -178,7 +178,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     focusAfterEdit.current = undefined
     const trigger = key === 'supplement' ? noteTrigger.current
       : document.getElementById(key) ?? manageTrigger.current
-    trigger?.focus({ preventScroll: key !== 'supplement' })
+    requestAnimationFrame(() => trigger?.focus({ preventScroll: key !== 'supplement' }))
   }, [busy, sharedNotes, supplement])
   const closeNote = () => {
     if (supplement !== undefined) focusAfterEdit.current = 'supplement'
