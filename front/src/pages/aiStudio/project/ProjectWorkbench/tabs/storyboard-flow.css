@@ -103,24 +103,23 @@
   background: var(--app-surface, #fff);
   border-bottom: 1px solid var(--app-border, #e4e8ef);
 }
-.storyboard-scene-tools h3 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-scene-tools h3 { display: flex; gap: 4px; flex: 1; min-width: 2em; white-space: nowrap; }
+.storyboard-scene-tools h3 span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-scene-tools section { display: flex; min-width: 0; }
 .storyboard-scene-tools section > .ant-btn:first-child { min-width: 0; max-width: 192px; }
 .storyboard-scene-tools section > .ant-btn:first-child span { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-scene-tools .ant-btn { padding-inline: 8px; font-size: 13px; }
-.storyboard-scene-tools .storyboard-scene-more { display: none; }
+.storyboard-scene-tools > span:has(.storyboard-scene-more) { display: none; }
 .storyboard-scene-overview > .storyboard-scene-tools + section { margin-top: 0; border-top: 0; padding-top: 12px; }
 @container scene-tools (width < 520px) {
   .storyboard-scene-tools section > .ant-btn:first-child { max-width: 120px; }
   .storyboard-scene-toggle > span:not(.ant-btn-icon) { display: none; }
 }
-@container scene-tools (width < 304px) {
+@container scene-tools (width < 430px) {
   .storyboard-scene-tools .storyboard-scene-generate { display: none; }
-  .storyboard-scene-tools .storyboard-scene-more { display: inline-flex; }
+  .storyboard-scene-tools > span:has(.storyboard-scene-more) { display: inline-flex; }
 }
-@media (max-width: 767px) {
-  .storyboard-scene-tools h3 { display: none; }
-}
+
 .storyboard-scene-overview :is(h3, h4) { font-size: 14px; font-weight: 600; margin: 0; }
 .storyboard-scene-overview h4 { margin-bottom: 8px; }
 .storyboard-scene-overview small { color: var(--app-text-secondary); font-size: 12px; }
@@ -482,6 +481,38 @@
   font-size: 12px;
 }
 
+#storyboard-config:has(.storyboard-range) .storyboard-steps { gap: 8px; }
+#storyboard-config:has(.storyboard-range) .resource-editor-page-actions {
+  --operation-height: 32px;
+  --operation-padding: 12px;
+  --operation-icon: 16px;
+}
+.storyboard-scene-tools { --operation-height: 28px; --operation-padding: 8px; }
+:is(.storyboard-range-tools, .storyboard-range-flags) {
+  --operation-height: 24px;
+  --operation-font: 12px;
+  --operation-padding: 6px;
+}
+#storyboard-config:has(.storyboard-range) :is(.resource-editor-page-actions, .storyboard-scene-tools, .storyboard-range-tools, .storyboard-range-flags) .ant-btn {
+  min-height: var(--operation-height);
+  height: var(--operation-height);
+  font-size: var(--operation-font, 13px);
+  padding-inline: var(--operation-padding);
+}
+#storyboard-config:has(.storyboard-range) :is(.resource-editor-page-actions, .storyboard-scene-tools, .storyboard-range-tools, .storyboard-range-flags) .ant-btn-icon-only {
+  min-width: var(--operation-height);
+  padding: 0;
+}
+#storyboard-config:has(.storyboard-range) :is(.resource-editor-page-actions, .storyboard-scene-tools, .storyboard-range-tools, .storyboard-range-flags) .ant-btn-icon {
+  font-size: var(--operation-icon, 14px);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  #storyboard-config:has(.storyboard-range) :is(.resource-editor-page-actions, .storyboard-scene-tools, .storyboard-range-tools, .storyboard-range-flags) {
+    --operation-height: 36px;
+    --operation-padding: 6px;
+  }
+  .storyboard-scene-toggle { min-width: 36px; }
+}
 .storyboard-references article:has(:where(input:checked)) {
   border-color: var(--app-accent, #245fc5);
   background: color-mix(in srgb, var(--app-accent, #245fc5) 5%, transparent);
