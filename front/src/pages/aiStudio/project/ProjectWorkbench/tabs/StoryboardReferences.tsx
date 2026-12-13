@@ -47,6 +47,7 @@ type Props = {
   draft: DraftRead
   sceneId: string
   locate?: string
+  onReturn: () => void
   focusId?: string
   lastCard: { current: CardPosition | undefined }
   addedCard: { current: string | undefined }
@@ -66,7 +67,7 @@ function readAnchor(key: string) {
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, skip, adopt, remove, setBusy, onUpdate }: Props) {
+export function StoryboardReferences({ locate: temporary, onReturn, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, skip, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = useMemo(() => context?.objects ?? [], [context?.objects])
@@ -119,7 +120,6 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
   const mixed = adopted.length > 0 && candidates.length > 0
-  const [temporary, setTemporary] = useState(locate)
   const index = temporary ? adopted.findIndex(item => item.id === temporary) : -1
   const locating = index >= 0
   const saved = locating || adopted.length > 0 && (!pending || tab === 'adopted')
@@ -162,10 +162,17 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const reasons = new Map(review?.filter(row => row.adopted === saved).map(row => [row.candidate.id, row]))
   const { panel, measureGrid, measureCard, pageSize: capacity } = useCardPageSize(editable && !!objects.length)
   const pageSize = editable && capacity ? capacity : reviewPageSize
+  const returnButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!temporary) return
+    if (!locating) returnButton.current?.focus()
+    else if (capacity) document.getElementById('view-object-' + temporary)?.focus()
+  }, [temporary, capacity, locating])
   // 容量变化前保留正在操作的对象，否则用原页首项重算，不随轮询重新定位。
   const previous = useRef<{ size: number; first?: string }>()
   const resizing = previous.current && capacity && previous.current.size !== capacity
-  const restoring = !previous.current && capacity
+  const restore = useRef(true)
+  const restoring = restore.current && capacity
   const anchor = !temporary && !addedCard.current && (resizing || restoring)
     ? (restoring ? focusId || readAnchor(browseKey) : panel.current?.contains(document.activeElement) && readAnchor(browseKey)) || previous.current?.first
     : undefined
@@ -214,7 +221,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     if (!target || disabled || adopted.some(item => item.id === target.id)) return
     removing.current = undefined
     const neighbor = target.neighbor && document.getElementById('view-object-' + target.neighbor)
-    const control = neighbor || section.current
+    const control = returnButton.current ?? (neighbor || section.current)
     control?.focus()
   }, [adopted, disabled])
   const section = useRef<HTMLElement>(null)
@@ -245,7 +252,6 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     addedCard.current = undefined
     requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
   }, [addedCard, adopted, browseKey, disabled, rows, tab, view, visible])
-  const restore = useRef(true)
   useEffect(() => {
     if (temporary || !editable) return
     const panel = section.current?.closest('.app-workspace-scroll')
@@ -294,17 +300,21 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         : draft.object_review_states?.[sceneId] === 'empty' ? "未识别到对象，可直接生成分镜"
           : task ? "暂无对象，可添加对象或重新提取" : "尚未提取对象，可添加对象或跳过"
   return <section ref={section} className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
-    {temporary && <Alert type="info" message={locating ? uiText("已临时切换到目标对象所在页") : uiText("该对象已不在本场，请核对当前对象参考")}
-      action={<Button onClick={() => {
-        try {
-          lastCard.current = { sceneId, index: 0, control: localStorage.getItem(browseKey + ':control') ?? '',
-            top: Number(localStorage.getItem(browseKey + ':top')) || 0 }
-        } catch { /* 未保存浏览位置时返回对象列表。 */ }
-        setTemporary(undefined)
-      }}>{uiText("返回原列表")}</Button>} />}
     {error && <Alert type="error" message={error} />}
     <div className="storyboard-object-tools">
-      {mixed && !locating ? <Tabs activeKey={tab} tabBarGutter={12} items={[
+      {temporary ? <>
+        <Button ref={returnButton} onClick={() => {
+          try {
+            lastCard.current = { sceneId, index: 0, control: localStorage.getItem(browseKey + ':control') ?? '',
+              top: Number(localStorage.getItem(browseKey + ':top')) || 0 }
+          } catch { /* 未保存浏览位置时返回对象列表。 */ }
+          restore.current = true
+          onReturn()
+        }}>{uiText("返回原列表")}</Button>
+        <strong className="storyboard-located-name" title={adopted[index]?.name}>
+          {adopted[index]?.name ?? uiText("对象已不存在")}
+        </strong>
+      </> : mixed ? <Tabs activeKey={tab} tabBarGutter={12} items={[
         { key: 'pending', label: <Tooltip title={uiText("确认采用后才参与生成")}><span>{uiText("待采用")} {candidates.length}</span></Tooltip> },
         { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已采用对象")}><span>{uiText("已采用")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
@@ -317,7 +327,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       {extracting && pending && <Popover trigger="click" content={uiText("正在重新提取，上一批候选暂时只读")}>
         <Button type="text" aria-label={uiText("候选只读")} icon={<LockOutlined />} />
       </Popover>}
-      {!locating && !!objects.length && (adopt ? <span onKeyDown={event => {
+      {!temporary && !!objects.length && (adopt ? <span onKeyDown={event => {
         if (event.key === 'Escape' && filtering) {
           event.stopPropagation()
           closeFilters()
