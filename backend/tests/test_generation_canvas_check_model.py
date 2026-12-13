@@ -270,7 +270,7 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
-async def test_independent_check_default_and_one_off_override(runtime, monkeypatch):
+async def test_independent_check_default_and_saved_selection(runtime, monkeypatch):
     client, settings = runtime.client, '/api/v1/llm/model-settings'
     async with runtime.sessions.begin() as db:
         db.add_all([
@@ -282,34 +282,42 @@ async def test_independent_check_default_and_one_off_override(runtime, monkeypat
     saved = await client.put(settings, json={'default_check_model_id': 'check'})
     assert saved.json()['data']['default_check_model_id'] == 'check'
     await client.put(settings, json={'default_text_model_id': runtime.model_id})
-    document = duration_canvas(runtime.document)
-    document['cards'][2]['prompt'] = {'segments': [{'id': 'p', 'kind': 'text', 'text': '时长受限'}]}
-    connect_check(document)
+    document = runtime.document
+    review = {'id': 'check', 'type': 'review.check', 'enabled_categories': ['requirements'],
+              'acceptance_requirements': [{'id': 'required', 'content': '时长受限'}]}
+    document['cards'].append(review)
+    document.update(edges=[], input_order={})
+    connect_check(document, 'm')
     await save_canvas(client, runtime.url, document, 1)
     checks = runtime.url + '/checks/check'
     preview = (await client.get(checks)).json()['data']
     assert preview['check_model_id'] == 'check'
-    assert preview['estimated_calls'] > 0
-    blocked = (await client.get(checks + '&check_model_id=no-text')).json()['data']
-    assert blocked['estimated_calls'] == 0
-    assert any('文字' in (item['reason'] or '') for item in blocked['items'] if item['category'] == 'P01')
+    assert preview['estimated_calls'] == 1
+    assert (await client.get(checks + '&check_model_id=no-text')).status_code == 409
     basis = preview['basis']
-    request = {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']}
-    changed = await client.post(checks + '/runs', json={**request, 'request_id': 'changed', 'check_model_id': runtime.model_id,
-                                                        'expected_calls': preview['estimated_calls']})
+    request = {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'], 'expected_calls': 1}
+    changed = await client.post(checks + '/runs', json={**request, 'request_id': 'changed', 'check_model_id': runtime.model_id})
     assert changed.status_code == 409
-    rules = (await client.post(checks + '/runs', json={**request, 'request_id': 'blocked', 'basis_hash': blocked['basis']['basis_hash'], 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
-    assert rules['results'] and not rules['executions']
-    once = (await client.get(checks + f'&check_model_id={runtime.model_id}')).json()['data']
-    assert once['check_model_id'] == runtime.model_id
-    item = next(item for item in once['items'] if item['category'] == 'P01')
-    default = (await client.post(checks + '/runs', json={**request, 'request_id': 'default', 'item_id': item['id'], 'expected_calls': 1})).json()['data']
+    default = (await client.post(checks + '/runs', json={**request, 'request_id': 'default'})).json()['data']
     assert default['check_model_id'] == 'check'
-    request.update(request_id='once', basis_hash=once['basis']['basis_hash'], item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
-    assert (await client.post(checks + '/runs', json=request)).status_code == 409
+    review['check_model_id'] = 'no-text'
+    await save_canvas(client, runtime.url, document, 2)
+    blocked = (await client.get(checks)).json()['data']
+    assert blocked['estimated_calls'] == 0
+    assert any('文字' in (item['reason'] or '') for item in blocked['items'])
+    review['check_model_id'] = runtime.model_id
+    await save_canvas(client, runtime.url, document, 3)
+    saved = (await client.get(checks)).json()['data']
+    assert saved['check_model_id'] == runtime.model_id
+    item = saved['items'][0]
+    request.update(request_id='saved', expected_revision=4, basis_hash=saved['basis']['basis_hash'], expected_calls=0)
+    stale = await client.post(checks + '/runs', json=request)
+    assert stale.status_code == 409, stale.text
     request['expected_calls'] = 1
     report = (await client.post(checks + '/runs', json=request)).json()['data']
     assert report['check_model_id'] == runtime.model_id
+    review.pop('check_model_id')
+    await save_canvas(client, runtime.url, document, 4)
     assert (await client.get(checks)).json()['data']['check_model_id'] == 'check'
     assert (await client.get(settings)).json()['data']['default_check_model_id'] == 'check'
     await client.put(settings, json={'default_check_model_id': None})
@@ -321,7 +329,7 @@ async def test_independent_check_default_and_one_off_override(runtime, monkeypat
 
         async def ainvoke(self, messages):
             return SimpleNamespace(content=json.dumps({
-                'outcome': 'risk', 'message': '时长不足', 'submitted_excerpt': '时长受限',
+                'results': [{'item_id': item['id'], 'outcome': 'risk', 'message': '时长不足', 'suggestion': '增加时长', 'submitted_excerpt': 'Frozen prompt'}],
             }))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', Review)

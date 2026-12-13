@@ -140,12 +140,14 @@ class CanvasChecks:
         basis = await self.current.current_basis(canvas, target_id, outputs, lock_config=lock_config, context=context)
         return card, basis, context.document
 
-    async def check_model(self, card: CheckCard, override: str | None = None) -> tuple[FrozenGenerationConfig | None, str | None]:
-        """只在本次解析出的验收卡副本上固定单次选择、卡片配置或独立默认值。"""
-        card.check_model_id = override or card.check_model_id
+    async def check_model(self, card: CheckCard, expected: str | None = None) -> tuple[FrozenGenerationConfig | None, str | None]:
+        """按验收卡配置或全局默认值解析模型，请求只能核对预期选择。"""
         if not card.check_model_id:
             settings = await self.db.get(ModelSettings, 1)
             card.check_model_id = settings.default_check_model_id if settings else None
+        if expected is not None and expected != card.check_model_id:
+            raise diagnostic('CHECK_BASIS_CHANGED', '验收模型已变化，请确认并保存本卡模型后再验收',
+                             {'card_id': card.id}, status=409, blocks=['check'])
         if not card.check_model_id:
             return None, '请选择独立的文字检查模型'
         # One consistent read avoids locking two different models in opposite order across canvases.

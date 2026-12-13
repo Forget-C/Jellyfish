@@ -74,10 +74,13 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
     before = await preview()
     assert [item['source']['card_id'] for item in before['materials']] == [first, 'next']
     assert before['estimated_calls'] == 1
-    tiny = await preview('&check_model_id=tiny')
+    review['check_model_id'] = 'tiny'
+    await save_canvas(client, url, document, 2)
+    tiny = await preview()
+    review['check_model_id'] = 'view'
     assert tiny['estimated_calls'] == 0 and '容量' in tiny['reason']
     review['acceptance_requirements'] = [question(runtime.canvas_id, ['next', first])]
-    await save_canvas(client, url, document, 2)
+    await save_canvas(client, url, document, 3)
     body = {'request_id': 'materials', 'keys': [before['key']], 'stage': 'post', 'expected_calls': 1}
     assert (await client.post(batch + '/runs', json=body)).status_code == 409
     current = await preview()
@@ -118,7 +121,7 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
     assert len(result['observed_media']) + len(result['text_evidence']) == 2
     assert report['materials'] == current['materials']
     document['cards'][3]['file_id'] = None
-    await save_canvas(client, url, document, 3)
+    await save_canvas(client, url, document, 4)
     missing = await preview()
     assert missing['estimated_calls'] == 0 and '无法读取' in missing['reason']
     assert (await client.post(batch + '/runs', json={**body, 'request_id': 'missing'})).status_code == 409
@@ -128,7 +131,7 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
             document['cards'].append({**document['cards'][4], 'id': key})
             connect_check(document, key, edge_id=key)
         review['acceptance_requirements'] = [question(runtime.canvas_id, ['clip', 'still', 'next', 'other', 'extra'])]
-        await save_canvas(client, url, document, 4)
+        await save_canvas(client, url, document, 5)
         large = await preview()
         assert large['estimated_calls'] == 0 and '数量' in large['reason']
 

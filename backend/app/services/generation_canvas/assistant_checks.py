@@ -9,7 +9,7 @@ from pydantic import StringConstraints
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.generation_canvas import CanvasCheckReport
 from app.schemas.canvas_checks import CanvasBatchRun, CanvasCheckRequest, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
-from app.schemas.generation_canvas import AcceptanceRequirement, CanvasDocument, CheckCard
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasDocument, CanvasSave, CheckCard
 from app.services.generation_canvas.checks import CanvasChecks, public_check_basis
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.errors import CanvasDomainError
@@ -79,6 +79,12 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                     or changed or session.pending_request.get('instructions')):
                 return '请先核对并保存最新输入，按本轮范围重新发起验收。'
             try:
+                if check_model_id:
+                    card = next(item for item in saved.cards if item.id == card_id)
+                    effective = card.model_copy()
+                    await checks.check_model(effective)
+                    if check_model_id != effective.check_model_id:
+                        return await _confirm_model(checks, canvas, saved, card, check_model_id, report_id)
                 if joint:
                     result = await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
                 elif focus or quality:
@@ -92,6 +98,23 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                 await db.rollback()
                 return error.detail['message']
     return request_canvas_check
+
+
+async def _confirm_model(checks, canvas, saved, card, model_id, request_id):
+    """换模型属于持久配置修改，不能把同一次批准再用于执行验收。"""
+    card.check_model_id = model_id
+    model, reason = await checks.check_model(card)
+    if not model:
+        return reason
+    signature = digest([canvas.id, canvas.revision, card.id, model_id, model.model_name])
+    answer = interrupt({'text': f'是否将 {model.model_name} 保存为验收卡 {card.name or card.id} 的验收模型？保存后需重新核对验收计划。',
+                        'options': ['确认保存', '暂不保存'], 'check_signature': signature})
+    if answer != {'answer': '确认保存', 'check_signature': signature}:
+        return '未更改验收模型，未提交验收。'
+    await checks.store.save(canvas.id, CanvasSave(request_id=request_id, expected_revision=canvas.revision,
+                                                  document=saved.model_dump(mode='json')))
+    await checks.db.commit()
+    return '已保存验收模型，请刷新画布后重新核对验收计划。本次未提交验收。'
 
 
 async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, run_id, node_id, position, check_model_id, target_card_id):

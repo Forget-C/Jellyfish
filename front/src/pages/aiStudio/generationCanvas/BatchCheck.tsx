@@ -78,7 +78,6 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       const accepted = response.data || []
       accepted.forEach(state.showReport)
       setReports(new Map(accepted.map((report, index) => [selected[index].key, report.id])))
-      state.setCheckModelId(undefined)
     } catch (issue) {
       if (issue instanceof ApiError && issue.status === 409) {
         setError(t("检查依据已变，请核对更新后的内容再重查"))

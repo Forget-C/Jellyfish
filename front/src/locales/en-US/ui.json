@@ -40,7 +40,7 @@
   "预计调用 {{calls}} 次": "{{calls}} estimated calls",
   "所选产物已失效，请重新选择": "The selected output is no longer available. Choose another output.",
   "本卡默认模型": "Card default model",
-  "本次验收模型": "Model for this review",
+  "验收模型": "Review model",
   "{{count}} 次": "{{count}} calls",
   "本次已启用 {{length}} 项 · 预计调用 {{calls}} 次": "{{length}} items enabled · {{calls}} estimated calls",
   "沿用默认验收模型": "Use the default review model",

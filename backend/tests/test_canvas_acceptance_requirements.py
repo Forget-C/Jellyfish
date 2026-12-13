@@ -298,6 +298,9 @@ async def test_local_requirements_upgrade_isolates_each_target(runtime, monkeypa
     for original, item in zip(local, targets['m']['acceptance_requirements'], strict=True):
         assert original.items() <= item.items()
     assert not targets['blank']['acceptance_requirements'][0]['enabled']
+    for key in ('m', 'second'):
+        targets[key]['check_model_id'] = runtime.model_id
+    await save_canvas(client, url, reopened, 3)
     calls = []
 
     class Provider:
@@ -319,7 +322,7 @@ async def test_local_requirements_upgrade_isolates_each_target(runtime, monkeypa
             assert (await client.get(endpoint + '&target_card_id=none')).status_code == 422
             preview = (await client.get(endpoint + f'&check_model_id={runtime.model_id}')).raise_for_status().json()['data']
             assert preview['estimated_calls'] == 1 and preview['basis']['target_card_id'] == key
-            response = await client.post(endpoint + '/runs', json={'request_id': key, 'target_card_id': key, 'expected_revision': 3,
+            response = await client.post(endpoint + '/runs', json={'request_id': key, 'target_card_id': key, 'expected_revision': 4,
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'check_model_id': runtime.model_id})
             response.raise_for_status()
             await worker.tick()

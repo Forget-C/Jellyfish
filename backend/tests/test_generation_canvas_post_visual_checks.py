@@ -157,8 +157,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert quality['estimated_calls'] == 1 and not calls
                 assert (await client.get(inspection + '&quality=motion')).status_code == 422
                 assert (await client.get(inspection + '&quality=invalid')).status_code == 422
-                blocked = (await client.get(inspection + '&quality=artifacts&check_model_id=text-only')).json()['data']
-                assert blocked['estimated_calls'] == 0 and blocked['items'][0]['reason']
+                assert (await client.get(inspection + '&quality=artifacts&check_model_id=text-only')).status_code == 409
                 request = {'expected_revision': 2, 'basis_hash': quality['basis']['basis_hash'], 'expected_calls': 1}
                 assert (await client.post(inspection + '/runs', json={'request_id': 'continuity', **request, 'quality': 'continuity'})).status_code == 409
                 response = await client.post(inspection + '/runs', json={'request_id': 'artifacts', **request, 'quality': 'artifacts'})
@@ -175,11 +174,20 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert [(item['id'], item['enabled']) for item in saved.get('acceptance_requirements', [])] == (
                     [('off', False)] if with_reference else [])
                 assert (await client.get(products)).json()['data'] == outputs
+                document['cards'][2]['check_model_id'] = 'text-only'
+                await save_canvas(client, url, document, 2)
+                blocked = (await client.get(inspection + '&quality=artifacts')).json()['data']
+                assert blocked['estimated_calls'] == 0 and blocked['items'][0]['reason']
+                request['expected_revision'] = blocked['revision']
                 denied = await client.post(inspection + '/runs', json={'request_id': 'limited', **request, 'quality': 'artifacts',
                     'check_model_id': 'text-only', 'expected_calls': 0, 'basis_hash': blocked['basis']['basis_hash']})
                 denied.raise_for_status()
                 limited = denied.json()['data']
                 assert limited['items'][0]['requirement'] == item['requirement'] and limited['omitted'][0]['reason']
+                document['cards'][2]['check_model_id'] = 'visual-model'
+                await save_canvas(client, url, document, 3)
+                restored = (await client.get(inspection + '&quality=artifacts')).json()['data']
+                request.update(expected_revision=restored['revision'], basis_hash=restored['basis']['basis_hash'])
                 image_storage.clear()
                 response = await client.post(inspection + '/runs', json={'request_id': 'missing', **request, 'quality': 'artifacts'})
                 response.raise_for_status()
@@ -209,8 +217,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 first_preview = (await client.get(first)).raise_for_status().json()['data']
                 assert not any(item['field_id'] == 'red' for item in first_preview['items'])
                 assert any(item['field_id'] == 'voice' for item in first_preview['items'])
-            blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
-            assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
+            assert (await client.get(inspection + '&check_model_id=text-only')).status_code == 409
             ready = (await client.get(inspection)).json()['data']
             assert ready['check_model_id'] == 'visual-model'
             assert all(item['estimated_calls'] == int(item['availability'] == 'ready') for item in ready['items'])
@@ -342,8 +349,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
         assert preview['content']['file_id'] == source['file_id']
         return {'request_id': uuid4().hex, 'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1}
 
-    blocked = (await client.get(inspect + f'&check_model_id={runtime.model_id}')).json()['data']
-    assert blocked['estimated_calls'] == 0 and blocked['reason']
+    assert (await client.get(inspect + f'&check_model_id={runtime.model_id}')).status_code == 409
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         try:

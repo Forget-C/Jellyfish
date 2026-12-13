@@ -53,10 +53,10 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     args = {'card_id': 'check', 'focus': '核对换手'}
     if mode in ('batch', 'materials', 'direct', 'rules', 'choose'):
         args = {'card_id': 'check', 'stage': 'pre' if mode in ('direct', 'rules', 'choose') else 'post'}
-        if mode == 'choose':
-            args['check_model_id'] = 'alt'
         plan = (await client.get(url + '/checks/check/batch', params={key: value for key, value in args.items()
                                                                     if key != 'card_id'})).json()['data']
+        if mode == 'choose':
+            args['check_model_id'] = 'alt'
         args['keys'] = [entry['key'] for entry in plan if not entry.get('reason')]
         assert len(args['keys']) == (2 if mode == 'batch' else 1), plan
     if mode == 'outside':
@@ -85,8 +85,6 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
             assert observed['node_id'] == args['node_id'] and observed['outputs'][0]['position'] == args['position']
         if len(seen) < 2:
             name, params = ('request_canvas_check', args) if seen else ('read_canvas', {'view': 'detail', 'include_history': True})
-            if not seen and mode == 'choose':
-                params['check_model_id'] = 'alt'
             reply = {'role': 'assistant', 'tool_calls': [{'id': name, 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps(params)}}]}
         else:
@@ -163,7 +161,21 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         assert not (await client.get(url + '/checks/check/reports')).json()['data']
         worker.text_pool.shutdown(wait=False)
         return
-    if mode in ('batch', 'materials', 'direct', 'rules', 'after', 'after_materials', 'choose'):
+    if mode == 'choose':
+        assert paused.event['type'] == 'question.asked', paused.detail
+        question = paused.detail['question']
+        assert 'alternate' in question['text'] and '保存' in question['text']
+        assert (await client.get(url)).json()['data']['document']['cards'][-1]['check_model_id'] == runtime.model_id
+        answer = {'question_id': question['id'], 'answer': '确认保存'}
+        assert (await client.post(session + '/turns/once/answer', json=answer)).status_code == 202
+        done = await wait_for_chat_event(client, session, 'once', 'turn.completed', 'turn.interrupted')
+        assert done['type'] == 'turn.completed', done
+        assert (await client.get(url)).json()['data']['document']['cards'][-1]['check_model_id'] == 'alt'
+        assert not (await client.get(url + '/checks/check/reports')).json()['data']
+        assert not calls
+        worker.text_pool.shutdown(wait=False)
+        return
+    if mode in ('batch', 'materials', 'direct', 'rules', 'after', 'after_materials'):
         if mode in ('direct', 'rules'):
             assert paused.event['type'] == 'turn.completed', paused.detail
             events = await read_chat_events(client, session)
@@ -173,8 +185,8 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         else:
             assert paused.event['type'] == 'question.asked', paused.detail
             question = paused.detail['question']
-            materials = {'after': ['固定文字产物'], 'after_materials': ['固定文字产物', '动作参考'], 'choose': ['已保存输入']}.get(mode, ['first', 'second'])
-            assert all(word in question['text'] for word in [*materials, '长期要求', 'alternate' if mode == 'choose' else 'frozen-model',
+            materials = {'after': ['固定文字产物'], 'after_materials': ['固定文字产物', '动作参考']}.get(mode, ['first', 'second'])
+            assert all(word in question['text'] for word in [*materials, '长期要求', 'frozen-model',
                 '预计调用 2 次' if mode == 'batch' else '预计调用 1 次'])
             assert not (await client.get(url + '/checks/check/reports')).json()['data']
             answer = {'question_id': question['id'], 'answer': '确认验收'}
@@ -190,8 +202,6 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
         assert len(calls) == sum(entry['estimated_calls'] for entry in plan if not entry.get('reason'))
-        if mode == 'choose':
-            assert reports[0]['check_model_id'] == 'alt'
         if mode == 'materials':
             assert [row['text'] for row in calls[0]['materials']] == ['动作second', '动作first']
         if mode == 'after':
