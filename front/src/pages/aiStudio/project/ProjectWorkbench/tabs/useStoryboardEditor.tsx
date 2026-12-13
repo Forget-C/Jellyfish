@@ -24,6 +24,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     try { sessionStorage.removeItem(key) } catch { /* 仍可在当前窗口核实。 */ }
     setUnknown(value => value?.key === key ? undefined : value)
   }, [key])
+  const [review, setReview] = useState(0)
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
   const active = draftId && draftId !== 'new' && !draft?.delivered
@@ -114,6 +115,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         }
         reviewRequired = false
         if (data.editable) {
+          if (transferred) setReview(value => value + 1)
           transferred = false
           setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
           setLost(false)
@@ -158,5 +160,5 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       message={lost ? uiText("编辑权已转移，当前窗口只读，未保存的输入仍在此处。") : uiText("另一窗口正在编辑，当前窗口只读。")} />}
   </>
   const takeover = canTake && <Button type="link" onClick={() => take.current?.()}>{uiText("接管编辑")}</Button>
-  return { readOnly, status, notice, takeover, deliver, verifying }
+  return { readOnly, review, browsing: !!canTake, status, notice, takeover, deliver, verifying }
 }

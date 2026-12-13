@@ -46,6 +46,7 @@ type Props = {
   focusId?: string
   lastCard: { current: CardPosition | undefined }
   addedCard: { current: string | undefined }
+  browsing: boolean
   disabled: boolean
   onUpdate: (data: DraftRead) => void
   setBusy: (busy: boolean) => void
@@ -56,7 +57,7 @@ type Props = {
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
+export function StoryboardReferences({ locate, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -283,7 +284,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
               onChange={event => select([candidate], event.target.checked)} />}
             <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
-            <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
+            <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={!browsing && (disabled || (!saved && extracting))}
               aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
               <strong title={item.name}>{item.name}</strong>
               <small>{uiText(objectKinds[item.kind])}</small>

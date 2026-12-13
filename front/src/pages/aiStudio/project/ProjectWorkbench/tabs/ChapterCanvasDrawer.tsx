@@ -46,6 +46,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const [params, setParams] = useSearchParams()
   const draftId = params.get('draft')
   const [referencesDirty, setReferencesDirty] = useState(false)
+  const [retained, retain] = useState('')
+  useEffect(() => retain(''), [draftId])
   const readingDraft = useRef<string>()
   useEffect(() => {
     if (!draftId) readingDraft.current = undefined
@@ -212,6 +214,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
       { id: 'progress', label: uiText("分镜生成"), enabled: confirmed && !!draft?.canvas_id },
     ]
+    const lock = editor.readOnly && (!editor.browsing || step === 'division' || !!context || !!view?.cross)
     const current = steps.findIndex(item => item.id === step)
     return <ResourceEditorFrame id="storyboard-config" actions={<>
       {view && <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
@@ -240,6 +243,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           }>
             <Button type="link" aria-label={status}>{status}</Button>
           </Popover> : status}
+          {retained && <Popover trigger="click" content={<div className="storyboard-status-details" style={{ whiteSpace: 'pre-wrap' }}>{retained}</div>}>
+            <Button type="link">{uiText("核对未保存输入")}</Button>
+          </Popover>}
           {editor.takeover}
         </span>
       </>}
@@ -257,17 +263,17 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           {uiText("查看待答复问题")}
         </Button>}
 
-        <fieldset disabled={editor.readOnly} className="storyboard-editor-fields"
-          onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
-          onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
-          onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
+        <fieldset disabled={lock} className="storyboard-editor-fields"
+          onMouseDownCapture={event => { if (lock) event.stopPropagation() }}
+          onClickCapture={event => { if (lock) event.stopPropagation() }}
+          onKeyDownCapture={event => { if (lock && event.key !== 'Escape') event.stopPropagation() }}>
           {step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step} sceneId={contextId ?? view.scene}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + editor.review} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
               readingDraft={readingDraft} initialNotes={readingDraft.current === draft.id} destination={destination}
               onScene={(id, configure, control) => {
                 if (control && step !== 'configure') destination.current = control
