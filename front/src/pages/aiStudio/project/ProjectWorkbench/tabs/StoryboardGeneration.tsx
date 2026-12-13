@@ -137,6 +137,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const localChanged = detailChanged || !!continuityScene
   const retrySave = !!draft.delivery_failed && ready
   const draftId = draft.id
+  // 取消意图属于任务。只读取当前场次，轮询草稿时一并恢复其他窗口发起的取消。
+  const [cancelState, setCancelState] = useState<{ task: string; requested: boolean }>()
+  useEffect(() => {
+    const task = draft.object_task_ids?.[configured.id]
+    if (!task || draft.object_task_statuses?.[configured.id] !== 'running') return
+    const request = FilmService.getTaskStatusApiV1FilmTasksTaskIdStatusGet({ taskId: task })
+    void request.then(({ data }) => {
+      if (!request.isCancelled && data) setCancelState({ task, requested: !!data.cancel_requested })
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [configured.id, draft])
   const lastExtraction = useRef(draft)
   useEffect(() => {
     const previous = lastExtraction.current
@@ -456,7 +467,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       cancelText: uiText("取消"), onOk: start })
   }
   const cancelExtraction = (taskId: string) => update(async () => {
-    await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId, requestBody: {} })
+    const { data } = await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId, requestBody: {} })
+    if (data?.cancel_requested) setCancelState({ task: taskId, requested: true })
     return StudioChaptersService.storyboardDraft(location)
   })
   const removeObject = async (scene: DraftScene, id: string, name: string) => {
@@ -612,7 +624,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const taskId = draft.object_task_ids?.[scene.id]
         const extraction = draft.object_task_statuses?.[scene.id]
         const extracting = extraction === 'queued' || extraction === 'running'
-        const extractionLabel = extraction === 'queued' ? "排队中" : extraction === 'running'
+        const checking = extraction === 'running' && taskId !== cancelState?.task
+        const cancelling = extracting && cancelState?.task === taskId && cancelState?.requested
+        const extractionLabel = cancelling ? "取消中" : extraction === 'queued' ? "排队中" : extraction === 'running'
           ? draft.object_review_states?.[scene.id] ? "重新提取中" : "提取中"
           : extraction === 'failed' ? "重试提取" : taskId ? "重新提取" : "提取对象"
         const shared = appliedNotes(draft.shooting_notes ?? [], scene)
@@ -761,7 +775,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   {!progress && (taskId && extracting ? <StoryboardMenu menu={{ items: [
                     { key: 'cancel', label: uiText("取消提取"), onClick: () => void cancelExtraction(taskId) },
                   ] }}>
-                    <Button className="storyboard-extract" disabled={busy} icon={<LoadingOutlined />}
+                    <Button className="storyboard-extract" disabled={busy || checking || cancelling} icon={<LoadingOutlined />}
                       aria-label={uiText(extractionLabel)}>{uiText(extractionLabel)}</Button>
                   </StoryboardMenu> : <Button className="storyboard-extract" disabled={busy}
                     onClick={() => extractScene(scene.id)}>{uiText(extractionLabel)}</Button>)}
