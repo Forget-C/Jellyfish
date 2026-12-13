@@ -753,6 +753,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} browsing={browsing} disabled={busy || supplement !== undefined}
                 onUpdate={onUpdate} setBusy={setBusy}
+                skip={progress ? undefined : () => void clearReferences(scene, 'skip')}
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
@@ -787,7 +788,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                       icon={<MoreOutlined />} aria-label={uiText("更多操作")} />
                   </StoryboardMenu>}
                 </>} />
-              {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
+              {progress && draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' && <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
               </Space>}
