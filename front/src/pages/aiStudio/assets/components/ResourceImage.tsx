@@ -11,8 +11,8 @@ export function ResourceImage({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [preview, setPreview] = useState(false)
-  return <div onKeyDownCapture={event => { if (event.key === 'Escape' && preview) { event.stopPropagation(); changePreview(false) } }}>
-    {failed ? <Space wrap><span>{uiText("图片加载失败")}</span><Button onClick={() => { setAttempt(value => value + 1); setFailed(false) }}>{uiText("重试图片")}</Button></Space>
+  return <div data-image-failed={failed} onKeyDownCapture={event => { if (event.key === 'Escape' && preview) { event.stopPropagation(); changePreview(false) } }}>
+    {failed ? <Space wrap><span className="resource-load-error">{uiText("图片加载失败")}</span><Button onClick={() => { setAttempt(value => value + 1); setFailed(false) }}>{uiText("重试图片")}</Button></Space>
       : <Image key={attempt} src={attempt ? `${src}${src.includes('?') ? '&' : '?'}retry=${attempt}` : src} alt={alt}
         onLoad={() => setReady(true)} onError={() => { setReady(false); setFailed(true) }}
         preview={ready ? { visible: preview, onVisibleChange: changePreview } : false} />}
