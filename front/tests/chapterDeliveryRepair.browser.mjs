@@ -73,7 +73,7 @@ try {
   await page.getByRole('menuitem', { name: '关联为同一身份' }).click()
   await page.getByRole('button', { name: '确认采用（2）' }).click()
   await page.getByRole('button', { name: '确认采用', exact: true }).click()
-  await page.getByText('已采用 2 · 待核对 1', { exact: true }).waitFor()
+  await page.getByText('已采用 2 · 未采用 1', { exact: true }).waitFor()
   const result = await request(pending + query)
   assert.equal(result.contexts['scene-2'].objects[0].story_id, result.contexts['scene-0'].objects[0].id)
   assert.equal(result.contexts['scene-1']?.objects?.length ?? 0, 0)
