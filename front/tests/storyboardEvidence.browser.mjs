@@ -106,7 +106,7 @@ try {
     await check()
   }
   await button('修改配置 · 对象参考').click()
-  await button('筛选（0）').click()
+  await button('筛选').click()
   await page.getByLabel('全部类型').click()
   await page.getByText('道具', { exact: true }).last().click()
   await button('筛选（1）').click()

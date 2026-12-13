@@ -1,7 +1,7 @@
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Checkbox, Popover, Tabs, Tooltip } from 'antd'
+import { Alert, Button, Checkbox, Drawer, Grid, Popover, Tabs, Tooltip } from 'antd'
 import { EditOutlined, EyeOutlined, EnvironmentOutlined, InboxOutlined, LockOutlined, UserOutlined } from '@ant-design/icons'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -92,6 +92,8 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
   const [refresh, setRefresh] = useState(0)
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
   const [filtering, setFiltering] = useState(false)
+  const mobile = !Grid.useBreakpoint().md
+  const filterTrigger = useRef<HTMLButtonElement>(null)
   const [view, setView] = useState(() => readFilters(browseKey))
   const [tab, setTab] = useState(() => {
     if (!pending && adopted.length) return 'adopted'
@@ -164,6 +166,19 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
     return { item, reason: stale ? '参考图已变化' : row?.reason, code, image, association: item.asset_id ? 'linked' : 'unlinked' }
   }))
   const filterCount = [view.kind, view.image, view.association].filter(value => value !== 'all').length
+  const closeFilters = () => {
+    setFiltering(false)
+    filterTrigger.current?.focus({ preventScroll: true })
+  }
+  const filterLabel = filterCount ? uiText("筛选（{{count}}）", { count: filterCount }) : uiText("筛选")
+  const trigger = <Button aria-label={filterLabel} ref={filterTrigger} aria-expanded={filtering} aria-pressed={!!filterCount}
+    onClick={mobile ? () => setFiltering(true) : undefined}>
+    {filterLabel}
+  </Button>
+  const filters = <div role="group" aria-label={uiText("筛选")} style={{ maxWidth: 360 }}>
+    <ObjectFilters view={view} setView={setView} count={rows.length} showCount showEmpty={false} />
+    <Button type="link" disabled={!filterCount} onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>
+  </div>
   const matches = new Set(rows.map(row => row.item.id))
   const eligible = safe.filter(row => matches.has(row.candidate.id))
   const marked = selected.filter(row => matches.has(row.candidate.id)).length
@@ -270,11 +285,25 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       {extracting && pending && <Popover trigger="click" content={uiText("正在重新提取，上一批候选暂时只读")}>
         <Button type="text" aria-label={uiText("候选只读")} icon={<LockOutlined />} />
       </Popover>}
-      {!locating && !!objects.length && <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
-        {uiText("筛选（{{count}}）", { count: filterCount })}
-      </Button>}
-      {!locating && !!filterCount && rows.length > 0 && <Button type="link"
-        onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
+      {!locating && !!objects.length && (adopt ? <span onKeyDown={event => {
+        if (event.key === 'Escape' && filtering) {
+          event.stopPropagation()
+          closeFilters()
+        }
+      }}>
+        {mobile ? <>
+          {trigger}
+          <Drawer title={uiText("筛选")} placement="bottom" height="min(320px, 80dvh)" open={filtering}
+            onClose={closeFilters} destroyOnHidden>{filters}</Drawer>
+        </> : <Popover trigger="click" placement="bottomLeft" open={filtering} destroyOnHidden
+          onOpenChange={open => open ? setFiltering(true) : closeFilters()} content={filters}>{trigger}</Popover>}
+      </span> : <>
+        <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+          {uiText("筛选（{{count}}）", { count: filterCount })}
+        </Button>
+        {!!filterCount && rows.length > 0 && <Button type="link"
+          onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
+      </>)}
       <div className="storyboard-object-actions">{tools(compact, pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}</div>
     </div>
     {!objects.length ? skip ? <div className="storyboard-object-empty">
@@ -282,7 +311,7 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
       {!skipped && (!task || taskStatus === 'failed' || taskStatus === 'cancelled') &&
         <Button type="link" disabled={disabled} onClick={skip}>{uiText("跳过对象参考")}</Button>}
     </div> : uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
-      {(filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
+      {!adopt && (filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
       {adopt && !saved && <div className="storyboard-object-tools">
         <Checkbox disabled={disabled || extracting || !eligible.length} checked={!!marked && marked === eligible.length}
           indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
@@ -293,6 +322,10 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
         })}</span>
         <Button type="primary" disabled={disabled || extracting || !selected.length}
           onClick={() => adopt(selected)}>{uiText("确认采用")}</Button>
+      </div>}
+      {adopt && !rows.length && <div className="storyboard-object-empty">
+        <span role="status">{uiText("没有匹配的对象")}</span>
+        <Button onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>
       </div>}
       <div className="storyboard-reference-grid">
         {visible.map(({ item, reason, code, image }, index) => {
