@@ -6,6 +6,7 @@ import { useUiText } from '../../../uiText'
 import { ResourceCreateButton } from '../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../assets/components/ResourceEditorDrawer'
 import { buildFileDownloadUrl } from '../assets/utils'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { ObjectAssociationEditor } from './ObjectAssociationEditor'
 
 type Candidate = AdoptedObject
@@ -108,14 +109,24 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
     return { item, asset, image, association: id ? 'linked' : 'unlinked' }
   })
   const { rows, page, visible } = objectPage(view, items)
+  const matching = new Set(rows.map(row => row.item.id))
+  const eligible = ready.filter(row => matching.has(row.candidate.id))
+  const marked = eligible.filter(row => row.candidate.id in choices).length
   return <section className="storyboard-object-cards" aria-label={uiText("本场对象")}>
     {!!review?.length && <Space wrap>
-      <Checkbox checked={!!ready.length && selectedCount === ready.length} disabled={!ready.length}
-        indeterminate={!!selectedCount && selectedCount < ready.length}
-        onChange={event => onChoices(event.target.checked ? Object.fromEntries(ready.map(row => {
-          const id = row.candidate.id
-          return [id, id in choices ? choices[id] : defaultAsset(row)]
-        })) : {})}>{uiText("全选可采用对象")}</Checkbox>
+      <Checkbox checked={!!marked && marked === eligible.length} disabled={!eligible.length}
+        indeterminate={!!marked && marked < eligible.length} onChange={event => {
+          const next = { ...choices }
+          for (const row of eligible) {
+            const id = row.candidate.id
+            if (!event.target.checked) delete next[id]
+            else if (!(id in next)) next[id] = defaultAsset(row)
+          }
+          onChoices(Object.fromEntries(candidates.filter(item => item.id in next).map(item => [item.id, next[item.id]])))
+        }}>{uiText("全选可采用对象")}</Checkbox>
+      {selectedCount > marked && <span>{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
+        count: selectedCount, hidden: selectedCount - marked,
+      })}</span>}
       <span role="status">{uiText("可采用 {{ready}} · 已选 {{selected}} · 待核对 {{pending}}", {
         ready: ready.length, selected: selectedCount, pending: pending.length,
       })}</span>
@@ -173,33 +184,38 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   </section>
 }
 
-export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets }: {
+export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets, compact, expired }: {
+  compact?: boolean; expired?: boolean
   projectId: string
   item: Pick<Candidate, 'kind' | 'name' | 'description'>
   assets: AssetSummary[]
   assetId?: string | null
   disabled: boolean
-  onChoose: (id: string | null, resource?: AssetSummary) => void
+  onChoose: (id: string | null, resource?: AssetSummary) => void | Promise<boolean>
   reloadAssets: Props['reloadAssets']
 }) {
   const uiText = useUiText()
   const [picker, setPicker] = useState<'same' | 'all'>()
-  const [editor, setEditor] = useState<{ assetId?: string }>()
+  const [editor, setEditor] = useState<{ assetId?: string; kind?: Candidate['kind']; name?: string; description?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
   const trigger = useRef<HTMLElement>()
-  const [same, setSame] = useState(false)
+  const [same, setSame] = useState<boolean>()
+  const [unpictured, setUnpictured] = useState<AssetSummary>()
+  const [failure, setFailure] = useState('')
   useEffect(() => {
     if (!item.name.trim()) { setSame(false); return }
+    setSame(undefined)
     const lookup = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
       entityType: item.kind === 'character' ? 'actor' : item.kind, exactName: item.name, pageSize: 1,
     })
     void lookup.then(({ data }) => setSame(!!data?.pagination.total))
-      .catch(() => { if (!lookup.isCancelled) setSame(false) })
+      .catch(() => { if (!lookup.isCancelled) setSame(undefined) })
     return () => lookup.cancel()
   }, [item.kind, item.name])
   const related = assets.filter(row => row.kind === item.kind)
-  const asset = related.find(row => row.id === assetId)
-  const hasSame = same || related.some(row => row.name === item.name)
+  const asset = unpictured ?? related.find(row => row.id === assetId)
+  const matches = related.filter(row => row.name === item.name)
+  const hasSame = same || matches.length > 0
   const close = () => {
     setPicker(undefined)
     setEditor(undefined)
@@ -213,28 +229,60 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     const fresh = await reloadAssets()
     const resource = fresh.find(row => row.id === id && row.kind === item.kind)
     if (!resource) return false
-    onChoose(id, resource)
-    return true
+    if (compact && !resource.main_image_file_id) {
+      setUnpictured(resource)
+      return true
+    }
+    const result = await onChoose(id, resource)
+    if (result !== false) setUnpictured(undefined)
+    return result !== false
   }
-  return <Space wrap>
-    <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
+  const direct = async (id?: string) => {
+    setFailure('')
+    try {
+      if (id) await attach(id)
+      else if (await onChoose(null) !== false) setUnpictured(undefined)
+    } catch (cause) { setFailure(apiErrorMessage(cause)) }
+  }
+  return <Space wrap size={4}>
+    {!compact && <Select allowClear disabled={disabled} aria-label={uiText("{{name}}的项目参考", { name: item.name })}
       value={assetId || undefined} placeholder={uiText("不关联项目图片")}
       options={related.map(row => ({ label: row.name, value: row.id }))}
-      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />
-    {hasSame && !asset && <Button disabled={disabled} onClick={() => open('same')}>{uiText("选用同名")}</Button>}
-    <Button disabled={disabled} onClick={() => open('all')}>{asset ? uiText("重新选用") : uiText("选用资源")}</Button>
-    <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
+      onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />}
+    {hasSame && !asset && <Button disabled={disabled} onClick={() => compact && same === false && matches.length === 1 ? void direct(matches[0].id) : open('same')}>{uiText("选用同名")}</Button>}
+    <Button disabled={disabled} aria-label={uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}
+      onClick={() => open('all')}>{uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源")}</Button>
+    {compact && (assetId || unpictured) && <Button disabled={disabled} onClick={() => void direct()}>
+      {uiText(assetId ? "清除关联" : "仅采用文字")}
+    </Button>}
+    {compact && expired && asset?.main_image_file_id && <Button disabled={disabled}
+      onClick={() => void direct(asset.id)}>{uiText("更新参考图")}</Button>}
+    {failure && <Alert type="error" message={failure} />}
+    {compact && !hasSame && !assetId && !unpictured && <Button disabled={disabled} aria-label={uiText("创建")}
+      onClick={event => {
+        trigger.current = event.currentTarget
+        setEditor({ kind: item.kind, name: item.name, description: item.description })
+      }}>{uiText("创建")}</Button>}
+    {!compact && <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
       onCreate={() => setEditor({})} onCreated={attach}>
       <Button disabled={disabled}>{uiText("新建资源")}</Button>
-    </ResourceCreateButton>
+    </ResourceCreateButton>}
     {asset && !asset.main_image_file_id && <Button disabled={disabled} onClick={() => setEditor({ assetId: asset.id })}>
       {uiText("准备图片")}
     </Button>}
     {picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
       objectName={item.name} sameName={picker === 'same'} assetId={assetId} disabled={disabled}
       onSave={attach} onClose={close} />}
-    {editor && <ResourceEditorDrawer open kind={item.kind} assetId={editor.assetId} projectId={projectId} seed={seed}
-      onSaved={async resource => { await attach(resource.id) }}
-      onClose={() => { close(); void reloadAssets() }} />}
+    {editor && <ResourceEditorDrawer open kind={editor.kind ?? item.kind} assetId={editor.assetId} projectId={projectId}
+      objectKind={editor.kind ? item.kind : undefined} seed={editor.kind ? editor : seed}
+      onKindChange={(kind, name, description) => setEditor({ kind, name, description })}
+      onMainImageSaved={compact && editor.assetId ? () => void direct(editor.assetId) : undefined}
+      onSaved={async resource => {
+        if ((!editor.kind || editor.kind === item.kind) && !await attach(resource.id) && compact) {
+          throw new Error(uiText("选用未完成，请核对后重试。"))
+        }
+        if (compact) close()
+      }}
+      onClose={() => { close(); void reloadAssets().catch(cause => setFailure(apiErrorMessage(cause))) }} />}
   </Space>
 }

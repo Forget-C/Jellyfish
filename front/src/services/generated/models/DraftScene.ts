@@ -12,5 +12,7 @@ export type DraftScene = {
     span: SourceSpan;
     selected?: boolean;
     predecessor_id?: (string | null);
+    continuity_source?: ('smart' | 'manual' | null);
+    continuity_reason?: (string | null);
     continuity_text?: (string | null);
 };

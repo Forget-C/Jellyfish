@@ -3,7 +3,7 @@ import { useStoryboardImpact } from './useStoryboardImpact'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
@@ -38,6 +38,11 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
   const [reload, setReload] = useState(0)
   const extracting = references?.status === 'queued' || references?.status === 'running'
   const expired = draft.expired_reference_ids?.includes(scene.id)
+  const repair = useRef<HTMLButtonElement>(null)
+  const loaded = !!references
+  useLayoutEffect(() => {
+    if (expired && loaded) repair.current?.focus()
+  }, [expired, loaded])
   const accepting = action === 'adopt' || action === 'refresh'
   const pending = !!references?.candidates?.length
   const loss = useCandidateLoss(draft)
@@ -244,7 +249,7 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
             {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
-          {!!initial?.objects?.length && <Button disabled={dirty || !references} onClick={editSaved}>
+          {!!initial?.objects?.length && <Button ref={repair} disabled={dirty || !references} onClick={editSaved}>
             {expired ? uiText("更新参考图") : uiText("改选已采用参考")}
           </Button>}
           {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={dirty || expired}

@@ -9,5 +9,6 @@ export type DivisionSuggestion = {
     title: string;
     excerpt: string;
     purpose: string;
+    predecessor_number?: (number | null);
+    continuity_reason?: (string | null);
 };
-

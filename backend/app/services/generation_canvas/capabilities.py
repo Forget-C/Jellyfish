@@ -2,7 +2,7 @@
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.contracts.model_capabilities import EffectiveModelCapabilities, VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import EffectiveModelCapabilities, ModelCapabilityProfile, VideoModeDeclaration, VideoOperationMode
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
@@ -24,7 +24,7 @@ def canvas_text_response_mode(capabilities: EffectiveModelCapabilities) -> Liter
     return 'non_streaming' if capabilities.non_streaming else None
 
 
-async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapability:
+async def model_capability(db: AsyncSession, model_id: str, *, video_planning: bool = False) -> CanvasModelCapability:
     """选定模型的真实选项；文本 DTO 只接收文本，没有逐卡参数覆盖。"""
     model = await get_or_404(db, Model, model_id, detail='Model not found')
     provider = await get_or_404(db, Provider, model.provider_id, detail='Provider not found')
@@ -72,7 +72,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.max_reference_images = reference.max_reference_images if reference else None
         result.supports_duplicate_reference_images = cap.supports_duplicate_reference_images
     if model.category == 'video':
-        operation = model_operation_capabilities(model, provider, "video_generation")
+        operation = model_operation_capabilities(model, provider, "video_generation", planning=video_planning)
         result._declared_video_modes = canvas_video_modes(key, operation.video_modes)
         baseline = model_profile(key, model.name, 'video')
         adapter_modes = canvas_video_modes(key, {
@@ -89,6 +89,12 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             })
             for mode, declared in result._declared_video_modes.items()
         }
+        # 没有全局时长上限的适配器不会投影分辨率时长，分镜仍须遵循模型声明。
+        if video_planning:
+            profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
+            for mode, rule in result.video_modes.items():
+                if mode in profile.video_modes and not rule.duration_by_resolution:
+                    rule.duration_by_resolution = profile.video_modes[mode].duration_by_resolution
         # Adapter mappings determine whether the canvas can send an audio setting.
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
@@ -147,6 +153,17 @@ def canvas_video_modes(
                               or rule.max_references >= (2 if mode == 'first_last_frames' else 1))))),
         'combine_subjects_and_frames': False,
     }) for mode, rule in modes.items()}
+
+
+def video_planning_seconds(capability: CanvasModelCapability, rule: VideoModeDeclaration, resolution: str | None) -> list[int]:
+    """分镜选模和制作共用声明范围、分辨率限制与单段 600 秒上限。"""
+    if capability.modality != 'video' or not rule.supported:
+        return []
+    if not rule.duration_by_resolution and (capability.min_seconds is None or capability.max_seconds is None):
+        return []
+    low = max(1, capability.min_seconds or 1)
+    high = min(600, capability.max_seconds if capability.max_seconds is not None else 600)
+    return [seconds for seconds in range(low, high + 1) if not video_output_issue(rule, resolution, seconds)]
 
 
 def video_timing(capability: CanvasModelCapability) -> dict:

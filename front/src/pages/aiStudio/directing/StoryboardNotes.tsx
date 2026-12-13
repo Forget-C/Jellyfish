@@ -1,6 +1,6 @@
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type DraftAnalysis, type DraftRead, type DraftScene, type DraftShootingNote } from '../../../services/generated'
+import { StudioChaptersService, type SourceSpan, type DraftAnalysis, type DraftRead, type DraftScene, type DraftShootingNote } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 import { selectionSpan, sourceSlice, textareaSpan } from './sourceSelection'
@@ -21,26 +21,7 @@ export function notesChanged(before: DraftShootingNote[], after: DraftShootingNo
   return applied(before) !== applied(after)
 }
 
-export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onChange }: {
-  projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene
-  notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
-}) {
-  const uiText = useUiText()
-  const source = useRef<HTMLTextAreaElement>(null)
-  const [reading, setReading] = useState<'select' | 'locate'>()
-  const [selecting, setSelecting] = useState<string>()
-  const [ranges, setRanges] = useState(new Map<string, DraftShootingNote['scope']>())
-  const opener = useRef<HTMLElement>()
-  const read = (button: HTMLElement, mode: 'select' | 'locate', issueId?: string) => {
-    setSelecting(issueId)
-    opener.current = button
-    setReading(mode)
-    source.current?.focus()
-  }
-  const closeReader = () => {
-    setReading(undefined)
-    opener.current?.focus()
-  }
+export function useStoryboardAnalysis(projectId: string, chapterId: string, draft: DraftRead, enabled: boolean) {
   const [reload, setReload] = useState(0)
   const [analysis, setAnalysis] = useState<DraftAnalysis>()
   const [error, setError] = useState('')
@@ -56,13 +37,11 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
         if (['queued', 'running'].includes(data.status)) timer = setTimeout(poll, 1000)
       } catch (cause) { if (active) { setError(apiErrorMessage(cause)); setAnalysis(undefined) } }
     }
-    void poll()
+    if (enabled) void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [chapterId, projectId, draft.id, reload])
+  }, [chapterId, projectId, draft.id, reload, enabled])
   const analyze = async () => {
     setError('')
-    setRanges(new Map())
-    setReading(undefined)
     setAnalysis({ status: 'queued' })
     try {
       await StudioChaptersService.analyzeStoryboardNotes({ projectId, chapterId, draftId: draft.id,
@@ -70,8 +49,25 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       setReload(value => value + 1)
     } catch (cause) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
   }
-  const add = (scope?: DraftShootingNote['scope']) => {
-    onChange([...notes, { id: crypto.randomUUID(), choice: 'adopt', source: 'user', text: '', scope }])
+  return { analysis, busy, error: error || analysis?.error, analyze }
+}
+
+export function StoryboardNotes({ analysis, draft, notes, onChange, locate, saveBatch, dirty, readOnly }: {
+  analysis: DraftAnalysis; draft: DraftRead; dirty: boolean; readOnly: boolean
+  notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
+  locate: (scope: SourceSpan) => void; saveBatch: (items: DraftShootingNote[]) => Promise<boolean>
+}) {
+  const uiText = useUiText()
+  const [confirming, setConfirming] = useState(false)
+  const [error, setError] = useState('')
+  const source = useRef<HTMLTextAreaElement>(null)
+  const [selecting, setSelecting] = useState<string>()
+  const [ranges, setRanges] = useState(new Map<string, DraftShootingNote['scope']>())
+  const opener = useRef<HTMLElement>()
+  const closeReader = () => {
+    setSelecting(undefined)
+    setError('')
+    opener.current?.focus()
   }
   const select = () => {
     const input = source.current
@@ -82,19 +78,8 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
     const scope = textareaSpan(draft.raw_text, input.selectionStart, input.selectionEnd)
     if (!scope) return
     if (selecting) setRanges(new Map(ranges).set(selecting, scope))
-    else add(scope)
     setError('')
     closeReader()
-  }
-  const locate = (button: HTMLElement, scope: DraftShootingNote['scope']) => {
-    read(button, 'locate')
-    requestAnimationFrame(() => {
-      const input = source.current
-      if (!input) return
-      const offset = (index: number) => Array.from(draft.raw_text).slice(0, index).join('').replace(/\r\n?/g, '\n').length
-      input.focus()
-      input.setSelectionRange(scope ? offset(scope.start) : 0, scope ? offset(scope.end) : input.value.length)
-    })
   }
   const issues = analysis?.report?.issues ?? []
   const suggestions = issues.filter(issue => !issue.suggestion || !notes.some(note =>
@@ -108,7 +93,7 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       : issue.scope === 'chapter' ? null : basis
     const target = issue.proposed_change === 'update' ? notes.find(note => note.id === issue.note_id) : undefined
     const canApply = scope !== undefined && (issue.proposed_change === 'add' || !!target)
-    const batch = canApply && issue.proposed_change === 'add' && !issue.note_id &&
+    const batch = canApply && !missing && !!issue.suggestion && issue.proposed_change === 'add' && !issue.note_id &&
       (issue.kind === 'optional' || issue.kind === 'supported') &&
       !notes.some(note => note.text === issue.suggestion) && !issues.some(other => other !== issue && other.suggestion === issue.suggestion)
     const decision = (choice: DraftShootingNote['choice']): DraftShootingNote => ({
@@ -123,23 +108,27 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
   })
   const batch = suggestions.filter(item => item.batch)
   return <>
-    <Space wrap>
-      <Button loading={busy} onClick={() => void analyze()}>{uiText("分析全章解释")}</Button>
-      <Button onClick={() => add()}>{uiText("添加全章解释")}</Button>
-      <Button onClick={event => read(event.currentTarget, 'select')}>{uiText("添加选段解释")}</Button>
-      <span>{uiText("可跳过")}</span>
-    </Space>
-    {(error || analysis?.error) && <Alert type="error" message={error || analysis?.error} />}
-    {!!batch.length && <Button onClick={() => onChange([...notes, ...batch.map(item => item.decision('adopt'))])}>
+    {error && <Alert type="error" message={error} />}
+    {!!batch.length && !confirming && <Button disabled={dirty || readOnly} onClick={() => setConfirming(true)}>
       {uiText("采用无冲突建议（{{count}}）", { count: batch.length })}
     </Button>}
+    {confirming && <div>
+      <ul>{batch.map(({ issue }) => <li key={issue.id}>{issue.suggestion}</li>)}</ul>
+      <Space wrap>
+        <Button onClick={() => setConfirming(false)}>{uiText("取消采用")}</Button>
+        <Button type="primary" disabled={readOnly} onClick={() => void saveBatch([...notes, ...batch.map(item => item.decision('adopt'))])}>
+          {uiText("确认采用")}
+        </Button>
+      </Space>
+    </div>}
+    <fieldset disabled={confirming} style={{ border: 0, padding: 0, minWidth: 0 }}>
     {suggestions.map(({ issue, basis, scope, missing, target, canApply, apply }) => <article key={issue.id} aria-label={issue.suggestion || issue.problem}
       style={{ marginBlock: 12, overflowWrap: 'anywhere' }}>
       <strong>{issue.problem}</strong>
       {issue.suggestion && <p>{issue.suggestion}</p>}
       <Space wrap>
         {issue.excerpt ? <span>{uiText("原文依据")} · {issue.excerpt}</span> : uiText("暂无出处")}
-        {basis && <Button type="link" onClick={event => locate(event.currentTarget, basis)}>{uiText("定位原文")}</Button>}
+        {basis && <Button type="link" onClick={() => locate(basis)}>{uiText("定位原文")}</Button>}
       </Space>
       <p>{scope === undefined ? uiText("请选择适用范围") : scope === null ? uiText("全章")
         : <>{uiText("适用场次")} · {draft.scenes.filter(item => intersects({ scope }, item) && !target?.excluded?.includes(item.id)).map(item => item.title).join('、')}</>}</p>
@@ -148,54 +137,35 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       {issue.kind === 'conflict' && <strong>{uiText("需要核对")}</strong>}
       {issue.proposed_change && <Space wrap>
         {missing && <>
-          <Button onClick={event => read(event.currentTarget, 'select', issue.id)}>{uiText("补充范围")}</Button>
-          <Button onClick={() => setRanges(new Map(ranges).set(issue.id, null))}>{uiText("适用全章")}</Button>
+          <Button disabled={readOnly} onClick={event => { opener.current = event.currentTarget; setSelecting(issue.id) }}>{uiText("补充范围")}</Button>
+          <Button disabled={readOnly} onClick={() => setRanges(new Map(ranges).set(issue.id, null))}>{uiText("适用全章")}</Button>
         </>}
-        <Button disabled={!canApply} onClick={() => apply('adopt')}>{uiText("采用解释")}</Button>
-        <Button disabled={!canApply} onClick={() => apply('delegate')}>{uiText("交由生成设计")}</Button>
-        <Button aria-label={uiText("忽略")} onClick={() => apply('skip')}>{uiText("忽略")}</Button>
+        <Button disabled={readOnly || !canApply} onClick={() => apply('adopt')}>{uiText("采用解释")}</Button>
+        <Button disabled={readOnly || !canApply} onClick={() => apply('delegate')}>{uiText("交由生成设计")}</Button>
+        <Button disabled={readOnly} aria-label={uiText("忽略")} onClick={() => apply('skip')}>{uiText("忽略")}</Button>
       </Space>}
     </article>)}
     {analysis?.report && !analysis.report.issues?.length && <p>{uiText("暂无建议")}</p>}
-    {reading && <div onKeyDown={event => {
+    {selecting && <div onKeyDown={event => {
       if (event.key !== 'Escape') return
       event.stopPropagation()
       closeReader()
     }}>
       <textarea autoFocus ref={source} readOnly style={{ width: '100%', color: 'inherit', background: 'transparent' }}
         aria-label={uiText("解释范围原文")} rows={5} value={draft.raw_text} />
-      <Space>{reading === 'select' && <Button onClick={select}>{uiText("确定选段")}</Button>}
+      <Space><Button disabled={readOnly} onClick={select}>{uiText("确定选段")}</Button>
         <Button onClick={closeReader}>{uiText("收起原文")}</Button></Space>
     </div>}
     {notes.map(note => {
       if (note.source === 'check' && note.choice === 'skip') return <p key={note.id}>
         {uiText("已忽略")} · {note.text}
-        <Button type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
+        <Button disabled={readOnly} type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
       </p>
-      const update = (change: Partial<DraftShootingNote>) => onChange(notes.map(item => item === note ? { ...item, ...change } : item))
-      const excluded = note.excluded || []
-      const omit = excluded.includes(scene.id)
-      const applies = draft.scenes.filter(item => intersects(note, item) && !excluded.includes(item.id))
-      return <div key={note.id} style={{ marginBlock: 12 }}>
+      return <div key={note.id}>
         {note.source === 'check' && note.excerpt && !note.scope && <p>{uiText("原文依据")} · {note.excerpt}</p>}
-        <p>{uiText("适用场次")} · {applies.map(item => item.title).join('、') || uiText("无")}</p>
-        <Space wrap>
-          {note.scope ? Array.from(draft.raw_text).slice(note.scope.start, note.scope.end).join('') : uiText("全章")}
-          <Button type="link" onClick={event => locate(event.currentTarget, note.scope)}>{uiText("定位原文")}</Button>
-          <Button type="text" danger onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("移除解释")}</Button>
-        </Space>
-        <Input.TextArea aria-label={uiText("解释内容")} rows={2} maxLength={10000} value={note.text}
-          onChange={event => update({ text: event.target.value })} />
-        <Space wrap>
-          {(['adopt', 'delegate', 'skip'] as const).map(choice =>
-            <Button key={choice} type={note.choice === choice ? 'primary' : 'default'} onClick={() => update({ choice })}>
-              {{ adopt: uiText("采用解释"), delegate: uiText("交由生成设计"), skip: uiText("忽略") }[choice]}
-            </Button>)}
-          {intersects(note, scene) ? <Button disabled={note.choice === 'skip'} onClick={() =>
-            update({ excluded: omit ? excluded.filter(id => id !== scene.id) : [...excluded, scene.id] })}>
-            {omit ? uiText("恢复本场") : uiText("本场排除")}</Button> : uiText("不适用于本场")}
-        </Space>
+        <Input.TextArea readOnly aria-label={uiText("解释内容")} rows={2} value={note.text} />
       </div>
     })}
+    </fieldset>
   </>
 }

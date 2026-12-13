@@ -17,7 +17,7 @@ try {
   const cross = path + '/cross-scene-objects' + query
   const button = name => page.getByRole('button', { name, exact: true })
   const check = name => page.getByRole('checkbox', { name, exact: true })
-  const edit = button('管理本场对象')
+  const edit = button('核对身份与参考')
   const update = button('更新对象')
   const adopt = button('确认采用')
   let windowId
@@ -38,6 +38,59 @@ try {
       await delay(150)
     }
     assert.fail('等待任务超时 ' + url)
+  }
+  {
+    const id = crypto.randomUUID()
+    const path = studio + '/chapters/single/storyboard-drafts/' + id
+    const text = '甲组。雨儿。红衣。'
+    await request(studio + '/chapters', { id: 'single', project_id: project, index: 3, title: '本场', raw_text: text })
+    await request(path + query, { revision: 0, stage: 'configure',
+      source_version: createHash('sha256').update(text).digest('hex'),
+      scenes: [{ id: 'only', title: '独立提取', selected: false, span: { start: 0, end: text.length } }] }, 'PUT')
+    await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=single&draft=' + id)
+    const panel = page.getByRole('region', { name: '对象参考', exact: true })
+    const action = name => panel.getByRole('button', { name, exact: true })
+    await request(control, { hold_reference_update: true })
+    await action('提取对象').click()
+    await action('取消提取').click()
+    await request(control, { hold_reference_update: false, fail_object_text: text })
+    await action('重试提取').click()
+    await until(path + query, data => data.object_task_statuses.only === 'failed')
+    await request(control, { fail_object_text: '' })
+    await action('重试提取').click()
+    await panel.getByText('待采用 2').waitFor()
+    const pick = panel.getByLabel('选择红衣')
+    await pick.uncheck()
+    await request(control, { hold_reference_update: true })
+    await action('重新提取').click()
+    await action('取消提取').waitFor()
+    assert.ok(await pick.isDisabled())
+    await action('取消提取').click()
+    await request(control, { hold_reference_update: false })
+    await action('重试提取').waitFor()
+    await page.reload()
+    assert.equal(await pick.isChecked(), false)
+    assert.equal((await request(path + query)).scenes[0].selected, false)
+    await action('确认采用').click()
+    const adopted = panel.getByRole('tab', { name: '已采用 1' })
+    await adopted.click()
+    await request(control, { hold_reference_update: true })
+    await action('重试提取').click()
+    await action('取消提取').waitFor()
+    await action('查看雨儿详情').click()
+    const field = page.getByRole('textbox', { name: '本场描述' })
+    await field.fill('保持本场输入')
+    const top = (await field.boundingBox()).y
+    const refreshed = page.waitForResponse(async response => response.url().includes('/single/storyboard-drafts/') &&
+      response.request().method() === 'GET' && response.ok() &&
+      (await response.json()).data?.object_task_statuses?.only === 'succeeded')
+    await request(control, { hold_reference_update: false })
+    await refreshed
+    await field.and(page.locator(':focus')).waitFor()
+    assert.equal(await field.inputValue(), '保持本场输入')
+    assert.equal((await field.boundingBox()).y, top)
+    await button('保存本场对象').click()
+    await panel.getByRole('tab', { name: '已采用 1', selected: true }).waitFor()
   }
   const generate = button('生成分镜（1 场）')
   const batch = button('批量提取对象')

@@ -64,7 +64,19 @@ try {
     await verify('批量提取对象', protectedDraft)
     assert.equal(await dialog('批量提取对象').getByRole('checkbox').count(), 0)
     await cancel('批量提取对象')
-    await button('管理本场对象').click()
+    if (protectedDraft) {
+      for (const [action, title] of [['放弃剩余候选', '放弃剩余候选'], ['跳过对象参考', '跳过本场对象参考']]) {
+        await page.getByRole('region', { name: '对象参考', exact: true }).getByRole('button', { name: '更多操作' }).click()
+        await page.getByRole('menuitem', { name: action }).click()
+        await verify(title, true)
+        await cancel(title)
+      }
+      await button('重新提取').click()
+      await verify('更新对象', true)
+      await cancel('更新对象')
+      assert.deepEqual((await draft.read()).candidate_edits, draft.saved.candidate_edits)
+    }
+    await button('核对身份与参考').click()
     await button('放弃候选').click()
     if (protectedDraft) {
       await verify('放弃候选', true)
@@ -110,14 +122,12 @@ try {
   await page.reload()
   await page.getByText('手改衣着', { exact: true }).waitFor()
   await request(control, { fail_object_text: '' })
-  await button('管理本场对象').click()
-  await button('更新对象').click()
+  await button('重试提取').click()
   await verify('更新对象', true)
   await dialog('更新对象').getByRole('button', { name: '确认提取' }).click()
   const replaced = await edited.until(d => d.object_task_statuses.a === 'succeeded')
   assert.deepEqual(replaced.candidate_edits, {})
-  await page.getByRole('checkbox', { name: '小张' }).waitFor()
-  await button('返回分镜配置').click()
+  await page.getByRole('checkbox', { name: '选择小张' }).waitFor()
   await button('批量提取对象').click()
   await verify('批量提取对象', false)
   await cancel('批量提取对象')

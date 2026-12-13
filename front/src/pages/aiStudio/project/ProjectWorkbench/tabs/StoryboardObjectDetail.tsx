@@ -16,6 +16,7 @@ type Props = {
   target: ReferenceTarget
   projectId: string
   chapterId: string
+  retain?: (input: string) => void
   busy: boolean
   setBusy: (value: boolean) => void
   onDirty: (dirty: boolean) => void
@@ -26,7 +27,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -59,6 +60,10 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || textChanged || assetId !== (item.asset_id ?? null)
+  useLayoutEffect(() => {
+    if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
+      identity, span && sourceSlice(adding ? raw : draft.raw_text, span)].filter(Boolean).join('\n'))
+  }, [retain, dirty, scene.title, kind, name, description, asset, assetId, identity, span, adding, raw, draft.raw_text, uiText])
   const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
@@ -141,7 +146,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   }
   const disabled = busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
   const leave = useWorkspaceDraft({
-    name: uiText("对象详情"), dirty, busy: saving, discard: back,
+    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving, discard: back,
     save: () => save(review ? 'stage' : 'save'),
     saveBlockedReason: disabled && !saving ? uiText("请先核对本场名称、身份和参考。") : undefined,
     exitLabels: { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
@@ -151,9 +156,16 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")} onFocusCapture={event => {
     if (event.target.matches('input,textarea')) lastField.current = event.target
   }}>
-    <Space wrap>
+    <Space wrap role="toolbar" aria-label={uiText("对象详情")}>
       <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回分镜配置")}</Button>
       <strong>{adding ? uiText("添加对象") : item.name}</strong>
+      <Button disabled={saving} onClick={back}>{uiText("取消编辑")}</Button>
+      {review && <Button disabled={disabled || !changed}
+        onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}
+      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
+        onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
+    </Space>
+    <Space wrap>
       {adding ? <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
         onChange={value => { setKind(value); choose(null); setIdentity('') }} />
@@ -222,12 +234,6 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
-    <Space wrap>
-      {review && <Button disabled={disabled || !changed}
-        onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
-        onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
-    </Space>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}
     {related.map(({ scene, obj }) => <div key={scene.id + obj.id}>
       {obj.image_file_id && <Image width={84} height={84} style={{ objectFit: 'cover' }}

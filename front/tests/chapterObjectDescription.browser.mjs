@@ -107,7 +107,7 @@ try {
       object_task: row.task_id, choices: { [original.id]: null },
     } })
     assert.equal(local.status(), 409)
-    await button('管理本场对象').click()
+    await button('核对身份与参考').click()
     await page.getByRole('checkbox', { name: '小张', exact: true }).waitFor()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
     await page.getByText('新描述 · ' + value, { exact: true }).waitFor()

@@ -15,7 +15,7 @@ from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
 from app.services.one_shot_tasks import submit_one_shot_task
-from app.services.generation_canvas.model_options import get_canvas_model_option
+from app.services.generation_canvas.model_options import get_video_planning_option
 
 
 class DraftShootingNote(ShootingNote):
@@ -70,8 +70,8 @@ class SceneContext(Contract):
 
 
 async def video_option(db, model_id):
-    """提交时再次核对实际可用的模型。"""
-    option = await get_canvas_model_option(db, model_id)
+    """改选时再次核对规划能力和供应商启停状态。"""
+    option = await get_video_planning_option(db, model_id, selecting=True)
     if option.category != 'video' or not option.capability:
         raise HTTPException(409, '请选择可用的视频模型或仅生成分镜设计')
     return option
@@ -225,7 +225,9 @@ async def latest_analysis(db, project_id, draft):
 
 async def execution_inputs(db, project_id, draft, scene, context):
     """将实际执行依据固定在任务输入中。"""
-    option = await video_option(db, context.model_id) if context.model_id else None
+    option = await get_video_planning_option(db, context.model_id) if context.model_id else None
+    if option and not option.capability:
+        raise HTTPException(409, '视频模型不可用，请重选或仅生成分镜设计')
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)
     raw = draft.raw_text[scene.span.start:scene.span.end]

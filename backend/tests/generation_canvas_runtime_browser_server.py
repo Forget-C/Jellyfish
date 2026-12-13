@@ -114,6 +114,24 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text', '').startswith('阿青推门。') and 'division_baseline' in args:
+            assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'
+            titles = ['开门', '插叙', '进门', '门口', '早', '晚', '星', '夜', '明']
+            links = [None, None, 1, 1, 5, 99, 8, 7, None]
+            excerpts = args['script_text'][:-1].split('。')
+            if control.get('division_change') == 'renumber':
+                titles[:3] = ['往事', '跨过门槛']
+                excerpts[:2] = ['。'.join(excerpts[:2])]
+                links = [None, 1, 1, None, None, None, None, None]
+            elif control.get('division_change') == 'remove':
+                titles[:3] = ['回忆与跨门']
+                excerpts[:3] = ['。'.join(excerpts[:3])]
+                links = [None, 1, None, None, None, None, None]
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': title, 'excerpt': text + '。', 'purpose': '场次',
+                 **({'predecessor_number': link, 'continuity_reason': '延续开门后的动作'} if link else {})}
+                for title, text, link in zip(titles, excerpts, links, strict=True)
+            ]}, ensure_ascii=False))
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
@@ -127,6 +145,11 @@ class ControlledModel:
                  'suggestion': '保持左侧通道畅通', 'excerpt': '转身。', 'scope': 'chapter', 'proposed_change': 'add'},
                 {'id': 'chair', 'kind': 'supported', 'category': 'position', 'problem': '支撑位置',
                  'suggestion': '起身时扶住椅背', 'excerpt': '起身。', 'scope': 'excerpt', 'proposed_change': 'add'},
+                {'id': 'repeat', 'kind': 'optional', 'category': 'position', 'problem': '动作发生位置',
+                 'suggestion': '保持动作连贯', 'excerpt': '身。', 'scope': 'excerpt', 'proposed_change': 'add'},
+                {'id': 'update', 'kind': 'supported', 'category': 'visibility', 'problem': '窗边亮度',
+                 'suggestion': '柔和窗边自然光', 'excerpt': '站定。', 'scope': 'chapter', 'proposed_change': 'update',
+                 'note_id': args['shooting_preparation']['notes'][0]['id']},
                 {'id': 'shadow', 'kind': 'optional', 'category': 'visibility', 'problem': '阴影方向',
                  'suggestion': '背向光源', 'proposed_change': 'add'},
                 {'id': 'light', 'kind': 'conflict', 'category': 'visibility', 'problem': '光线冲突',
@@ -282,9 +305,15 @@ class ControlledModel:
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' in args:
             control.setdefault('group_designs', []).append(args)
             shot = {'id': 'group', 'excerpt': args['script_text'], 'object_ids': [obj['id'] for obj in args['objects'][:1]]}
-            if 'video_timing' in args:
+            if args['script_text'] == '甲组。阿玉。小春。起身。':
+                shot['visible_result'] = {'state': 'fact', 'text': '起身。', 'excerpt': '起身。'}
+            if 'video_timing' in args or args['script_text'] in ('甲组。阿玉。小春。起身。', '乙组。门边。'):
                 shot['estimated_seconds'] = 5
             return SimpleNamespace(content=json.dumps({'shots': [shot]}))
+        if args.get('script_text', '').startswith('戊组。') and 'mode' not in args:
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character' if name.startswith('人物') else 'prop', 'name': name, 'excerpt': name + '。'}
+                for name in args['script_text'].rstrip('。').split('。')[1:]]}))
         if args.get('script_text', '').startswith('丁组。') and 'mode' not in args:
             known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
             return SimpleNamespace(content=json.dumps({'objects': [
@@ -347,6 +376,7 @@ class ControlledModel:
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             shot = {'id': 'rain', 'excerpt': args['script_text']}
             if 'video_timing' in args:
+                control.setdefault('rain_timings', []).append(args['video_timing'])
                 shot['estimated_seconds'] = 5
             return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         assert '前门的阿同' in args['script_text']
@@ -611,7 +641,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

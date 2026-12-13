@@ -95,7 +95,7 @@ try {
   await page.getByText('已选 0/5').waitFor()
   await open.focus()
   const cross = button('跨场对象')
-  assert.ok(Math.abs((await cross.boundingBox()).y - (await page.getByRole('heading', { name: '对象参考' }).boundingBox()).y) < 24)
+  assert.ok(Math.abs((await cross.boundingBox()).y - (await button('添加对象').boundingBox()).y) < 24)
   await cross.click()
   const selectPair = async () => {
     await page.getByLabel('选择第2场 · 青衣').check()
