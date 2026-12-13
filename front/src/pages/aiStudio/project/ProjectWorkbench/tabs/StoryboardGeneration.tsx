@@ -18,7 +18,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Grid, Input, InputNumber, Modal, Popover, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { FilmService, StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, SceneHistory, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -365,6 +365,21 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }}>
       <Button size="small" type="link" disabled={!scenes.length} aria-label={name}>{label}</Button>
     </Dropdown>
+  const extractScene = (sceneId: string) => {
+    const { message } = loss([sceneId], true)
+    const start = () => update(async () => {
+      await StudioChaptersService.extractStoryboardObjects({ ...location, sceneId, requestId: crypto.randomUUID(),
+        discardCandidateRevision: message ? draft.revision : undefined })
+      return StudioChaptersService.storyboardDraft(location)
+    })
+    if (!message) return void start()
+    Modal.confirm({ title: uiText("更新对象"), content: message, okText: uiText("确认提取"),
+      cancelText: uiText("取消"), onOk: start })
+  }
+  const cancelExtraction = (taskId: string) => update(async () => {
+    await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId, requestBody: {} })
+    return StudioChaptersService.storyboardDraft(location)
+  })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (rows.length && !await confirmImpact([scene.id])) return
     await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
@@ -486,6 +501,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {draft.scenes.map((scene, index) => {
         if (scene !== (progress ? current?.scene : configured)) return null
         const context = draft.contexts?.[scene.id]
+        const taskId = draft.object_task_ids?.[scene.id]
+        const extraction = draft.object_task_statuses?.[scene.id]
+        const extracting = extraction === 'queued' || extraction === 'running'
+        const retry = extraction === 'failed' || extraction === 'cancelled'
         const shared = appliedNotes(draft.shooting_notes ?? [], scene)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
@@ -619,8 +638,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 tools={<>
-                  {!progress && !draft.object_task_ids?.[scene.id] &&
-                    <Button disabled={busy} onClick={() => void extract([scene.id])}>{uiText("提取对象")}</Button>}
+                  {!progress && <Button disabled={busy} onClick={() => taskId && extracting
+                    ? void cancelExtraction(taskId) : extractScene(scene.id)}>
+                    {uiText(extracting ? "取消提取" : retry ? "重试提取" : taskId ? "重新提取" : "提取对象")}
+                  </Button>}
                   {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
                     adding: true, saved: false, trigger: event.currentTarget,
                     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
@@ -641,7 +662,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' && <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
-                <Button disabled={busy} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
               </Space>}
             </section>}
           </>}

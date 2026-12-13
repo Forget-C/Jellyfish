@@ -61,6 +61,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const [filtering, setFiltering] = useState(false)
   const [view, setView] = useState(() => readFilters(browseKey))
   const [tab, setTab] = useState(() => {
+    if (!pending && adopted.length) return 'adopted'
     try { return localStorage.getItem(browseKey + ':tab') === 'adopted' ? 'adopted' : 'pending' } catch { return 'pending' }
   })
   const expired = draft.expired_reference_ids?.includes(sceneId)
@@ -116,6 +117,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   }, [browseKey, pending, review, visible, lastCard])
   return <section className="storyboard-references" id={'references-' + sceneId} tabIndex={-1} aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
+    {extracting && pending && <p role="status">{uiText("正在重新提取，上一批候选暂时只读")}</p>}
     {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&
       <p>{uiText("本次生成仅使用已采用对象")}</p>}
     <div className="storyboard-object-tools">

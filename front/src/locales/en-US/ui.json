@@ -4669,6 +4669,7 @@
   "重试同名查询": "Retry name lookup",
   "重试图片": "Retry images",
   "重试审查": "Retry review",
+  "重试提取": "Retry extraction",
   "重试提取对象": "Retry object extraction",
   "重试来源": "Retry sources",
   "重试核对": "Retry status check",
