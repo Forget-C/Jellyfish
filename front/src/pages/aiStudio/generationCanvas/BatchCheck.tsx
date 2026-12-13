@@ -11,6 +11,12 @@ import { BasisDetails, FixedContent, MaterialList } from './CheckReportDetails'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 import { observationLabels } from './PostCheckPanel'
 
+// 一份输出可同时用于逐份验收与多条共同要求，数量按实际材料去重。
+function materialKeys(row: CanvasBatchEntry) {
+  if (row.materials?.length) return row.materials.map(({ source }) => JSON.stringify([source.card_id, source.position]))
+  return [JSON.stringify([row.target_card_id, row.product?.source.position ?? 0])]
+}
+
 function selectionIdentity(row: CanvasBatchEntry) {
   return JSON.stringify([row.target_card_id, row.product, row.content, row.materials, row.check_model_id,
     row.items?.filter(item => item.enabled).map(item => [item.id, item.requirement]), row.estimated_calls])
@@ -29,6 +35,9 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   const [error, setError] = useState('')
   const submitting = useRef(false)
   const selected = entries.filter(row => keys.includes(row.key))
+  const available = entries.filter(row => !row.reason)
+  const materialCount = new Set(selected.flatMap(materialKeys)).size
+  const allSelected = available.length > 0 && selected.length === available.length
   const calls = selected.reduce((total, row) => total + (row.estimated_calls || 0), 0)
   const preview = async (refresh = false) => {
     setOpen(true); setBusy(true); setReports(undefined)
@@ -46,7 +55,9 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       })
       setEntries(rows)
       const previous = new Map(selected.map(row => [selectionIdentity(row), items[row.key]]))
-      const kept = rows.filter(row => !row.reason && (refresh ? previous.has(selectionIdentity(row)) : !original && row.current))
+      const usable = rows.filter(row => !row.reason)
+      const single = new Set(usable.flatMap(materialKeys)).size === 1
+      const kept = usable.filter(row => refresh ? previous.has(selectionIdentity(row)) : single)
       setKeys(kept.map(row => row.key))
       if (refresh) {
         setItems(Object.fromEntries(kept.map(row => [row.key, previous.get(selectionIdentity(row)) || ''])))
@@ -85,7 +96,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   return <>
     <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t(original ? "按当前要求选择材料重验" : "批量验收")}</Button>
     <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
-      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: selected.length, calls })}</span>}>
+      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: materialCount, calls })}</span>}>
         <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
         {!reports && <Button variant="primary" disabled={!selected.length || disabled || documentPending} loading={busy}
           onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
@@ -94,6 +105,11 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
         {error && <Alert type="warning" message={error} />}
         {busy && <Spin />}
         {!busy && !entries.length && !error && <p>{t(original ? "当前没有适用于原材料的要求，请核对连线和引用。" : "尚无生成结果")}</p>}
+        {!busy && !reports && available.length > 1 && <Button size="small" variant="quiet"
+          onClick={() => setKeys(allSelected ? [] : available.map(row => row.key))}>
+          {t(allSelected ? '取消全选' : '全选')}
+        </Button>}
+        {!busy && entries.length > 0 && !available.length && <p role="status">{t('当前没有可执行的验收项目')}</p>}
         {entries.map((row, index) => {
           const product = row.product
           const reportId = reports?.get(row.key)

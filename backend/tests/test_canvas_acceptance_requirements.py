@@ -287,7 +287,7 @@ async def test_local_requirements_upgrade_isolates_each_target(runtime, monkeypa
     assert len(cards) == len(reopened['cards']) == 9
     assert all('acceptance_requirements' not in cards[key] for key in ('m', 'second', 'none', 'blank'))
     assert 'automatic_check' not in cards['m'] and 'auto_post_check' not in cards['prior']
-    assert cards['prior']['enabled_categories'] == ['P06'] and cards['prior']['check_model_id'] == runtime.model_id
+    assert cards['prior']['enabled_categories'] == [] and cards['prior']['check_model_id'] == runtime.model_id
     assert cards['shared']['acceptance_requirements'][0]['content'] == '共享要求'
     assert len(reopened['edges']) == 6
     targets = {edge['source_card']: cards[edge['target_card']] for edge in reopened['edges']

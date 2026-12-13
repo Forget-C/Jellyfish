@@ -189,8 +189,6 @@ try {
   await report.getByText('内容已变化，原结论待复核', { exact: true }).waitFor()
   await report.getByRole('button', { name: '按当前要求选择材料重验' }).click()
   const reassess = page.getByRole('dialog', { name: '逐份验收', exact: true })
-  await reassess.getByText('已选 0 份 · 预计调用 0 次').waitFor()
-  await reassess.getByRole('checkbox').check()
   await reassess.getByText('已选 1 份 · 预计调用 1 次').waitFor()
   await reassess.getByText('她换成左手握伞。', { exact: true }).waitFor()
   await reassess.getByRole('button', { name: '确认逐份验收' }).click()

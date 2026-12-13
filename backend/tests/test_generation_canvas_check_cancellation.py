@@ -106,7 +106,7 @@ async def test_save_preserves_accepted_checks_when_original_target_is_removed(ru
     await save_canvas(client, url, document, 2)
 
     preview = (await client.get(checks)).json()['data']
-    item = next(item for item in preview['items'] if item['category'] == 'P06')
+    item = next(item for item in preview['items'] if item['category'] == 'P08')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
         'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],

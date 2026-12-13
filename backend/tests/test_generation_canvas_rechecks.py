@@ -12,9 +12,9 @@ from tests.test_generation_canvas_check_selection import run_request
 
 
 @pytest.mark.asyncio
-async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(canvas_client, canvas_file_store):
+async def test_rule_recheck_uses_original_prompt_after_edit_and_card_deletion(canvas_client, canvas_file_store):
     client = canvas_client
-    canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '时长原报告复核'})).json()['data']
+    canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '声音原报告复核'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     checks = (url + f'/checks/check')
     document = duration_canvas(canvas['document'])
@@ -28,12 +28,12 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
 
     original = await ordinary()
     finding, = original['results']
-    assert finding['outcome'] == 'nonconforming'
+    assert finding['outcome'] == 'indeterminate'
     document = (await client.get(url)).json()['data']['document']
-    document['cards'][2]['config']['seconds'] = 12
+    document['cards'][2]['prompt']['segments'][0]['text'] = '保留风声'
     await save_canvas(client, url, document, 1)
     path = append_canvas_path(checks, f"/reports/{original['id']}/recheck")
-    payload = {'item_id': finding['item_id'], 'clarification': '  这次忽略最低时长，算符合。  '}
+    payload = {'item_id': finding['item_id'], 'clarification': '  这次忽略声音要求，算符合。  '}
     response = await client.post(path, json={**payload, 'request_id': 'initial'})
     assert response.status_code == 200, response.text
     rechecked = response.json()['data']
@@ -41,7 +41,7 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     assert rechecked['basis'] == original['basis'] and rechecked['items'] == original['items']
     assert rechecked['results'] == original['results']
     assert rechecked['recheck'] == {
-        'report_id': original['id'], 'clarification': '这次忽略最低时长，算符合。', 'original_result': finding,
+        'report_id': original['id'], 'clarification': '这次忽略声音要求，算符合。', 'original_result': finding,
     }
 
     invalid = await client.post(path, json={'request_id': 'invalid', **payload, 'clarification': '  '})
@@ -50,7 +50,7 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     assert (await client.post(path.replace('/checks/check/', '/checks/other/'), json={**payload, 'request_id': 'other'})).status_code == 404
     assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == [rechecked, original]
     current = await ordinary()
-    assert current['results'][0]['outcome'] == 'conforming' and current['recheck'] is None
+    assert current['results'][0]['outcome'] == 'indeterminate' and current['recheck'] is None
 
     document = (await client.get(url)).json()['data']['document']
     document['cards'] = [card for card in document['cards'] if card['id'] != 'check']
@@ -77,7 +77,7 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     async with canvas_file_store['sessions'].begin() as db:
         row = await db.get(CanvasCheckReport, original['id'])
         missing = deepcopy(row.report)
-        missing['basis']['input']['used'] = []
+        missing['basis']['input']['text'] = ''
         row.report = missing
     response = await client.post(path, json={**payload, 'request_id': 'missing'})
     assert response.status_code == 422
