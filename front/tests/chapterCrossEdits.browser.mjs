@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-cross-edits-', port: 4986, apiPort: 8986, env: { CANVAS_TEST_CONTEXT: '1' },
+})
+const page = await device()
+try {
+  const project = 'canvas-project'
+  const id = crypto.randomUUID()
+  const path = studio + '/chapters/group/storyboard-drafts/' + id
+  const query = '?project_id=' + project
+  const url = origin + '/projects/' + project + '?tab=chapters&canvases=group&draft=' + id + '&step=configure'
+  const send = async (url, method = 'GET', data) => {
+    const response = await page.request.fetch(url, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const first = '🌧小张。'
+  const text = first + '甲组。小张。老李。阿霞。'
+  await send(studio + '/chapters', 'POST', { id: 'group', project_id: project, title: '合影', index: 0, raw_text: text })
+  await send(path + query, 'PUT', { revision: 0, stage: 'configure',
+    source_version: createHash('sha256').update(text).digest('hex'),
+    scenes: [{ id: 'opening', title: '片头', selected: false, span: { start: 0, end: Array.from(first).length } },
+      { id: 'group', title: '甲组', span: { start: Array.from(first).length, end: Array.from(text).length } }] })
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(url)
+  await button('批量提取对象').click()
+  await button('提取所选（1 场）').click()
+  await page.getByRole('article', { name: '老李 · 待采用' }).waitFor()
+  await button('跨场对象').click()
+  const li = page.getByLabel('选择甲组 · 老李')
+  const reference = page.getByLabel('甲组 · 老李的本场参考')
+  await reference.click()
+  await page.getByText('已有角色', { exact: true }).last().click()
+  const selected = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
+  await li.uncheck()
+  assert.ok((await selected).ok())
+  await button('确认采用（2）').click()
+  await button('确认采用').click()
+  await page.getByText('已采用 2 · 待核对 1').waitFor()
+  const state = await send(path + query)
+  assert.deepEqual(state.contexts.group.objects.map(item => item.name).sort(), ['小张', '阿霞'])
+  const stage = button('暂存修改')
+  assert.ok(await stage.isVisible())
+  await button('本场对象').click()
+  await button('取消，继续编辑').click()
+  await stage.click()
+  await stage.waitFor({ state: 'hidden' })
+  await page.reload()
+  await li.waitFor()
+  assert.ok(!await li.isChecked())
+  await li.check()
+  await page.getByRole('article', { name: '甲组 · 老李' }).getByRole('img', { name: '已有角色' }).waitFor()
+  assert.deepEqual((await send(path + query)).contexts.group.objects, state.contexts.group.objects)
+  await page.getByLabel('选择甲组 · 小张').check()
+  await page.getByLabel('甲组 · 小张的本场参考').click()
+  await page.getByText('已有角色', { exact: true }).last().click()
+  assert.ok(await page.getByText('已采用对象有未提交修改，不能暂存。').isVisible())
+  assert.ok(await stage.isDisabled())
+  await page.getByLabel('选择甲组 · 小张').uncheck()
+  assert.ok(await stage.isDisabled())
+} catch (error) {
+  console.error(await page.locator('body').innerText(), output)
+  throw error
+} finally { await cleanup() }

@@ -1,7 +1,7 @@
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
 import { ObjectUpdateComparison } from '../../../directing/StoryboardObjectCards'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
@@ -27,6 +27,8 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const [assets, setAssets] = useState<Record<string, string | null>>({})
   const [shared, setShared] = useState<string>()
   const [confirmation, confirm] = useState<CrossSceneAdoption>()
+  const editing = useRef<CrossSceneItem[]>([])
+  const [expired, setExpired] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
@@ -40,6 +42,11 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     setError('')
     void request.then(({ data }) => {
       if (data) {
+        // 同名新批次可能复用对象 ID，保留旧输入供核对，不能移植为新批次修改。
+        const stale = editing.current.some(previous => !data.items.some(row =>
+          row.candidate.id === previous.candidate.id && row.task_id === previous.task_id && row.adopted === previous.adopted))
+        setExpired(stale)
+        if (stale) return
         setReview(data)
         select(data.items.filter(row => !row.read_only && !row.adopted &&
           (row.selected ?? (!row.reason_code && row.story_id))).map(row => row.candidate.id))
@@ -68,7 +75,11 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
     .map(row => ({ value: row.id, label: row.name }))
   const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
-  const canStage = !!changes.length && !items.some(row => row.adopted && (id(row) in stories || id(row) in assets))
+  const modified = items.filter(item => id(item) in stories && story(item) !== item.story_id ||
+    id(item) in assets && (asset(item) !== (item.asset_id ?? null) || item.reason_code === 'image_changed'))
+  useEffect(() => { editing.current = modified }, [modified])
+  const adoptedChanges = modified.some(row => row.adopted)
+  const canStage = !!changes.length && !adoptedChanges && !expired && !modified.some(row => row.read_only)
   const stage = async () => {
     setSaving(true)
     setError('')
@@ -84,7 +95,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     finally { setSaving(false) }
   }
   useWorkspaceDraft({
-    name: uiText("跨场对象"), busy: saving, dirty: !!(Object.keys(stories).length || Object.keys(assets).length),
+    name: uiText("跨场对象"), busy: saving, dirty: !!modified.length,
     discard: () => { setStories({}); setAssets({}) },
     save: canStage && !blocked && !duplicate ? stage : undefined,
   })
@@ -110,8 +121,11 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: confirmation,
       })
       if (data) {
-        setStories({})
-        setAssets({})
+        // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
+        const remaining = <T,>(values: Record<string, T>) =>
+          Object.fromEntries(Object.entries(values).filter(([key]) => !confirmation.decisions[key]))
+        setStories(remaining)
+        setAssets(remaining)
         select([])
         setShared(undefined)
         onUpdate(data)
@@ -123,9 +137,9 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     <header className="storyboard-cross-heading">
       <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
       <strong>{uiText("跨场对象")}</strong>
-      {canStage &&
-        <Button disabled={saving || blocked || !!duplicate} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" disabled={blocked || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
+      {!!modified.length &&
+        <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
+      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
         {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
@@ -134,6 +148,8 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     <Space wrap>
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
     </Space>
+    {adoptedChanges && <Alert type="info" message={uiText("已采用对象有未提交修改，不能暂存。")} />}
+    {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
     {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")} />}
@@ -160,7 +176,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
       return <article key={value} aria-label={name(item)}>
-        <Checkbox id={'identity-' + value} disabled={item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
+        <Checkbox id={'identity-' + value} disabled={expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
             if (!item.adopted) candidates.select([item], () => checked)
