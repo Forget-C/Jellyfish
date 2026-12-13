@@ -1,3 +1,4 @@
+import { objectMenu } from './storyboardObjectMenu.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -149,7 +150,7 @@ try {
   await provider({ api_key: '' })
   await button('确认划分').click()
   await button('确认离开').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   assert.equal((await read()).contexts.opening?.model_id, 'story-video-model')
 
   const batch = page.getByRole('dialog', { name: '设置目标视频模型' })
@@ -235,7 +236,7 @@ try {
     const endpoint = chapters + '/queue/storyboard-drafts/' + id + query
     await request(endpoint, 'PUT', { ...configure, scenes, revision: 0 })
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
-    await button('核对身份与参考').waitFor()
+    await objectMenu(page).waitFor()
     await modelSection(page).getByText(expected, { exact: true }).waitFor()
     return endpoint
   }
@@ -271,7 +272,7 @@ try {
     await button('确认修改').click()
   }
   await adjust('拆分场次')
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   const split = await readDivision()
   assert.equal(split.scenes.length, 3)
   for (const scene of split.scenes.slice(0, 2)) {
@@ -279,7 +280,7 @@ try {
     assert.equal(split.contexts[scene.id].individual_model, true)
   }
   await adjust('与后场合并')
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   const joined = await readDivision()
   assert.equal(joined.contexts.opening.model_id, null)
   assert.equal(joined.contexts.opening.individual_model, true)
@@ -297,7 +298,7 @@ try {
   await adjust('与后场合并')
   await pick.getByText(/雨景.*viduq2/).click()
   await button('采用所选模型').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   await page.reload()
   await modelSection(page).getByText('viduq2', { exact: true }).waitFor()
   const merged = await readDivision()
@@ -319,7 +320,7 @@ try {
   await impact.getByText('直接影响 · 开场、雨景').waitFor()
   await impact.getByText('依赖后场 · 无').waitFor()
   await button('确认改稿').click()
-  await button('核对身份与参考').waitFor()
+  await objectMenu(page).waitFor()
   const changed = await readDivision()
   assert.equal(changed.runs.length, 0)
   assert.equal(changed.scenes.at(-1).continuity_text ?? null, null)

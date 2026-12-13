@@ -1996,6 +1996,7 @@
   "对象描述正文": "Object description text",
   "对象提取任务": "Object extraction task",
   "未识别到对象，可直接生成分镜": "No objects detected. You can generate the storyboard directly.",
+  "确认采用后才参与生成": "Only confirmed objects will be used for generation.",
   "本次生成仅使用已采用对象": "Only adopted objects will be used for this generation.",
   "对象提取失败": "Object extraction failed",
   "对象提取失败，已保留此前准备": "Object extraction failed. Previous preparation retained.",

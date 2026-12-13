@@ -1,3 +1,4 @@
+import { reviewReferences } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -76,7 +77,7 @@ try {
       await cancel('更新对象')
       assert.deepEqual((await draft.read()).candidate_edits, draft.saved.candidate_edits)
     }
-    await button('核对身份与参考').click()
+    await reviewReferences(page)
     await button('放弃候选').click()
     if (protectedDraft) {
       await verify('放弃候选', true)

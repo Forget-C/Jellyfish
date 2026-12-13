@@ -1,3 +1,4 @@
+import { reviewReferences } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -69,7 +70,15 @@ try {
   assert.equal(await page.getByText('有未采用修改', { exact: true }).count(), 0)
   assert.equal((await read()).revision, initial.revision)
   await button(page, '查看场次 · 乙组').click()
-  await button(page, '核对身份与参考').click()
+  const refs = page.getByRole('region', { name: '对象参考' })
+  await refs.getByRole('tab', { name: '待采用 1', selected: true }).waitFor()
+  assert.deepEqual(await refs.getByRole('tab').allTextContents(), ['待采用 1', '已采用 1'])
+  assert.equal(await refs.getByText('本次生成仅使用已采用对象').count(), 0)
+  const select = await refs.getByRole('checkbox', { name: '全选可采用对象' }).boundingBox()
+  const submit = await button(page, '确认采用').boundingBox()
+  assert.ok(Math.abs(select.y + select.height / 2 - submit.y - submit.height / 2) <= 2 && select.x < submit.x)
+  assert.equal(await button(page, '核对身份与参考').count(), 0)
+  await reviewReferences(page)
   const checked = page.getByRole('checkbox', { name: '老李', exact: true })
   await checked.waitFor()
   await page.getByLabel('老李的项目参考').click()
@@ -79,7 +88,7 @@ try {
   await button(page, '暂存候选修改').waitFor()
   await button(page, '返回分镜配置').click()
   await button(page, '放弃修改并继续').click()
-  await button(page, '核对身份与参考').click()
+  await reviewReferences(page)
   await checked.waitFor()
   assert.ok(await checked.isChecked())
   const removed = page.waitForResponse(res => res.url().includes('/candidate-edits?'))

@@ -16,7 +16,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Grid, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -56,7 +56,6 @@ type Props = {
 
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, browsing, retain, initialNotes, destination, readingDraft, onScene }: Props) {
   const uiText = useUiText()
-  const compactObjects = Grid.useBreakpoint().xs
   const chapterScene = useRef<string>()
   const [fullSource, setFullSource] = useState(false)
   const [target, setTarget] = useState(progress ? undefined : destination.current)
@@ -712,7 +711,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 adopt={progress ? undefined : rows => void adopt(scene, rows)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
-                tools={candidateTask => <>
+                tools={(compactObjects, candidateTask) => <>
                   {!progress && <Button disabled={busy} onClick={() => taskId && extracting
                     ? void cancelExtraction(taskId) : extractScene(scene.id)}>
                     {uiText(extracting ? "取消提取" : retry ? "重试提取" : taskId ? "重新提取" : "提取对象")}
@@ -724,19 +723,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   {!compactObjects && !progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
                     {uiText("跨场对象")}
                   </Button>}
-                  {(!compactObjects || progress) && <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
+                  {progress && <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
                     onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>}
                   {!progress && <StoryboardMenu menu={{ items: [
-                    ...(compactObjects ? [
-                      { key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) },
-                      { key: 'references', label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
-                    ] : []),
-                    { key: 'discard', label: uiText("放弃剩余候选"), disabled: !candidateTask || extracting,
-                      onClick: () => void clearReferences(scene, 'discard', candidateTask) },
-                    { key: 'skip', label: uiText("跳过对象参考"), disabled: !!context?.skipped_objects && !candidateTask,
-                      onClick: () => void clearReferences(scene, 'skip') },
+                    ...(compactObjects ? [{ key: 'cross', label: uiText("跨场对象"), onClick: () => onCross(true) }] : []),
+                    { key: 'references', label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
+                    ...(candidateTask || !context?.skipped_objects ? [{ type: 'divider' as const }] : []),
+                    ...(candidateTask ? [{ key: 'discard', label: uiText("放弃剩余候选"), disabled: extracting,
+                      title: extracting ? uiText("正在重新提取，上一批候选暂时只读") : undefined,
+                      onClick: () => void clearReferences(scene, 'discard', candidateTask) }] : []),
+                    ...(!context?.skipped_objects || candidateTask ? [{ key: 'skip', label: uiText("跳过对象参考"),
+                      onClick: () => void clearReferences(scene, 'skip') }] : []),
                   ] }}>
-                    <Button id={compactObjects ? 'context-' + scene.id : undefined} disabled={busy}
+                    <Button id={'context-' + scene.id} disabled={busy}
                       icon={<MoreOutlined />} aria-label={uiText("更多操作")} />
                   </StoryboardMenu>}
                 </>} />

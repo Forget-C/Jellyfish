@@ -1,3 +1,4 @@
+import { reviewReferences } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -107,7 +108,7 @@ try {
       object_task: row.task_id, choices: { [original.id]: null },
     } })
     assert.equal(local.status(), 409)
-    await button('核对身份与参考').click()
+    await reviewReferences(page)
     await page.getByRole('checkbox', { name: '小张', exact: true }).waitFor()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
     await page.getByText('新描述 · ' + value, { exact: true }).waitFor()
