@@ -19,6 +19,6 @@ export function DesignCandidateRelations({ card, document, item, disabled, onCha
     const name = previousCard && 'name' in previousCard ? previousCard.name : '原来源'
     const label = portLabels[port] || port
     const connected = document.edges?.some(edge => edge.target_card === card.id && edge.target_port === port && edge.source_card === item.source.card_id && edge.source_port === item.source.port_id && connectionPolicy(document, edge)?.adoption_allowed)
-    return <WorkbenchButton key={port} variant="quiet" disabled={disabled || !bound && (!connected || item.available === false)} onClick={() => onChange(withDesignRelation(card, item, port, single))}>{bound ? uiText("解除{{label}}", { label }) : previous ? uiText("替换{{label}}：{{name}} → {{value3}}", { label, name, value3: item.payload && 'name' in item.payload ? item.payload.name : item.token || '当前来源' }) : uiText("用作{{label}}", { label })}</WorkbenchButton>
+    return <WorkbenchButton key={port} variant="quiet" disabled={disabled || !bound && (!connected || item.available === false)} onClick={() => onChange(withDesignRelation(card, item, port, single))}>{bound ? uiText("解除{{label}}", { label }) : previous ? uiText("替换{{label}}：{{name}} → {{value3}}", { label, name, value3: item.payload && 'name' in item.payload ? item.payload.name : item.token || '当前来源' }) : uiText("设为参与对象")}</WorkbenchButton>
   })}</div>
 }
