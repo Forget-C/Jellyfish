@@ -76,16 +76,18 @@ def _cursor_values(cursor: str) -> tuple[str, str]:
 
 async def list_canvas_model_options(
     db: AsyncSession, *, category: ModelCategoryKey, purpose: CanvasModelPurpose | None,
-    q: str, cursor: str | None, page_size: int,
+    q: str, cursor: str | None, page_size: int, video_planning: bool = False,
 ) -> CanvasModelOptionPage:
     """Filter by DB fields and then resolve capabilities until one visible page is filled."""
+    if video_planning and (category != ModelCategoryKey.video or purpose is not None):
+        raise HTTPException(422, '分镜规划仅用于不指定运行模式的视频模型列表')
     bootstrap_builtin_providers()
     provider_filters = []
     for spec in list_registered_providers(category):
         conditions = [Provider.provider_key == spec.key]
-        if spec.requires_api_key:
+        if not video_planning and spec.requires_api_key:
             conditions.append(func.trim(Provider.api_key) != '')
-        if spec.requires_api_secret:
+        if not video_planning and spec.requires_api_secret:
             conditions.append(func.trim(Provider.api_secret) != '')
         provider_filters.append(and_(*conditions))
     if not provider_filters:
@@ -104,11 +106,13 @@ async def list_canvas_model_options(
             batch = batch.where(or_(Model.name > name, and_(Model.name == name, Model.id > model_id)))
         rows = (await db.execute(batch.limit(batch_size))).all()
         for model, provider in rows:
-            if _unavailable_reason(model, provider) is not None:
+            if not video_planning and _unavailable_reason(model, provider) is not None:
                 continue
             unavailable = purpose is not None and not _supports_canvas_operation(model, provider, purpose)
             if unavailable and purpose != 'edit_video':
                 continue
+            if video_planning:
+                unavailable = not (await get_video_planning_option(db, model.id)).capability
             if len(items) == page_size:
                 last = items[-1]
                 next_cursor = urlsafe_b64encode(json.dumps([last.name, last.id]).encode()).decode()
@@ -148,24 +152,27 @@ def _has_video_timing(capability) -> bool:
     return False
 
 
-async def get_video_planning_option(db: AsyncSession, model_id: str) -> CanvasModelOptionDetail:
+async def get_video_planning_option(db: AsyncSession, model_id: str, *, selecting: bool = False) -> CanvasModelOptionDetail:
     """已选视频模型只需能规划片段，调用凭据与启停状态留到运行视频卡时检查。"""
     model = await db.get(Model, model_id)
     if model is None:
         return CanvasModelOptionDetail(id=model_id, unavailable_reason='model_not_found')
     option = CanvasModelOptionDetail(id=model.id, name=model.name, category=model.category)
-    if model.category == ModelCategoryKey.video:
+    if selecting and (await db.get(Provider, model.provider_id)).status == ProviderStatus.disabled:
+        option.unavailable_reason = 'provider_disabled'
+    elif model.category == ModelCategoryKey.video:
         capability = await model_capability(db, model_id, video_planning=True)
         if _has_video_timing(capability):
             option.capability = capability
     return option
 
 
-async def default_video_option(db: AsyncSession) -> CanvasModelOptionDetail | None:
+async def default_video_option(db: AsyncSession, *, planning: bool = False) -> CanvasModelOptionDetail | None:
     """Return the available system default for a new video card."""
     settings = await db.get(ModelSettings, 1)
     if settings and settings.default_video_model_id:
-        option = await get_canvas_model_option(db, settings.default_video_model_id)
+        option = (await get_video_planning_option(db, settings.default_video_model_id, selecting=True) if planning
+                  else await get_canvas_model_option(db, settings.default_video_model_id))
         if option.category == ModelCategoryKey.video and option.capability:
             return option
     return None

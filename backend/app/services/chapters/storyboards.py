@@ -388,7 +388,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())
     if stage == 'configure' and not analyzing and row.initial_video_model is None:
         # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
-        option = await default_video_option(db) if row.stage != 'configure' else None
+        option = await default_video_option(db, planning=True) if row.stage != 'configure' else None
         row.initial_video_model = {'model_id': option.id, 'model_name': option.name} if option else {}
         if row.initial_video_model:
             for scene in scenes:

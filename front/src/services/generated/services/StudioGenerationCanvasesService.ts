@@ -193,12 +193,14 @@ export class StudioGenerationCanvasesService {
      */
     public static canvasModelOptions({
         category,
+        videoPlanning = false,
         purpose,
         q = '',
         cursor,
         pageSize = 24,
     }: {
         category: ModelCategoryKey,
+        videoPlanning?: boolean,
         purpose?: ('text_to_image' | 'reference_image' | 'edit' | 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video' | null),
         q?: string,
         cursor?: (string | null),
@@ -209,6 +211,7 @@ export class StudioGenerationCanvasesService {
             url: '/api/v1/studio/generation-canvases/model-options',
             query: {
                 'category': category,
+                'video_planning': videoPlanning,
                 'purpose': purpose,
                 'q': q,
                 'cursor': cursor,
@@ -227,14 +230,19 @@ export class StudioGenerationCanvasesService {
      */
     public static canvasModelOption({
         modelId,
+        videoPlanning = false,
     }: {
         modelId: string,
+        videoPlanning?: boolean,
     }): CancelablePromise<ApiResponse_CanvasModelOptionDetail_> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/generation-canvases/models/{model_id}/capability',
             path: {
                 'model_id': modelId,
+            },
+            query: {
+                'video_planning': videoPlanning,
             },
             errors: {
                 422: `Validation Error`,
