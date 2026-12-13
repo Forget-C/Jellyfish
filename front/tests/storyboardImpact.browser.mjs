@@ -67,10 +67,10 @@ try {
   const { id, path } = await create(true)
   const read = () => request(path + query)
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
-  const checkRow = async (row, title, number) => {
+  const checkRow = async (row, title, number, minHeight = 60) => {
     await row.waitFor()
     const { height } = await row.boundingBox()
-    assert.ok(height >= 60 && height <= 64, '场次行高 ' + height)
+    assert.ok(height >= minHeight && height <= minHeight + 4, '场次行高 ' + height)
     assert.equal(await row.getByText(title, { exact: true }).evaluate(el => getComputedStyle(el).fontSize), '13px')
     await row.getByText(String(number), { exact: true }).waitFor()
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth))
@@ -160,7 +160,7 @@ try {
   const width = (await range.boundingBox()).width
   assert.ok(width >= 288 && width <= 320)
   await checkTools()
-  await checkRow(range.getByRole('group', { name: '场次 5' }), fifth, 5)
+  await checkRow(range.getByRole('group', { name: '场次 5' }), fifth, 5, 52)
   await tools[0].click()
   await range.getByText('已选 0/5').waitFor()
   for (const tool of tools.slice(1)) assert.ok(await tool.isDisabled())

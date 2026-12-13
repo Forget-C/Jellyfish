@@ -1,13 +1,15 @@
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
-import { Button, Checkbox, Modal, Radio, Select, Space } from 'antd'
+import { Button, Checkbox, Modal, Radio, Select, Space, Tooltip } from 'antd'
+import { VideoCameraOutlined } from '@ant-design/icons'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, choose, select, extract, changeModel, summary, children }: {
+export function StoryboardRange({ draft, current, busy, choose, select, extract, changeModel, warning, summary, children }: {
   changeModel: (scene: DraftScene) => void
+  warning: (scene: DraftScene) => ReactNode
   summary: ReactNode
   children: ReactNode
   draft: DraftRead; current: DraftScene; busy: boolean; extract: (ids: string[]) => void
@@ -54,17 +56,28 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
         const issue = draft.video_model_issues?.[scene.id] ? ' · ' + uiText("模型不可用") : ''
         const model = context?.model_name || uiText("仅分镜设计")
         const source = context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")
+        const { start, end } = scene.span
+        const position = uiText("{{count}} 字 · 第 {{first}}–{{end}} 字", { count: end - start, first: start + 1, end })
+        const previous = scenes.find(item => item.id === scene.predecessor_id)
+        const info = [scene.title, position, model, source + issue, uiText("{{count}} 个对象", { count: context?.objects?.length ?? 0 }),
+          previous ? uiText("承接") + ' ' + previous.title : uiText("无承接")].join(' · ')
         return <div key={scene.id} ref={current === scene ? currentRow : undefined}
           data-active={current === scene} role="group" aria-label={uiText("场次 {{n}}", { n: index + 1 })}>
         <Checkbox disabled={busy} checked={scene.selected !== false} aria-label={scene.title}
           onChange={event => select(event.target.checked, scene.id)} />
-        <Button type="text" aria-current={current === scene} aria-label={uiText("查看场次 · {{title}}", { title: scene.title })}
-          onClick={() => choose(scene.id)}><span>{index + 1}</span><strong title={scene.title}>{scene.title}</strong></Button>
-        <Button className="storyboard-model-choice" type="link" disabled={busy} onClick={() => changeModel(scene)}
-          aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model}>
-          <strong>{model}</strong><small>{source}{issue}</small>
-        </Button>
-        <small>{uiText(status || "未提取")}</small>
+        <Tooltip title={info} styles={{ root: { pointerEvents: 'none' } }} trigger={['hover', 'focus']}>
+          <Button className="storyboard-range-view" type="text" aria-current={current === scene}
+            aria-label={uiText("查看场次 · {{title}}", { title: scene.title })} onClick={() => choose(scene.id)}>
+            <span>{index + 1}</span><strong>{scene.title}</strong><small>{uiText(status || "未提取")}</small>
+            <small>{position}</small>
+          </Button>
+        </Tooltip>
+        <div className="storyboard-range-flags">
+          {warning(scene)}
+          <Button className="storyboard-model-choice" type="link" disabled={busy} onClick={() => changeModel(scene)}
+            data-individual={!!context?.individual_model} icon={<VideoCameraOutlined />}
+            aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model} />
+        </div>
         {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => retry(scene)}>{uiText("重试")}</Button>}
       </div>})}
