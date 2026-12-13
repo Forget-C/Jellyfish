@@ -175,7 +175,7 @@ try {
   await button(page, '查看场次 · 甲组').click({ timeout: 3000 })
   await page.setViewportSize({ width: 1600, height: 900 })
   await button(page, '原文与解释').click()
-  assert.ok(await button(page, '分析全章').isDisabled())
+  assert.ok(await button(page, '智能分析').isDisabled())
   assert.ok(await button(page, '批量提取对象').isDisabled())
   assert.ok(await button(page, '更换模型').isDisabled())
   await button(page, '更多能力').click()
