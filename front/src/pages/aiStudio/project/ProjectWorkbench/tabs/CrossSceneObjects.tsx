@@ -13,13 +13,13 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
-  blocked: boolean
+  blocked: boolean; browsing: boolean; retain: (input: string) => void
   projectId: string; chapterId: string; draft: DraftRead
   back: () => void; onUpdate: (draft: DraftRead) => void
 }
 
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
-export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, onUpdate }: Props) {
+export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapterId, draft, back, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
@@ -59,7 +59,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draftId, draft.revision, tasks, refresh])
+  }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing])
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
@@ -101,6 +101,17 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const modified = items.filter(item => id(item) in stories && story(item) !== item.story_id ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || item.reason_code === 'image_changed'))
   useEffect(() => { editing.current = modified }, [modified])
+  useEffect(() => {
+    if (!browsing) return
+    if (modified.length) retain(modified.map(item => [
+      name(item), items.find(row => id(row) === story(item))?.candidate.name,
+      resource(asset(item))?.name ?? uiText("纯文字"),
+    ].join(' · ')).join('\n'))
+    setStories({})
+    setAssets({})
+    setSharing(false)
+    confirm(undefined)
+  }, [browsing])
   const adoptedChanges = modified.some(row => row.adopted)
   const canStage = !!changes.length && !adoptedChanges && !expired && !modified.some(row => row.read_only)
   const stage = async () => {
@@ -118,7 +129,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     finally { setSaving(false) }
   }
   useWorkspaceDraft({
-    name: uiText("跨场对象"), busy: saving, dirty: !!modified.length,
+    name: uiText("跨场对象"), busy: saving, dirty: !browsing && !!modified.length,
     discard: () => { setStories({}); setAssets({}) },
     save: canStage && !blocked && !duplicate ? stage : undefined,
   })
@@ -131,7 +142,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     })) })
   }
   const save = async () => {
-    if (!confirmation || saving) return
+    if (blocked || !confirmation || saving) return
     setSaving(true)
     try {
       const changed = items.filter(item => {
@@ -160,7 +171,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
     <header className="storyboard-cross-heading">
       <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
       <strong>{uiText("跨场对象")}</strong>
-      {!!modified.length &&
+      {!browsing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || chosen.some(missingSource) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
@@ -185,7 +196,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
         {uiText("筛选外 {{count}}", { count: hidden.length })}
       </Button>
       <Space size={8}>
-        {common && <>
+        {common && !blocked && <>
           <StoryboardMenu menu={{ items: [
             { key: 'link', label: uiText("关联为同一身份"), disabled: sameScene,
               onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) }) },
@@ -224,7 +235,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
       return <article key={value} aria-label={name(item)}>
-        <Checkbox id={'identity-' + value} disabled={expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
+        <Checkbox id={'identity-' + value} disabled={blocked || expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
             if (!item.adopted) candidates.select([item], () => checked)
@@ -250,7 +261,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
         {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         </div>
-        {chosen.includes(item) ? <Space wrap>
+        {chosen.includes(item) && !blocked ? <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
@@ -266,7 +277,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
         </span>}
       </article>
     })}
-    <Modal open={!!confirmation} title={uiText("核对受影响的场次")} okText={uiText("确认采用")} cancelText={uiText("取消")}
+    <Modal open={!blocked && !!confirmation} title={uiText("核对受影响的场次")} okText={uiText("确认采用")} cancelText={uiText("取消")}
       confirmLoading={saving} onCancel={() => confirm(undefined)} onOk={() => void save()}>
       <p>{uiText("仅更新下列对象，依据变化的场次及依赖其承接的后场需重新生成。")}</p>
       <div style={{ maxHeight: '48vh', overflowY: 'auto' }}>{items.map(item => {

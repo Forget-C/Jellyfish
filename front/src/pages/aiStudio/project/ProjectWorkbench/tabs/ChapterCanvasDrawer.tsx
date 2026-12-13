@@ -138,7 +138,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }
   const firstSave = useRef<string>()
   // 保存响应使用无连字符的 UUID。等价地址切换不能释放再抢占同一份草稿的编辑权。
+  // 接管后本场编辑器须重建；跨场列表先保留当前筛选，返回本场时再重建。
   const editor = useStoryboardEditor(projectId, chapter.id, draftId?.replace(/-/g, '').toLowerCase() ?? null, draft, setDraft)
+  const sceneReview = useRef(editor.review)
+  if (!view?.cross) sceneReview.current = editor.review
   const temporary = useStoryboardTemporary(projectId, chapter.id, draft, editor.readOnly, setDraft)
   const updateDraft = (value: DraftRead) => {
     setDraft(value)
@@ -220,7 +223,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
       { id: 'progress', label: uiText("分镜生成"), enabled: confirmed && !!draft?.canvas_id },
     ]
-    const lock = editor.readOnly && (!editor.browsing || step === 'division' || !!context || !!view?.cross)
+    const lock = editor.readOnly && (!editor.browsing || step === 'division' || !!context)
     const current = steps.findIndex(item => item.id === step)
     return <ResourceEditorFrame id="storyboard-config" actions={<>
       {view && <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
@@ -279,7 +282,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + (step === 'configure' ? editor.review : '')} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + (step === 'configure' ? sceneReview.current : '')} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
               readingDraft={readingDraft} initialNotes={readingDraft.current === draft.id} destination={destination}
               onScene={(id, configure, control) => {
                 if (control && step !== 'configure') destination.current = control

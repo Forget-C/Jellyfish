@@ -73,6 +73,44 @@ try {
   assert.ok(await stage.isDisabled())
   await page.getByLabel('选择甲组 · 小张').uncheck()
   assert.ok(await stage.isDisabled())
+  const other = await device()
+  await other.goto(page.url())
+  await other.getByRole('button', { name: '接管编辑', exact: true }).click()
+  await button('接管编辑').waitFor()
+  const writes = []
+  page.on('request', request => {
+    if (request.method() !== 'GET' && request.url().includes('/storyboard-drafts/') && !request.url().includes('/editor')) writes.push(request.url())
+  })
+  assert.ok(await li.isDisabled())
+  await search.fill('老李')
+  assert.equal(await page.getByRole('article').count(), 1)
+  await button('本场对象').click()
+  await button('跨场对象').click()
+  await li.waitFor()
+  assert.ok(await li.isDisabled())
+  await search.fill('小张')
+  await button('核对未保存输入').click()
+  await page.getByText(/小张.*已有角色/).last().waitFor()
+  await button('核对未保存输入').click()
+  assert.deepEqual(writes, [])
+  let taken = false
+  page.on('request', request => {
+    if (request.url().includes('/editor?') && request.postDataJSON()?.action === 'take') taken = true
+  })
+  let failed = false
+  await page.route('**/storyboard-drafts/' + id.replaceAll('-', '') + '?*', route => {
+    if (!taken || failed) return route.continue()
+    failed = true
+    return route.abort()
+  })
+  await button('接管编辑').click()
+  await other.getByRole('button', { name: '接管编辑', exact: true }).waitFor()
+  await button('接管编辑').waitFor({ state: 'hidden' })
+  await page.getByLabel('选择甲组 · 小张').waitFor()
+  assert.ok(failed)
+  assert.equal(await search.inputValue(), '小张')
+  assert.equal(await stage.count(), 0)
+  assert.deepEqual((await send(path + query)).contexts.group.objects, state.contexts.group.objects)
 } catch (error) {
   console.error(await page.locator('body').innerText(), output)
   throw error
