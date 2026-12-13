@@ -164,6 +164,7 @@ try {
     await page.setViewportSize({ width, height: width === 1024 ? 440 : 768 })
     await content.waitFor()
     assert.equal(await content.inputValue(), '跨场表情重叠')
+    await page.waitForFunction(width => innerWidth === width, width)
     assert.ok(await notes.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   const before = await read()

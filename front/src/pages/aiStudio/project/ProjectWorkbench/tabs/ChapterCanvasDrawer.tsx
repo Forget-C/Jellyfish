@@ -46,6 +46,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const [params, setParams] = useSearchParams()
   const draftId = params.get('draft')
   const [referencesDirty, setReferencesDirty] = useState(false)
+  const readingDraft = useRef<string>()
+  useEffect(() => {
+    if (!draftId) readingDraft.current = undefined
+  }, [draftId])
   const detailBack = useRef<() => void>()
   const { transition: leave } = useWorkspaceDraftStatus()
   const restore = useRef<string>()
@@ -261,7 +265,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={contextId ?? view.scene} initialNotes={restore.current?.startsWith('notes-')}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step} sceneId={contextId ?? view.scene}
+              readingDraft={readingDraft} initialNotes={restore.current?.startsWith('notes-') ?? readingDraft.current === draft.id}
               onScene={(id, configure, control) => {
                 if (control && step !== 'configure') restore.current = control
                 openDraft(draftId, configure ? 'configure' : step, undefined, true, id)

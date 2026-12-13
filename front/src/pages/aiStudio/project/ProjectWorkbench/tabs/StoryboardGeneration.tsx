@@ -30,6 +30,7 @@ type Props = {
   temporary: ReturnType<typeof useStoryboardTemporary>
   sceneId?: string
   initialNotes?: boolean
+  readingDraft: React.MutableRefObject<string | undefined>
   onScene: (id: string, configure?: boolean, control?: string) => void
   autosave: SaveDraftScenes
   blocked: boolean
@@ -49,11 +50,14 @@ type Props = {
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, initialNotes, readingDraft, onScene }: Props) {
   const uiText = useUiText()
   const compactObjects = Grid.useBreakpoint().xs
   const [fullSource, setFullSource] = useState(false)
   const [reading, setReading] = useState(!!initialNotes)
+  useLayoutEffect(() => {
+    if (!progress) readingDraft.current = reading ? draft.id : undefined
+  }, [progress, draft.id, reading, readingDraft])
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [submitting, setBusy] = useState(false)
