@@ -24,7 +24,7 @@
 .generation-card-editor:has(.generation-check-editor) .wb-details-header h2 { font-size: 16px; font-weight: 600; }
 .generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 8px; font-size: 14px; }
 .generation-check-editor .canvas-editor-tabs .ant-tabs-body { height: 100%; min-height: 0; }
-.generation-check-settings { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.generation-check-settings { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .generation-check-settings p, .generation-check-settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-settings p { margin: 0; white-space: nowrap; min-width: 0; }
 .generation-check-settings :is(p, label) { height: 36px; }
@@ -90,7 +90,7 @@
   border-top: 1px solid var(--wb-border);
   box-sizing: border-box;
 }
-.generation-check-footer > .check-model-picker { display: flex; gap: 8px; align-items: center; flex: 0 1 44%; }
+.generation-check-footer > .check-model-picker { display: flex; gap: 8px; align-items: center; flex: 0 1 36%; }
 .check-model-picker label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-footer .ant-select { min-width: 0; flex: 1; }
 .generation-check-footer > div { flex: 1; min-width: 0; }

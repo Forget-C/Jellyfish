@@ -28,7 +28,7 @@ export function QualityChoices({ modalities, quality, running, chooseMode, onJoi
   const uiText = useUiText()
   const modes = (Object.keys(qualityLabels) as Quality[]).map(mode => ({
     value: mode, label: uiText(qualityLabels[mode]),
-    disabled: !modalities.length || modalities.some(modality => !qualityCategories[modality].includes(mode)),
+    disabled: (!!onJoint && !modalities.length) || modalities.some(modality => !qualityCategories[modality].includes(mode)),
   }))
   return <label>{uiText("验收方式")}
     <Select<Quality | 'standard' | 'joint'> aria-label={uiText("验收方式")} disabled={running} value={quality || 'standard'}
