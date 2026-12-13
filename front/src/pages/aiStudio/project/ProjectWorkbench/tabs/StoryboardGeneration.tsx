@@ -502,7 +502,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 onClick={() => setModelTarget(scene)}>
                 <span>{context?.model_name || uiText("仅生成分镜设计")}</span>
               </Button>
-              <Popover trigger={['click', 'hover']} title={context?.model_name || uiText("仅生成分镜设计")} content={<>
+              <Popover trigger={['click', 'hover', 'focus']} title={context?.model_name || uiText("仅生成分镜设计")} content={<>
                 <small>{context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")}</small>
                 <VideoModelInfo model={context?.model_id} />
               </>}>
