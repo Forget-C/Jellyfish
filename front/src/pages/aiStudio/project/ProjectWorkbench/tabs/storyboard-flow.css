@@ -103,7 +103,19 @@
   background: var(--app-surface, #fff);
   border-bottom: 1px solid var(--app-border, #e4e8ef);
 }
-.storyboard-scene-tools h3 { display: flex; gap: 4px; flex: 1; min-width: 2em; white-space: nowrap; }
+.storyboard-scene-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 2em; }
+#storyboard-config .storyboard-scene-name .ant-btn.storyboard-heading-warning {
+  color: var(--app-warning, #995100);
+  padding: 0;
+  gap: 4px;
+  border: 0;
+  font-size: 12px;
+}
+@container scene-tools (width < 680px) {
+  .storyboard-heading-warning > span:not(.ant-btn-icon) { display: none; }
+}
+.storyboard-scene-name:has(button) { min-width: 5em; }
+.storyboard-scene-tools h3 { display: flex; gap: 4px; min-width: 2em; white-space: nowrap; }
 .storyboard-scene-tools h3 span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-scene-tools section { display: flex; min-width: 0; }
 .storyboard-scene-tools section > .ant-btn:first-child { min-width: 0; max-width: 192px; }
