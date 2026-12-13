@@ -95,7 +95,7 @@ async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_v
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-async def test_choose_older_material_and_one_question_from_shared_plan(runtime, monkeypatch):
+async def test_reject_override_and_choose_current_question(runtime, monkeypatch):
     doc, client = runtime.document, runtime.client
     standards = [{'id': key, 'content': key, 'document': {'segments': [
         *[{'kind': 'reference', 'id': source, 'source': {'canvas_id': runtime.canvas_id, 'card_id': source,
@@ -132,17 +132,18 @@ async def test_choose_older_material_and_one_question_from_shared_plan(runtime, 
             await accept(runtime, version)
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
-        rows = (await client.get(path + '?stage=post')).raise_for_status().json()['data']
-        old, = [r for r in rows if r.get('product') and not r['current']]
-        group, = [r for r in rows if r.get('materials')]
-        assert group['materials'][1]['text'] == '新版'
-        rows = (await client.get(path + '?stage=post&version_keys=' + old['key'])).raise_for_status().json()['data']
-        chosen, = [r for r in rows if r.get('materials')]
-        assert chosen['materials'][1]['text'] == '旧版' and chosen['key'] != group['key']
+            rows = (await client.get(path + '?stage=post')).raise_for_status().json()['data']
+            product, = [r for r in rows if r.get('product')]
+            chosen, = [r for r in rows if r.get('materials')]
+            assert chosen['materials'][1]['text'] == version
+            if version == '旧版':
+                old = product['key']
+        for key in (old, product['key']):
+            assert (await client.get(path + '?stage=post&version_keys=' + key)).status_code == 409
         item_id = chosen['items'][1]['id']
-        body = {'request_id': 'version', 'stage': 'post', 'keys': [chosen['key']], 'version_keys': [old['key']],
+        body = {'request_id': 'version', 'stage': 'post', 'keys': [chosen['key']],
                 'item_ids': {chosen['key']: item_id}, 'expected_calls': 1}
-        assert (await client.post(path + '/runs', json={**body, 'version_keys': []})).status_code == 409
+        assert (await client.post(path + '/runs', json={**body, 'version_keys': [old]})).status_code == 409
         assert (await client.post(path + '/runs', json={**body, 'item_ids': {chosen['key']: 'unknown'}})).status_code == 409
         report, = (await client.post(path + '/runs', json=body)).raise_for_status().json()['data']
         assert report['scope'] == 'item' and [i['id'] for i in report['items']] == [item_id]
@@ -150,7 +151,7 @@ async def test_choose_older_material_and_one_question_from_shared_plan(runtime, 
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
         payload, = calls
-        assert [m['text'] for m in payload['materials']] == ['参考', '旧版']
+        assert [m['text'] for m in payload['materials']] == ['参考', '新版']
         assert [i['item_id'] for i in payload['requirements']] == [item_id]
     finally:
         worker.text_pool.shutdown(wait=False)

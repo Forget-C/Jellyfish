@@ -4,16 +4,12 @@ import { useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasBatchEntry, CanvasCheckReportRead, OutputIdentity } from '../../../services/generated'
+import type { CanvasBatchEntry, CanvasCheckReportRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { checkExecutions, useCheckCard } from './CheckCardSession'
 import { BasisDetails, FixedContent, MaterialList } from './CheckReportDetails'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 import { observationLabels } from './PostCheckPanel'
-
-function sourceKey(source: OutputIdentity) {
-  return JSON.stringify([source.canvas_id, source.card_id, source.port_id, source.object_id ?? source.position])
-}
 
 function selectionIdentity(row: CanvasBatchEntry) {
   return JSON.stringify([row.target_card_id, row.product, row.content, row.materials, row.check_model_id,
@@ -27,8 +23,6 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [entries, setEntries] = useState<CanvasBatchEntry[]>([])
-  const [products, setProducts] = useState<CanvasBatchEntry[]>([])
-  const [versions, setVersions] = useState<Record<string, string>>({})
   const [items, setItems] = useState<Record<string, string>>({})
   const [keys, setKeys] = useState<string[]>([])
   const [reports, setReports] = useState<Map<string, string>>()
@@ -36,13 +30,12 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   const submitting = useRef(false)
   const selected = entries.filter(row => keys.includes(row.key))
   const calls = selected.reduce((total, row) => total + (row.estimated_calls || 0), 0)
-  const preview = async (refresh = false, choices: Record<string, string> = {}) => {
+  const preview = async (refresh = false) => {
     setOpen(true); setBusy(true); setReports(undefined)
-    setError(''); setVersions(choices)
+    setError('')
     if (!refresh) { setEntries([]); setKeys([]); setItems({}) }
     try {
-      const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage, versionKeys: Object.values(choices) })
-      setProducts((response.data || []).filter(row => row.product))
+      const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
       const rows = (response.data || []).filter(row => {
         if (!original) return true
         if (original.content) return original.content.card_id === row.content?.card_id
@@ -60,7 +53,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
         const removed = selected.filter(old => !kept.some(row => selectionIdentity(row) === selectionIdentity(old)))
         const targets = removed.map(row => row.materials?.map(material => material.token).join(' · ')
           || (row.product && historicalProductOptionLabel(row.product)) || state.cardName(row.target_card_id))
-        if (removed.length || !Object.keys(choices).length) setError([t("检查依据已变，请核对更新后的内容再重查"), ...targets].join(' · '))
+        setError([t("检查依据已变，请核对更新后的内容再重查"), ...targets].join(' · '))
       }
     } catch {
       setEntries([]); setKeys([]); setError(t("读取检查依据或报告失败，请重试"))
@@ -71,7 +64,6 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
     submitting.current = true; setBusy(true); setError('')
     try {
       const response = await submitCheck(Canvases.canvasCheckBatchRun, { projectId, canvasId, cardId, requestBody: {
-        version_keys: Object.values(versions),
         item_ids: Object.fromEntries(selected.filter(row => items[row.key]).map(row => [row.key, items[row.key]])),
         stage, keys: selected.map(row => row.key), check_model_id: checkModelId, expected_calls: calls,
       } })
@@ -110,24 +102,8 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
           return <section key={row.key}>
             <Checkbox disabled={busy || !!row.reason || !!reports} checked={keys.includes(row.key)}
               onChange={event => setKeys(previous => event.target.checked ? [...previous, row.key] : previous.filter(key => key !== row.key))}>
-              {index + 1}. {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
+              {index + 1}. {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t('当前输出')} · {historicalProductOptionLabel(product)}</>}
             </Checkbox>
-            {!reports && row.materials?.map(material => {
-              const source = sourceKey(material.source)
-              const options = products.filter(entry => entry.product && sourceKey(entry.product.source) === source)
-              if (!options.length || (options.length === 1 && options[0].current)) return null
-              return <label key={source}>{material.token} · {t("材料版本")}
-                <Select disabled={busy} value={versions[source] || ''} aria-label={`${material.token} ${t("材料版本")}`}
-                  options={[{ value: '', label: t("当前输出") }, ...options.filter(entry => !entry.current).map(entry => ({
-                    value: entry.key, label: historicalProductOptionLabel(entry.product!),
-                  }))]} onChange={key => {
-                    const next = { ...versions }
-                    if (key) next[source] = key
-                    else delete next[source]
-                    void preview(true, next)
-                  }} />
-              </label>
-            })}
             {!!row.materials?.length && !row.reason && (row.items?.length || 0) > 1 && <label>{t("选择验收要求")}
               <Select disabled={busy || !!reports} value={items[row.key] || ''} aria-label={t("选择验收要求")}
                 options={[{ value: '', label: t("全部要求") }, ...(row.items || []).map(item => ({ value: item.id, label: item.requirement }))]}
