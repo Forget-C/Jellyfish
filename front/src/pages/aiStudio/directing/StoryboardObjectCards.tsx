@@ -196,7 +196,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
 }) {
   const uiText = useUiText()
   const [picker, setPicker] = useState<'same' | 'all'>()
-  const [editor, setEditor] = useState<{ assetId?: string }>()
+  const [editor, setEditor] = useState<{ assetId?: string; kind?: Candidate['kind']; name?: string; description?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
   const trigger = useRef<HTMLElement>()
   const [same, setSame] = useState<boolean>()
@@ -258,6 +258,11 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     {compact && expired && asset?.main_image_file_id && <Button disabled={disabled}
       onClick={() => void direct(asset.id)}>{uiText("更新参考图")}</Button>}
     {failure && <Alert type="error" message={failure} />}
+    {compact && !hasSame && !assetId && !unpictured && <Button disabled={disabled} aria-label={uiText("创建")}
+      onClick={event => {
+        trigger.current = event.currentTarget
+        setEditor({ kind: item.kind, name: item.name, description: item.description })
+      }}>{uiText("创建")}</Button>}
     {!compact && <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
       onCreate={() => setEditor({})} onCreated={attach}>
       <Button disabled={disabled}>{uiText("新建资源")}</Button>
@@ -268,8 +273,16 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     {picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
       objectName={item.name} sameName={picker === 'same'} assetId={assetId} disabled={disabled}
       onSave={attach} onClose={close} />}
-    {editor && <ResourceEditorDrawer open kind={item.kind} assetId={editor.assetId} projectId={projectId} seed={seed}
-      onSaved={async resource => { await attach(resource.id) }}
+    {editor && <ResourceEditorDrawer open kind={editor.kind ?? item.kind} assetId={editor.assetId} projectId={projectId}
+      objectKind={editor.kind ? item.kind : undefined} seed={editor.kind ? editor : seed}
+      onKindChange={(kind, name, description) => setEditor({ kind, name, description })}
+      onMainImageSaved={compact && editor.assetId ? () => void direct(editor.assetId) : undefined}
+      onSaved={async resource => {
+        if ((!editor.kind || editor.kind === item.kind) && !await attach(resource.id) && compact) {
+          throw new Error(uiText("选用未完成，请核对后重试。"))
+        }
+        if (compact) close()
+      }}
       onClose={() => { close(); void reloadAssets().catch(cause => setFailure(apiErrorMessage(cause))) }} />}
   </Space>
 }
