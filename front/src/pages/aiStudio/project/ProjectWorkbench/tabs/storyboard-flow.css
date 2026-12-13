@@ -423,7 +423,7 @@
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
   position: relative;
-  align-content: center;
+  grid-template-rows: 1fr auto;
   gap: 12px;
   padding: 12px;
   min-height: 128px;
@@ -453,7 +453,13 @@
 .storyboard-reference-main:focus-visible::after { outline: 2px solid var(--app-accent, #245fc5); }
 .storyboard-reference-main strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 42px; }
 .storyboard-reference-main small + span:not(.storyboard-reference-description) { color: var(--app-warning, #995100); font-size: 12px; margin-left: 6px; }
-.storyboard-reference-description { display: -webkit-box; margin-block: 4px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.storyboard-references article[aria-current="true"] { animation: storyboard-locate 2s ease-out; }
+@keyframes storyboard-locate {
+  from { box-shadow: 0 0 0 3px var(--app-accent, #245fc5); }
+  to { box-shadow: 0 0 0 3px transparent; }
+}
+.storyboard-reference-main small { font-size: 12px; }
+.storyboard-reference-description { font-size: 12px; line-height: 18px; display: -webkit-box; margin-block: 4px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .storyboard-object-detail { display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
 .storyboard-object-detail :is(h4, p) { margin: 0; }
 .storyboard-object-detail .ant-select { width: min(220px, 100%); min-width: 160px; }
@@ -474,4 +480,12 @@
   right: 4px;
   padding-inline: 6px;
   font-size: 12px;
+}
+
+.storyboard-references article:has(:where(input:checked)) {
+  border-color: var(--app-accent, #245fc5);
+  background: color-mix(in srgb, var(--app-accent, #245fc5) 5%, transparent);
+}
+.storyboard-references article:hover {
+  border-color: color-mix(in srgb, var(--app-accent, #245fc5) 65%, var(--app-border, #e4e8ef));
 }

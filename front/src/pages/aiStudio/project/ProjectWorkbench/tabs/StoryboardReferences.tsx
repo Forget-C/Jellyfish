@@ -2,7 +2,7 @@ import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
+import { EditOutlined, EyeOutlined, EnvironmentOutlined, MoreOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Tabs } from 'antd'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -271,8 +271,8 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
           const status = saved ? uiText("已采用") : uiText("待采用")
           const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
             review: saved ? undefined : candidate })
-          return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
-            if (temporary || !editable) return
+          return <article key={item.id} aria-current={temporary === item.id || undefined} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
+            if (temporary) return
             lastCard.current = { sceneId, index, control: event.target.id || 'view-object-' + item.id,
               top: event.currentTarget.closest('.app-workspace-scroll')?.scrollTop ?? 0 }
             try {
@@ -289,16 +289,17 @@ export function StoryboardReferences({ locate, projectId, chapterId, draft, scen
               <strong title={item.name}>{item.name}</strong>
               <small>{uiText(objectKinds[item.kind])}</small>
               {reason && <span>{uiText(reason)}</span>}
-              <span className="storyboard-reference-description">{item.description || item.excerpt}</span>
+              <span className="storyboard-reference-description">{item.description?.trim() || item.excerpt?.trim() || uiText("暂无描述")}</span>
             </button>
-            <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
-              onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
-            {adopt && <div className="storyboard-card-assets">
+            <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="text"
+              aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
+              disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
+            {adopt && !browsing && <div className="storyboard-card-assets">
               <ObjectResourceControls compact projectId={projectId} item={item} assets={assets}
                 assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                 reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />
             </div>}
-            {saved && remove && <StoryboardMenu menu={{ items: [
+            {saved && !browsing && remove && <StoryboardMenu menu={{ items: [
               { key: 'remove', label: uiText("移除对象"), danger: true, onClick: () => remove(item) },
             ] }}>
               <Button type="text" className="storyboard-object-more" disabled={disabled}
