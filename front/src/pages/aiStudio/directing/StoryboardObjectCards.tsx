@@ -53,11 +53,12 @@ export function objectPage<T extends { item: Candidate; image: string; associati
   return { rows, page, visible }
 }
 
-export function ObjectFilters({ view, setView, count, showCount }: {
+export function ObjectFilters({ view, setView, count, showCount, showEmpty = true }: {
   view: typeof defaultObjectFilters
   setView: (view: typeof defaultObjectFilters) => void
   count: number
   showCount?: boolean
+  showEmpty?: boolean
 }) {
   const uiText = useUiText()
   return <>
@@ -68,7 +69,7 @@ export function ObjectFilters({ view, setView, count, showCount }: {
           onChange={value => setView({ ...view, [key]: value, page: 1 })} />)}
       {showCount && <span role="status">{uiText("{{count}} 个对象", { count })}</span>}
     </Space>
-    {!count && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("没有匹配的对象")}>
+    {showEmpty && !count && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("没有匹配的对象")}>
       <Button onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>
     </Empty>}
   </>
