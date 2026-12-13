@@ -403,7 +403,19 @@
 .storyboard-cross-heading { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 16px; flex-wrap: wrap; }
 .storyboard-cross-heading strong { margin-inline-end: auto; }
 .storyboard-cross-scene { padding: 0 16px 16px; overflow-wrap: anywhere; container-type: inline-size; }
-.storyboard-cross-scene > .ant-space { margin-bottom: 12px; }
+.storyboard-cross-stats {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px 8px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.storyboard-cross-stats > .ant-space { min-height: 32px; }
+@media (max-width: 660px) {
+  .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
+}
 .storyboard-cross-scene .ant-select { width: 180px; max-width: 100%; }
 .storyboard-cross-scene > article {
   display: grid;

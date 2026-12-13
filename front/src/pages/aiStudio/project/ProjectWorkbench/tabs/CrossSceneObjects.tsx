@@ -1,5 +1,6 @@
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
+import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
+import { Alert, Popover, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
 import { ObjectUpdateComparison } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -25,6 +26,7 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
+  const [sharing, setSharing] = useState(false)
   const [shared, setShared] = useState<string>()
   const [confirmation, confirm] = useState<CrossSceneAdoption>()
   const editing = useRef<CrossSceneItem[]>([])
@@ -144,10 +146,32 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
         {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
     </header>
-    <WorkspaceScrollPanel className="storyboard-cross-scene">
-    <Space wrap>
+    <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-    </Space>
+      <Space size={8}>
+        {common && <>
+          <StoryboardMenu menu={{ items: [
+            { key: 'link', label: uiText("关联为同一身份"), disabled: sameScene,
+              onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) }) },
+            { key: 'separate', label: uiText("各自新建身份"),
+              onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), id(item)])) }) },
+          ] }}>
+            <Button disabled={blocked || expired || saving}>{uiText("身份操作")}</Button>
+          </StoryboardMenu>
+          <Popover trigger="click" open={sharing} onOpenChange={setSharing} content={<Space wrap>
+            <Select aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
+              style={{ width: 160 }} options={options(chosen[0])} onChange={setShared} />
+            <Button disabled={!shared || blocked || expired || saving} onClick={() => {
+              setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })
+              setSharing(false)
+            }}>{uiText("应用共享参考")}</Button>
+          </Space>}>
+            <Button disabled={blocked || expired || saving}>{uiText("共享参考")}</Button>
+          </Popover>
+        </>}
+      </Space>
+    </div>
+    <WorkspaceScrollPanel className="storyboard-cross-scene">
     {adoptedChanges && <Alert type="info" message={uiText("已采用对象有未提交修改，不能暂存。")} />}
     {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
@@ -157,19 +181,6 @@ export function CrossSceneObjects({ blocked, projectId, chapterId, draft, back, 
       action={<Button onClick={() => document.getElementById('identity-' + id(duplicate))?.focus()}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
-    {common && <Space wrap>
-      <Button disabled={sameScene} onClick={() => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) })}>
-        {uiText("关联为同一身份")}
-      </Button>
-      <Button onClick={() => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), id(item)])) })}>
-        {uiText("各自新建身份")}
-      </Button>
-      <Select aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
-        options={options(chosen[0])} onChange={setShared} />
-      <Button disabled={!shared} onClick={() => setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })}>
-        {uiText("应用共享参考")}
-      </Button>
-    </Space>}
     {[...items].sort((a, b) => Number(!!b.reason_code) - Number(!!a.reason_code) || Number(a.adopted) - Number(b.adopted)).map(item => {
       const value = id(item)
       const old = previous(item)
