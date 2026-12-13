@@ -395,7 +395,7 @@ try {
     await button('智能分析').click()
     await button('查看建议').click()
     await page.getByRole('article', { name: '注意前景' }).getByRole('button', { name: '交由生成设计' }).click()
-    await button('保存共享解释').click()
+    await button('保存修改').click()
     await button('编辑解释').click()
     await button('解释操作').click()
   await page.getByRole('menuitem', { name: '本场排除' }).click()

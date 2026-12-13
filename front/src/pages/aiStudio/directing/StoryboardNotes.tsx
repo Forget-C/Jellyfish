@@ -52,6 +52,11 @@ export function useStoryboardAnalysis(projectId: string, chapterId: string, draf
   return { analysis, busy, error: error || analysis?.error, analyze }
 }
 
+export function pendingSuggestions(analysis: DraftAnalysis, notes: DraftShootingNote[]) {
+  return (analysis.report?.issues ?? []).filter(issue => !issue.suggestion || !notes.some(note =>
+    note.text === issue.suggestion && (note.excerpt || '') === (issue.excerpt || '')))
+}
+
 export function StoryboardNotes({ analysis, draft, notes, onChange, locate, saveBatch, dirty, readOnly }: {
   analysis: DraftAnalysis; draft: DraftRead; dirty: boolean; readOnly: boolean
   notes: DraftShootingNote[]; onChange: (notes: DraftShootingNote[]) => void
@@ -82,8 +87,7 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
     closeReader()
   }
   const issues = analysis?.report?.issues ?? []
-  const suggestions = issues.filter(issue => !issue.suggestion || !notes.some(note =>
-    note.text === issue.suggestion && (note.excerpt || '') === (issue.excerpt || ''))).map(issue => {
+  const suggestions = pendingSuggestions(analysis, notes).map(issue => {
     const quote = issue.excerpt ?? ''
     const start = draft.raw_text.indexOf(quote)
     const basis = quote && start >= 0 && start === draft.raw_text.lastIndexOf(quote)
