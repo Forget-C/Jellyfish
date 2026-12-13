@@ -183,6 +183,8 @@
   "等待「{{scene}}」确认承接": "Waiting for continuity confirmation from “{{scene}}”",
   "返回分镜配置": "Back to storyboard settings",
   "场次原文": "Scene source text",
+  "对象提取完成": "Object extraction complete",
+  "重新提取中": "Re-extracting",
   "提取中": "Extracting",
   "更新对象": "Refresh objects",
   "沿用已保存参考": "Use saved references",
