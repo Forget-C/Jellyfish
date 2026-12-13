@@ -1,5 +1,4 @@
 import { useUiText } from '../../../uiText'
-import { designPhaseLabel } from './designScope'
 import { isDesignFieldConfigured } from './designFieldConfiguration'
 import type { CanvasDocument, CanvasResolvedOutput } from '../../../services/generated'
 import type { FlatDesignCard } from './designFieldReferences'
@@ -30,14 +29,8 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const kind = card.type!.split('.')[1]
   const emptyHint = uiText("填写叙事作用和可见结果")
   const relations = ('input_bindings' in card && card.input_bindings || []).map(binding => ({ id: binding.input_port, label: portLabels[binding.input_port] || uiText("关联关系"), text: sourceName(binding.source) }))
-  const scope = [
-    { id: 'scope', label: uiText("内容适用范围"), text: card.scope?.description?.trim() },
-    { id: 'phase', label: uiText("制作阶段"), text: card.scope?.phase && designPhaseLabel(card.scope.phase) },
-    { id: 'condition', label: uiText("适用条件"), text: card.scope?.condition?.trim() },
-    { id: 'source', label: uiText("卡片原始来源"), text: card.source_locator?.trim() },
-  ].flatMap(row => row.text ? [{ ...row, text: row.text }] : [])
-
-  rows.push(...relations, ...scope)
+  rows.push(...relations)
+  if (card.source_locator?.trim()) rows.push({ id: 'source', label: uiText('卡片原始来源'), text: card.source_locator.trim() })
   const priorities = ['visible_result', 'narrative_role', 'estimated_duration']
   const summary = priorities.flatMap(id => {
     const row = rows.find(candidate => candidate.id === id && candidate.text)

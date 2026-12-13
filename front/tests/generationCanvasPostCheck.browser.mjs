@@ -97,7 +97,13 @@ try {
   }
   const currentBefore = (await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs
   await choose(/当前输出.*修订 1.*完整交付/)
-  await panel.getByText('生成输入已变化，仍按产出该结果时的输入验收。', { exact: true }).waitFor()
+  const changedInput = '生成输入已变化，仍按产出该结果时的输入验收。'
+  await panel.getByText(changedInput, { exact: true }).waitFor()
+  await editor.getByRole('button', { name: '批量验收' }).click()
+  const currentPlan = page.getByRole('dialog', { name: '逐份验收', exact: true })
+  await currentPlan.getByText('产物验收 · 按要求验收', { exact: true }).waitFor()
+  await currentPlan.getByText(changedInput, { exact: true }).waitFor()
+  await currentPlan.getByRole('button', { name: '取消', exact: true }).click()
   assert.deepEqual((await request(controlUrl)).check_calls, [])
   await editor.locator('footer').getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
   await editor.getByRole('tab', { name: '检查记录' }).click()

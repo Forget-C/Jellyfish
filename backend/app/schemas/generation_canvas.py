@@ -1,5 +1,5 @@
 """首个画布消费者使用的轻量类型契约，不包含布局或运行状态。"""
-from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField
+from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -517,7 +517,6 @@ class NamedImageReferenceCard(CardDefinition):
 class DesignCard(CardDefinition):
     """镜头设计的来源和采用信息。"""
     name: str = ''
-    scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
 
 
@@ -539,6 +538,12 @@ class ShotDesignCard(DesignCard):
     input_bindings: list[InputBinding] = Field(default_factory=list)
     input_ports: ClassVar[tuple[str, ...]] = ('participant', 'text', 'image', 'video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'shot')
+
+    @model_validator(mode='before')
+    @classmethod
+    def import_legacy_scope(cls, value):
+        """旧文档及在途草稿读取时执行与升级相同的范围转换。"""
+        return move_shot_scope(value) if isinstance(value, dict) else value
 
     @model_validator(mode='after')
     def ensure_shot_identity(self):

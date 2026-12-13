@@ -43,3 +43,32 @@ async def test_remove_only_duration_check_settings(runtime):
     assert mix['disabled_items'] == ['P01:a:b'] and mix['scope_notes'] == {'P01:a:b': '保留'}
     again = await upgrade(runtime)
     assert again['document'] == current['document'] and again['revision'] == current['revision']
+
+
+@pytest.mark.asyncio
+async def test_scope_becomes_literal_text_once_without_replacing_source(runtime):
+    ref = {'id': 'ref', 'kind': 'reference', 'source': {'canvas_id': runtime.canvas_id,
+           'card_id': 'text', 'port_id': 'text', 'position': 0}}
+    async with runtime.sessions.begin() as db:
+        row = await db.get(GenerationCanvas, runtime.canvas_id)
+        row.document = {**row.document, 'cards': [
+            {'id': 'text', 'type': 'content.text', 'text': '灯光'},
+            {'id': 'empty', 'type': 'direction.shot', 'scope': {'condition': '  '}},
+            {'id': 'single', 'type': 'direction.shot', 'scope': {'phase': '调色完成后'}},
+            {'id': 'shot', 'type': 'direction.shot', 'source_locator': '第 5 段',
+             'visible_result': {'text': '清晰', 'state': 'fact',
+                                'document': {'segments': [ref, {'id': 'body', 'kind': 'text', 'text': '清晰'}]}},
+             'scope': {'description': '手部', 'phase': '声音', 'condition': '举手时'}}],
+             'edges': [{'id': 'edge', 'source_card': 'text', 'source_port': 'text',
+                        'target_card': 'shot', 'target_port': 'text'}], 'input_order': {'shot': {'text': ['edge']}}}
+    current = await upgrade(runtime)
+    _, empty, single, shot = current['document']['cards']
+    assert empty['visible_result']['text'] == ''
+    assert single['visible_result']['text'] == '制作阶段：调色完成后'
+    assert shot['source_locator'] == '第 5 段'
+    segments = shot['visible_result']['document']['segments']
+    assert segments[0]['source']['card_id'] == 'text' and segments[1]['id'] == 'body'
+    assert segments[-1]['text'] == '\n适用范围：手部\n制作阶段：声音\n适用条件：举手时'
+    assert segments[-1]['literal']
+    again = await upgrade(runtime)
+    assert again['document'] == current['document'] and again['revision'] == current['revision']

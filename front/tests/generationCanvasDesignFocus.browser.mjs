@@ -36,7 +36,7 @@ try {
   const canvas = await createStoryboardCanvas(base, '全部设计卡焦点轮廓检查')
   const definitions = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data.cards.filter(card => card.type.startsWith('direction.'))
   assert.deepEqual(definitions.map(card => card.type).sort(), ['direction.shot'])
-  const document = { ...canvas.document, cards: definitions.map(({ type }) => ({ id: type.split('.')[1], type })) }
+  const document = { ...canvas.document, cards: definitions.map(({ type }) => ({ id: type.split('.')[1], type, source_locator: '第三段' })) }
   const seeded = await fetch(storyboardCanvasApi(base, canvas.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4694${storyboardCanvasPath(canvas)}`)
@@ -108,7 +108,7 @@ try {
       await page.setViewportSize({ width: 1440, height: 1000 })
       await page.locator('.generation-card-editor:visible[data-narrow="false"]').waitFor()
     }
-    const heading = detail.locator('.design-preset-advanced-heading')
+    const heading = detail.getByLabel('卡片原始来源：第三段', { exact: true })
     assert.equal(await heading.evaluate(node => !!node.closest('.design-preset-advanced')), false, `${definition.title}: heading stays outside scrolling content`)
     const headingBox = await heading.boundingBox()
     await detail.locator('.design-preset-advanced').evaluate(node => { node.scrollTop = node.scrollHeight })
@@ -121,11 +121,7 @@ try {
       for (const metadata of await detail.locator('.design-field-metadata').all()) assert.deepEqual(await metadata.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight, style.whiteSpace] }), [id === 'shot' ? '12px' : '11px', '400', 'nowrap'])
       const undo = detail.getByRole('button', { name: '撤销', exact: true })
       assert.equal(await undo.evaluate(node => { const box = node.getBoundingClientRect(), parent = node.closest('.generation-editor-actions').getBoundingClientRect(); return box.left >= parent.left && box.right <= parent.right && box.top >= parent.top && box.bottom <= parent.bottom }), true, `${id}: footer undo fits ${width}px`)
-      const scopeButton = detail.getByRole('button', { name: /整卡适用限制/ })
-      await scopeButton.click()
-      for (const input of await detail.locator('.design-scope-panel input').all()) if (await input.isEnabled()) await inspectFocus(input, id, width)
-      await scopeButton.click()
-      await detail.locator('.design-scope-panel').waitFor({state:'hidden'})
+      assert.equal(await detail.getByRole('button', { name: /整卡适用限制/ }).count(), 0)
       const before = checked
       const controls = detail.locator('[role="textbox"], input:not([type="hidden"]), textarea')
       for (const control of await controls.all()) {

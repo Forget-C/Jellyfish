@@ -205,7 +205,7 @@ async def test_invalid_acceptance_document_is_rejected(canvas_client, bad):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('phase', ['调色完成后', 'video', 'constructor', '__proto__', None, ''])
-async def test_scope_keeps_custom_and_legacy_stage_without_implicit_defaults(canvas_client, phase):
+async def test_scope_moves_to_visible_result_without_implicit_defaults(canvas_client, phase):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '限制说明'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     doc = canvas['document']
@@ -214,7 +214,8 @@ async def test_scope_keeps_custom_and_legacy_stage_without_implicit_defaults(can
     saved = await canvas_client.put(url, json={'request_id': 'scope', 'expected_revision': 0, 'document': doc})
     assert saved.status_code == 200, saved.text
     reopened = (await canvas_client.get(url)).json()['data']['document']
-    assert reopened['cards'][0]['scope'] == scope
+    assert '仅右手区域' in reopened['cards'][0]['visible_result']['text']
+    assert not any(reopened['cards'][0].get('scope', {}).values())
     outputs = (await canvas_client.get(url + '/cards/criterion/outputs')).json()['data']['outputs']
     assert '仅右手区域' in outputs[0]['text'] and '钥匙出现时' in outputs[0]['text']
     assert ('制作阶段：' in outputs[0]['text']) == bool(phase)
