@@ -15,7 +15,7 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('mode', ['input', 'product', 'quality', 'decline', 'stale', 'outside', 'incomplete', 'batch', 'materials', 'direct', 'rules', 'after_materials', 'advice', 'after', 'choose', 'draft'])
+@pytest.mark.parametrize('mode', ['input', 'product', 'quality', 'bad_quality', 'historical', 'silent', 'decline', 'stale', 'outside', 'incomplete', 'batch', 'materials', 'direct', 'rules', 'after_materials', 'advice', 'after', 'choose', 'draft'])
 async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
@@ -110,16 +110,17 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ModelResponse)
     worker = TaskWorker(runtime.sessions)
-    if mode in ('product', 'quality'):
+    if mode in ('product', 'quality', 'bad_quality', 'silent'):
         await accept(runtime)
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
         product, = (await client.get(url + '/checks/check/products')).json()['data']
         args.update({field: product[field] for field in ('run_id', 'node_id', 'position')})
-        if mode == 'quality':
+        if mode != 'product':
             args.pop('focus')
-            args['quality'] = True
-    text = {'product': '只验收这次结果是否换手', 'quality': '请专业审看这次结果'}.get(mode, '只验收这次输入是否换手')
+            args['quality'] = 'motion' if mode == 'bad_quality' else 'consistency'
+    text = {'product': '只验收这次结果是否换手', 'quality': '请专业审看这次结果的文字一致性', 'bad_quality': '请审看动作自然度',
+            'historical': '按原依据复核旧报告', 'silent': '按已有要求验收这次结果'}.get(mode, '只验收这次输入是否换手')
     text = {'advice': '只建议如何验收，不要执行', 'batch': '批量验收两张内容卡', 'materials': '请验收两份材料的动作',
             'choose': '帮我选个模型验收 m 的输入', 'direct': '请用验收卡 check 按已有配置验收 m 的生成前输入'}.get(mode, text)
     if mode == 'rules':
@@ -156,6 +157,12 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     paused = await observe_canvas_turn(client, url, json={'request_id': 'once', 'text': text,
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['model' if mode == 'rules' else 'm', 'check']}})
     assert 'request_canvas_check' in sent[-1]
+    if mode in ('bad_quality', 'historical', 'silent'):
+        assert paused.event['type'] == 'turn.completed', paused.detail
+        assert {'historical': '原依据', 'bad_quality': '不适用', 'silent': '专业审看'}[mode] in paused.detail['reply']
+        assert not (await client.get(url + '/checks/check/reports')).json()['data']
+        worker.text_pool.shutdown(wait=False)
+        return
     if mode in ('outside', 'incomplete', 'advice', 'draft'):
         assert paused.event['type'] == 'turn.completed' and paused.detail['reply'].startswith('请')
         assert not (await client.get(url + '/checks/check/reports')).json()['data']
@@ -239,6 +246,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     if mode in ('product', 'quality'):
         assert report['product']['run_id'] == product['run_id'] and calls[0]['output_text'] == '固定文字产物'
     if mode == 'quality':
+        assert '文字一致性' in str(calls[0]) and '穿帮' not in str(calls[0])
         assert all(item['label'] == '专业审看' and not item.get('standard') for item in report['items'])
         assert report['results'] and all(item['outcome'] == 'risk' and item['suggestion'] for item in report['results'])
     else:
