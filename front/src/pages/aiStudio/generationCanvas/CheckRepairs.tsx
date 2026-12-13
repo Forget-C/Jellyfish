@@ -34,7 +34,7 @@ export function CheckRepairs({ report, itemId, recheck }: { report: CanvasCheckR
   </div>
 }
 
-function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onReport, openReview, reports, repairModels, disabled }:
+function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onReport, openReview, reports, repairModelId, disabled }:
   Props & { link: CanvasCheckRepair; pair: CanvasCheckProduct[] }) {
   const uiText = useUiText()
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
@@ -43,8 +43,6 @@ function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onRepo
   const [error, setError] = useState('')
   const [side, setSide] = useState<'left' | 'right'>(pair[0]?.source.card_id === link.target_id ? 'left' : 'right')
   const product = products?.find(row => productKey(row) === choice)
-  const [modelId, setModelId] = useState(report.check_model_id || undefined)
-  const model = repairModels?.find(item => item.id === modelId)
   const submit = async () => {
     setBusy(true)
     setError('')
@@ -54,9 +52,9 @@ function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onRepo
         setProducts(response.data?.filter(p => p.source.card_id === link.target_id && p.generation_status === 'succeeded'
           && p.revision >= link.applied_revision! && (!report.materials?.length || report.materials.some(row =>
             row.source.card_id === link.target_id && row.source.position === p.position))) ?? [])
-      } else if (product && model) {
+      } else if (product && repairModelId) {
         const response = await submitCheck(Canvases.canvasRepairReview, { projectId, canvasId, cardId, reportId: report.id, repairId: link.id,
-          requestBody: { check_model_id: model.id, run_id: product.run_id, node_id: product.node_id, position: product.position,
+          requestBody: { check_model_id: repairModelId, run_id: product.run_id, node_id: product.node_id, position: product.position,
             expected_calls: 1, joint_side: pair.length ? side : undefined } })
         if (response.data) { onReport(response.data); openReview?.(response.data.id) }
       }
@@ -81,12 +79,8 @@ function ReviewProduct({ link, pair, cardId, canvasId, projectId, report, onRepo
           ? historicalProductOptionLabel(product) : uiText('保留原材料')}</li>)}</ol> : null}
       {!!pair.length && <Select aria-label={uiText('替换接缝一侧')} value={side} onChange={setSide} disabled={busy}
         options={pair.map((row, i) => ({ value: i ? 'right' : 'left', label: historicalProductOptionLabel(row), disabled: row.source.card_id !== link.target_id }))} />}
-      <label>{uiText('本次验收模型')}
-        <Select value={model?.id} onChange={setModelId} disabled={busy}
-          options={repairModels?.map(item => ({ value: item.id, label: item.name }))} />
-      </label>
       <p>{uiText('预计调用 {{count}} 次', { count: 1 })}</p>
-      <Button size="small" disabled={disabled || !product || !model} loading={busy} onClick={() => void submit()}>{uiText('按原问题复验新产物')}</Button>
+      <Button size="small" disabled={disabled || !product || !repairModelId} loading={busy} onClick={() => void submit()}>{uiText('按原问题复验新产物')}</Button>
     </> : <Button variant="quiet" size="small" disabled={disabled} loading={busy}
       onClick={() => { if (products) setProducts(undefined); else void submit() }}>{uiText(products ? '返回' : '选择新产物')}</Button>}
   </>

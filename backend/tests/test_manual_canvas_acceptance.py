@@ -32,11 +32,11 @@ async def test_check_own_requirements_before_generation(runtime, chapter, monkey
     before = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
     hand = {'id': 'hand', 'content': '右手握伞', 'stage': 'pre', 'importance': 'advisory', 'enabled': True}
     document['cards'].extend([
-        {'id': 'check', 'type': 'review.check', 'name': '动作', 'acceptance_requirements': [
+        {'id': 'check', 'type': 'review.check', 'name': '动作', 'check_model_id': runtime.model_id, 'acceptance_requirements': [
             hand, {'id': 'off', 'content': '已停用', 'enabled': False},
             {'id': 'empty', 'content': '  '}, {'id': 'later', 'content': '产物', 'stage': 'post'},
         ]},
-        {'id': 'other', 'type': 'review.check', 'acceptance_requirements': [{**hand, 'content': '左手握伞'}]},
+        {'id': 'other', 'type': 'review.check', 'check_model_id': runtime.model_id, 'acceptance_requirements': [{**hand, 'content': '左手握伞'}]},
     ])
     document.update(edges=[], input_order={})
     document['cards'].extend([

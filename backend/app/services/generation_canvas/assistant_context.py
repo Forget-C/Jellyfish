@@ -148,7 +148,7 @@ class CanvasReadOptions(BaseModel):
         default=None, min_length=1, max_length=CANVAS_PAGE_SIZE, description='已知卡片 ID，只匹配本轮可见范围。')
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = Field(
         default=None, description='按显示名称做不区分大小写的字面子串匹配。')
-    check_model_id: str | None = Field(default=None, min_length=1, max_length=64, description='查看本次候选模型的验收计划，不修改卡片配置。')
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64, description='读取仅按已保存的验收模型准备计划，传入候选不会改变配置或计划。')
     include_history: bool = Field(default=False, description='按需查看当前制作目标的近期历史产物和验收报告。')
     view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
 

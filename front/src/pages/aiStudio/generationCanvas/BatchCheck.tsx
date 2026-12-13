@@ -31,18 +31,38 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   const [entries, setEntries] = useState<CanvasBatchEntry[]>([])
   const [items, setItems] = useState<Record<string, string>>({})
   const [keys, setKeys] = useState<string[]>([])
+  const [completedGroups, setCompletedGroups] = useState<string[]>([])
   const [reports, setReports] = useState<Map<string, string>>()
   const [error, setError] = useState('')
   const submitting = useRef(false)
   const selected = entries.filter(row => keys.includes(row.key))
   const available = entries.filter(row => !row.reason)
-  const materialCount = new Set(selected.flatMap(materialKeys)).size
+  // 补齐共同要求只授权它所需的材料，不额外勾选逐份验收。
+  const included = new Set(selected.flatMap(row => !row.materials?.length || completedGroups.includes(row.key)
+    ? materialKeys(row) : []))
+  const missing = new Map<string, string[]>()
+  for (const row of selected) {
+    if (!row.materials?.length) continue
+    const sources = materialKeys(row)
+    const tokens = row.materials.filter((_, i) => !included.has(sources[i])).map(material => material.token)
+    if (tokens.length) missing.set(row.key, tokens)
+  }
   const allSelected = available.length > 0 && selected.length === available.length
-  const calls = selected.reduce((total, row) => total + (row.estimated_calls || 0), 0)
+  const calls = selected.reduce((total, row) => total + (missing.has(row.key) ? 0 : row.estimated_calls || 0), 0)
+  const deselect = (key: string) => {
+    setKeys(previous => previous.filter(value => value !== key))
+    setCompletedGroups(previous => previous.filter(value => value !== key))
+  }
+  const selectAll = () => {
+    const next = allSelected ? [] : available
+    setKeys(next.map(row => row.key))
+    const singles = new Set(next.filter(row => !row.materials?.length).flatMap(materialKeys))
+    setCompletedGroups(next.filter(row => materialKeys(row).some(source => !singles.has(source))).map(row => row.key))
+  }
   const preview = async (refresh = false) => {
     setOpen(true); setBusy(true); setReports(undefined)
     setError('')
-    if (!refresh) { setEntries([]); setKeys([]); setItems({}) }
+    if (!refresh) { setEntries([]); setKeys([]); setItems({}); setCompletedGroups([]) }
     try {
       const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
       const rows = (response.data || []).filter(row => {
@@ -60,6 +80,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       const kept = usable.filter(row => refresh ? previous.has(selectionIdentity(row)) : single)
       setKeys(kept.map(row => row.key))
       if (refresh) {
+        setCompletedGroups(completedGroups.filter(key => kept.some(row => row.key === key)))
         setItems(Object.fromEntries(kept.map(row => [row.key, previous.get(selectionIdentity(row)) || ''])))
         const removed = selected.filter(old => !kept.some(row => selectionIdentity(row) === selectionIdentity(old)))
         const targets = removed.map(row => row.materials?.map(material => material.token).join(' · ')
@@ -71,7 +92,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
     } finally { setBusy(false) }
   }
   const submit = async () => {
-    if (busy || submitting.current || !selected.length || reports) return
+    if (busy || submitting.current || !selected.length || missing.size || reports) return
     submitting.current = true; setBusy(true); setError('')
     try {
       const response = await submitCheck(Canvases.canvasCheckBatchRun, { projectId, canvasId, cardId, requestBody: {
@@ -81,7 +102,6 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
       const accepted = response.data || []
       accepted.forEach(state.showReport)
       setReports(new Map(accepted.map((report, index) => [selected[index].key, report.id])))
-      state.setCheckModelId(undefined)
     } catch (issue) {
       if (issue instanceof ApiError && issue.status === 409) {
         setError(t("检查依据已变，请核对更新后的内容再重查"))
@@ -96,9 +116,9 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
   return <>
     <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t(original ? "按当前要求选择材料重验" : "批量验收")}</Button>
     <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
-      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: materialCount, calls })}</span>}>
+      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: included.size, calls })}</span>}>
         <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
-        {!reports && <Button variant="primary" disabled={!selected.length || disabled || documentPending} loading={busy}
+        {!reports && <Button variant="primary" disabled={!selected.length || !!missing.size || disabled || documentPending} loading={busy}
           onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
       </WorkbenchDialogActions>}>
       <Flex vertical gap="middle">
@@ -106,7 +126,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
         {busy && <Spin />}
         {!busy && !entries.length && !error && <p>{t(original ? "当前没有适用于原材料的要求，请核对连线和引用。" : "尚无生成结果")}</p>}
         {!busy && !reports && available.length > 1 && <Button size="small" variant="quiet"
-          onClick={() => setKeys(allSelected ? [] : available.map(row => row.key))}>
+          onClick={selectAll}>
           {t(allSelected ? '取消全选' : '全选')}
         </Button>}
         {!busy && entries.length > 0 && !available.length && <p role="status">{t('当前没有可执行的验收项目')}</p>}
@@ -117,7 +137,7 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
           const target = state.document.display_titles?.[`card:${row.target_card_id}`] || `${state.cardName(row.target_card_id)} · ${row.target_card_id.slice(0, 8)}`
           return <section key={row.key}>
             <Checkbox disabled={busy || !!row.reason || !!reports} checked={keys.includes(row.key)}
-              onChange={event => setKeys(previous => event.target.checked ? [...previous, row.key] : previous.filter(key => key !== row.key))}>
+              onChange={event => event.target.checked ? setKeys(previous => [...previous, row.key]) : deselect(row.key)}>
               {index + 1}. {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t('当前输出')} · {historicalProductOptionLabel(product)}</>}
             </Checkbox>
             {!!row.materials?.length && !row.reason && (row.items?.length || 0) > 1 && <label>{t("选择验收要求")}
@@ -125,6 +145,13 @@ export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; origina
                 options={[{ value: '', label: t("全部要求") }, ...(row.items || []).map(item => ({ value: item.id, label: item.requirement }))]}
                 onChange={id => setItems(previous => ({ ...previous, [row.key]: id }))} />
             </label>}
+            {missing.has(row.key) && <Flex wrap gap="small" align="center">
+              <span role="alert">{t('缺少材料')} · {missing.get(row.key)?.join(' · ')}</span>
+              <Button size="small" disabled={busy} onClick={() => setCompletedGroups(previous => [...previous, row.key])}>
+                {t('补齐所需材料')}
+              </Button>
+              <Button size="small" variant="quiet" disabled={busy} onClick={() => deselect(row.key)}>{t('本次取消该要求')}</Button>
+            </Flex>}
             {!!row.materials?.length && <MaterialList materials={row.materials} active={open} />}
             {row.reason && <p role="status">{row.reason}</p>}
             {row.basis && <details open={original ? true : undefined}>

@@ -88,7 +88,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     : report.joint_products?.length ? report.joint_products.every(row => state.targets.includes(row.source.card_id))
     : state.targets.includes(report.basis.target_card_id))
   const recheck = { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
-    onAskRepair, reports, openReview: state.openReport, repairModels: models }
+    onAskRepair, reports, openReview: state.openReport, repairModelId: card.check_model_id ?? state.preview?.check_model_id }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
     if (!visible) return
@@ -247,9 +247,6 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           }}
           options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
       </label> : <p>{uiText(contentTarget ? "验收目标" : "生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
-      {(tab === 'history'
-        ? <p>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
-        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} showSearch={{ optionFilterProp: 'label' }} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
@@ -291,10 +288,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             </section> }] : [
           { key: 'post', label: uiText("产物验收"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
             projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
-            active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
-              showReport(accepted)
-              state.setCheckModelId(undefined)
-            }}
+            active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={showReport}
             card={card} updateCard={onChange} configDisabled={!!disabled || cancelling}
             targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
             onRefreshReports={state.refresh} /> }],
@@ -305,11 +299,12 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </>}</AcceptanceCandidates>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
-      {tab !== 'history' && tab !== 'requirements' && <div className="check-model-picker">
-        <label>{uiText("本次验收模型")}
-        <Select aria-label={uiText("本次验收模型")} showSearch={{ optionFilterProp: 'label' }} allowClear disabled={disabled || running}
-          value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
-          options={modelOptions} onChange={state.setCheckModelId} />
+      {tab === 'history' && <p>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>}
+      {tab !== 'history' && <div className="check-model-picker">
+        <label>{uiText("验收模型")}
+        <Select aria-label={uiText("验收模型")} showSearch={{ optionFilterProp: 'label' }} allowClear disabled={disabled || running}
+          value={state.checkModelId} placeholder={state.preview?.check_model_id ? state.modelName(state.preview.check_model_id) : uiText("沿用默认验收模型")}
+          options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} />
         </label>
         {state.targets.length > 0 && (tab === 'pre' || tab === 'post') && <BatchCheck key={tab} stage={tab} />}
       </div>}
