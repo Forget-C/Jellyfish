@@ -122,7 +122,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const noteChanged = newNote ? !!updatedNote?.text.trim() : sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
     : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
   const continuityScene = draft.scenes.find(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
-      notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
+      notes[scene.id]?.trim() && !draft.runs?.some(run => run.scene_id === scene.id))
 
   const detailChanged = objectChanged || noteChanged || referencesDirty
   const localChanged = detailChanged || !!continuityScene
@@ -266,7 +266,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     document.getElementById('storyboard-scene-' + configured.id)?.scrollIntoView({ block: 'start' })
   })
   useLayoutEffect(() => {
-    detailBack.current = object || sharedNotes || supplement !== undefined ? () => leaveNote() : reading ? switchView : undefined
+    detailBack.current = object || sharedNotes || supplement !== undefined ? () => leaveNote() : undefined
     return () => { detailBack.current = undefined }
   })
   const evidence = progress && current && basis && <SceneEvidence key={basis.task_id} basis={basis} draft={draft}
