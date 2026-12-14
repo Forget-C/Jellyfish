@@ -685,6 +685,33 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert not result['contexts'].get('b', {}).get('objects')
             assert len(result['contexts']['a']['objects']) == 1
 
+            # 旧窗口与当前窗口同时提交，合并必须在同一修订内保留目标身份和未选状态。
+            async def merge(window, version, destination=source):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
+                    'revision': version, 'decisions': {}, 'adjustment': {'source_id': identity,
+                        'target_id': destination, 'member_ids': [second], 'name': '合并后的道具'}})
+
+            for invalid in (first, identity, foreign_story):
+                assert (await merge(new, result['revision'], invalid)).status_code == 409
+            assert await read() == result
+            rejected, combined, staged = await asyncio.gather(
+                merge(old, result['revision']), merge(new, result['revision']),
+                stage(new, result['revision'], batch, name='保留并发输入'))
+            assert rejected.status_code == 409
+            assert sorted([combined.status_code, staged.status_code]) == [200, 409]
+            if staged.is_success:
+                unchanged = await read()
+                assert unchanged['contexts'] == result['contexts']
+                assert unchanged['story_names'] == result['story_names']
+                (await merge(new, unchanged['revision'])).raise_for_status()
+            merged = await read()
+            assert merged['story_names'][source] == '合并后的道具'
+            assert identity not in merged['story_names']
+            assert merged['contexts']['a']['objects'] == [{**result['contexts']['a']['objects'][0], 'story_id': source}]
+            assert merged['candidate_edits']['b'] == result['candidate_edits']['b']
+            assert not merged['contexts'].get('b', {}).get('objects')
+            result = merged
+
             # 在另一场候选的主图已替换时，不能先保存第一场的修改和采用。
             role = uuid4().hex
             (await client.post('entities/character', json={
