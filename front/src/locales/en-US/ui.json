@@ -2073,6 +2073,8 @@
   "项目参考": "Project reference",
   "当前描述": "Current description",
   "新描述": "New description",
+  "本次更新将一并移除，保留其他候选和项目资源。": "This update will also be removed. Other candidates and project assets will be kept.",
+  "此对象的未保存修改也将丢弃。": "Unsaved changes to this object will also be discarded.",
   "当前名称": "Current name",
   "保留当前名称": "Keep current name",
   "使用新名称": "Use new name",

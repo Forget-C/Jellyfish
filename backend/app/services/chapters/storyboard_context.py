@@ -10,7 +10,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import SourceSpan
-from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, validate_assets
+from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, object_options, record_adoption, validate_assets
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
@@ -116,7 +116,13 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         objects = [item for item in previous.objects if item.id != edit.object_id]
         if len(objects) == len(previous.objects):
             raise HTTPException(409, '请重新核对已采用对象')
-        context = previous.model_copy(update={'objects': objects})
+        context = previous.model_copy(update={'objects': objects, 'skipped_objects': False})
+        options = await object_options(db, project_id, draft, scene.id)
+        if edit.object_task and edit.object_task != (options.candidate_task_id or options.task_id or previous.reviewed_task):
+            raise HTTPException(409, '请刷新并核对最新对象候选')
+        # 先按移除前的正式对象固定剩余候选，避免刷新后把相同提取结果重新视为新增。
+        if options.candidate_task_id:
+            record_adoption(context, options.candidate_task_id, options.candidates, {edit.object_id})
     else:
         option = await video_option(db, edit.model_id) if edit.model_id else None
         context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)

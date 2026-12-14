@@ -102,6 +102,7 @@ try {
   assert.equal(await ordered.count(), 1)
   await button('清除筛选').click()
   const arrows = nav.getByRole('button', { name: '展开成员' })
+  await nav.getByRole('button', { name: '收起成员' }).click()
   assert.equal(await arrows.count(), 2)
   const parents = nav.locator('[aria-current]')
   const x = (await parents.first().locator('strong').boundingBox()).x
