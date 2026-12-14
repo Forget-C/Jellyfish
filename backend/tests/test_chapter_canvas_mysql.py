@@ -756,6 +756,24 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             async def submit():
                 return await client.post(path + '/cross-scene-objects', params=query, headers=new, json=joint)
 
+            # 分组已合并时，不能用拆分时看到的旧范围写入两场。
+            stale = await client.post(path + '/cross-scene-objects', params=query, headers=new,
+                                      json={**joint, 'revision': restored['revision']})
+            assert stale.status_code == 409
+            assert await read() == result
+
+            # 打开批量面板后资源被删除，其他成员也不能部分生效。
+            removed = uuid4().hex
+            (await client.post('entities/character', json={
+                'id': removed, 'project_id': project, 'name': '待删除参考'})).raise_for_status()
+            (await client.post(f'entities/character/{removed}/images', json={
+                'file_id': files[0], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
+            joint['decisions'][target]['asset_id'] = removed
+            (await client.delete(f'entities/character/{removed}')).raise_for_status()
+            assert (await submit()).status_code == 409
+            assert await read() == result
+            joint['decisions'][target]['asset_id'] = role
+
             (await client.patch(image, json={'file_id': files[1]})).raise_for_status()
             assert (await submit()).status_code == 409
             assert await read() == result

@@ -77,7 +77,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [failed, setFailed] = useState<string[]>([])
   const [batch, setBatch] = useState<{
-    group: string; mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
+    members: CrossSceneItem[]; options: AssetSummary[]; notice?: string
+    mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
   }>()
   const editing = useRef<{ item: CrossSceneItem; input: string }[]>([])
   const [replaced, setReplaced] = useState(false)
@@ -274,10 +275,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (story(row) !== identity) return uiText("待核对")
     if (groupMembers.some(other => other !== row && row.scene_id === other.scene_id)) return uiText("本场已有成员")
   }
-  const available = groupMembers.filter(row => !unavailableReason(row))
+  const available = batch?.members ?? groupMembers.filter(row => !unavailableReason(row))
+  const batchScope = () => ({ members: available, options: review?.assets.filter(row => row.kind === current.kind) ?? [] })
   const repairing = batch?.mode === 'repair'
   const clearing = batch?.mode === 'clear'
-  const reference = batch?.mode === 'reuse' ? groupReferences.find(row => row.id === batch.reference) : resource(batch?.reference)
+  const reference = batch?.options.find(row => row.id === batch.reference)
   const alternatives = (preset?: string) => preset ? available.filter(row => validReference(row)?.id !== preset) : available
   const configured = available.filter(row => asset(row))
   const applicable = repairing ? available.filter(row => asset(row) === batch.reference && imageConflict(row))
@@ -285,7 +287,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const empty = available.filter(row => !asset(row))
   const openBatch = (preset?: AssetSummary) => {
     setError('')
-    setBatch({ group: current.key, mode: preset ? 'reuse' : 'choose', reference: preset?.id, checked: [],
+    setBatch({ ...batchScope(), mode: preset ? 'reuse' : 'choose', reference: preset?.id, checked: [],
       scope: !empty.length ? 'custom' : empty.length === alternatives(preset?.id).length ? 'all' : 'empty' })
   }
   const targetsForReference = applicable.filter(row =>
@@ -293,9 +295,45 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     (clearing || reference?.main_image_file_id && (asset(row) !== reference.id || imageConflict(row))))
   const added = targetsForReference.filter(row => !asset(row)).length
   const unchanged = reference ? available.filter(row => validReference(row)?.id === reference.id) : []
-  useEffect(() => {
-    if (batch && batch.group !== current?.key) setBatch(undefined)
-  }, [batch, current?.key])
+  // 弹窗只处理打开时的成员。提交前重读主图，资源替换并不会改变草稿修订。
+  const applyBatch = async () => {
+    if (!batch || !targetsForReference.length || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
+      if (!latest) throw new Error(uiText("草稿保存失败"))
+      const options = latest.assets.filter(row => row.kind === targetsForReference[0].candidate.kind)
+      const mainImage = (rows: AssetSummary[], key?: string | null) => rows.find(row => row.id === key)?.main_image_file_id
+      const changed = batch.members.filter(row => {
+        const next = latest.items.find(member => id(member) === id(row))
+        return !next || next.read_only || next.scene_id !== row.scene_id || next.story_id !== row.story_id ||
+          next.adopted !== row.adopted || (!row.adopted && next.task_id !== row.task_id) ||
+          next.asset_id !== row.asset_id || next.image_file_id !== row.image_file_id ||
+          mainImage(batch.options, asset(row)) !== mainImage(options, asset(row))
+      })
+      const staleImage = reference && mainImage(options, reference.id) !== reference.main_image_file_id
+      if (changed.length || staleImage || latest.revision !== draft.revision) {
+        const valid = batch.members.filter(row => !changed.includes(row))
+        const affected = changed.map(sceneHeading)
+        if (staleImage) affected.push(uiText("参考图已变化") + ' · ' + reference.name)
+        const notice = uiText("请重新核对批量参考") + ' · ' + (affected.join('、') || uiText("分组成员已变化"))
+        if (latest.revision !== draft.revision) {
+          const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+          if (!data || data.revision !== latest.revision) throw new Error(notice)
+          onUpdate(data)
+        }
+        setReview(latest)
+        setBatch(previous => previous === batch ? { ...batch, notice, options, members: valid,
+          checked: batch.checked.filter(key => valid.some(row => id(row) === key)),
+          ...(staleImage ? { mode: 'choose', reference: undefined } as const : {}) } : previous)
+        return
+      }
+      if (await attach(targetsForReference, reference)) setBatch(undefined)
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally { setSaving(false) }
+  }
   const adjusted = items.filter(row => adjustment?.member_ids.includes(id(row)))
   const modified = items.filter(item => adjusted.includes(item) || id(item) in stories && story(item) !== item.story_id ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
@@ -696,15 +734,14 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {unavailable && <Alert type="warning" message={uiText("请先核对{{name}}", { name: name(unavailable) })} />}
       </Space>
     </Modal>}
-    {batch && current?.key === batch.group && <Modal open styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
+    {batch && <Modal open styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       title={uiText(repairing ? "核对主图" : clearing ? "批量清除参考" : batch.mode === 'reuse' ? "应用到其他场次" : "批量配置参考")}
       okText={repairing ? uiText("更新本组参考图") : uiText(clearing ? "清除 {{count}} 场参考" : "应用到 {{count}} 场", { count: targetsForReference.length })}
       okButtonProps={{ danger: clearing, disabled: unavailableDraft || !targetsForReference.length, loading: saving && { delay: 200 } }}
       onCancel={() => { if (!saving) setBatch(undefined) }}
-      onOk={async () => {
-        if (targetsForReference.length && await attach(targetsForReference, reference)) setBatch(undefined)
-      }}>
+      onOk={applyBatch}>
       <Space direction="vertical" style={{ width: '100%' }}>
+        {batch.notice && <Alert type="warning" message={batch.notice} />}
         {repairing && <>
           <strong>{reference?.name}</strong>
           <Image.PreviewGroup>
@@ -725,7 +762,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {batch.mode === 'reuse' && <strong>{reference?.name}</strong>}
         {batch.mode === 'choose' && <Select aria-label={uiText("项目参考")} placeholder={uiText("项目参考")} style={{ width: '100%' }}
           disabled={saving} value={batch.reference} onChange={value => setBatch({ ...batch, reference: value })}
-          options={review?.assets.filter(row => row.kind === current.kind && row.main_image_file_id)
+          options={batch.options.filter(row => row.main_image_file_id)
             .map(row => ({ value: row.id, label: row.name }))} />}
         {!repairing && <Radio.Group disabled={saving} value={batch.scope}
           onChange={event => setBatch({ ...batch, scope: event.target.value })}>
@@ -738,10 +775,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           onChange={checked => setBatch({ ...batch, checked })} />}
         {clearing || repairing ? targetsForReference.map(row => <div key={id(row)}>{sceneHeading(row)}</div>) : <>
           <span>{uiText("新增 {{added}} · 替换 {{replaced}} · 暂不可处理 {{blocked}} · 无需修改 {{same}}", {
-            added, same: unchanged.length, replaced: targetsForReference.length - added, blocked: groupMembers.length - available.length,
+            added, same: unchanged.length, replaced: targetsForReference.length - added, blocked: groupMembers.filter(unavailableReason).length,
           })}</span>
           <details><summary>{uiText("场次明细")}</summary>
-            {groupMembers.filter(row => targetsForReference.includes(row) || unchanged.includes(row) || !available.includes(row)).map(row =>
+            {groupMembers.filter(row => targetsForReference.some(target => id(target) === id(row)) || unchanged.some(item => id(item) === id(row)) || unavailableReason(row)).map(row =>
               <div key={id(row)}><span>{title(row)}</span> · {unavailableReason(row) ??
                 uiText(unchanged.includes(row) ? "无需修改" : asset(row) ? "替换" : "新增")}</div>)}
           </details>
@@ -887,7 +924,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           children: groupReferences.map(asset => ({ key: asset.id, label: asset.name, onClick: () => openBatch(asset) })) },
         { key: 'clear', danger: true, label: uiText("清除参考"), onClick: () => {
           setError('')
-          setBatch({ group: current.key, mode: 'clear', scope: 'custom', checked: [] })
+          setBatch({ ...batchScope(), mode: 'clear', scope: 'custom', checked: [] })
         } },
       ] }}>{configureReferences}</StoryboardMenu> : configureReferences)}
     {comparing && <Space size={8} wrap>
@@ -977,7 +1014,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             : changed && projectAsset?.main_image_file_id && available.includes(item) ?
               <Button type="link" disabled={locked} onClick={() => {
                 setError('')
-                setBatch({ group: current.key, mode: 'repair', reference: projectAsset.id, scope: 'all', checked: [] })
+                setBatch({ ...batchScope(), mode: 'repair', reference: projectAsset.id, scope: 'all', checked: [] })
               }}>{uiText("核对主图")}</Button>
             : unresolved(item) ? <Tag color="warning">{uiText(!changed ? item.reason! : !projectAsset
               ? "项目资源已删除" : !projectAsset.main_image_file_id ? "主图已移除" : "参考图已变化")}</Tag>
