@@ -1,4 +1,4 @@
-import { reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
+import { reviewReferences, chooseMemberReference, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -137,11 +137,7 @@ try {
   assert.ok(!await choice.isChecked())
   assert.ok(await button(page, '确认采用').isDisabled())
   await choice.check()
-  await page.getByLabel('乙组 · 老李的本场参考').click()
-  await page.getByText('换装参考', { exact: true }).last().click()
-  await button(page, '返回').click()
-  await button(page, '取消，继续编辑').click()
-  await button(page, '暂存修改').click()
+  await chooseMemberReference(page, '乙组 · 老李', '换装参考')
   await button(page, '返回').click()
   await open(page, '老李')
   await page.getByRole('img', { name: '老李已选参考图' }).waitFor()

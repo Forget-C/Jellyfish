@@ -1,4 +1,4 @@
-import { selectObjectGroup } from './storyboardObjectMenu.mjs'
+import { chooseMemberReference, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -33,9 +33,19 @@ try {
   await button('全场对象管理').click()
   await selectObjectGroup(page, '老李')
   const li = page.getByLabel('选择甲组 · 老李')
-  const reference = page.getByLabel('甲组 · 老李的本场参考')
-  await reference.click()
-  await page.getByText('已有角色', { exact: true }).last().click()
+  const pendingStage = Promise.withResolvers()
+  const releaseStage = Promise.withResolvers()
+  await page.route('**/candidate-edits?*', async route => {
+    pendingStage.resolve()
+    await releaseStage.promise
+    await route.continue()
+  }, { times: 1 })
+  const applying = chooseMemberReference(page, '甲组 · 老李', '已有角色')
+  await pendingStage.promise
+  const locked = await Promise.all([li, button('确认选用'), page.getByLabel('甲组 · 老李的故事身份')].map(control => control.isDisabled()))
+  releaseStage.resolve()
+  await applying
+  assert.deepEqual(locked, [true, true, true])
   const selected = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
   await li.uncheck()
   assert.ok((await selected).ok())
@@ -57,26 +67,11 @@ try {
   await page.getByText('待采用', { exact: true }).last().click()
   await page.getByText('没有匹配的对象').waitFor()
   const stage = button('暂存修改')
-  assert.ok(await stage.isVisible())
-  await button('返回').click()
-  await button('取消，继续编辑').click()
+  assert.equal(await stage.count(), 0)
   await search.fill('')
   const selectedAgain = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
   await li.check()
   assert.ok((await selectedAgain).ok())
-  const pendingStage = Promise.withResolvers()
-  const releaseStage = Promise.withResolvers()
-  await page.route('**/candidate-edits?*', async route => {
-    pendingStage.resolve()
-    await releaseStage.promise
-    await route.continue()
-  }, { times: 1 })
-  await stage.click()
-  await pendingStage.promise
-  const locked = await Promise.all([li, reference, page.getByLabel('甲组 · 老李的故事身份')].map(control => control.isDisabled()))
-  releaseStage.resolve()
-  assert.deepEqual(locked, [true, true, true])
-  await stage.waitFor({ state: 'hidden' })
   const deselected = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
   await li.uncheck()
   assert.ok((await deselected).ok())
@@ -90,8 +85,7 @@ try {
   await selectObjectGroup(page, '小张')
   await button('甲组 · 小张的更多操作').click()
   await page.getByRole('menuitem', { name: '加入身份操作' }).click()
-  await page.getByLabel('甲组 · 小张的本场参考').click()
-  await page.getByText('已有角色', { exact: true }).last().click()
+  await chooseMemberReference(page, '甲组 · 小张', '已有角色')
   assert.ok(await page.getByText('已采用对象有未提交修改，不能暂存。').isVisible())
   assert.ok(await stage.isDisabled())
   await button('甲组 · 小张的更多操作').click()
@@ -131,15 +125,12 @@ try {
   await button('接管编辑').click()
   await other.getByRole('button', { name: '接管编辑', exact: true }).waitFor()
   await button('接管编辑').waitFor({ state: 'hidden' })
-  await page.getByLabel('甲组 · 小张的本场参考').waitFor()
+  await button('选用').waitFor()
   assert.ok(failed)
   assert.equal(await search.inputValue(), '小张')
   assert.equal(await stage.count(), 0)
   assert.deepEqual((await send(path + query)).contexts.group.objects, state.contexts.group.objects)
-  const changeReference = async name => {
-    await page.getByLabel('甲组 · 小张的本场参考').click()
-    await page.getByText(name, { exact: true }).last().click()
-  }
+  const changeReference = name => chooseMemberReference(page, '甲组 · 小张', name)
   assert.equal(await page.getByRole('article', { name: '甲组 · 小张' }).getByRole('checkbox').count(), 0)
   await changeReference('已有角色')
   const joint = button('保存并采用（1）')
@@ -188,8 +179,12 @@ try {
   assert.equal(unchanged.revision, saved.revision)
   assert.deepEqual(unchanged.contexts, saved.contexts)
   assert.deepEqual(unchanged.candidate_edits, staged)
+  const cleared = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
   await button('仅用文字').click()
-  assert.ok(await joint.isEnabled())
+  assert.ok((await cleared).ok())
+  await button('仅用文字').waitFor({ state: 'hidden' })
+  const corrected = await send(path + query)
+  assert.deepEqual(corrected.contexts, saved.contexts)
   const attempts = []
   await page.route('**/cross-scene-objects?*', async route => {
     if (route.request().method() !== 'POST') return route.continue()
@@ -205,7 +200,7 @@ try {
   assert.deepEqual(attempts[0], attempts[1])
   assert.ok(await button('确认采用').isDisabled())
   const both = await send(path + query)
-  assert.equal(both.revision, saved.revision + 1)
+  assert.equal(both.revision, corrected.revision + 1)
   assert.equal(both.contexts.group.objects.find(row => row.name === '小张').asset_id, 'costume-character')
   assert.equal(both.contexts.group.objects.find(row => row.name === '老李').asset_id, null)
 } catch (error) {

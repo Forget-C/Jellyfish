@@ -4,11 +4,11 @@ import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
-import { ObjectUpdateComparison, objectKinds } from '../../../directing/StoryboardObjectCards'
+import { ObjectResourceControls, ObjectUpdateComparison, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -156,6 +156,38 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const changeReference = (keys: string[], value: string | null) => {
     setAssets({ ...assets, ...Object.fromEntries(keys.map(key => [key, value])) })
     setConflicts(current => current.filter(key => !keys.includes(key)))
+  }
+  const reloadAssets = async () => {
+    const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
+    return data?.assets ?? []
+  }
+  // 单项参考不改变身份或采用选择。已采用对象保留本地修改，候选只暂存这一项。
+  const attach = async (item: CrossSceneItem, reference?: AssetSummary) => {
+    const key = id(item)
+    if (reference && (reference.kind !== item.candidate.kind || !reference.main_image_file_id)) return false
+    if (item.adopted) {
+      if (reference) setReview(current => current && { ...current,
+        assets: [...current.assets.filter(row => row.id !== reference.id), reference] })
+      changeReference([key], reference?.id ?? null)
+      return true
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await candidates.save([[item, {
+        reference_changed: true, asset_id: reference?.id ?? null, image_file_id: reference?.main_image_file_id,
+      }]])
+      if (!data) return false
+      setAssets(current => {
+        const next = { ...current }
+        delete next[key]
+        return next
+      })
+      setConflicts(current => current.filter(value => value !== key))
+      onUpdate(data)
+      return true
+    } catch (cause) { setError(apiErrorMessage(cause)); return false }
+    finally { setSaving(false) }
   }
   const imageConflict = (item: CrossSceneItem) => conflicts.includes(id(item)) ||
     (item.reason_code === 'image_changed' && !(id(item) in assets))
@@ -538,17 +570,17 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             : item.adopted && selectedHere ? <Tag>{uiText("已选中")}</Tag>
               : <span title={reference?.name}>{reference?.name ?? uiText("纯文字")}</span>}
         </div>
-        {!comparing && (item.adopted || selectedHere || configuring.includes(value)) && !blocked ? <footer>
-          <Select disabled={saving} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
+        {!comparing && !blocked ? <footer>
+          <Select disabled={locked || (!item.adopted && !selectedHere && !configuring.includes(value))} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
-          {imageConflict(item) && <Button disabled={saving}
-            onClick={() => changeReference([value], null)}>{uiText("仅用文字")}</Button>}
-          <Select disabled={saving} aria-label={uiText("{{name}}的本场参考", { name: name(item) })}
-            value={asset(item) ?? ''} options={[{ value: '', label: uiText("纯文字") }, ...(options(item) ?? [])]}
-            onChange={next => changeReference([value], next || null)} />
+          {imageConflict(item) && <Button disabled={locked}
+            onClick={() => void attach(item)}>{uiText("仅用文字")}</Button>}
+          <ObjectResourceControls compact projectId={projectId} item={candidate} assets={review?.assets}
+            assetId={asset(item)} expired={imageConflict(item)} disabled={locked}
+            reloadAssets={reloadAssets} onChoose={(_, reference) => attach(item, reference)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
       </article>
     })}

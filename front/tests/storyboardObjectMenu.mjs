@@ -12,3 +12,12 @@ export async function selectObjectGroup(page, name, firstScene) {
   if (firstScene) group = group.filter({ hasText: '首见第 ' + firstScene + ' 场' })
   await group.click()
 }
+
+export async function chooseMemberReference(page, member, name) {
+  const card = page.getByRole('article', { name: member, exact: true })
+  await card.getByRole('button', { name: /^(重新)?选用$/ }).click()
+  const picker = page.getByRole('dialog', { name: '选用项目资源' })
+  await picker.getByRole('button', { name: '选择' + name, exact: true }).click()
+  await picker.getByRole('button', { name: '确认选用' }).click()
+  await picker.waitFor({ state: 'hidden' })
+}

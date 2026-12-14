@@ -494,6 +494,7 @@
   gap: 6px;
   align-items: center;
 }
+.storyboard-member-grid .storyboard-resource-actions { flex: 0 1 144px; justify-content: flex-end; }
 .storyboard-member-grid h3, .storyboard-member-body > div:last-child, .storyboard-member-grid .ant-select { flex: 1; min-width: 0; }
 .storyboard-member-grid :is(h3, strong, footer, .ant-tag, .storyboard-member-info > span) {
   white-space: nowrap;

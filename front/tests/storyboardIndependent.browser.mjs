@@ -1,3 +1,4 @@
+import { chooseMemberReference } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -99,9 +100,11 @@ try {
     await source.click()
     assert.equal(await page.getByRole('region', { name: '对象依据原文' }).textContent(), parts[0])
     await source.click()
-    const reference = page.getByLabel('场景0 · Ａｌｅｘ１的本场参考')
-    await reference.click()
-    await page.getByText('已有角色', { exact: true }).last().click()
+    await chooseMemberReference(page, '场景0 · Ａｌｅｘ１', '已有角色')
+    const linked = await send(review)
+    assert.equal(linked.items[0].asset_id, 'object-browser-character')
+    assert.equal(linked.items[0].adopted, false)
+    assert.equal(linked.items[0].story_id, before.items[0].story_id)
     const photo = cards.first().getByRole('img', { name: '已有角色' })
     const image = await photo.boundingBox()
     assert.ok(image.width >= 96 && image.width <= 112 && image.height === image.width)
@@ -109,8 +112,8 @@ try {
     assert.equal(placeholder.width, image.width)
     assert.equal(placeholder.height, image.height)
     assert.deepEqual(await geometry(), baseline)
-    await reference.click()
-    await page.getByText('纯文字', { exact: true }).last().click()
+    await cards.first().getByRole('button', { name: /^更多操作：/ }).click()
+    await page.getByRole('menuitem', { name: '清除关联' }).click()
     await photo.waitFor({ state: 'hidden' })
     assert.deepEqual(await geometry(), baseline)
     await page.setViewportSize({ width: 1024, height: 440 })
@@ -139,7 +142,7 @@ try {
     assert.deepEqual(await cards.first().boundingBox(), firstCard)
     assert.equal(await cards.count(), 1)
     await page.getByRole('article', { name: '场景2 · 男医生' }).waitFor()
-    assert.deepEqual(await send(review), before)
+    assert.deepEqual((await send(review)).items, before.items)
     await button('关闭').click()
     await groups.waitFor({ state: 'hidden' })
 
