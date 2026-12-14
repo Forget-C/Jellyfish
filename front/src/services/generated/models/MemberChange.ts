@@ -5,4 +5,7 @@
 export type MemberChange = {
     task_id: (string | null);
     story_id: string;
+    reference_changed?: boolean;
+    asset_id?: (string | null);
+    image_file_id?: (string | null);
 };

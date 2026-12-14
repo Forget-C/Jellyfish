@@ -768,6 +768,34 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             image = images + '/' + str(slot.raise_for_status().json()['data']['id'])
             target = next(row['candidate']['id'] for row in review['items']
                           if row['scene_id'] == 'b' and row['candidate']['kind'] == 'character')
+            # 未采用成员与新组一起保存造型，另一窗口读取不到只包含身份的中间结果。
+            (await stage(new, result['revision'], batch, story_id=first)).raise_for_status()
+            snapshot = await read()
+
+            async def group_reference(version, file):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                    'revision': version, 'decisions': {}, 'group_names': {'new:costume': '造型组'},
+                    'group_changes': {first: {'task_id': batch, 'story_id': 'new:costume',
+                        'reference_changed': True, 'asset_id': role, 'image_file_id': file}}})
+
+            assert (await group_reference(snapshot['revision'], files[1])).status_code == 409
+            assert await read() == snapshot
+            grouped, other_edit, during = await asyncio.gather(group_reference(snapshot['revision'], files[0]),
+                stage(new, snapshot['revision'], batch, name='其他输入'), read())
+            assert sorted([grouped.status_code, other_edit.status_code]) == [200, 409]
+            if not grouped.is_success:
+                updated = await read()
+                assert updated['story_names'] == snapshot['story_names']
+                (await group_reference(updated['revision'], files[0])).raise_for_status()
+            result = await read()
+            for version in [during, result]:
+                change = version['candidate_edits']['a']['items'][first]
+                if version is during and change['story_id'] == first:
+                    assert not change.get('asset_id')
+                    continue
+                assert version['story_names'][change['story_id']] == '造型组'
+                assert (change['asset_id'], change['image_file_id']) == (role, files[0])
+                assert change['selected'] is False
             joint = {'revision': result['revision'], 'decisions': {
                 second: {'task_id': batch, 'story_id': second},
                 first: {'task_id': batch, 'story_id': first},
@@ -874,6 +902,32 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert resolved['runs'] == latest['runs']
             remaining = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
             assert [row['candidate']['id'] for row in remaining['items'] if row['reason_code'] == 'updated'] == [second]
+
+            async def remove(version, **fields):
+                return await client.put(path + '/context', params=query, headers=new, json={
+                    'revision': version, 'scene_id': 'a', 'object_id': second, **fields})
+
+            deletion = {'scope': 'remove_object', 'object_task': another}
+            removed = (await remove(resolved['revision'], **deletion)).raise_for_status().json()['data']
+            assert (await remove(resolved['revision'], **deletion)).raise_for_status().json()['data'] == removed
+            assert removed['contexts']['b'] == resolved['contexts']['b']
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert all(item['candidate']['id'] != second for item in review['items'])
+
+            fresh = await extract(new)
+            key = second
+            discard = {'scope': 'object', 'object_action': 'discard', 'choices': {second: None}, 'object_task': fresh}
+            version = (await read())['revision']
+            dropped, change = await asyncio.gather(remove(version, **discard), stage(new, version, fresh, name='道具'))
+            assert sorted([dropped.status_code, change.status_code]) == [200, 409]
+            if change.is_success:
+                version = (await read())['revision']
+                (await remove(version, **discard)).raise_for_status()
+            assert (await remove(version, **discard)).raise_for_status().json()['data'] == await read()
+            assert (await remove(version, **deletion)).status_code == 409
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert all(item['candidate']['id'] != second for item in review['items'])
+            assert any(item['candidate']['id'] == first for item in review['items'])
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

@@ -154,6 +154,11 @@ async def save_candidates(db, project_id, chapter_id, draft_id, body):
 async def save_context(db, project_id, chapter_id, draft_id, body):
     """在同一草稿锁内保存依据并读取受影响的场次。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if body.scope == 'remove_object' or body.scope == 'object' and body.object_action == 'discard':
+        receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
+        if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+            return await progress(db, row, project_id)
+        row.adoption_receipt = receipt
     row.record_action()
     draft = read_draft(row)
     if body.scope in ('context', 'references') and body.object_action == 'adopt':
@@ -207,6 +212,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
         return await progress(db, row, project_id)
     # 与主图替换和资源删除共用实体行锁，在读取参考快照前按固定顺序获取。
     references = {choice.asset_id for choice in body.decisions.values() if choice.asset_id}
+    references.update(change.asset_id for change in body.group_changes.values() if change.asset_id)
     if references:
         for model in (Character, Scene, Prop):
             await db.execute(select(model.id).where(model.project_id == project_id, model.id.in_(references))
