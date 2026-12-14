@@ -515,8 +515,7 @@
 }
 .storyboard-cross-filters > * { min-width: 0; }
 @media (min-width: 768px) and (pointer: fine) {
-  #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select),
-  #storyboard-config .storyboard-cross-stats .ant-radio-button-wrapper { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
+  #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select) { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
   #storyboard-config :is(.storyboard-cross-filters, .storyboard-cross-stats) .ant-btn { padding-inline: 8px; }
 }
 @media (max-width: 767px) {
@@ -525,6 +524,7 @@
 }
 .storyboard-cross-stats {
   display: flex;
+  min-height: 36px;
   flex: none;
   align-items: center;
   justify-content: space-between;

@@ -31,7 +31,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const { kind, id } = row.candidate
     const confirmed = row.adopted || id in stories || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
-    const target = stories[id] ?? row.story_id ?? id
+    const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
     const key = confirmed ? 'story:' + kind + ':' + target : 'name:' + label
@@ -81,8 +81,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [search, setSearch] = useState(saved.search ?? '')
   const [kind, setKind] = useState(saved.kind ?? '')
   const [scene, setScene] = useState(saved.scene ?? '')
-  const [pendingOnly, setPendingOnly] = useState(!!saved.pendingOnly)
-  const [status, setStatus] = useState(saved.status ?? '')
+  const [status, setStatus] = useState(saved.pendingOnly === true ? '待核对'
+    : saved.status && ['已采用', '待采用', '待核对'].includes(saved.status) ? saved.status : '')
   const initialFocus = useRef(focusId ?? saved.member)
   const list = useRef<HTMLElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -95,14 +95,19 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
+  const allGroups = objectGroups(items, draft, needsReview, names, stories)
+  const pendingGroups = allGroups.filter(group => group.pending)
+  // 名称归属涉及整组，文字、图片与同场冲突只涉及具体成员。
+  const affected = new Set(pendingGroups.flatMap(group => group.confirmed
+    ? group.members.filter(row => needsReview(row) || group.members.some(other => other !== row && other.scene_id === row.scene_id))
+    : group.members))
   const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, names[stories[id(item)]] ?? draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
+    && (!status || (status === '待核对' ? affected.has(item) : status === state(item))) && [item.candidate.name, names[stories[id(item)]] ?? draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
       .some(value => value && compareName(value).includes(compareName(search))))
   const matches = new Set(visible)
   const filtering = selectedOnly || !!(kind || scene || status || search.trim())
-  const allGroups = objectGroups(items, draft, needsReview, names, stories)
   // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
-  const filter = JSON.stringify([kind, scene, status, search, pendingOnly, selectedOnly])
+  const filter = JSON.stringify([kind, scene, status, search, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
   const previousOrder = order.current
   const parents = useRef(new Set<string>())
@@ -120,11 +125,11 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     }
   }
   const filtered = allGroups.filter(group => group.members.some(row => matches.has(row)))
-  const pending = filtered.filter(group => group.pending)
+  const pending = filtered.filter(group => group.members.some(row => matches.has(row) && affected.has(row)))
   const active = member ?? (previousOrder?.filter === filter ? previousOrder.active : undefined)
-  const retainedGroup = previousOrder?.filter === filter && previousOrder.active && filtered.find(group => group.members.some(row =>
+  const retainedGroup = previousOrder?.filter === filter && previousOrder.active && allGroups.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
-  const matchesFilter = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
+  const matchesFilter = status === '待核对' && retainedGroup ? allGroups.filter(group => filtered.includes(group) || group === retainedGroup) : filtered
   const outside = detail && allGroups.find(group => !matchesFilter.includes(group) &&
     group.members.some(row => id(row) === id(detail)))
   const groups = outside ? allGroups.filter(group => group === outside || matchesFilter.includes(group)) : matchesFilter
@@ -186,7 +191,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       initialFocus.current = undefined
       if (missing) setMember(key)
     }
-    anchor.current = { search, kind, scene, status, pendingOnly, selectedOnly, expanded,
+    anchor.current = { search, kind, scene, status, selectedOnly, expanded,
       member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
   })
@@ -197,8 +202,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pendingCount: pending.length, total: filtered.length, matches, filtering,
-    kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
+    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
+    kind, setKind, search, setSearch, scene, setScene, status, setStatus,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   }

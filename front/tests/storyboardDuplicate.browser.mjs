@@ -82,7 +82,7 @@ try {
   await button('确认采用（2）').click()
   await page.getByText('已采用 3 · 未采用 0').waitFor()
   await open()
-  await page.getByText('待核对 0', { exact: true }).waitFor()
+  await page.getByText('待核对 0 组', { exact: true }).waitFor()
   const after = (await send(review)).items
   assert.equal(new Set(after.map(row => row.story_id)).size, 3)
   assert.deepEqual(after[0], before.items[0])
