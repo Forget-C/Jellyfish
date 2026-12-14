@@ -114,6 +114,8 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
   const [saving, setSaving] = useState(false)
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
   const image = asset?.main_image_file_id
+  const [failedImage, setFailedImage] = useState<string>()
+  useEffect(() => setFailedImage(undefined), [image])
   const peers = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
     (draft.contexts?.[other.id]?.objects ?? []).filter(obj => obj.kind === item.kind)
       .map(obj => ({ scene: other, obj, value: obj.story_id || obj.id })))
@@ -286,19 +288,23 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
     {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
     {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
-    {image ? <Image width="100%" height={144} style={{ objectFit: 'contain' }}
-      src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} /> :
-      <span className="storyboard-reference-empty">{uiText(objectKinds[kind])} · {uiText("暂无参考图")}</span>}
+    {image && <div className="storyboard-reference-frame">
+      {failedImage === image
+        ? <span role="img" aria-label={uiText("图片加载失败")}>{uiText("图片加载失败")}</span>
+        : <Image width="100%" height="100%" style={{ objectFit: 'contain' }} onError={() => setFailedImage(image)}
+          src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
+    </div>}
     {asset && <strong>{asset.name}</strong>}
-    {assets && <Space wrap>
-      <ObjectResourceControls compact={!!groupHeading} expired={!!image && image !== item.image_file_id} projectId={projectId} item={adding ? { ...item, name, description } : item}
+    {!assets && <div className="storyboard-reference-frame" />}
+    {assets && <div className="storyboard-reference-controls">
+      <ObjectResourceControls emptyReference={!image} compact={!!groupHeading} expired={!!image && image !== item.image_file_id} projectId={projectId} item={adding ? { ...item, name, description } : item}
         assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
           if (groupHeading) return groupHeading.attach(resource)
           choose(id)
           if (adding && !name.trim() && resource) setName(resource.name)
         }} reloadAssets={reloadAssets} />
       {!groupHeading && assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
-    </Space>}
+    </div>}
     {!!references.length && <div className="storyboard-reference-reuse">
       {(showAll ? references : references.slice(0, 1)).map(({ resource, scenes }) =>
         <Button key={resource.id} onClick={() => setPreview(resource.id)} title={resource.name}>

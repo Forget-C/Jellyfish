@@ -475,6 +475,21 @@
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-groups strong { font-size: 13px; font-weight: 500; }
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
+.storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { min-width: 5em; text-align: end; }
+.storyboard-object-group > .storyboard-confirm-group {
+  position: absolute;
+  inset-inline-end: 40px;
+  top: 16px;
+  font-size: 12px;
+  padding-inline: 4px;
+  opacity: 0;
+}
+.storyboard-object-group:has(> .storyboard-confirm-group):is(:hover, :focus-within) .storyboard-group-pending { visibility: hidden; }
+.storyboard-object-group:is(:hover, :focus-within) > .storyboard-confirm-group { opacity: 1; }
+@media (hover: none) {
+  .storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { visibility: hidden; }
+  .storyboard-object-group > .storyboard-confirm-group { opacity: 1; }
+}
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
   .storyboard-object-group { padding-left: 0; }
@@ -787,12 +802,21 @@
 .storyboard-object-detail { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
 .storyboard-member-fields { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 540px) {
-  .storyboard-member-fields { grid-template-columns: minmax(0, 1fr) clamp(180px, 30%, 220px); }
+  .storyboard-member-fields { grid-template-columns: minmax(0, 1fr) clamp(200px, 28%, 280px); }
 }
 .storyboard-member-text, .storyboard-member-reference { display: flex; flex-direction: column; min-width: 0; gap: 8px; }
 .storyboard-member-reference .storyboard-resource-actions { width: 144px; }
 .storyboard-member-reference .storyboard-resource-actions .ant-btn { padding-inline: 6px; }
-.storyboard-reference-empty { display: grid; min-height: 144px; place-items: center; background: var(--app-selected, #e4edfb); border-radius: 6px; }
+.storyboard-reference-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.storyboard-member-reference .storyboard-reference-frame {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  max-height: clamp(120px, 26dvh, 280px);
+  border-radius: 8px;
+  background: var(--app-background, #f4f6fa);
+}
+.storyboard-reference-frame > [role=img] { display: grid; height: 100%; place-items: center; }
 .storyboard-reference-reuse { display: flex; gap: 4px; }
 .storyboard-reference-reuse:has([aria-expanded=true]) { flex-direction: column; }
 .storyboard-reference-reuse .ant-btn { min-width: 0; height: 40px; padding: 2px 6px; }

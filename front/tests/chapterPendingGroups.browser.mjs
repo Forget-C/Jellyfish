@@ -42,7 +42,29 @@ try {
   }
   await send(control, { group_members: ['小张'] })
   await extract(scenes.map(scene => scene.id))
+  const before = await send(cross)
+  await send(path + '/candidate-edits' + query, { revision: before.revision,
+    changes: Object.fromEntries(before.items.slice(0, 2).map(row => [row.scene_id, {
+      task_id: row.task_id, items: { [row.candidate.id]: { selected: false } },
+    }])) }, 'PUT')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
+  await button('全场对象管理').click()
+  const checks = page.getByRole('checkbox', { name: /^比对/ })
+  await checks.first().uncheck()
+  const quick = button('确认分组')
+  assert.equal(await quick.count(), 0)
+  await checks.first().check()
+  await quick.focus({ timeout: 3000 })
+  await page.getByText('确认本组 6 个对象属于同一人物，符合条件的对象将预选，正式采用后生效。').waitFor()
+  await quick.press('Enter')
+  await page.getByText('✓ 已确认', { exact: true }).waitFor({ timeout: 4000 })
+  await button('确认采用（4）').waitFor()
+  await page.getByText('✓ 已确认', { exact: true }).waitFor({ state: 'hidden', timeout: 3000 })
   const review = await send(cross)
+  assert.ok(review.items.every(row => !row.adopted && row.story_id === before.items[0].candidate.id))
+  assert.deepEqual(review.items.filter(row => row.selected === false).map(row => row.scene_id), ['a', 'b'])
+  await button('返回').click()
   await send(cross, { revision: review.revision, decisions: Object.fromEntries(review.items.map(row => [row.candidate.id,
     { task_id: row.task_id, story_id: review.items[0].candidate.id, ...(['a', 'b'].includes(row.scene_id) && { asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }) }])) })
   // a、b 共用的参考已变化，b 还有文字更新，三项问题涉及两名成员。
@@ -51,8 +73,7 @@ try {
   const images = studio + '/entities/character/object-browser-character/images'
   const image = images + '/' + (await send(images)).items[0].id
   await send(image, { file_id: 'costume-image' }, 'PATCH')
-  const button = name => page.getByRole('button', { name, exact: true })
-  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
+  await page.reload()
   await button('全场对象管理').click()
   await page.getByText('已采用 6 · 未采用 0', { exact: true }).waitFor()
   await page.getByText('待核对 1 组', { exact: true }).waitFor({ timeout: 4000 })

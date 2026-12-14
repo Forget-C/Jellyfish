@@ -85,7 +85,7 @@ try {
   assert.equal(door.asset_id, null)
   await button('返回对象列表').click()
   await add.click()
-  await detail.getByRole('button', { name: '选用资源' }).click()
+  await detail.getByRole('button', { name: '选用参考' }).click()
   const search = page.getByLabel('搜索项目资源')
   await search.fill('已有角色')
   await search.press('Enter')
