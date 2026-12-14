@@ -15,6 +15,10 @@ const kindOrder = ['character', 'scene', 'prop']
 export const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
   .replace(/[A-Z]/g, value => value.toLowerCase())
 
+/** 全场清单将更新作为候选返回，主图失效也可能覆盖更新原因，正式关系以本场已采用对象为准。 */
+export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopted ? undefined :
+  draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
+
 /** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
 export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
   adjustment?: StoryAdjustment) {
@@ -25,7 +29,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
   for (const row of items) {
     const { kind, id } = row.candidate
     const confirmed = row.adopted || linked.has(row.story_id) ||
-      !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || row.reason_code === 'updated'
+      !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
     const moved = adjustment && (adjustment.member_ids.includes(id) || adjustment.target_id === row.story_id)
     const name = moved ? adjustment?.name || row.candidate.name : (confirmed && draft.story_names?.[row.story_id || id]) || row.candidate.name
     const label = kind + ':' + compareName(name)
@@ -85,7 +89,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
   const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || status === state(item)) && [item.candidate.name, draft.story_names?.[item.story_id || id(item)]]
+    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, draft.story_names?.[item.story_id || id(item)]]
       .some(value => value && compareName(value).includes(compareName(search))))
   const matches = new Set(visible)
   const filtering = selectedOnly || !!(kind || scene || status || search.trim())

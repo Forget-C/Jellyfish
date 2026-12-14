@@ -1,4 +1,4 @@
-import { compareName, objectGroups, useCrossSceneNavigation } from './useCrossSceneNavigation'
+import { compareName, objectGroups, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -88,8 +88,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [refresh, retry] = useState(0)
   const draftId = draft.id
   const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses])
-  const previous = (row: CrossSceneItem) => row.adopted ? undefined :
-    draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
+  const previous = (row: CrossSceneItem) => updateSource(draft, row)
+  const inUse = (row: CrossSceneItem) => row.adopted || !!previous(row)
   useEffect(() => {
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     setError('')
@@ -188,7 +188,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
     (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
   const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
-  const state = (item: CrossSceneItem) => needsReview(item) ? '待核对' : item.adopted ? '已采用' : '待采用'
+  const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted)
   const {
     allGroups, groups, current, groupMembers, nextPending, pendingCount, total, matches, filtering,
@@ -268,7 +268,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const allSafe = ready.length === additions.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
-  const adopted = items.filter(item => item.adopted).length
+  const adopted = items.filter(inUse).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
   const duplicate = items.find(item => (item.adopted || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
@@ -508,7 +508,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const canSplit = canAdjust && groupMembers.length > 1
   const compareGroup = (group: typeof current) => <section>
     <strong>{group.name} · {uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}</strong>
-    {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(row.adopted ? "已采用" : "待采用")}</div>)}
+    {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(inUse(row) ? "已采用" : "待采用")}</div>)}
   </section>
   const openDetail = (item: CrossSceneItem) => {
     const show = () => {
@@ -610,7 +610,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                 aria-pressed={detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
                 <span>
                   <strong>{item.candidate.name}</strong>
-                  <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}</small>
+                  <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
+                    {previous(item) && ' · ' + uiText("有更新")}</small>
                 </span>
               </Button>
             </div>
@@ -922,11 +923,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             aria-label={uiText("比对{{name}}", { name: name(item) })} checked={checked.includes(item)}
             onChange={event => setComparison({ ...comparison, checked: event.target.checked
               ? [...comparison.checked, value] : comparison.checked.filter(key => key !== value) })} />
-            : !item.adopted && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
+            : !inUse(item) && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
             checked={selectedHere} onChange={event => toggle(event.target.checked)} />}
           <h3 title={heading}>{heading}</h3>
           {filtering && matches.has(item) && <Tag color="processing">{uiText("匹配筛选")}</Tag>}
-          <Tag color={item.adopted ? 'success' : undefined}>{uiText(item.adopted ? "已采用" : "待采用")}</Tag>
+          <Tag color={inUse(item) ? 'success' : undefined}>{uiText(inUse(item) ? "已采用" : "待采用")}</Tag>
+          {old && <Tag color="warning">{uiText("有更新")}</Tag>}
           {!comparison && !current?.confirmed && !blocked && eligible(item) &&
             <Button type="text" icon={<LinkOutlined />} aria-label={uiText("关联已有对象")} title={uiText("关联已有对象")}
               disabled={disabled} onClick={() => setLink({ source: item, search: '' })} />}
@@ -965,6 +967,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <Button type="link">{uiText("查看原文")}</Button>
           </Popover>}
           <Button type="link" disabled={saving && staging !== 'pending'} onClick={() => leave(() => onScene(item.scene_id, value))}>{uiText("前往本场")}</Button>
+          {old && changed && <Tag color="warning">{uiText(!projectAsset ? "项目资源已删除" :
+            !projectAsset.main_image_file_id ? "主图已移除" : "参考图已变化")}</Tag>}
           {item.read_only ? <Tag>{uiText("重提中 · 只读")}</Tag>
             : old ? <Button disabled={disabled || comparing}
             onClick={() => openDetail(item)}>{uiText("核对更新")}</Button> : sameName && !changed ? <Tag color="warning">{uiText("本场同名")}</Tag>
