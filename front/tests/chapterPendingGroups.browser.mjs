@@ -129,7 +129,20 @@ try {
   const retry = action('老李', '重试确认')
   await retry.waitFor({ timeout: 3500 })
   await page.context().setOffline(false)
+  // 清单打开后，其他操作将第三场的工程师单独分组。旧范围必须整组拒绝。
+  const previous = await send(cross)
+  const engineer = previous.items.find(row => row.scene_id === 'c' && row.candidate.name === '工程师')
+  await send(path + '/candidate-edits' + query, { revision: previous.revision, changes: {
+    c: { task_id: engineer.task_id, items: { [engineer.candidate.id]: { story_id: engineer.candidate.id } } },
+  } }, 'PUT')
   await action('工程师').press('Enter')
+  await action('工程师', '重试确认').focus({ timeout: 3500 })
+  await page.getByRole('tooltip').filter({ hasText: '范围已变化' }).waitFor()
+  const refreshed = await send(cross)
+  assert.equal(refreshed.items.filter(row => row.candidate.name === '工程师' && row.story_id).length, 1)
+  await action('工程师', '重试确认').focus()
+  await page.getByText(/确认本组 2 个对象属于同一人物/).waitFor()
+  await action('工程师', '重试确认').press('Enter')
   await action('林渡').press('Enter')
   await button('确认采用（6）').waitFor()
   await heading.waitFor()
