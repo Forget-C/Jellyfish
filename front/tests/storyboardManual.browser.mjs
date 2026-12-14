@@ -73,9 +73,8 @@ try {
   await page.getByRole('group', { name: '场次 1', exact: true }).getByText('已采用', { exact: true }).waitFor()
   await button('查看侧门详情').and(page.locator(':focus')).waitFor()
   await button('查看侧门详情').click()
-  await button('定位原文').click()
-  const source = detail.getByLabel('对象依据原文')
-  await page.waitForFunction(node => node.selectionStart === 4 && node.selectionEnd === 6, await source.elementHandle())
+  await detail.getByRole('heading', { name: '本场原文 · 5 字' }).waitFor()
+  assert.equal(await detail.getByRole('region', { name: '本场原文' }).textContent(), parts[0])
   const draft = await read()
   assert.deepEqual(draft.object_task_ids, {})
   const [door] = draft.contexts.s0.objects

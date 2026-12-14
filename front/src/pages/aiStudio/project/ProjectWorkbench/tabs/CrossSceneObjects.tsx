@@ -8,7 +8,7 @@ import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Modal, Tooltip, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -841,7 +841,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <img src={buildFileDownloadUrl(image.main_image_file_id!)} alt={image.name} width={36} height={36}
               onError={() => setFailed(current => [...current, image.main_image_file_id!])} />
           </button>}
-          <Button type="text" aria-current={group === current}
+          <Button type="text" aria-current={group === current} data-overview={!detail || !!compact}
             disabled={saving} onClick={() => {
               setSwitching(false)
               if (only) {
@@ -894,6 +894,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
             const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
+            const status = <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
+              {previous(item) && ' · ' + uiText("有更新")}
+              {modified.includes(item) && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}
+              {text.problem(item) && ' · ' + uiText("待修正")}</small>
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
                 onClick={event => openPreview(group.members, item, event.currentTarget)}>
@@ -902,16 +906,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               </button> : file && !imageConflict(item) ?
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
-                aria-pressed={detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
-                <span>
-                  <strong>{item.candidate.name}</strong>
-                  <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
-                    {previous(item) && ' · ' + uiText("有更新")}
-                    {modified.includes(item) && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}
-                    {text.problem(item) && ' · ' + uiText("待修正")}</small>
-                </span>
-              </Button>
+              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />{status}</>}>
+                <Button type="text" disabled={saving} aria-label={uiText("定位{{name}}", { name: name(item) })}
+                  aria-pressed={!!detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
+                  <span>
+                    <strong>{item.candidate.name}</strong>
+                    {status}
+                  </span>
+                </Button>
+              </Tooltip>
               {!mobile && moveButton(item, group)}
             </div>
           })}
