@@ -207,6 +207,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
         return await progress(db, row, project_id)
     # 与主图替换和资源删除共用实体行锁，在读取参考快照前按固定顺序获取。
     references = {choice.asset_id for choice in body.decisions.values() if choice.asset_id}
+    references.update(change.asset_id for change in body.group_changes.values() if change.asset_id)
     if references:
         for model in (Character, Scene, Prop):
             await db.execute(select(model.id).where(model.project_id == project_id, model.id.in_(references))

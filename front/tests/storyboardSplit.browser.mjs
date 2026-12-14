@@ -174,6 +174,11 @@ try {
     await field.fill('林主任')
     await field.press('Enter')
     await groups.filter({ hasText: '林主任' }).waitFor()
+    const doctor = page.getByRole('article', { name: '场景1 · 林医生' })
+    await doctor.getByRole('button', { name: /^选 *用$/ }).click()
+    await page.getByRole('dialog', { name: '本组参考' }).getByRole('button', { name: '已有角色' }).click()
+    await doctor.getByRole('img', { name: '已有角色' }).waitFor()
+    assert.deepEqual((await send(review)).items, unmerged)
     assert.deepEqual((await send(path + query)).story_names, initial.story_names)
   }
   await resplit()
@@ -209,6 +214,8 @@ try {
   assert.deepEqual(final.contexts.s0.objects, [{ ...initial.contexts.s0.objects[0], story_id: fresh }])
   assert.deepEqual((await send(review)).items, staged.map(row => {
     if (row.story_id !== story_id && row.story_id !== kept) return row
+    if (row.scene_id === 's1') return { ...row, story_id: fresh,
+      asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }
     return { ...row, story_id: row.scene_id === 's2' ? kept : fresh }
   }))
 } catch (error) {
