@@ -26,7 +26,7 @@ export function useCandidateLoss(draft: DraftRead) {
 }
 
 export function candidateChoices(rows: CrossSceneItem[], stories: Record<string, string>,
-  choices: Record<string, string | null>, assets: AssetSummary[]): [CrossSceneItem, CandidateEdit][] {
+  choices: Record<string, string | null> = {}, assets: AssetSummary[] = []): [CrossSceneItem, CandidateEdit][] {
   const changes: [CrossSceneItem, CandidateEdit][] = []
   for (const row of rows) {
     if (row.adopted || row.read_only) continue
