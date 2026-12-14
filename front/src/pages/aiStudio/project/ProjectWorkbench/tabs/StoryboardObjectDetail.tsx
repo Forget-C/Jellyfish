@@ -66,6 +66,7 @@ function UpdateFields({ editor, current, incoming, busy }: {
 }
 
 type Props = {
+  readingPositions: Map<string, number>
   updateEditor?: UpdateEditor
   candidateText?: CandidateTextEditor
   groupHeading?: { name: string; scene: string; single?: boolean; actions?: React.ReactNode
@@ -85,7 +86,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -348,7 +349,8 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
           <Button disabled={busy} onClick={() => setSpan(null)}>{uiText("取消选段")}</Button>
         </> : uiText("未关联原文")}
       </Space>
-    </> : <SceneReading raw={raw} span={item.span} excerpt={item.excerpt} />}
+    </> : <SceneReading raw={raw} span={item.span} excerpt={item.excerpt} positions={readingPositions}
+      objectKey={JSON.stringify([draft.id, draft.source_version, scene.id, scene.span.start, scene.span.end, item.id, review?.task_id])} />}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
     {!groupHeading && !!related.length && <details open={!!duplicate}>
       <summary>{uiText("其他场次（{{count}}）", { count: related.length })}</summary>
@@ -361,7 +363,10 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
   </section>
 }
 
-function SceneReading({ raw, span, excerpt }: { raw: string; span?: SourceSpan | null; excerpt?: string | null }) {
+function SceneReading({ raw, span, excerpt, positions, objectKey }: {
+  raw: string; span?: SourceSpan | null; excerpt?: string | null
+  positions: Map<string, number>; objectKey: string
+}) {
   const uiText = useUiText()
   const region = useRef<HTMLDivElement>(null)
   const mark = useRef<HTMLElement>(null)
@@ -379,7 +384,15 @@ function SceneReading({ raw, span, excerpt }: { raw: string; span?: SourceSpan |
     node.scrollTop = mark.current ? node.scrollTop + mark.current.getBoundingClientRect().top
       - node.getBoundingClientRect().top - node.clientHeight / 3 : 0
   }
-  useLayoutEffect(locate, [highlight, raw])
+  const key = highlight ? objectKey + ':' + start + ':' + end : objectKey
+  useLayoutEffect(() => {
+    const node = region.current
+    if (!node) return
+    const previous = positions.get(key)
+    if (previous === undefined) locate()
+    else node.scrollTop = previous
+    return () => { positions.set(key, node.scrollTop) }
+  }, [key, positions])
   return <section className="storyboard-scene-reading">
     <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: chars.length })}
       {highlight && <Button type="link" size="small" onClick={locate}>{uiText("定位依据")}</Button>}
