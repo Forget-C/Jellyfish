@@ -874,6 +874,32 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert resolved['runs'] == latest['runs']
             remaining = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
             assert [row['candidate']['id'] for row in remaining['items'] if row['reason_code'] == 'updated'] == [second]
+
+            async def remove(version, **fields):
+                return await client.put(path + '/context', params=query, headers=new, json={
+                    'revision': version, 'scene_id': 'a', 'object_id': second, **fields})
+
+            deletion = {'scope': 'remove_object', 'object_task': another}
+            removed = (await remove(resolved['revision'], **deletion)).raise_for_status().json()['data']
+            assert (await remove(resolved['revision'], **deletion)).raise_for_status().json()['data'] == removed
+            assert removed['contexts']['b'] == resolved['contexts']['b']
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert all(item['candidate']['id'] != second for item in review['items'])
+
+            fresh = await extract(new)
+            key = second
+            discard = {'scope': 'object', 'object_action': 'discard', 'choices': {second: None}, 'object_task': fresh}
+            version = (await read())['revision']
+            dropped, change = await asyncio.gather(remove(version, **discard), stage(new, version, fresh, name='道具'))
+            assert sorted([dropped.status_code, change.status_code]) == [200, 409]
+            if change.is_success:
+                version = (await read())['revision']
+                (await remove(version, **discard)).raise_for_status()
+            assert (await remove(version, **discard)).raise_for_status().json()['data'] == await read()
+            assert (await remove(version, **deletion)).status_code == 409
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert all(item['candidate']['id'] != second for item in review['items'])
+            assert any(item['candidate']['id'] == first for item in review['items'])
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
