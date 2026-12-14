@@ -632,7 +632,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {progress ? <><Space wrap>{summary}
         {!!blockedScenes.length && blockers(uiText("受阻") + ' ' + blockedScenes.length)}
       </Space>{navigation}</> :
-        <StoryboardRange cross={() => transition(() => {
+        <StoryboardRange projectId={projectId} chapterId={chapterId} cross={() => transition(() => {
           lastCard.current = undefined
           setObject(undefined)
           setObjectChanged(false)
