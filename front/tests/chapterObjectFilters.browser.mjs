@@ -264,8 +264,11 @@ try {
   await drawer.waitFor({ state: 'hidden' })
   await tabletButton('全场对象管理').tap()
   const row = tablet.getByRole('article').first()
-  const box = await row.locator('label').first().boundingBox()
+  await row.getByText('已采用', { exact: true }).waitFor()
+  assert.equal(await row.getByRole('checkbox').count(), 0)
+  const more = row.getByRole('button', { name: /更多操作$/ })
+  const box = await more.boundingBox()
   assert.ok(box.width >= 36 && box.height >= 36)
   await tablet.touchscreen.tap(box.x + 2, box.y + 2)
-  assert.ok(await row.getByRole('checkbox').isChecked())
+  await tablet.getByRole('menuitem', { name: '加入身份操作' }).waitFor()
 } finally { await cleanup() }

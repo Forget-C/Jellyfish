@@ -115,6 +115,7 @@ try {
     assert.ok(await page.getByRole('checkbox', { name: '小张', exact: true }).isDisabled())
     await button('返回分镜配置').click()
     await button('全场对象管理').click()
+    await button('查看更新').click()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
     assert.ok(await page.getByLabel('选择乙组 · 小张').isDisabled())
     await button('返回').click()

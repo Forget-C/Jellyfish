@@ -104,32 +104,36 @@ try {
   await selectObjectGroup(page, '青衣')
   assert.equal(await page.getByRole('article').count(), 2)
   await page.getByRole('article', { name: '第5场 · 阿同' }).waitFor()
+  const identityAction = async (name, action = '加入身份操作') => {
+    await button(name + '的更多操作').click()
+    await page.getByRole('menuitem', { name: action }).click()
+    await page.getByRole('menu').waitFor({ state: 'hidden' })
+  }
   const selectPair = async () => {
     await selectObjectGroup(page, '青衣')
-    await page.getByLabel('选择第2场 · 青衣').check()
-    if (!await page.getByLabel('选择第5场 · 阿同').isVisible()) {
+    await identityAction('第2场 · 青衣')
+    if (!await button('第5场 · 阿同的更多操作').isVisible()) {
       await groups.getByRole('button', { name: /阿同.*已确认身份/ }).click()
     }
-    await page.getByLabel('选择第5场 · 阿同').check()
+    await identityAction('第5场 · 阿同')
   }
-  const qing = page.getByLabel('选择第2场 · 青衣')
-  const shuang = page.getByLabel('选择第2场 · 小双')
-  await qing.check()
+  await identityAction('第2场 · 青衣')
   const topRow = page.getByRole('article').first()
   const y = (await topRow.boundingBox()).y
   await selectObjectGroup(page, '小双')
-  await shuang.check()
+  await identityAction('第2场 · 小双')
   assert.equal(await button('身份操作').count(), 1)
   assert.equal((await topRow.boundingBox()).y, y)
   await button('身份操作').click()
   assert.ok(await page.getByRole('menuitem', { name: '关联为同一身份' }).isDisabled())
   await button('身份操作').click()
-  await shuang.uncheck()
-  const envelope = page.getByLabel('选择第5场 · 信封')
+  await identityAction('第2场 · 小双', '退出身份操作')
   await selectObjectGroup(page, '信封')
-  await envelope.check()
+  await identityAction('第5场 · 信封')
   assert.equal(await button('身份操作').count(), 0)
-  await envelope.uncheck()
+  await identityAction('第5场 · 信封', '退出身份操作')
+  await selectObjectGroup(page, '青衣')
+  await identityAction('第2场 · 青衣', '退出身份操作')
   await selectPair()
   await page.getByRole('button', { name: '身份操作' }).click()
   await page.getByRole('menuitem', { name: '各自新建身份' }).click()
