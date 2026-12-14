@@ -1,4 +1,12 @@
 {
+  "身份比对": "Compare identities",
+  "比对{{name}}": "Compare {{name}}",
+  "取消比对": "Cancel comparison",
+  "分别保留": "Keep separate",
+  "确认是同一对象": "Confirm same object",
+  "配置参考": "Configure references",
+  "返回调整": "Adjust comparison",
+  "跳过参考": "Skip references",
   "材料已更换": "Material changed",
   "材料未更换": "Material unchanged",
   "确认当前组合并发起新验收": "Confirm current materials and start a new review",
