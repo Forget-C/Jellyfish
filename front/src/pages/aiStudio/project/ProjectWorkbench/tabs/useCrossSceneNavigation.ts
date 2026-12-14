@@ -31,7 +31,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const { kind, id } = row.candidate
     const confirmed = row.adopted || id in stories || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
-    const target = stories[id] ?? row.story_id ?? id
+    const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
     const key = confirmed ? 'story:' + kind + ':' + target : 'name:' + label

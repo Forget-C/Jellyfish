@@ -442,30 +442,63 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
-  const [confirmation, setConfirmation] = useState<{ key: string; saved: boolean }>()
-  useEffect(() => {
-    if (!confirmation?.saved) return
-    const timer = setTimeout(() => setConfirmation(undefined), 1500)
-    return () => clearTimeout(timer)
-  }, [confirmation])
-  const decide = async (together: boolean, rows = checked, quick = false) => {
+  const writeDecision = (together: boolean, rows: CrossSceneItem[]) => candidates.save(rows.map(row => [row, {
+    story_id: id(together ? rows[0] : row),
+  }]))
+  const clearComparison = (rows: CrossSceneItem[]) => setComparison(current => {
+    const next = { ...current }
+    for (const row of rows) delete next[comparisonKey(row)]
+    return next
+  })
+  const decide = async (together: boolean, rows = checked) => {
     if (disabled || !rows.length || !rows.every(eligible) ||
       (together && (new Set(rows.map(row => row.scene_id)).size !== rows.length || rows.length < 2))) return
-    const key = comparisonKey(rows[0])
-    if (quick) setConfirmation({ key, saved: false })
-    const saved = await stage(rows, () => candidates.save(rows.map(row => [row, {
-      story_id: id(together ? rows[0] : row),
-    }])), () => {
-      if (!quick) setMember(id(rows[0]))
-      setComparison(current => {
-        const next = { ...current }
-        for (const row of rows) delete next[comparisonKey(row)]
-        return next
-      })
-      if (quick) setConfirmation({ key, saved: true })
+    await stage(rows, () => writeDecision(together, rows), () => {
+      setMember(id(rows[0]))
+      clearComparison(rows)
     })
-    if (quick && !saved) setConfirmation(undefined)
   }
+  type Confirmation = { key: string; scope: string; state: 'pending' | 'saved' | 'failed'; error?: string }
+  const [confirmations, setConfirmations] = useState<Confirmation[]>([])
+  const sending = useRef(false)
+  const canConfirm = (group: Group) => !group.confirmed && group.pending && group.members.length > 1 &&
+    group.count === group.members.length && group.members.every(row => eligible(row) &&
+      comparison[comparisonKey(row)] !== false && !text.problem(row))
+  const scope = (group: Group) => JSON.stringify(group.members.map(row => [comparisonKey(row), story(row)]))
+  const enqueue = (group: Group) => {
+    const key = comparisonKey(group.members[0])
+    setConfirmations(current => current.some(entry => entry.key === key && entry.state === 'pending') ? current :
+      [...current.filter(entry => entry.key !== key), { key, scope: scope(group), state: 'pending' }])
+  }
+  const queued = confirmations.find(entry => entry.state === 'pending')
+  // 每次等新的草稿和清单对齐后再取下一组，避免连续点击使用同一旧修订。
+  useEffect(() => {
+    if (!queued || sending.current || saving || review?.revision !== draft.revision || text.busy) return
+    const finish = (error?: string) => {
+      const result: Confirmation = { ...queued, state: error ? 'failed' : 'saved', error }
+      setConfirmations(current => current.map(entry => entry === queued ? result : entry))
+      if (!error) setTimeout(() => setConfirmations(current => current.filter(entry => entry !== result)), 1500)
+    }
+    const group = allGroups.find(item => comparisonKey(item.members[0]) === queued.key)
+    if (!group || blocked || browsing || awaitingTakeover || !canConfirm(group) || scope(group) !== queued.scope) {
+      finish(uiText("请重新核对"))
+      return
+    }
+    sending.current = true
+    setSaving(true)
+    void writeDecision(true, group.members).then(({ data }) => {
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      const next = 'story:' + group.kind + ':' + id(group.members[0])
+      parents.add(next)
+      setExpanded(open => open.map(key => key === group.key ? next : key))
+      clearComparison(group.members)
+      onUpdate(data)
+      finish()
+    }).catch(cause => finish(apiErrorMessage(cause))).finally(() => {
+      sending.current = false
+      setSaving(false)
+    })
+  })
   const label = additions.length
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
     : uiText(adoptedChanges ? "保存修改" : "确认采用")
@@ -504,9 +537,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     finally { setSaving(false) }
   }
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
+    name: uiText("全场对象管理"), busy: saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
     saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
-    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: text.busy || staging === 'pending',
+    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
@@ -824,13 +857,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)) : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
           const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
           const image = compact && photo(only)
-          const feedback = confirmation?.key === comparisonKey(group.members[0]) ? confirmation : undefined
-          const quick = !mobile && !blocked && !browsing && !group.confirmed && group.pending && group.members.length > 1 &&
-            group.count === group.members.length && group.members.every(row => eligible(row) &&
-              comparison[comparisonKey(row)] !== false && !text.problem(row))
+          const feedback = confirmations.find(entry => entry.key === comparisonKey(group.members[0]))
+          const quick = !mobile && !blocked && !browsing && canConfirm(group)
+          const confirmationFailed = feedback?.state === 'failed'
           const hint = uiText("确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。",
             { count: group.members.length, kind: uiText(objectKinds[group.kind]) })
-          return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
+          return <div key={id(group.members[0])} tabIndex={-1} className="storyboard-object-group" data-active={group === current}>
           {!compact && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
             icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
@@ -850,7 +882,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               }
               if (detail) return switchMember(() => closeDetail(group === current ? undefined : id(group.members[0])))
               setSplitting(undefined)
-              setComparison({})
               setMember(id(group.members[0]))
             }}>
             {image ? <span /> : <Icon aria-hidden />}
@@ -866,13 +897,17 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               {group.members.some(text.problem) && <small>{uiText("待修正")}</small>}
               {group.members.some(row => modified.includes(row) || failedStage?.keys.includes(id(row))) && <small>● {uiText("未保存修改")}</small>}
               {group === outside && <small>{uiText("筛选外")}</small>}
-              {feedback ? <small role="status">{feedback.saved ? '✓ ' + uiText("已确认") : uiText("正在暂存")}</small>
-                : group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
+              {feedback && !confirmationFailed ? <small role="status">{feedback.state === 'saved' ? '✓ ' + uiText("已确认") : uiText("正在暂存")}</small>
+                : group.pending && <small className="storyboard-group-pending">{confirmationFailed ? uiText("暂存失败") : uiText("待核对")}</small>}
             </span>
           </Button>
-          {quick && !feedback && <Tooltip title={hint} trigger={['hover', 'focus']}>
-            <Button type="link" size="small" className="storyboard-confirm-group" disabled={disabled}
-              onClick={() => void decide(true, group.members, true)}>{uiText("确认分组")}</Button>
+          {quick && (!feedback || confirmationFailed) && <Tooltip title={confirmationFailed ? feedback.error + ' · ' + hint : hint} trigger={['hover', 'focus']}>
+            <Button type="link" size="small" className="storyboard-confirm-group"
+              disabled={!!failedStage || awaitingTakeover || (saving && !queued) || !!text.failed || !!text.invalid.length}
+              onClick={event => {
+                event.currentTarget.closest<HTMLElement>('.storyboard-object-group')?.focus({ preventScroll: true })
+                enqueue(group)
+              }}>{uiText(confirmationFailed ? "重试确认" : "确认分组")}</Button>
           </Tooltip>}
           {!mobile && group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
             items: actions,
