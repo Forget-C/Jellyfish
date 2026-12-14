@@ -1,4 +1,9 @@
 {
+  "关联已有对象": "Link an existing object",
+  "取消关联": "Cancel linking",
+  "作为独立对象": "Keep as a separate object",
+  "加入已有对象": "Join existing object",
+  "搜索身份或本场称呼": "Search by identity or scene name",
   "身份比对": "Compare identities",
   "比对{{name}}": "Compare {{name}}",
   "取消比对": "Cancel comparison",

@@ -522,6 +522,16 @@
 }
 .storyboard-member-grid :is(footer, .storyboard-member-info) { color: var(--app-text-secondary); font-size: 12px; }
 .storyboard-member-info > :last-child { margin-left: auto; }
+.storyboard-link-picker, .storyboard-link-picker .ant-radio-group { display: grid; gap: 8px; }
+.storyboard-link-picker { margin-bottom: 12px; }
+.storyboard-link-picker .ant-radio-group { max-height: 32dvh; overflow-y: auto; }
+.storyboard-link-picker .ant-radio-wrapper { align-items: flex-start; }
+.storyboard-link-picker .ant-radio-wrapper > span:last-child { min-width: 0; }
+.storyboard-link-description {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .storyboard-member-context { width: min(340px, 75vw); max-height: 40dvh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 #storyboard-config .storyboard-member-grid :is(.ant-btn, .ant-select) {
   height: var(--action-height);
