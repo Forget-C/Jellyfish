@@ -13,6 +13,7 @@ import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
 import type { ReferenceTarget } from './StoryboardReferences'
 
 type Props = {
+  groupHeading?: { name: string; scene: string }
   target: ReferenceTarget
   projectId: string
   chapterId: string
@@ -27,7 +28,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -167,8 +168,13 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     if (event.target.matches('input,textarea')) lastField.current = event.target
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
-      <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
-      <strong>{adding ? uiText("添加对象") : item.name}</strong>
+      {groupHeading ? <h3>
+        <Button type="link" autoFocus disabled={saving} onClick={() => leave(back)}>{groupHeading.name}</Button>
+        {' / '}{groupHeading.scene}
+      </h3> : <>
+        <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
+        <strong>{adding ? uiText("添加对象") : item.name}</strong>
+      </>}
       <small>{uiText(objectKinds[kind])}</small>
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {review && <Button disabled={disabled || !changed}

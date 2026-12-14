@@ -459,6 +459,11 @@
 .storyboard-group-child img { object-fit: contain; cursor: zoom-in; }
 .storyboard-group-child .anticon { width: 32px; height: 32px; }
 .storyboard-group-child .ant-btn { flex: 1; min-width: 0; height: 52px; padding: 0; text-align: start; justify-content: flex-start; }
+.storyboard-group-child .ant-btn[aria-pressed=true] {
+  color: var(--app-accent, #245fc5);
+  background: var(--app-selected, #e4edfb);
+  box-shadow: inset 3px 0 var(--app-accent, #245fc5);
+}
 .storyboard-groups .storyboard-group-child strong { font-weight: 400; }
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-groups strong { font-size: 13px; font-weight: 500; }
@@ -559,7 +564,7 @@
   align-items: center;
 }
 .storyboard-member-grid .storyboard-resource-actions { flex: 0 1 144px; justify-content: flex-end; }
-.storyboard-member-grid h3, .storyboard-member-body > div:last-child, .storyboard-member-grid .ant-select { flex: 1; min-width: 0; }
+.storyboard-member-grid h3, .storyboard-member-open, .storyboard-member-grid .ant-select { flex: 1; min-width: 0; }
 .storyboard-member-grid :is(h3, strong, footer, .ant-tag, .storyboard-member-info > span) {
   white-space: nowrap;
   overflow: hidden;
@@ -577,7 +582,8 @@
   background: var(--app-selected, #e4edfb);
   font-size: 22px;
 }
-.storyboard-member-body p {
+.storyboard-member-open { text-align: start; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; }
+.storyboard-member-open > span {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -763,6 +769,8 @@
   background: var(--app-surface, #fff);
   border-bottom: 1px solid var(--app-border, #e4e8ef);
 }
+.storyboard-object-detail > header h3 { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.storyboard-object-detail > header h3 .ant-btn { max-width: 100%; padding-inline: 0; }
 .storyboard-object-detail > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35%; }
 .storyboard-object-detail > header small { margin-inline-end: auto; }
 .storyboard-object-detail > header span[role=alert], .storyboard-object-detail > [role=alert] { color: var(--app-danger, #ba3131); }
