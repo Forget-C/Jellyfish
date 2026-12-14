@@ -290,8 +290,13 @@ try {
   assert.equal((await send(cross, decision(current.revision, old, first.task_id))).status(), 409)
   const body = decision(current.revision, latest.candidates.find(item => item.name === '阿霞'), success)
   const results = await Promise.all([send(cross, body), send(cross, body)])
-  assert.deepEqual(results.map(result => result.status()).sort(), [200, 409])
-  const saved = (await request(path + query)).contexts.group.objects
+  // 相同修订和决定的重试返回同一回执，旧修订上的不同决定仍拒绝。
+  assert.deepEqual(results.map(result => result.status()), [200, 200])
+  const committed = await request(path + query)
+  assert.equal(committed.revision, current.revision + 1)
+  for (const result of results) assert.equal((await result.json()).data.revision, committed.revision)
+  assert.equal((await send(cross, { ...body, safe_only: true })).status(), 409)
+  const saved = committed.contexts.group.objects
   assert.deepEqual(saved.map(item => item.name), ['小张', '阿霞'])
   assert.deepEqual(saved[0], edited.contexts.group.objects[0])
   await page.reload()

@@ -342,6 +342,7 @@ class ControlledModel:
                     for excerpt, outfit in [('小张进门。', '红衣'), ('小张点头。', '蓝衣'), ('小张离开。', '黑衣')]]}))
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
+                name if isinstance(name, dict) else
                 {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': control.get('group_description') or text[0] + '组服装'}
                 for name in names]}))
         if control.get('fail_object_text') and args.get('script_text') == control['fail_object_text'] and 'mode' not in args:

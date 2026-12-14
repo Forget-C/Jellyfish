@@ -535,7 +535,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert replay['status'] == 'cancelled' and replay['task_id'] == running
             assert cancelled['candidate_edits'] == restored['candidate_edits']
             assert cancelled['name'] == '保留这份修订'
-            (await stage(new, cancelled['revision'], task, name='雨儿新装')).raise_for_status()
+            (await stage(new, cancelled['revision'], task, name='雨儿新装', story_id=key)).raise_for_status()
             assert (await client.post(path + '/objects', headers=new,
                                       params={**params, 'request_id': str(uuid4())})).status_code == 409
             restored = await read()
@@ -554,9 +554,26 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert failed['object_task_statuses']['a'] == 'failed'
             assert failed['candidate_edits'] == restored['candidate_edits']
             fail.clear()
-            latest = await extract(new, discard_candidate_revision=restored['revision'])
+            # 自动暂存与重提同修订交错。换批后只继承可辨认成员的身份，旧输入不得跨批。
+            accepted, editing = await asyncio.gather(
+                client.post(path + '/objects', headers=new, params={**retry, 'request_id': str(uuid4())}),
+                stage(new, restored['revision'], task, description='旧输入'))
+            assert sorted([accepted.status_code, editing.status_code]) == [200, 409]
+            restored = await read()
+            if editing.is_success:
+                latest = await extract(new, discard_candidate_revision=restored['revision'])
+            else:
+                latest = accepted.json()['data']['task_id']
+                for _ in range(100):
+                    await worker.tick()
+                    if (await read())['object_task_statuses']['a'] == 'succeeded':
+                        break
+                    await asyncio.sleep(.05)
             assert (await stage(new, restored['revision'], task, name='旧批次')).status_code == 409
-            assert not (await read())['candidate_edits']
+            carried = (await read())['candidate_edits']['a']
+            assert carried['task_id'] == latest
+            assert carried['items'][key]['story_id'] == key
+            assert carried['items'][key]['name'] is None and carried['items'][key]['description'] is None
             (await stage(new, restored['revision'], latest, name='雨儿', description='红衣')).raise_for_status()
             revision = (await read())['revision']
             adopt = {'revision': revision, 'scope': 'object', 'scene_id': 'a', 'object_id': key,
