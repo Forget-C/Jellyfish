@@ -43,7 +43,7 @@ try {
   }
   await send(path + '/candidate-edits' + query, { revision: before.revision,
     changes: Object.fromEntries(rows.map((row, index) => [row.scene_id, { task_id: row.task_id,
-      items: { [row.candidate.id]: { story_id: story, name: long + index, description: long.repeat(3), selected: index === 0, ...(index === 1 ? {} : {
+      items: { [row.candidate.id]: { story_id: story, name: index === 0 ? '林渡' : long + index, description: long.repeat(3), selected: index === 0, ...(index === 1 ? {} : {
         reference_changed: true, asset_id: 'look' + Math.max(0, index - 2), image_file_id: 'costume-image',
       }) } } }])) }, 'PUT')
 
@@ -102,7 +102,40 @@ try {
         const portrait = await nav.getByRole('img', { name: '造型0' + long }).first().boundingBox()
         assert.equal(portrait.width, 32)
         const parentBox = await parent.boundingBox()
-        assert.equal(portrait.x - parentBox.x, 16)
+        assert.equal(portrait.x - parentBox.x, 24)
+        if (key === 'zh-CN-gradient-1920-1080') {
+          assert.equal(await child.locator('strong').innerText(), '林渡')
+          assert.match(await child.locator('small').innerText(), /^第 1 场/)
+          const children = nav.getByRole('button', { name: /^定位/ })
+          const positions = row => row.evaluate(el => [
+            el.previousElementSibling, el.querySelector('strong'), el.querySelector('small'), el.nextElementSibling,
+          ].map(node => node.getBoundingClientRect().x))
+          for (const row of [child, children.last()]) {
+            await row.scrollIntoViewIfNeeded()
+            const before = await positions(row)
+            await row.focus()
+            await page.keyboard.press('Tab')
+            await page.keyboard.press('Shift+Tab')
+            assert.ok(await row.evaluate(el => {
+              const style = getComputedStyle(el)
+              return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0
+                && parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth)
+            }))
+            await row.press('Enter')
+            await row.and(page.locator('[aria-pressed=true]')).waitFor()
+            await settle()
+            assert.deepEqual(await positions(row), before)
+            await checkRow(row, 52, '500')
+            assert.ok(await row.evaluate(el => {
+              const style = getComputedStyle(el.parentElement)
+              return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.boxShadow.includes('3px')
+                && getComputedStyle(el).boxShadow === 'none'
+            }))
+            assert.equal(await parent.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
+          }
+          await parent.press('Enter')
+          await members.getByRole('article').first().waitFor()
+        }
         assert.equal((await child.boundingBox()).y - parentBox.y, 56)
         const move = nav.getByRole('button', { name: en ? 'Move to group' : '移动到分组', exact: true }).first()
         await move.focus()
@@ -141,7 +174,7 @@ try {
       const batch = button(en ? 'Configure references in bulk' : '批量配置参考')
       assert.ok((await measure(batch)).visible, key)
       if (width < 768) {
-        const label = page.getByText(long + '0', { exact: true }).filter({ visible: true }).first()
+        const label = page.getByText(long + '1', { exact: true }).filter({ visible: true }).first()
         assert.ok((await label.boundingBox()).width >= 64, key)
       }
       for (const [control, size, font] of [[adopt, 32, '13px'], [action, 28, '13px'], [source, 24, '12px']]) {
@@ -189,14 +222,14 @@ try {
   await search.fill('没有这位成员')
   await picker.getByText('没有匹配的对象').waitFor()
   await tap('清除筛选').tap()
-  await picker.locator('button[aria-current]').filter({ hasText: long }).tap()
+  await picker.locator('button[aria-current=true]').tap()
   await picker.waitFor({ state: 'hidden' })
   const second = touch.getByRole('article').nth(1).getByRole('checkbox')
   await second.tap()
   await tap('确认采用（3）').waitFor()
   const trigger = touch.getByRole('article').first().getByRole('button').filter({ has: touch.getByRole('img', { name: '造型0' + long }) })
   await trigger.tap()
-  await touch.getByText('第 1 场 · 0 · ' + long + ' · ' + long + '0', { exact: false }).waitFor()
+  await touch.getByText('第 1 场 · 0 · ' + long + ' · 林渡', { exact: false }).waitFor()
   await touch.screenshot({ path: join(output, 'touch-preview.png'), animations: 'disabled' })
   await touch.getByRole('button', { name: 'right', exact: true }).first().tap()
   await touch.getByText('第 3 场 · 2 · ' + long + ' · ' + long + '2', { exact: false }).waitFor()
