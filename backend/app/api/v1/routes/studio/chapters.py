@@ -445,5 +445,5 @@ async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='adopt_cross_scene_objects')
 async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
-    """只采用核对后的本批对象。"""
+    """原子保存本批正式修改和采用决定。回执丢失时可按原修订和决定重试，后续修订会使回执失效。"""
     return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))
