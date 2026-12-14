@@ -220,13 +220,13 @@ async def test_storyboard_first_delivery(monkeypatch):
             query = {'project_id': project}
             listing = f'chapters/{chapter}/canvases'
             total = 0
-            for index in range(4):
+            for index in range(5):
                 path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
                 edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
                         'scenes': [{'id': 'rain', 'title': '下雨', 'span': {'start': 4, 'end': 7}}]}
                 draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
                 revision = draft['revision']
-                if not index:
+                if index in (0, 4):
                     object_id = uuid4().hex
                     manual = {'revision': revision, 'scene_id': 'rain', 'scope': 'object', 'object_action': 'add',
                               'object_id': object_id, 'object_name': '红伞', 'object_kind': 'prop', 'choices': {object_id: None}}
@@ -252,6 +252,33 @@ async def test_storyboard_first_delivery(monkeypatch):
                 payload = {'revision': revision, 'task_ids': [run['task_id']]}
                 target = path + '/deliver'
                 assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
+                if index == 4:
+                    obj = state['contexts']['rain']['objects'][0]
+                    rename = path + '/story-names/' + obj['id']
+                    renamed = await client.patch(rename, params=query, json={'revision': revision, 'name': '旧伞'})
+                    approved = renamed.raise_for_status().json()['data']
+                    assert approved['runs'] == state['runs']
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+                    payload['revision'] = approved['revision']
+                    change = {'revision': approved['revision'], 'name': '新伞'}
+                    write, delivery = await asyncio.gather(client.patch(rename, params=query, json=change),
+                                                         client.post(target, params=query, json=payload))
+                    assert sorted([write.status_code, delivery.status_code]) == [200, 409]
+                    if write.is_success:
+                        payload['revision'] = write.json()['data']['revision']
+                        delivery = await client.post(target, params=query, json=payload)
+                    receipt = delivery.raise_for_status().json()['data']
+                    assert receipt['canvas_id'] == state['canvas_id']
+                    change['revision'] = payload['revision']
+                    assert (await client.patch(rename, params=query, json=change)).status_code == 409
+                    replay = await client.post(target, params=query, json=payload)
+                    assert replay.raise_for_status().json()['data'] == receipt
+                    doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
+                    props = [card['name'] for card in doc['cards'] if card['type'] == 'content.prop']
+                    assert props == ['新伞' if write.is_success else '旧伞']
+                    total += 1
+                    assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
+                    continue
                 if index in (1, 2):
                     accepted = {**payload, 'defer': True, 'canvas_id': state['canvas_id']}
                     change = {'revision': revision, 'scene_id': 'rain', 'note': '迟到修改'}

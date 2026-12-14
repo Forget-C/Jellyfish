@@ -40,7 +40,7 @@ def _local_description(document, scene, description, shared_id):
         applicability=CanvasStoryboardApplicability(fields=['text'], shot_ids=shots, phase='all', occurrence_ids=[]))
 
 
-def consolidate(document: CanvasDocument, tasks):
+def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
     """先确定共享描述，按场次保留不同参考，再一起改写边与引用。"""
     index = document.storyboard
     cards = {card.id: card for card in document.cards}
@@ -51,6 +51,7 @@ def consolidate(document: CanvasDocument, tasks):
     references, descriptions = {}, {}
     kept = []
     names = set()
+    titles = {}
     for item in index.objects:
         key = item.description_card_id
         description = cards[key]
@@ -67,13 +68,18 @@ def consolidate(document: CanvasDocument, tasks):
         purpose = (shared.object_id, reference.type, reference.angle, file.file_id if file else None)
         target = references.setdefault(purpose, reference)
         if shared is item:
-            name, count = description.name, 1
-            while (description.type, description.name) in names:
+            # 先保留本场称呼用于出处说明，统一名称只在最终交付时写入卡片。
+            name = story_names.get(story, description.name)
+            title, count = name, 1
+            while (description.type, title) in names:
                 count += 1
-                description.name = f'{name[:244]}（{count}）'
-            names.add((description.type, description.name))
+                title = f'{name[:244]}（{count}）'
+            names.add((description.type, title))
+            titles[key] = (name, title)
+            reference.name = title
             kept.append(item)
             continue
+        reference.name = cards[shared.reference_card_id].name
         identities[item.object_id] = shared.object_id
         redirects[key] = shared.description_card_id
         if reference is not target:
@@ -89,10 +95,12 @@ def consolidate(document: CanvasDocument, tasks):
     # 仅将一致的正文作为共享描述。不同的状态（包括首场）按原文和镜头范围保留。
     for key, entries in descriptions.items():
         shared = cards[key]
-        if len({(card.name, card.text) for _, card in entries}) > 1:
+        name, title = titles[key]
+        if name != shared.name or len({(card.name, card.text) for _, card in entries}) > 1:
             for scene, description in entries:
                 _local_description(document, scene, description, shared.object_id)
-            shared.text = shared.name
+            shared.text = title
+        shared.name = title
     index.objects = kept
     for source, target in redirects.items():
         previous = index.origins.pop(source)
