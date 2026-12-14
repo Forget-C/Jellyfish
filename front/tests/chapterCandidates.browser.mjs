@@ -249,7 +249,7 @@ try {
   await other.reload()
   await open(other, '李师傅')
   assert.equal(await other.getByLabel('本场描述').inputValue(), '蓝色风衣')
-  await other.getByText('甲组 · 小张', { exact: true }).first().waitFor()
+  await other.getByRole('region', { name: '对象详情' }).getByText('小张', { exact: true }).waitFor()
   await other.getByText('参考图已变化', { exact: true }).first().waitFor()
   await button(other, '移除关联').click()
   await button(other, '暂存修改').click()
