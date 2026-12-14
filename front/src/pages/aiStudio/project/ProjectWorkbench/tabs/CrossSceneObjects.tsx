@@ -203,8 +203,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && (!unresolved(item) || imageConflict(item)))
   const {
-    allGroups, groups, outside, current, groupMembers, pendingCount, total, matches, filtering,
-    kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
+    allGroups, groups, outside, current, groupMembers, pending, pendingTotal, matches, filtering,
+    kind, setKind, search, setSearch, scene, setScene, status, setStatus,
     opened, setDetail, parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, state })
@@ -252,7 +252,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setKind('')
     setScene('')
     setStatus('')
-    setPendingOnly(false)
     if (target) {
       setMember(target)
       focusTarget.current = target
@@ -704,13 +703,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
-      <Button disabled={!filtering && !pendingOnly} onClick={() => clear()}>{uiText("清除筛选")}</Button>
+      <Button disabled={!filtering} onClick={() => clear()}>{uiText("清除筛选")}</Button>
     </div>
-  const tabs = <Radio.Group value={pendingOnly} onChange={event => setPendingOnly(event.target.value)}>
-        <Radio.Button value={false}>{uiText("全部 {{length}}", { length: total })}</Radio.Button>
-        <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pendingCount })}</Radio.Button>
-      </Radio.Group>
-  type Group = typeof allGroups[number]
   const moveButton = (item: CrossSceneItem, group: Group) => {
     if (blocked || item.read_only) return null
     return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
@@ -905,7 +899,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
-        {tabs}
         {navigation}
         {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
       </Modal>
@@ -1014,9 +1007,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {!mobile && filters}
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      {mobile ? switcher : tabs}
+      <span style={{ color: pending.length ? 'var(--app-warning, #995100)' : 'var(--app-text-secondary)' }}>
+        {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
+      </span>
+      {mobile && switcher}
       {nextButton}
-      {pendingOnly && !pendingCount && review && <>
+      {status === '待核对' && !pending.length && review && <>
         <span role="status">{uiText("没有待核对的对象")}</span>
         <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
       </>}
@@ -1130,7 +1126,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         onClick={() => void decide(true)}>{uiText("确认为同一对象")}</Button>
     </Space>}
     </div>}
-    {!!items.length && !pendingOnly && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
+    {!!items.length && status !== '待核对' && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
     {members.map(item => {
       const value = id(item)

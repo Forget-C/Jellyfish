@@ -55,7 +55,24 @@ try {
   await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
   await button('全场对象管理').click()
   await page.getByText('已采用 6 · 未采用 0', { exact: true }).waitFor()
-  await page.getByText('待核对 1', { exact: true }).waitFor()
+  await page.getByText('待核对 1 组', { exact: true }).waitFor({ timeout: 4000 })
+  const choose = async (label, option) => {
+    await page.getByLabel(label, { exact: true }).click()
+    await page.getByText(option, { exact: true }).last().click()
+  }
+  const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+  await search.fill('小张')
+  await choose('全部类型', '人物')
+  await choose('所属场次', 'c组')
+  await choose('处理状态', '待核对')
+  await page.getByText('待核对 0/1 组').waitFor({ timeout: 3500 })
+  const nav = page.getByRole('navigation', { name: '对象分组' })
+  assert.equal(await nav.locator('button[aria-current]').count(), 0)
+  await choose('所属场次', 'a组')
+  await page.getByText('待核对 1/1 组').waitFor({ timeout: 3500 })
+  assert.equal(await page.getByRole('article').count(), 6)
+  await button('清除筛选').click()
+  await page.getByText('待核对 1 组').waitFor()
   const count = n => page.getByText(n + ' 个对象待核对', { exact: true }).waitFor({ timeout: 3500 })
   await count(2)
   await button('核对更新').click()
@@ -70,11 +87,38 @@ try {
   await button('核对更新').click()
   await page.getByRole('radio', { name: '使用新描述' }).check()
   await page.getByRole('region', { name: '对象详情' }).getByRole('heading').getByRole('button').click()
-  await page.getByText('待核对 0', { exact: true }).waitFor()
+  await page.getByText('待核对 0 组', { exact: true }).waitFor()
   await button('返回').click()
   await button('放弃修改').click()
   await button('全场对象管理').click()
   await count(1)
+  await button('返回').click()
+  const second = crypto.randomUUID()
+  const names = Array.from({ length: 10 }, (_, i) => (i < 3 ? '林' : '杨') + i)
+  const part = '甲组。' + names.join('。') + '。'
+  await send(studio + '/chapters', { id: 'review', project_id: project, title: '复核', index: 1, raw_text: part.repeat(2) })
+  const another = studio + '/chapters/review/storyboard-drafts/' + second
+  const initial = await send(another + query, { revision: 0, stage: 'configure',
+    scenes: scenes.slice(0, 2).map((scene, i) => ({ ...scene, span: { start: part.length * i, end: part.length * (i + 1) } })),
+    source_version: createHash('sha256').update(part.repeat(2)).digest('hex') }, 'PUT')
+  await send(control, { group_members: names })
+  await send(another + '/object-batch' + query, { revision: initial.revision, request_id: crypto.randomUUID(),
+    targets: { a: null, b: null } })
+  for (let i = 0; i < 80 && (await send(another + '/cross-scene-objects' + query)).items.length !== 20; i++) await delay(150)
+  await page.evaluate(({ project, second }) => {
+    localStorage.setItem('storyboard-cross:' + JSON.stringify([project, 'review', second]), JSON.stringify({
+      pendingOnly: true, search: '林', scene: 'a', status: '已采用', kind: 'character', expanded: ['name:character:林0'],
+    }))
+  }, { project, second: initial.id })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=review&draft=' + second + '&step=configure')
+  await button('全场对象管理').click()
+  await page.getByText('待核对 3/10 组').waitFor({ timeout: 4000 })
+  assert.equal(await search.inputValue(), '林')
+  assert.equal(await nav.locator('button[aria-current]').count(), 3)
+  assert.equal(await nav.getByRole('button', { name: /^定位/ }).count(), 2)
+  await page.getByText('已采用 0 · 未采用 20').waitFor()
+  await button('清除筛选').click()
+  await page.getByText('待核对 10 组').waitFor()
   console.log(output)
 } finally {
   await cleanup()

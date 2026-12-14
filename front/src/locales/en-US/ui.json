@@ -5426,6 +5426,7 @@
   "智能划分失败": "Automatic scene division failed",
   "已采用 {{used}} · 未采用 {{count}}": "{{used}} adopted · {{count}} not adopted",
   "匹配筛选": "Matches filters",
+  "待核对 {{count}} 组": "Groups to review {{count}}",
   "待核对 {{count}}": "{{count}} to review",
   "采用全部无冲突对象（{{count}}）": "Use all objects without conflicts ({{count}})",
   "采用所选对象（{{count}}）": "Use selected objects ({{count}})",
