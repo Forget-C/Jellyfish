@@ -322,6 +322,7 @@ try {
         await page.getByText('已暂存', { exact: true }).waitFor()
         await button('定位原文').click()
         const original = detail.getByRole('textbox', { name: '对象依据原文' })
+        await original.and(page.locator(':focus')).waitFor()
         assert.equal(await original.inputValue(), text)
         assert.equal(await original.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd)), '林医生。')
         await button('收起原文').click()
@@ -375,6 +376,7 @@ try {
     await page.reload()
     const restored = await send(review)
     if (mode === '全场') {
+      await page.getByRole('heading', { name: /林舟 .*场景1/ }).getByRole('button', { name: '林舟' }).click()
       await page.getByLabel('选择场景2 · 爸爸').check()
       const expand = button('展开成员')
       if (await expand.count()) await expand.click()
@@ -406,6 +408,7 @@ try {
       const exit = page.getByRole('dialog', { name: '有未保存的修改' })
       await exit.getByRole('button', { name: '放弃修改' }).click()
       await button('全场对象管理').click()
+      await detail.getByRole('heading').getByRole('button', { name: '林舟' }).click()
       await page.getByLabel('选择场景0 · 戴眼镜的男人').check()
       if (await expand.count()) await expand.click()
       await button('定位场景1 · 林叔').click()

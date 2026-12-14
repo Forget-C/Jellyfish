@@ -391,8 +391,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
   const unavailableDraft = detailDirty || !!incomplete || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
-  const configureReferences = <Button disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
-    {uiText("批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
+  const configureReferences = <Button aria-label={uiText("批量配置参考")} disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
+    {uiText(mobile ? "参考" : "批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
   </Button>
   const moving = (item: CrossSceneItem) => adjusted.some(row =>
     row === item || story(row) === story(item) || row.story_id === story(item))
@@ -1064,7 +1064,18 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     </div>
     <StoryboardReferenceSummary
       members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
-    {identity && <Space>
+    {identity && !blocked && !splitting && !naming && <div className="storyboard-summary-compact">
+      <StoryboardMenu menu={{ items: [
+        { key: 'rename', label: uiText("修改故事身份名称"), onClick: () => setNaming({ id: identity, value: current.name }) },
+        canAdjust && destinations.length ? { key: 'merge', label: uiText("合并到其他对象"),
+          onClick: () => setMerge({ source: current.key }) } : null,
+        canSplit && groupMembers.length > 2 ? { key: 'split', label: uiText("选择拆分成员"), onClick: () => setSplitting([]) } : null,
+        adjustment ? { key: 'cancel', label: uiText("取消调整"), onClick: resetMembership } : null,
+      ] }}>
+        <Button disabled={disabled} aria-label={uiText("分组操作")} icon={<MoreOutlined aria-hidden />} />
+      </StoryboardMenu>
+    </div>}
+    {identity && <Space className={!splitting && !naming ? 'storyboard-summary-wide' : undefined}>
       {naming?.id === identity ? <>
         {nameInput}
         <span onMouseDown={event => event.preventDefault()}>

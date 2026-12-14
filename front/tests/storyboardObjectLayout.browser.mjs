@@ -84,6 +84,30 @@ try {
         const expand = nav.getByRole('button', { name: en ? 'Expand members' : '展开成员' })
         if (await expand.count()) await expand.first().press('Enter')
       }
+      if (width >= 768) {
+        const parent = nav.locator('button[aria-current=true]')
+        const child = nav.getByRole('button', { name: /^(定位|Locate )/ }).first()
+        const bounds = await nav.boundingBox()
+        assert.ok(bounds.width >= 288 && bounds.width <= 320)
+        assert.equal((await members.boundingBox()).x - bounds.x - bounds.width, 16)
+        const checkRow = async (row, height, weight) => {
+          assert.equal((await row.boundingBox()).height, height)
+          assert.equal((await measure(row.locator('strong'))).font, '13px')
+          assert.equal(await row.locator('strong').evaluate(el => getComputedStyle(el).fontWeight), weight)
+          assert.equal((await measure(row.locator('small').first())).font, '12px')
+        }
+        await checkRow(parent, 56, '500')
+        await checkRow(child, 52, '400')
+        assert.equal((await parent.locator('span[aria-hidden=true]').first().boundingBox()).width, 36)
+        const portrait = await nav.getByRole('img', { name: '造型0' + long }).first().boundingBox()
+        assert.equal(portrait.width, 32)
+        const parentBox = await parent.boundingBox()
+        assert.equal(portrait.x - parentBox.x, 16)
+        assert.equal((await child.boundingBox()).y - parentBox.y, 56)
+        const move = nav.getByRole('button', { name: en ? 'Move to group' : '移动到分组', exact: true }).first()
+        await move.focus()
+        assert.ok((await measure(move)).visible)
+      }
       const summary = page.getByRole('region', { name: en ? 'Group references' : '本组参考' })
       await summary.scrollIntoViewIfNeeded()
       await settle()
@@ -100,11 +124,13 @@ try {
         const switcher = button(en ? 'Switch object' : '切换对象')
         await switcher.press('Enter')
         const panel = page.getByRole('dialog', { name: en ? 'Switch object' : '切换对象', exact: true })
-        const first = panel.getByRole('navigation').getByRole('button').first()
+        const first = panel.getByRole('navigation').locator('button[aria-current=true]')
         await first.click({ trial: true })
         await settle()
         await page.screenshot({ path: join(output, key + '-switch.png'), animations: 'disabled' })
         const row = await measure(first)
+        const expand = panel.getByRole('navigation').getByRole('button', { name: en ? /^(Expand|Collapse) members$/ : /^(展开|收起)成员$/ }).first()
+        assert.ok((await expand.boundingBox()).width >= 36)
         if (!row.visible || row.height !== 56) problems.push([key, 'group', row])
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden', timeout: 2500 })
@@ -112,6 +138,12 @@ try {
       }
       const source = members.getByRole('article').first().getByRole('button', { name: en ? 'View source text' : '查看原文' })
       const action = button(en ? 'Select this group' : '全选本组')
+      const batch = button(en ? 'Configure references in bulk' : '批量配置参考')
+      assert.ok((await measure(batch)).visible, key)
+      if (width < 768) {
+        const label = page.getByText(long + '0', { exact: true }).filter({ visible: true }).first()
+        assert.ok((await label.boundingBox()).width >= 64, key)
+      }
       for (const [control, size, font] of [[adopt, 32, '13px'], [action, 28, '13px'], [source, 24, '12px']]) {
         const box = await measure(control)
         if ((control !== source && !box.visible) || box.height !== (width < 768 ? 36 : size) || box.font !== font)
@@ -155,7 +187,7 @@ try {
   await search.fill('没有这位成员')
   await picker.getByText('没有匹配的对象').waitFor()
   await tap('清除筛选').tap()
-  await picker.getByRole('button').filter({ hasText: long }).tap()
+  await picker.locator('button[aria-current]').filter({ hasText: long }).tap()
   await picker.waitFor({ state: 'hidden' })
   const second = touch.getByRole('article').nth(1).getByRole('checkbox')
   await second.tap()

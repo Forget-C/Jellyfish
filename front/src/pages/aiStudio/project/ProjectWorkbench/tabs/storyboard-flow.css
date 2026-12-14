@@ -472,7 +472,9 @@
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
+  .storyboard-object-group { padding-left: 0; }
   .storyboard-object-group:has(> .storyboard-group-toggle) { padding-left: 36px; }
+  .storyboard-groups .storyboard-group-toggle { width: 36px; }
   .storyboard-single-image { inset-inline-start: 8px; }
   .storyboard-object-detail .storyboard-switch { max-width: 50%; }
   .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
@@ -529,7 +531,16 @@
   border-bottom: 1px solid var(--app-border, #e4e8ef);
 }
 .storyboard-summary-heading { margin-bottom: 12px; overflow-x: auto; }
-.storyboard-group-summary { margin-inline-end: auto; }
+.storyboard-group-summary { margin-inline-end: auto; min-width: 0; }
+.storyboard-group-summary small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-summary-compact { display: none; }
+@container (max-width: 680px) {
+  .storyboard-summary-compact { display: flex; }
+  .storyboard-summary-heading .storyboard-summary-wide { display: none; }
+}
+@media (max-height: 500px) {
+  .storyboard-summary-heading { position: static; }
+}
 .storyboard-group-summary small { color: var(--app-text-secondary); white-space: nowrap; }
 .storyboard-cross-scene .storyboard-object-detail > header h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-cross-scene .storyboard-object-detail > header h3 .ant-btn { max-width: 45%; }
@@ -882,8 +893,8 @@
   border-color: color-mix(in srgb, var(--app-accent, #245fc5) 65%, var(--app-border, #e4e8ef));
 }
 
-.storyboard-object-group:has(> .storyboard-move-trigger) { padding-inline-end: 36px; }
-.storyboard-object-group > .storyboard-move-trigger { position: absolute; inset-inline-end: 0; top: 10px; }
+.storyboard-object-group:has(> .storyboard-move-trigger, > span > .storyboard-move-trigger) { padding-inline-end: 36px; }
+.storyboard-object-group > .storyboard-move-trigger, .storyboard-object-group > span > .storyboard-move-trigger { position: absolute; inset-inline-end: 0; top: 10px; }
 .storyboard-groups .ant-btn.storyboard-move-trigger {
   flex: none;
   width: 36px;
