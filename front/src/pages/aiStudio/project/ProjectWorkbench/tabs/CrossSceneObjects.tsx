@@ -721,17 +721,16 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       </nav>
   return <>
     {mobile && <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
-      onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
-      <div onKeyDown={event => {
+      onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}
+      modalRender={panel => <div onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation()
           setSwitching(false)
         }
-      }}>
-        {filters}
-        {tabs}
-        {navigation}
-      </div>
+      }}>{panel}</div>}>
+      {filters}
+      {tabs}
+      {navigation}
       {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
     </Modal>}
     {gallery}
