@@ -25,6 +25,7 @@ class CrossSceneDecision(Contract):
     """正式采用时再次核对用户所见的候选与参考图。"""
     task_id: Identity | None
     review_update: bool = False
+    reference_changed: bool = False
     name: Text | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     story_id: Identity = Field(description='本草稿同类型的故事身份，允许先采用任意成员。')
@@ -310,14 +311,30 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             continue
         context = draft.contexts.get(scene.id, SceneContext()).model_copy(deep=True)
         objects = {item.id: item for item in context.objects}
+        completed = set()
         for entry in target:
             obj = entry.candidate
             choice = decisions[obj.id]
             if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
             updating = not entry.adopted and obj.id in objects
-            if choice.review_update != updating or updating and (choice.name is None or choice.description is None):
+            if choice.review_update:
+                if not updating or choice.name is None or choice.description is None:
+                    raise HTTPException(409, '请重新核对更新内容')
+            elif updating and (not choice.reference_changed or choice.name is not None or choice.description is not None):
                 raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
+            if not entry.adopted and (not updating or choice.review_update):
+                completed.add(obj.id)
+            if updating:
+                old = objects[obj.id]
+                if choice.story_id != (old.story_id or old.id):
+                    raise HTTPException(409, '请重新核对成员归属')
+                if not choice.reference_changed:
+                    if (choice.asset_id, choice.image_file_id) != (old.asset_id, old.image_file_id):
+                        raise HTTPException(409, '请重新核对对象参考')
+                    objects[obj.id] = old.model_copy(update={
+                        'name': choice.name.strip(), 'description': choice.description.strip()})
+                    continue
             if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id
                                    or choice.asset_id != entry.asset_id):
                 raise HTTPException(409, '请逐项核对存在冲突的对象')
@@ -341,8 +358,8 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         context.skipped_objects = False
         if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
             raise HTTPException(409, '同一场次不能重复采用同一故事身份')
-        if any(not item.adopted for item in target):
-            record_adoption(context, target[0].task_id, [item.candidate for item in entries if not item.adopted], decisions)
+        if completed:
+            record_adoption(context, target[0].task_id, [item.candidate for item in entries if not item.adopted], completed)
         if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
             affected.add(scene.id)
         contexts[scene.id] = context.model_dump(mode='json')

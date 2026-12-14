@@ -8,6 +8,7 @@
 export type CrossSceneDecision = {
     task_id: (string | null);
     review_update?: boolean;
+    reference_changed?: boolean;
     name?: (string | null);
     description?: (string | null);
     /**

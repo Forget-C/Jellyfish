@@ -900,6 +900,23 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
             assert all(item['candidate']['id'] != second for item in review['items'])
             assert any(item['candidate']['id'] == first for item in review['items'])
+
+            # 旧决定不能覆盖先保存的新归属和参考，确认后仍使用同一份已保存依据。
+            prior = review['revision']
+            reassigned = {'task_id': fresh, 'story_id': target}
+            reference = {**reassigned, 'asset_id': role, 'image_file_id': files[0], 'reference_changed': True}
+            moved = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': prior, 'group_changes': {first: reassigned}, 'decisions': {first: reference}})
+            linked = moved.raise_for_status().json()['data']
+            assert linked['object_review_states']['a'] == 'pending'
+            assert (await resolve(prior, {first: {**decision, 'task_id': fresh}})).status_code == 409
+            assert await read() == linked
+            accepted = await resolve(linked['revision'], {first: {
+                **reference, 'reference_changed': False, 'review_update': True, 'name': '小雨', 'description': '新蓝衣'}})
+            confirmed = accepted.raise_for_status().json()['data']
+            assert confirmed['contexts']['a']['objects'][0] == {
+                **linked['contexts']['a']['objects'][0], 'name': '小雨', 'description': '新蓝衣'}
+            assert confirmed['object_review_states']['a'] == 'reviewed'
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
