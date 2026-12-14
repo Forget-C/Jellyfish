@@ -67,7 +67,8 @@ try {
     await selected.getByRole('img', { name: '小玉已选参考图' }).waitFor()
     await button('查看小玉详情').click()
     assert.equal(await detail.getByRole('region', { name: '本场原文' }).textContent(), parts[1])
-    assert.equal(await button('定位原文').count(), 0)
+    assert.equal(await button('定位依据').count(), 0)
+    assert.equal(await detail.getByRole('mark').count(), 0)
     const [yu] = (await read()).contexts.s1.objects
     assert.equal(yu.manual_scene_id, 's1')
     assert.equal(yu.span, null)

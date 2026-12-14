@@ -197,6 +197,41 @@ try {
   await button('确认改稿').click()
   await button('查看补充人物详情').waitFor()
   assert.deepEqual((await read()).contexts.s0, first)
+  const lead = '林渡🌧。'
+  const prefix = '林渡<清晨>🌧\r\n'.repeat(44)
+  const quote = '🌧林渡 & 工程师\n'.repeat(40)
+  const scene = prefix + quote + '林渡\n'.repeat(50)
+  const raw = lead + scene
+  const draftId = crypto.randomUUID()
+  const long = chapters + '/reading/storyboard-drafts/' + draftId
+  await request(chapters, 'POST', { id: 'reading', project_id: 'canvas-project', index: 1, title: '原文定位', raw_text: raw })
+  const saved = await request(long + query, 'PUT', { revision: 0, stage: 'configure', scenes: [
+    { id: 'lead', title: '开头', span: { start: 0, end: 4 } },
+    { id: 'main', title: '工厂', span: { start: 4, end: Array.from(raw).length } },
+  ], source_version: createHash('sha256').update(raw).digest('hex') })
+  await request(long + '/context' + query, 'PUT', { revision: saved.revision, scope: 'object', scene_id: 'main',
+    object_action: 'add', object_id: 'lin', object_kind: 'character', object_name: '林渡', choices: { lin: null },
+    object_span: { start: Array.from(prefix).length, end: Array.from(prefix + quote).length } })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=reading&draft=' + draftId + '&step=configure&scene=main')
+  await button('查看林渡详情').click()
+  const reading = detail.getByRole('region', { name: '本场原文' })
+  await reading.waitFor()
+  assert.equal(await reading.textContent(), scene)
+  const mark = reading.getByRole('mark')
+  assert.equal(await mark.count(), 1)
+  assert.equal(await mark.textContent(), quote)
+  const offset = () => mark.evaluate(node => {
+    const region = node.closest('[role=region]')
+    return (node.getBoundingClientRect().top - region.getBoundingClientRect().top) / region.clientHeight
+  })
+  assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
+  await description.focus()
+  assert.equal(await mark.textContent(), quote)
+  await reading.evaluate(node => { node.scrollTop = 0 })
+  await button('定位依据').click()
+  assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
+  await reading.selectText()
+  assert.equal(await page.evaluate(() => getSelection().getRangeAt(0).toString()), scene)
   console.log('Manual objects passed')
 } catch (error) {
   console.error(output)

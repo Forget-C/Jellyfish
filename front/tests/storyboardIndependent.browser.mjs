@@ -322,6 +322,7 @@ try {
         await page.getByText('已暂存', { exact: true }).waitFor()
         const original = detail.getByRole('region', { name: '本场原文' })
         assert.equal(await original.textContent(), parts[1])
+        assert.equal(await original.getByRole('mark').textContent(), '林医生。')
         await original.selectText()
         assert.equal(await page.evaluate(() => getSelection().toString()), parts[1])
         await title.fill('很'.repeat(256))
