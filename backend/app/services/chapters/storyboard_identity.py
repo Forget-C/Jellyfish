@@ -142,6 +142,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     identities = storyboard_candidates.story_ids(review.items)
     identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
+    names = dict(draft.story_names)
     contexts = dict(row.contexts or {})
     affected = set()
     for scene in draft.scenes:
@@ -166,6 +167,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             value = AdoptedObject(**obj.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
+            names.setdefault(choice.story_id, obj.name)
             objects[obj.id] = value
         context.objects = list(objects.values())
         context.skipped_objects = False
@@ -177,6 +179,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             affected.add(scene.id)
         contexts[scene.id] = context.model_dump(mode='json')
     invalidate_runs(row, draft.scenes, affected)
+    row.story_names = names
     row.contexts = contexts
     row.revision += 1
     row.record_action()

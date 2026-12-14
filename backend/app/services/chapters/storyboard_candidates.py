@@ -105,4 +105,11 @@ def save(row, draft, review, body: CandidateSave):
             changed = True
     row.candidate_edits = edits
     if changed:
+        # 首次确认按原文顺序取名，之后本场称呼变化不改写故事身份名称。
+        names = dict(draft.story_names)
+        for item in review.items:
+            change = edits.get(item.scene_id, {}).get('items', {}).get(item.candidate.id, {})
+            if story := change.get('story_id'):
+                names.setdefault(story, change.get('name') or item.candidate.name)
+        row.story_names = names
         row.revision += 1

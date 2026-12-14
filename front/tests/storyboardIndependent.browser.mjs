@@ -46,6 +46,9 @@ try {
       await delay(150)
     }
     assert.equal(before.items.length, 7)
+    const unconfirmed = await page.request.patch(path + '/story-names/' + before.items[0].candidate.id + query,
+      { data: { revision: before.revision, name: '禁止命名' } })
+    assert.equal(unconfirmed.status(), 409)
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + id + '&step=configure')
     const entry = button('全场对象管理')
     await entry.getByText('1', { exact: true }).waitFor({ timeout: 5000 })
@@ -60,6 +63,7 @@ try {
     assert.match(await first.innerText(), /Ａｌｅｘ１/)
     assert.match(await first.innerText(), /3 场/)
     assert.match(await first.innerText(), /待核对/)
+    assert.equal(await button('修改故事身份名称').count(), 0)
     assert.equal(await first.getAttribute('aria-current'), 'true')
     assert.equal(await groups.getByRole('img').count(), 0)
     const frame = await groups.boundingBox()
@@ -154,6 +158,12 @@ try {
         choices: { [key]: portrait ? 'object-browser-character' : null },
         expected_images: portrait ? { [key]: 'object-browser-image' } : {} }, 'PUT')
     }
+    const actor = saved.contexts.s0.objects.find(row => row.kind === 'character')
+    saved = await send(manual + '/context' + query, { revision: saved.revision, scene_id: 's0', scope: 'object',
+      object_id: actor.id, object_action: 'refresh', object_name: '本场称呼', choices: { [actor.id]: actor.asset_id },
+      expected_images: { [actor.id]: actor.image_file_id } }, 'PUT')
+    assert.equal(saved.story_names[actor.id], '阿青')
+    assert.equal(saved.contexts.s0.objects.find(row => row.id === actor.id).name, '本场称呼')
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + manualId + '&step=configure')
     await button('全场对象管理').click()
     await page.getByText('已采用 4 · 未采用 0').waitFor()
@@ -193,6 +203,15 @@ try {
     await send(path + '/candidate-edits' + query, { revision: rows.revision,
       changes: Object.fromEntries(rows.items.map(row => [row.scene_id, { task_id: row.task_id,
         items: { [row.candidate.id]: { story_id: story, selected: row.scene_id === 's1' } } }])) }, 'PUT')
+    const confirmed = await send(path + query)
+    assert.equal(confirmed.story_names[story], '男人')
+    if (mode === '全场') {
+      for (const [revision, name, status] of [[confirmed.revision, '  ', 422], [confirmed.revision, '长'.repeat(256), 422],
+        [rows.revision, '过期名字', 409]]) {
+        const invalid = await page.request.patch(path + '/story-names/' + story + query, { data: { revision, name } })
+        assert.equal(invalid.status(), status)
+      }
+    }
     if (mode === '放弃首场') {
       await send(path + '/context' + query, { scope: 'references', scene_id: 's0', object_action: 'discard',
         object_task: rows.items[0].task_id, revision: (await send(review)).revision }, 'PUT')
@@ -202,9 +221,48 @@ try {
     if (mode === '全场' || mode === '放弃首场') {
       await button('全场对象管理').click()
       await page.getByLabel('选择场景1 · 林医生').waitFor()
+      const rename = button('修改故事身份名称')
+      const groups = page.getByRole('navigation', { name: '对象分组' })
+      await groups.getByRole('button', { name: /男人/ }).waitFor({ timeout: 5000 })
       if (mode === '全场') {
+        const input = page.getByRole('textbox', { name: '故事身份名称', exact: true })
+        await rename.click({ timeout: 5000 })
+        await input.fill('临时名字')
+        await input.press('Escape')
+        assert.equal((await send(path + query)).revision, confirmed.revision)
+        const persisted = async action => {
+          const response = page.waitForResponse(res => res.url().includes('/story-names/') && res.request().method() === 'PATCH')
+          await action()
+          const result = await response
+          assert.ok(result.ok(), await result.text())
+        }
+        await rename.click()
+        await persisted(async () => {
+          await button('选用本场称呼').click()
+          await page.getByRole('menuitem', { name: '爸爸', exact: true }).click()
+        })
+        await groups.getByRole('button', { name: /爸爸/ }).waitFor()
+        await rename.click()
+        await input.fill('林先生')
+        await persisted(() => input.press('Enter'))
+        await groups.getByRole('button', { name: /林先生/ }).waitFor()
+        await rename.click()
+        await input.fill('林舟')
+        await persisted(() => input.blur())
+        await page.reload()
+        await groups.getByRole('button', { name: /林舟/ }).waitFor()
+        const latest = await send(path + query)
+        assert.equal(latest.story_names[story], '林舟')
+        assert.equal(latest.revision, confirmed.revision + 3)
+        assert.deepEqual(latest.candidate_edits, confirmed.candidate_edits)
+        assert.deepEqual(latest.contexts, confirmed.contexts)
+        const renamed = await send(review)
+        assert.deepEqual(renamed.assets, rows.assets)
+        assert.deepEqual(renamed.items.map(row => row.candidate.name), ['男人', '林医生', '爸爸'])
         const before = await send(review)
         const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+        await search.fill('林舟')
+        assert.equal(await page.getByRole('article').count(), 3)
         await search.fill('林医生')
         for (const [label, option] of [['全部类型', '人物'], ['所属场次', '场景1'], ['处理状态', '待采用']]) {
           await page.getByLabel(label, { exact: true }).click()

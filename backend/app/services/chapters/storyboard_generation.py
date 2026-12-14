@@ -113,6 +113,32 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
     return await get_progress(db, project_id, chapter_id, draft_id)
 
 
+class StoryNameEdit(Contract):
+    revision: int = Field(ge=0)
+    name: Text = Field(max_length=255)
+
+
+async def rename_identity(db, project_id, chapter_id, draft_id, story_id, body: StoryNameEdit):
+    """仅允许改名当前草稿中的已确认身份，不触碰各场输入、任务与授权。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or row.revision != body.revision:
+        raise HTTPException(409, '草稿已更新，请刷新后继续')
+    draft = read_draft(row)
+    await storyboard_objects.load_object_statuses(db, project_id, draft)
+    adopted = any((obj.story_id or obj.id) == story_id for scene in draft.contexts for obj in draft.contexts[scene].objects)
+    staged = any(edit.story_id == story_id for scene in draft.candidate_edits
+                 for edit in draft.candidate_edits[scene].items.values())
+    if not adopted and not staged:
+        raise HTTPException(409, '请先确认故事身份')
+    name = body.name.strip()
+    if (row.story_names or {}).get(story_id) != name:
+        row.story_names = {**draft.story_names, story_id: name}
+        row.revision += 1
+        row.record_action()
+        await db.flush()
+    return await progress(db, row, project_id)
+
+
 async def save_candidates(db, project_id, chapter_id, draft_id, body):
     """暂存不撤销运行和授权，不修改已采用的依据。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
