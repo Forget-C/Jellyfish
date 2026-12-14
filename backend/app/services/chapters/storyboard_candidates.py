@@ -45,6 +45,11 @@ def restore(draft, sources):
         if context and context.partial_object_task == batch.task_id:
             remaining = context.pending_object_ids or []
             batch.items = {k: v for k, v in batch.items.items() if k in remaining}
+        if context:
+            # 旧草稿可能在核对新旧描述前暂存过其他身份，保留文字与参考，身份沿用正式成员。
+            for obj in context.objects:
+                if obj.id in batch.items:
+                    batch.items[obj.id].story_id = None
         if batch.items:
             edits[key] = batch
     draft.candidate_edits = edits
@@ -83,11 +88,14 @@ def save(row, draft, review, body: CandidateSave):
     changed = False
     reassigned = {}
     for scene, batch in body.changes.items():
+        context = draft.contexts.get(scene)
         target = edits.setdefault(scene, {'task_id': batch.task_id, 'items': {}})['items']
         for key, patch in batch.items.items():
             item = items.get(key)
             if (not item or item.adopted or item.read_only or item.task_id != batch.task_id or item.scene_id != scene):
                 raise HTTPException(409, '请刷新并核对最新对象候选')
+            if 'story_id' in patch.model_fields_set and context and any(obj.id == key for obj in context.objects):
+                raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
             current = target.setdefault(key, {})
             if patch.selected is not None:
                 current['selected'] = patch.selected

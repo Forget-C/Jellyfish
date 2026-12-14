@@ -1,6 +1,8 @@
 """对比各场已确认身份与待采用候选。故事身份与本场图片分别处理。"""
+import re
 from collections import Counter, defaultdict
 from typing import Literal
+from unicodedata import normalize
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -62,6 +64,12 @@ class CrossSceneOverview(Contract):
     assets: list[AssetSummary]
 
 
+def _name_key(name):
+    """与全场名称分组等价，只折叠宽度和英文大小写，保留其他字符区别。"""
+    width = re.sub(r'[\uFF01-\uFFEF]+', lambda match: normalize('NFKC', match[0]), name.strip().replace('　', ' '))
+    return re.sub('[A-Z]', lambda match: match[0].lower(), width)
+
+
 async def overview(db, project_id, draft):
     """对象管理覆盖全部场次，勾选范围只约束批量提取和生成。"""
     if draft.stage != 'configure':
@@ -71,15 +79,22 @@ async def overview(db, project_id, draft):
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
     confirmed = defaultdict(set)
+    prior = defaultdict(set)
+    updates = set()
     items = []
     for scene in draft.scenes:
         context = draft.contexts.get(scene.id, SceneContext())
         saved = {item.id: item for item in context.objects}
         for item in saved.values():
-            confirmed[item.kind, item.name].add(item.story_id or item.id)
+            confirmed[item.kind, _name_key(item.name)].add(item.story_id or item.id)
         task_id, status = draft.object_task_ids.get(scene.id), draft.object_task_statuses.get(scene.id)
         task = tasks.get(sources.get(scene.id))
+        if task:
+            for label, identities in task.input_snapshot.get('prior_object_names', {}).items():
+                kind, _, name = label.partition(':')
+                prior[task.id, kind, _name_key(name)].update(identities)
         candidates = {item.id: item for item in pending_candidates(task, context)}
+        batch = draft.candidate_edits.get(scene.id)
         for candidate in (saved | candidates).values():
             old = saved.get(candidate.id)
             adopted = candidate.id not in candidates
@@ -88,18 +103,24 @@ async def overview(db, project_id, draft):
             image = images.get((candidate.kind, asset_id))
             if not old and asset_id:
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
-            items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
+            item = CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
                 candidate=old if old and old.manual_scene_id else SceneObjectCandidate.model_validate(
                     candidate.model_dump(exclude={'story_id', 'image_file_id'})),
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
-                asset_id=asset_id, image_file_id=old.image_file_id if old else image))
-    names = Counter((item.candidate.kind, item.candidate.name) for item in items)
-    local_names = Counter((item.scene_id, item.candidate.kind, item.candidate.name) for item in items)
+                asset_id=asset_id, image_file_id=old.image_file_id if old else image)
+            if old and not adopted:
+                # 新旧描述须分开呈现。正式成员身份在核对完成前保持不变。
+                updates.add(candidate.id)
+            elif not old and batch:
+                storyboard_candidates.apply_text(item.candidate, batch.items.get(candidate.id))
+            items.append(item)
+    keys = [(item.candidate.kind, _name_key(item.candidate.name)) for item in items]
+    names = Counter(keys)
+    local_names = Counter((item.scene_id, *key) for item, key in zip(items, keys))
     files = Counter(item.image_file_id for item in items if item.image_file_id)
-    for item in items:
+    for item, key in zip(items, keys):
         obj = item.candidate
-        key = obj.kind, obj.name
         if item.asset_id and (not item.image_file_id or item.image_file_id != images.get((obj.kind, item.asset_id))):
             item.reason_code = 'image_changed'
         if item.adopted or item.reason_code:
@@ -108,10 +129,10 @@ async def overview(db, project_id, draft):
             item.reason_code = 'updated'
             continue
         hint = obj.suggested_story_id
-        prior = tasks[item.task_id].input_snapshot.get('prior_object_names', {}).get(f'{obj.kind}:{obj.name}')
+        previous_ids = prior.get((item.task_id, *key))
         if files[item.image_file_id] > 1:
             item.reason_code = 'shared_image'
-        elif prior and obj.id not in prior:
+        elif previous_ids and obj.id not in previous_ids:
             item.reason_code = 'identity_unconfirmed'
         elif hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
             item.story_id = hint
@@ -125,10 +146,7 @@ async def overview(db, project_id, draft):
         if not change:
             continue
         item.selected = change.selected
-        # 已采用对象的更新需保留原提取文本，暂存输入由草稿单独提供。
-        if not any(obj.id == item.candidate.id for obj in draft.contexts.get(item.scene_id, SceneContext()).objects):
-            storyboard_candidates.apply_text(item.candidate, change)
-        if change.story_id:
+        if change.story_id and item.candidate.id not in updates:
             # 暂存时已按草稿和类型校验，恢复时只依赖本成员的有效批次。
             item.story_id = change.story_id
             if item.reason_code not in ('updated', 'image_changed'):
@@ -137,6 +155,8 @@ async def overview(db, project_id, draft):
             item.asset_id, item.image_file_id = change.asset_id, change.image_file_id
             if change.asset_id and images.get((item.candidate.kind, change.asset_id)) != change.image_file_id:
                 item.reason_code = 'image_changed'
+            elif item.candidate.id in updates:
+                item.reason_code = 'updated'
             elif item.reason_code == 'image_changed':
                 item.reason_code = None if item.story_id else 'identity_unconfirmed'
     labels = {'image_changed': '参考图已变化', 'updated': '有更新',

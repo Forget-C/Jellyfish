@@ -1,0 +1,173 @@
+import { Grid } from 'antd'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { CrossSceneItem, CrossSceneOverview, DraftRead, StoryAdjustment } from '../../../../../services/generated'
+
+type Browse = {
+  search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean; selectedOnly?: boolean
+  member?: string; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
+}
+
+function readBrowse(key: string): Browse {
+  try { return JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch { return {} }
+}
+
+const kindOrder = ['character', 'scene', 'prop']
+export const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
+  .replace(/[A-Z]/g, value => value.toLowerCase())
+
+/** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
+export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
+  adjustment?: StoryAdjustment) {
+  const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
+  const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
+    confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
+  const labels = new Map<string, number>()
+  for (const row of items) {
+    const { kind, id } = row.candidate
+    const confirmed = row.adopted || linked.has(row.story_id) ||
+      !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || row.reason_code === 'updated'
+    const moved = adjustment && (adjustment.member_ids.includes(id) || adjustment.target_id === row.story_id)
+    const name = moved ? adjustment?.name || row.candidate.name : (confirmed && draft.story_names?.[row.story_id || id]) || row.candidate.name
+    const label = kind + ':' + compareName(name)
+    const story = moved ? adjustment?.target_id : row.story_id || id
+    const key = moved && !story ? 'split' : confirmed ? 'story:' + kind + ':' + story : 'name:' + label
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, kind, name, confirmed, members: [], pending: false, label }
+      groups.set(key, group)
+      labels.set(label, (labels.get(label) ?? 0) + 1)
+    }
+    group.pending ||= pending(row) || (confirmed
+      ? group.members.some(item => item.scene_id === row.scene_id)
+      : group.members.length > 0)
+    group.members.push(row)
+  }
+  return [...groups.values()].map(group => ({ ...group,
+    count: new Set(group.members.map(item => item.scene_id)).size,
+    first: labels.get(group.label)! > 1 ? draft.scenes.findIndex(scene => scene.id === group.members[0].scene_id) + 1 : 0,
+  })).sort((a, b) => Number(b.pending) - Number(a.pending) || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind))
+}
+
+type NavigationProps = {
+  projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
+  focusId?: string; detail?: CrossSceneItem; adjustment?: StoryAdjustment; additions: CrossSceneItem[]
+  needsReview: (item: CrossSceneItem) => boolean
+  state: (item: CrossSceneItem) => string
+}
+
+const id = (row: CrossSceneItem) => row.candidate.id
+
+/** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, adjustment, additions, needsReview, state }: NavigationProps) {
+  const items = review?.items ?? []
+  const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
+  const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
+  const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
+  const [placement, setPlacement] = useState<{ source: string; moved: string; filter: string }>()
+  const mobile = !Grid.useBreakpoint().md
+  const [switching, setSwitching] = useState(false)
+  const switchButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (!mobile) setSwitching(false) }, [mobile])
+  const [expanded, setExpanded] = useState<string[]>(saved.expanded ?? [])
+  const [member, setMember] = useState(focusId ?? saved.member)
+  const [search, setSearch] = useState(saved.search ?? '')
+  const [kind, setKind] = useState(saved.kind ?? '')
+  const [scene, setScene] = useState(saved.scene ?? '')
+  const [pendingOnly, setPendingOnly] = useState(!!saved.pendingOnly)
+  const [status, setStatus] = useState(saved.status ?? '')
+  const initialFocus = useRef(focusId ?? saved.member)
+  const list = useRef<HTMLElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const anchor = useRef(saved)
+  const restored = useRef(false)
+  const rememberTop = (area: string, top: number) => {
+    if (!restored.current || detail) return
+    try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
+  }
+  const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
+    && (!status || status === state(item)) && [item.candidate.name, draft.story_names?.[item.story_id || id(item)]]
+      .some(value => value && compareName(value).includes(compareName(search))))
+  const matches = new Set(visible)
+  const filtering = selectedOnly || !!(kind || scene || status || search.trim())
+  const allGroups = objectGroups(items, draft, needsReview, adjustment)
+  // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
+  const filter = JSON.stringify([kind, scene, status, search, pendingOnly, selectedOnly])
+  const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
+  const previousOrder = order.current?.filter === filter ? order.current : undefined
+  if (previousOrder) {
+    const rank = (group: typeof allGroups[number]) => previousOrder.ranks.get(group.key) ??
+      previousOrder.ranks.get(id(group.members[0])) ?? allGroups.length
+    allGroups.sort((a, b) => rank(a) - rank(b) || Number(b.confirmed) - Number(a.confirmed))
+  }
+  if (placement?.filter === filter) {
+    const moved = allGroups.find(group => group.members.some(row => id(row) === placement.moved))
+    const original = allGroups.find(group => group.members.some(row => id(row) === placement.source))
+    if (moved && original && moved !== original) {
+      allGroups.splice(allGroups.indexOf(moved), 1)
+      allGroups.splice(allGroups.indexOf(original) + 1, 0, moved)
+    }
+  }
+  const filtered = allGroups.filter(group => group.members.some(row => matches.has(row)))
+  const pending = filtered.filter(group => group.pending)
+  const active = member ?? previousOrder?.active
+  const retainedGroup = previousOrder?.active && filtered.find(group => group.members.some(row =>
+    id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
+  const groups = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
+  const missing = !!active && !items.some(row => id(row) === active)
+  const fallback = missing && (groups.find(group => group.key === anchor.current.group) ??
+    groups[Math.min(anchor.current.groupIndex ?? 0, groups.length - 1)])
+  const current = groups.find(group => group.members.some(item => id(item) === active)) || fallback || groups[0]
+  const nextPending = groups.slice(groups.indexOf(current) + 1).find(group => group.pending) ??
+    pending.find(group => group !== current)
+  useLayoutEffect(() => {
+    // 草稿先于总览刷新，不能让新旧数据拼成的过渡分组覆盖浏览顺序。
+    if (draft.revision !== review?.revision) return
+    if (placement && placement.filter !== filter) setPlacement(undefined)
+    const ranks = new Map<string, number>()
+    allGroups.forEach((group, index) => {
+      ranks.set(group.key, index)
+      group.members.forEach(row => ranks.set(id(row), index))
+    })
+    order.current = { filter, ranks, active: current && id(current.members[0]) }
+  })
+  const groupMembers = current?.members ?? []
+  useLayoutEffect(() => {
+    if (detail || review?.revision !== draft.revision) return
+    const index = groupMembers.findIndex(row => id(row) === active)
+    const memberIndex = index >= 0 ? index : missing ? Math.min(anchor.current.memberIndex ?? 0, groupMembers.length - 1) : 0
+    const target = groupMembers[memberIndex]
+    const key = target && id(target)
+    const first = !restored.current
+    if (first && !focusId) {
+      try {
+        if (list.current) list.current.scrollTop = Number(localStorage.getItem(browseKey + ':list')) || 0
+        if (panel.current) panel.current.scrollTop = Number(localStorage.getItem(browseKey + ':panel')) || 0
+      } catch { /* 使用默认位置。 */ }
+    }
+    restored.current = true
+    if (initialFocus.current || missing) {
+      const card = key && document.getElementById('cross-object-' + key)
+      if (!switching) {
+        if (card) card.focus({ preventScroll: first && !focusId && !missing })
+        else (list.current ?? switchButton.current)?.focus()
+      }
+      initialFocus.current = undefined
+      if (missing) setMember(key)
+    }
+    anchor.current = { search, kind, scene, status, pendingOnly, selectedOnly, expanded,
+      member: key, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
+    try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
+  })
+  const restoreMember = (key: string) => {
+    initialFocus.current = key
+    setMember(key)
+  }
+  const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
+    setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
+  return {
+    allGroups, groups, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
+    kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
+    selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
+  }
+}

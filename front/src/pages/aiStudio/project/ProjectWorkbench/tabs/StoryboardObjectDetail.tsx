@@ -58,7 +58,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const peers = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
     (draft.contexts?.[other.id]?.objects ?? []).filter(obj => obj.kind === item.kind)
       .map(obj => ({ scene: other, obj, value: obj.story_id || obj.id })))
-  const currentStory = review?.story_id || item.story_id || item.id
+  const currentStory = previous ? previous.story_id || previous.id : review?.story_id || item.story_id || item.id
   const linked = peers.some(peer => peer.value === currentStory)
   const initial = linked || currentStory !== item.id ? currentStory : ''
   const [identity, setIdentity] = useState(initial)
@@ -119,7 +119,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
           object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
-          story_ids: identityChanged || staged?.story_id || (!saved && !previous) ? { [item.id]: identity || item.id } : {} },
+          story_ids: !previous && (identityChanged || staged?.story_id || !saved) ? { [item.id]: identity || item.id } : {} },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)
@@ -216,7 +216,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     <h4>{uiText("故事身份")}</h4>
-    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy} value={identity}
+    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy || !!previous} value={identity}
       style={{ width: '100%' }} onChange={setIdentity} options={[
         { label: uiText("独立身份"), value: '' },
         ...(!linked && initial ? [{ label: uiText("沿用已确认的故事身份"), value: initial }] : []),
