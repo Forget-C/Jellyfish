@@ -306,9 +306,11 @@ async def adopt_objects(db, project_id, draft, edit, context):
             if edit.scope != 'object' or edit.object_id not in candidates or edit.object_id not in objects:
                 raise HTTPException(409, '请重新核对已采用对象')
             return
-    # 配置顺序不受场次顺序限制，身份仍须来自本草稿其他场次的同类对象。
+    # 已核对的候选可先于其他成员采用，暂存关系仅对原提取批次生效。
     available = {(obj.story_id or obj.id, obj.kind) for key, other in draft.contexts.items()
                  if key != edit.scene_id for obj in other.objects}
+    batch = draft.candidate_edits.get(edit.scene_id)
+    staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
     used = set()
     for identity, asset_id in edit.choices.items():
         if edit.object_action == 'adopt' and identity in objects and (
@@ -330,7 +332,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
             # 本对象的 ID 仍被其他场次共用。只为本场另建身份，保留其他场次的引用。
             item.story_id = uuid4().hex
         elif story_id and story_id != identity:
-            if (story_id, item.kind) not in available or story_id in used:
+            confirmed = edit.object_action == 'adopt' and identity in staged and staged[identity].story_id == story_id
+            if (not confirmed and (story_id, item.kind) not in available) or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             used.add(story_id)
             item.story_id = story_id

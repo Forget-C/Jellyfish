@@ -430,14 +430,14 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             async def read():
                 return (await client.get(path, params=query)).raise_for_status().json()['data']
 
-            async def extract(window, **confirmation):
+            async def extract(window, scene='a', **confirmation):
                 (await client.post(path + '/objects', headers=window, params={
-                    **query, **confirmation, 'scene_id': 'a', 'request_id': str(uuid4())})).raise_for_status()
+                    **query, **confirmation, 'scene_id': scene, 'request_id': str(uuid4())})).raise_for_status()
                 for _ in range(100):
                     await worker.tick()
                     state = await read()
-                    if state['object_task_statuses']['a'] == 'succeeded':
-                        return state['object_task_ids']['a']
+                    if state['object_task_statuses'][scene] == 'succeeded':
+                        return state['object_task_ids'][scene]
                     await asyncio.sleep(.05)
                 pytest.fail('提取未完成')
 
@@ -580,6 +580,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert not (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']['candidates']
 
             # 第二份草稿只采用一项，未选候选的暂存与正式采用争用同一修订。
+            foreign_story = key
             path = other
             editor = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
             batch = await extract(old)
@@ -587,13 +588,24 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             first, second = [row['candidate']['id'] for row in overview['items']]
             key = first
             revision = overview['revision']
-            (await stage(old, revision, batch, selected=False)).raise_for_status()
+            for invalid in (foreign_story, second, uuid4().hex):
+                assert (await stage(old, revision, batch, story_id=invalid)).status_code == 409
+            assert (await client.get(path + '/cross-scene-objects', params={'project_id': uuid4().hex})).status_code == 404
+            other_batch = await extract(old, 'b')
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            source = next(row['candidate']['id'] for row in review['items']
+                          if row['scene_id'] == 'b' and row['candidate']['kind'] == 'prop')
+            linked = await client.put(path + '/candidate-edits', params=query, headers=old, json={
+                'revision': review['revision'], 'changes': {
+                    'a': {'task_id': batch, 'items': {first: {'selected': False}, second: {'story_id': source}}},
+                    'b': {'task_id': other_batch, 'items': {source: {'story_id': source, 'selected': False}}}}})
+            revision = linked.raise_for_status().json()['data']['revision']
             take = {'action': 'take', 'epoch': editor.raise_for_status().json()['data']['epoch']}
             (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
 
             async def partial(window, version):
                 return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
-                    'revision': version, 'decisions': {second: {'task_id': batch, 'story_id': second}}})
+                    'revision': version, 'decisions': {second: {'task_id': batch, 'story_id': source}}})
 
             rejected, accepted, staged = await asyncio.gather(
                 partial(old, revision), partial(new, revision), stage(new, revision, batch, name='保留的编辑'))
@@ -606,6 +618,13 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 (await stage(new, current, batch, name='保留的编辑')).raise_for_status()
             result = await read()
             assert [obj['id'] for obj in result['contexts']['a']['objects']] == [second]
+            assert result['contexts']['a']['objects'][0]['story_id'] == source
+            assert result['candidate_edits']['b']['items'][source]['selected'] is False
+            assert second not in result['candidate_edits']['a']['items']
+            late = await client.put(path + '/candidate-edits', params=query, headers=new, json={
+                'revision': revision, 'changes': {'a': {'task_id': batch, 'items': {second: {'story_id': second}}}}})
+            assert late.status_code == 409
+            assert (await read())['contexts'] == result['contexts']
             remaining = result['candidate_edits']['a']['items'][first]
             assert remaining['selected'] is False and remaining['name'] == '保留的编辑'
             assert (await partial(new, revision)).status_code == 409

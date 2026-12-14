@@ -59,7 +59,8 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     (draft.contexts?.[other.id]?.objects ?? []).filter(obj => obj.kind === item.kind)
       .map(obj => ({ scene: other, obj, value: obj.story_id || obj.id })))
   const currentStory = review?.story_id || item.story_id || item.id
-  const initial = peers.some(peer => peer.value === currentStory) ? currentStory : ''
+  const linked = peers.some(peer => peer.value === currentStory)
+  const initial = linked || currentStory !== item.id ? currentStory : ''
   const [identity, setIdentity] = useState(initial)
   const duplicate = draft.contexts?.[scene.id]?.objects?.find(other => other.id !== item.id &&
     other.kind === item.kind && (other.story_id || other.id) === identity)
@@ -218,6 +219,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy} value={identity}
       style={{ width: '100%' }} onChange={setIdentity} options={[
         { label: uiText("独立身份"), value: '' },
+        ...(!linked && initial ? [{ label: uiText("沿用已确认的故事身份"), value: initial }] : []),
         ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
           .map(peer => ({ label: peer.scene.title + ' · ' + peer.obj.name, value: peer.value })),
       ]} />

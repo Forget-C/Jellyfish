@@ -21,7 +21,7 @@ from app.services.directing.workspace import WorkspaceService
 class CrossSceneDecision(Contract):
     """正式采用时再次核对用户所见的候选与参考图。"""
     task_id: Identity | None
-    story_id: Identity
+    story_id: Identity = Field(description='本草稿同类型的故事身份，允许先采用任意成员。')
     asset_id: Identity | None = None
     image_file_id: Identity | None = None
 
@@ -106,8 +106,6 @@ async def overview(db, project_id, draft):
             item.reason_code = 'identity_unconfirmed'
         else:
             item.story_id = obj.id
-    # 与暂存时一致，尚未采用的其他场次候选也可以作为身份来源。
-    identities = storyboard_candidates.story_ids(items)
     for item in items:
         batch = draft.candidate_edits.get(item.scene_id)
         change = batch.items.get(item.candidate.id) if batch and not item.adopted else None
@@ -118,13 +116,10 @@ async def overview(db, project_id, draft):
         if not any(obj.id == item.candidate.id for obj in draft.contexts.get(item.scene_id, SceneContext()).objects):
             storyboard_candidates.apply_text(item.candidate, change)
         if change.story_id:
-            if change.story_id == item.candidate.id or (item.candidate.kind, change.story_id) in identities:
-                item.story_id = change.story_id
-                if item.reason_code not in ('updated', 'image_changed'):
-                    item.reason_code = None
-            else:
-                item.story_id = None
-                item.reason_code = 'identity_unconfirmed'
+            # 暂存时已按草稿和类型校验，恢复时只依赖本成员的有效批次。
+            item.story_id = change.story_id
+            if item.reason_code not in ('updated', 'image_changed'):
+                item.reason_code = None
         if change.reference_changed:
             item.asset_id, item.image_file_id = change.asset_id, change.image_file_id
             if change.asset_id and images.get((item.candidate.kind, change.asset_id)) != change.image_file_id:
@@ -145,7 +140,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     if row.revision != body.revision or not decisions.keys() <= items.keys():
         raise HTTPException(409, '对象已变化，请重新核对')
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
-    identities = {(item.candidate.kind, item.story_id) for item in review.items if item.adopted}
+    identities = storyboard_candidates.story_ids(review.items)
     identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
     contexts = dict(row.contexts or {})
     affected = set()
