@@ -105,7 +105,6 @@ try {
       assert.ok(await cards.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)))
     }
     const initialWidth = page.viewportSize().width
-    const firstCard = await cards.first().boundingBox()
     const firstTitle = cards.first().getByRole('heading', { name: '第 1 场 · 场景0' })
     assert.ok(await firstTitle.isVisible())
     const source = cards.first().getByRole('button', { name: '查看原文' })
@@ -156,9 +155,8 @@ try {
     await button('清除筛选').click()
     assert.equal(await groups.locator('button[aria-current]').count(), 5)
     await groups.getByRole('button', { name: /男医生/ }).click()
-    assert.deepEqual(await cards.first().boundingBox(), firstCard)
-    assert.equal(await cards.count(), 1)
-    await page.getByRole('article', { name: '场景2 · 男医生' }).waitFor()
+    assert.equal(await cards.count(), 0)
+    await page.getByRole('heading', { name: '男医生 / 第 3 场 · 场景2' }).waitFor()
     assert.deepEqual((await send(review)).items, before.items)
     await button('关闭').click()
     await groups.waitFor({ state: 'hidden' })
@@ -194,10 +192,9 @@ try {
     assert.match(names[3], /道具/)
     assert.ok(names.every(name => !name.includes('已确认身份') && !name.includes('待核对')))
     await groups.locator('button[aria-current]').nth(1).click()
-    await page.getByRole('article', { name: '场景1 · 阿青' }).waitFor()
-    assert.equal(await cards.count(), 1)
-    assert.equal(await cards.getByRole('checkbox').count(), 0)
-    assert.equal(await cards.getByRole('button', { name: '查看原文' }).count(), 0)
+    await page.getByRole('heading', { name: '阿青 / 第 2 场 · 场景1' }).waitFor()
+    assert.equal(await cards.count(), 0)
+    assert.equal(await page.getByRole('region', { name: '对象详情' }).getByRole('checkbox').count(), 0)
     await button('关闭').click()
   }
   for (const mode of ['本场选择', '本场详情', '全场', '放弃首场']) {

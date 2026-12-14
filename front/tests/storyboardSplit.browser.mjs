@@ -74,7 +74,8 @@ try {
   const move = async () => {
     await button('场景0 · 男人的更多操作').click()
     await page.getByRole('menuitem', { name: '移出此组' }).click({ timeout: 4000 })
-    await button('修改故事身份名称').click()
+    await button('分组操作').click()
+    await page.getByRole('menuitem', { name: '修改故事身份名称' }).click()
     const field = page.getByRole('textbox', { name: '故事身份名称' })
     await field.fill('林舟')
     await field.press('Enter')
@@ -145,7 +146,7 @@ try {
   await choose('护士')
   assert.ok(await button('确认合并').isDisabled())
   await button('定位场景1 · 护士').click()
-  await page.getByRole('article', { name: '场景1 · 护士' }).waitFor()
+  await page.getByRole('heading', { name: /护士 .*场景1/ }).waitFor()
   assert.deepEqual((await send(review)).items, unmerged)
   const combine = async () => {
     await open()

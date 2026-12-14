@@ -5461,6 +5461,7 @@
   "故事身份": "Story identity",
   "故事身份名称": "Story identity name",
   "选用本场称呼": "Use a scene name",
+  "分组操作": "Group actions",
   "修改故事身份名称": "Rename story identity",
   "本场的{{name}}已采用该身份": "{{name}} already uses this identity in this scene",
   "定位{{name}}": "Locate {{name}}",

@@ -434,6 +434,8 @@
 }
 .storyboard-groups .ant-btn[aria-current=true] { background: var(--app-selected, #e4edfb); color: var(--app-accent, #245fc5); }
 .storyboard-groups .anticon { width: 36px; height: 36px; justify-content: center; font-size: 18px; }
+.storyboard-single-image { position: absolute; inset-inline-start: 36px; top: 10px; z-index: 1; padding: 0; background: none; border: 0; cursor: zoom-in; }
+.storyboard-single-image img { object-fit: contain; }
 .storyboard-object-group { position: relative; padding-left: 28px; }
 .storyboard-groups .storyboard-group-toggle {
   position: absolute;
@@ -471,6 +473,7 @@
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
   .storyboard-object-group { padding-left: 0; }
+  .storyboard-single-image { inset-inline-start: 8px; }
   .storyboard-groups :is(.storyboard-group-toggle, .storyboard-group-child) { display: none; }
   .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
   .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }

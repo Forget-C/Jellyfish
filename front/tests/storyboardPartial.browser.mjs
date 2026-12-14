@@ -150,7 +150,7 @@ try {
   assert.equal(await page.getByRole('article').count(), 3)
   await button('清除筛选').click()
   await parents.filter({ hasText: '小李' }).click()
-  await button('全选本组').click()
+  await page.getByLabel('选择场景0 · 小李').check()
   await search.fill('无匹配')
   await button('筛选外 3').waitFor()
   await button('确认采用（3）').click()
@@ -172,7 +172,7 @@ try {
   assert.equal((await send(review)).items.find(row => row.scene_id === 's2').adopted, true)
   await page.setViewportSize({ width: 1440, height: 900 })
   const remove = async (index, action) => {
-    await button('场景' + index + ' · 小张的更多操作').click()
+    await button('场景' + index + ' · 小张的更多操作').or(button('分组操作')).click()
     await page.getByRole('menuitem', { name: action, exact: true }).click({ timeout: 3000 })
   }
   const prior = await send(review)
@@ -187,7 +187,7 @@ try {
   await button('确认移除').click()
   await page.getByText('已采用 2 · 未采用 2').waitFor()
   await page.reload()
-  await page.getByRole('article', { name: '场景3 · 小张' }).waitFor()
+  await page.getByRole('heading', { name: /第 4 场 · 场景3/ }).waitFor()
   assert.doesNotMatch(await nav.locator('[aria-current=true]').innerText(), /待核对/)
   assert.deepEqual((await send(review)).items.find(row => row.scene_id === 's3'), prior.items.find(row => row.scene_id === 's3'))
   await parents.filter({ hasText: '首见第 1 场' }).click()
