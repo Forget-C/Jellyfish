@@ -1,6 +1,7 @@
 import { compareName, objectGroups, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
+import { CandidateMove } from './CandidateMove'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
@@ -561,12 +562,24 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         <Radio.Button value={false}>{uiText("全部 {{length}}", { length: total })}</Radio.Button>
         <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pendingCount })}</Radio.Button>
       </Radio.Group>
+  type Group = typeof allGroups[number]
+  const moveButton = (item: CrossSceneItem, group: Group) => {
+    if (mobile || blocked || item.adopted || previous(item) || item.read_only) return null
+    return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
+      name={name} scenes={draft.scenes} disabled={disabled || !!adjustment || !!source || !!splitting}
+      locate={clear} move={target => void stage([item], () => candidates.save([[item, {
+        story_id: target.story_id || id(target),
+      }]]), () => {
+        setComparison(undefined)
+        setMember(id(item))
+      })} />
+  }
   const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
       className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           const open = expanded.includes(group.key)
-          return <div key={group.key} className="storyboard-object-group">
+          return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
           {!mobile && group.members.length > 1 && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
             icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
@@ -593,6 +606,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               <small>{uiText(group.confirmed ? "已确认身份" : "名称分组")}</small>
             </span>
           </Button>
+          {group.members.length === 1 && moveButton(group.members[0], group)}
           {!mobile && open && group.members.length > 1 && group.members.map(item => {
             const reference = resource(asset(item))
             const file = reference?.main_image_file_id
@@ -614,6 +628,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                     {previous(item) && ' · ' + uiText("有更新")}</small>
                 </span>
               </Button>
+              {moveButton(item, group)}
             </div>
           })}
           </div>
