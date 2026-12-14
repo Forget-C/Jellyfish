@@ -642,13 +642,13 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 response = await client.get(path + '/cross-scene-objects', params=query)
                 return response.raise_for_status().json()['data']
 
-            def group_changes(snapshot):
-                members = [row for row in snapshot['items'] if row['candidate']['kind'] == 'character']
+            def group_changes(snapshot, kind='character'):
+                members = [row for row in snapshot['items'] if row['candidate']['kind'] == kind]
                 return {row['scene_id']: {'task_id': row['task_id'], 'items': {
                     row['candidate']['id']: {'story_id': members[0]['candidate']['id']}}} for row in members}
 
-            async def confirm_group(version, changes):
-                return await client.put(path + '/candidate-edits', params=query, headers=old, json={
+            async def confirm_group(version, changes, window=old):
+                return await client.put(path + '/candidate-edits', params=query, headers=window, json={
                     'revision': version, 'changes': changes})
 
             before = await group_review()
@@ -676,6 +676,59 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 if patch:
                     assert row['story_id'] == patch['story_id']
                 assert not row['adopted']
+
+            # 连续确认期间接管，迟到的旧窗口和回执重试均不能覆盖另一个分组的决定。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            opened = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
+            await extract(old)
+            await extract(old, 'b')
+            initial = await group_review()
+            initial_draft = await read()
+            people = group_changes(initial)
+            props = group_changes(initial, 'prop')
+            person = next(iter(people['a']['items']))
+            task_id = people['a']['task_id']
+            version = initial['revision']
+            uncheck = {'a': {'task_id': task_id, 'items': {person: {'selected': False}}}}
+            (await confirm_group(version, uncheck)).raise_for_status()
+            duplicate = await asyncio.gather(*(confirm_group(version, people) for _ in range(2)))
+            assert sorted(reply.status_code for reply in duplicate) == [200, 409]
+            assert (await read())['revision'] == version + 1
+            version += 1
+            take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+            fields = {'a': {'task_id': task_id, 'items': {person: {
+                'description': '新输入', 'reference_changed': True, 'asset_id': None}}}}
+            late, old_edit, latest_edit, group_save = await asyncio.gather(
+                confirm_group(version, props), confirm_group(version, uncheck),
+                confirm_group(version, fields, new), confirm_group(version, props, new))
+            assert late.status_code == old_edit.status_code == 409
+            assert sorted([latest_edit.status_code, group_save.status_code]) == [200, 409]
+            retry = fields if group_save.is_success else props
+            (await confirm_group(version + 1, retry, new)).raise_for_status()
+            assert (await confirm_group(version + 1, retry, new)).status_code == 409
+            restored = await read()
+            assert restored['revision'] == version + 2
+            assert restored['contexts'] == initial_draft['contexts']
+            assert restored['waiting_scene_ids'] == initial_draft['waiting_scene_ids']
+            retained = restored['candidate_edits']['a']['items'][person]
+            assert retained['selected'] is False and retained['description'] == '新输入' and retained['reference_changed']
+            before_adoption = await group_review()
+            decisions = {}
+            for row in before_adoption['items']:
+                obj = row['candidate']['id']
+                assignment = people if row['candidate']['kind'] == 'character' else props
+                assert not row['adopted'] and row['story_id'] == assignment[row['scene_id']]['items'][obj]['story_id']
+                if row['selected'] is not False:
+                    decisions[obj] = {'story_id': row['story_id'], 'task_id': row['task_id']}
+            assert len(decisions) == 3
+            payload = {'revision': restored['revision'], 'decisions': decisions}
+            for _ in range(2):
+                response = await client.post(path + '/cross-scene-objects', params=query, headers=new, json=payload)
+                assert response.raise_for_status().json()['data']['revision'] == restored['revision'] + 1
+            assert {row['candidate']['id'] for row in (await group_review())['items'] if row['adopted']} == set(decisions)
+            assert (await read())['candidate_edits']['a']['items'][person] == retained
 
             # 第二份草稿只采用一项，未选候选的暂存与正式采用争用同一修订。
             foreign_story = key
