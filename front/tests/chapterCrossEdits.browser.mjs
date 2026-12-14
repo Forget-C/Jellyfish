@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, output, browser, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-cross-edits-', port: 4986, apiPort: 8986, env: { CANVAS_TEST_CONTEXT: '1' },
 })
-const page = await device()
+const context = await browser.newContext()
+context.setDefaultTimeout(15000)
+await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+const page = await context.newPage()
 try {
   const project = 'canvas-project'
   const id = crypto.randomUUID()
@@ -115,16 +118,32 @@ try {
   await clearReference('甲组 · 阿霞')
   assert.equal(await marks.count(), 1)
   await selectObjectGroup(page, '小张')
+  await button('修改故事身份名称').click()
+  await page.getByLabel('故事身份名称', { exact: true }).fill('本机未提交称呼')
+  const tab = await context.newPage()
+  await tab.goto(page.url())
+  await tab.getByRole('button', { name: '接管编辑' }).waitFor()
+  await tab.close()
   const other = await device()
   await other.goto(page.url())
   await other.getByRole('button', { name: '接管编辑', exact: true }).click()
   await button('接管编辑').waitFor()
+  await selectObjectGroup(other, '老李')
+  const remote = other.getByLabel('选择甲组 · 老李')
+  await other.getByRole('article', { name: '甲组 · 老李' }).getByRole('img', { name: '已有角色' }).waitFor()
+  assert.ok(await remote.isChecked())
   const writes = []
   page.on('request', request => {
     if (request.method() !== 'GET' && request.url().includes('/storyboard-drafts/') && !request.url().includes('/editor')) writes.push(request.url())
   })
   await search.fill('老李')
   assert.ok(await li.isDisabled())
+  const persisted = other.waitForResponse(response => response.url().includes('/candidate-edits?'))
+  await remote.uncheck()
+  assert.ok((await persisted).ok())
+  await other.reload()
+  await selectObjectGroup(other, '老李')
+  assert.ok(!await remote.isChecked())
   assert.equal(await page.getByRole('article').count(), 1)
   await button('返回').click()
   await button('全场对象管理').click()
@@ -134,6 +153,7 @@ try {
   await search.fill('小张')
   await button('核对未保存输入').click()
   await page.getByText(/小张.*已有角色/).last().waitFor()
+  await page.getByText(/本机未提交称呼/).last().waitFor({ timeout: 3000 })
   await button('核对未保存输入').click()
   assert.deepEqual(writes, [])
   let taken = false
@@ -146,14 +166,29 @@ try {
     failed = true
     return route.abort()
   })
+  const releaseReview = Promise.withResolvers()
+  await page.route('**/cross-scene-objects?*', async route => {
+    await releaseReview.promise
+    await route.continue()
+  }, { times: 1 })
   await button('接管编辑').click()
   await other.getByRole('button', { name: '接管编辑', exact: true }).waitFor()
   await button('接管编辑').waitFor({ state: 'hidden' })
   await button('选用').waitFor()
+  const lockedBeforeReview = await button('选用').isDisabled()
+  releaseReview.resolve()
+  assert.ok(lockedBeforeReview)
+  await page.getByRole('button', { name: '选用', exact: true, disabled: false }).waitFor()
   assert.ok(failed)
   assert.equal(await search.inputValue(), '小张')
   assert.equal(await stage.count(), 0)
   assert.deepEqual((await send(path + query)).contexts.group.objects, state.contexts.group.objects)
+  await search.fill('老李')
+  assert.equal(await li.isChecked(), false)
+  const restored = page.waitForResponse(response => response.url().includes('/candidate-edits?'))
+  await li.check()
+  assert.ok((await restored).ok())
+  await search.fill('小张')
   const changeReference = name => chooseMemberReference(page, '甲组 · 小张', name)
   assert.equal(await page.getByRole('article', { name: '甲组 · 小张' }).getByRole('checkbox').count(), 0)
   await changeReference('已有角色')
