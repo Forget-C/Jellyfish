@@ -307,7 +307,6 @@ try {
   await send(control, { group_members: ['小张', '老李'], group_description: '更新候选' })
   await extract(['b'])
   await page.reload()
-  await button('全场对象管理').click()
   await button('定位乙组 · 小张').click()
   const removeUpdate = async () => {
     const entry = page.getByRole('article', { name: '乙组 · 小张' }).getByText('小张', { exact: true })
