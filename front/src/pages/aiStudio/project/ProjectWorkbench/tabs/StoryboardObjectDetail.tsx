@@ -69,7 +69,7 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
     other.kind === item.kind && (other.story_id || other.id) === identity)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && (!candidateText || !name.trim())) || assetId !== (item.asset_id ?? null)
+  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
       identity, span && sourceSlice(adding ? raw : draft.raw_text, span)].filter(Boolean).join('\n'))
@@ -211,13 +211,13 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
       </Radio.Group>
     </div>}
     <label>{uiText("本场名称")}
-      <Input status={!name.trim() && name ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
+      <Input status={!name.trim() && (name || candidateText) ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
         onChange={event => {
           setName(event.target.value)
           candidateText?.change({ name: event.target.value, description })
         }} />
     </label>
-    {!!name && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
+    {(!!name || !!candidateText) && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
       <Input.TextArea autoSize={{ minRows: 3 }} maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
         onChange={event => {

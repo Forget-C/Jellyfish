@@ -5,7 +5,7 @@ import { useUiText } from '../../../../../uiText'
 import type { useCandidateEdits } from '../../../directing/useCandidateEdits'
 
 type Text = { name: string; description: string }
-type Pending = { row: CrossSceneItem; text: Text }
+type Pending = { row: CrossSceneItem; text: Text; failed?: boolean }
 
 export type CandidateTextEditor = {
   initial?: Text
@@ -23,7 +23,6 @@ export function useCandidateText(save: ReturnType<typeof useCandidateEdits>['sav
   const [pending, setPending] = useState<Record<string, Pending>>({})
   const [due, setDue] = useState(false)
   const [writing, setWriting] = useState(false)
-  const [failed, setFailed] = useState(false)
   const sending = useRef(false)
   const timer = useRef<number>()
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -31,36 +30,49 @@ export function useCandidateText(save: ReturnType<typeof useCandidateEdits>['sav
     clearTimeout(timer.current)
     setDue(true)
   }
+  const valid = (item: Pending) => !!item.text.name.trim() && !item.failed
   useEffect(() => {
     if (!due || sending.current || writing || blocked) return
     setDue(false)
-    const entries = Object.values(pending)
+    const entries = Object.values(pending).filter(valid)
     if (!entries.length) return
     sending.current = true
     setWriting(true)
-    void save(entries.map(({ row, text }) => [row, text])).then(({ data }) => {
+    void save(entries.map(({ row, text }) => [row, { name: text.name.trim(), description: text.description.trim() }])).then(({ data }) => {
       if (!data) throw new Error(uiText("草稿保存失败"))
-      setFailed(false)
       onUpdate(data)
-      setPending(current => Object.fromEntries(Object.entries(current).filter(([id, item]) => pending[id] !== item)))
+      setPending(current => Object.fromEntries(Object.entries(current).filter(([id, item]) => !valid(item) || pending[id] !== item)))
     }).catch(error => {
-      setFailed(true)
+      setPending(current => Object.fromEntries(Object.entries(current).map(([id, item]) =>
+        [id, valid(item) && pending[id] === item ? { ...item, failed: true } : item])))
       onError(apiErrorMessage(error))
     }).finally(() => { sending.current = false; setWriting(false) })
   }, [due, writing, blocked, pending, save, onUpdate, onError, uiText])
 
-  const busy = writing || (!failed && !!Object.keys(pending).length)
+  const unsaved = Object.values(pending)
+  const busy = writing || unsaved.some(valid)
+  const failed = unsaved.filter(item => item.failed).length
+  const invalid = unsaved.filter(item => !item.text.name.trim())
+  const retry = async () => {
+    onError('')
+    setPending(current => Object.fromEntries(Object.entries(current).map(([id, item]) =>
+      [id, item.failed ? { ...item, failed: false } : item])))
+    flush()
+    return true
+  }
   const editor = (row: CrossSceneItem): CandidateTextEditor => ({
     initial: pending[key(row)]?.text,
     busy,
     flush,
     change: text => {
-      if (!text.name.trim()) return
-      setFailed(false)
-      setPending(current => ({ ...current, [key(row)]: { row, text: { name: text.name.trim(), description: text.description.trim() } } }))
+      setPending(current => ({ ...current, [key(row)]: { row, text } }))
       clearTimeout(timer.current)
       timer.current = window.setTimeout(flush, 800)
     },
   })
-  return { busy, failed, editor, flush, discard: () => { setFailed(false); setPending({}) } }
+  const problem = (row: CrossSceneItem) => {
+    const item = pending[key(row)]
+    return item && !valid(item)
+  }
+  return { busy, failed, invalid, problem, editor, flush, retry, discard: () => setPending({}) }
 }

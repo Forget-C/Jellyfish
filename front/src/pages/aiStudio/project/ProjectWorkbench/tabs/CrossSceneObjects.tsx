@@ -370,7 +370,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const adoptedChanges = !!adjustment || edits.length > 0
   const submission = [...edits, ...additions]
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
-  const unavailableDraft = detailDirty || text.busy || text.failed || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
+  const unavailableDraft = detailDirty || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
   const configureReferences = <Button disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
     {uiText("批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
@@ -457,13 +457,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     finally { setSaving(false) }
   }
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving || text.busy, dirty: !browsing && (text.failed || !!failedStage || !!modified.length),
-    retry: failedStage?.retry, waitOnExit: text.busy || staging === 'pending',
-    feedback: text.failed || failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
+    name: uiText("全场对象管理"), busy: saving || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
+    saveBlockedReason: text.invalid.length ? uiText("请填写本场名称") : undefined,
+    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: text.busy || staging === 'pending',
+    feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
+      : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
     discard: () => { text.discard(); setStories({}); setAssets({}); setAdjustment(undefined); setFailedStage(undefined) },
     save: () => save(edits, false),
-    exitLabels: failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
+    exitLabels: text.failed || failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
       : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("保存修改"), description: uiText("保存已采用对象的修改后继续？不会采用已选候选。") },
@@ -674,6 +676,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               </small>
             </span>
             <span>
+              {group.members.some(text.problem) && <small>{uiText("待修正")}</small>}
               {group.members.some(row => modified.includes(row) || failedStage?.keys.includes(id(row))) && <small>{uiText("未保存修改")}</small>}
               {group === outside && <small>{uiText("筛选外")}</small>}
               {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
@@ -698,7 +701,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                 <span>
                   <strong>{item.candidate.name}</strong>
                   <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
-                    {previous(item) && ' · ' + uiText("有更新")}</small>
+                    {previous(item) && ' · ' + uiText("有更新")}
+                    {text.problem(item) && ' · ' + uiText("待修正")}</small>
                 </span>
               </Button>
               {moveButton(item, group)}
@@ -724,6 +728,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     </div>}
     {gallery}
     {actions && createPortal(<>
+      {!!text.invalid.length && !browsing && <Button onClick={() => openDetail(text.invalid[0].row)}>{uiText("定位")}</Button>}
       {multiple && !browsing && !detail && <StoryboardMenu menu={{ items: [
         { key: 'all', label: uiText("全选可采用对象"), disabled: !ready.length, onClick: () => setAdoption(ready, true) },
         { key: 'none', label: uiText("取消全部选择"), disabled: !additions.length, onClick: () => setAdoption(additions, false) },
