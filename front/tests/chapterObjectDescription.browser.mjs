@@ -352,7 +352,7 @@ try {
   assert.equal(moved.contexts.a.objects[0].asset_id, 'costume-character')
   assert.equal(moved.contexts.a.objects[0].description, '甲组服装')
   assert.equal(moved.object_review_states.a, 'pending')
-  await button('核对更新').click()
+  await detail.getByText('新描述 · 新披肩').waitFor()
   await useNew.check()
   await saveOnly()
   await useNew.waitFor({ state: 'hidden' })
