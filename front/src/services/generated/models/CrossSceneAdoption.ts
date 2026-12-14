@@ -2,8 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StoryAdjustment } from './StoryAdjustment';
 export type CrossSceneAdoption = {
     revision: number;
     safe_only?: boolean;
     decisions: Record<string, any>;
+    adjustment?: (StoryAdjustment | null);
 };

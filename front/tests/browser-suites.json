@@ -43,6 +43,7 @@
     "storyboard-link": { "file": "storyboardLink.browser.mjs", "ports": [4872, 8872], "timeoutMs": 90000 },
     "storyboard-single-identity": { "file": "storyboardSingleIdentity.browser.mjs", "ports": [4976, 8976], "timeoutMs": 90000 },
     "storyboard-partial": { "file": "storyboardPartial.browser.mjs", "ports": [4871, 8871], "timeoutMs": 90000 },
+    "storyboard-split": { "file": "storyboardSplit.browser.mjs", "ports": [4989, 8989], "timeoutMs": 90000 },
     "storyboard-independent": { "file": "storyboardIndependent.browser.mjs", "ports": [4977, 8977], "timeoutMs": 90000 },
     "storyboard-identity": { "file": "storyboardIdentity.browser.mjs", "ports": [4814, 8814], "timeoutMs": 90000 },
     "storyboard-suggestions": { "file": "storyboardSuggestions.browser.mjs", "ports": [4808, 8808], "timeoutMs": 90000 },
