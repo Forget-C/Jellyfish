@@ -82,6 +82,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     members: CrossSceneItem[]; options: AssetSummary[]; notice?: string
     mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
   }>()
+  const readingPositions = useRef(new Map<string, number>())
   const editing = useRef<{ item: CrossSceneItem; input: string }[]>([])
   const [replaced, setReplaced] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -1104,7 +1105,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
-    {detail ? <StoryboardObjectDetail key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
+    {detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {mobile && current && moveButton(detail, current)}
           {detailActions}

@@ -93,6 +93,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     && draft.runs?.every(run => run.review_status === 'passed')
   const [objectChanged, setObjectChanged] = useState(false)
   const [object, setObject] = useState<ReferenceTarget>()
+  const readingPositions = useRef(new Map<string, number>())
   const lastCard = useRef<CardPosition>()
   const addedCard = useRef<string>()
   const selected = draft.scenes.filter(scene => scene.selected !== false)
@@ -680,7 +681,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </div>
     {referencePanel}
     {object && <WorkspaceScrollPanel>
-      <StoryboardObjectDetail key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
+      <StoryboardObjectDetail readingPositions={readingPositions.current} key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
         busy={busy} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject}
         onSaved={data => {
           if (object.adding) {
