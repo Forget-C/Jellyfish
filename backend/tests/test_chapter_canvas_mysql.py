@@ -846,6 +846,34 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert latest['story_names'][targets[second]] == label + '道具'
             assert latest['contexts']['b'] == final['contexts']['b']
             assert latest['candidate_edits'] == final['candidate_edits']
+            # 重提后，普通部分采用和显式核对争用修订。重放保留原文，不覆盖其他更新。
+            another = await extract(new)
+            overview = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert {row['candidate']['id'] for row in overview['items'] if row['reason_code'] == 'updated'} == {first, second}
+            original_text = next(obj for obj in latest['contexts']['a']['objects'] if obj['id'] == first)
+            decision = {'task_id': another, 'story_id': targets[first], 'review_update': True,
+                        'name': original_text['name'], 'description': original_text['description']}
+            addition = {'task_id': other_batch, 'story_id': source}
+
+            async def resolve(version, choices):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                    'revision': version, 'decisions': choices})
+
+            version = overview['revision']
+            kept, added = await asyncio.gather(resolve(version, {first: decision}), resolve(version, {source: addition}))
+            assert sorted([kept.status_code, added.status_code]) == [200, 409]
+            intermediate = await read()
+            if kept.is_success:
+                assert intermediate['candidate_edits']['b']['items'][source]['selected'] is False
+                (await resolve(intermediate['revision'], {source: addition})).raise_for_status()
+            else:
+                assert intermediate['contexts']['a']['objects'] == latest['contexts']['a']['objects']
+                (await resolve(intermediate['revision'], {first: decision})).raise_for_status()
+            resolved = await read()
+            assert resolved['contexts']['a']['objects'] == latest['contexts']['a']['objects']
+            assert resolved['runs'] == latest['runs']
+            remaining = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            assert [row['candidate']['id'] for row in remaining['items'] if row['reason_code'] == 'updated'] == [second]
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
