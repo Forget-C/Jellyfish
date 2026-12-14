@@ -26,7 +26,8 @@ try {
     const id = crypto.randomUUID()
     const path = chapters + '/grouping/storyboard-drafts/' + id
     const query = '?project_id=canvas-project'
-    const parts = ['甲组。Ａｌｅｘ１。Alex2。林医生。', '乙组。alex1。医生。', '甲组。ALEX1。男医生。']
+    const longName = '穿着雨衣手持旧式照相机站在候车室门口的陌生人'
+    const parts = ['甲组。Ａｌｅｘ１。Alex2。' + longName + '。', '乙组。alex1。医生。', '甲组。ALEX1。男医生。']
     const text = parts.join('')
     let end = 0
     await send(chapters, { id: 'grouping', project_id: 'canvas-project', index: 1, title: '分组', raw_text: text })
@@ -45,10 +46,15 @@ try {
     }
     assert.equal(before.items.length, 7)
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + id + '&step=configure')
-    await button('全场对象管理').click()
+    const entry = button('全场对象管理')
+    await entry.getByText('1', { exact: true }).waitFor({ timeout: 5000 })
+    await entry.click()
     const groups = page.getByRole('navigation', { name: '对象分组' })
     await page.getByText('已采用 0 · 未采用 7').waitFor()
     assert.equal(await groups.getByRole('button').count(), 5)
+    await page.getByText('待核对 1', { exact: true }).click()
+    assert.equal(await groups.getByRole('button').count(), 1)
+    await page.getByText('全部 5', { exact: true }).click()
     const first = groups.getByRole('button').first()
     assert.match(await first.innerText(), /Ａｌｅｘ１/)
     assert.match(await first.innerText(), /3 场/)
@@ -61,6 +67,14 @@ try {
     assert.equal((await cards.first().boundingBox()).x - frame.x - frame.width, 16)
     assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
       ['场景0 · Ａｌｅｘ１', '场景1 · alex1', '场景2 · ALEX1'])
+    const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+    await search.fill('旧式照相机')
+    assert.equal(await groups.getByRole('button').count(), 1)
+    await groups.getByText(longName, { exact: true }).waitFor()
+    await search.fill('没有这个人')
+    await page.getByText('没有匹配的对象').waitFor()
+    await button('清除筛选').click()
+    assert.equal(await groups.getByRole('button').count(), 5)
     await groups.getByRole('button', { name: /男医生/ }).click()
     assert.equal(await cards.count(), 1)
     await page.getByRole('article', { name: '场景2 · 男医生' }).waitFor()
@@ -84,6 +98,7 @@ try {
     await button('全场对象管理').click()
     await page.getByText('已采用 4 · 未采用 0').waitFor()
     assert.equal(await groups.getByRole('button').count(), 4)
+    await page.getByText('待核对 0', { exact: true }).waitFor()
     assert.equal(await groups.getByRole('img').count(), 0)
     const names = await groups.getByRole('button').allInnerTexts()
     assert.match(names[0], /人物.*首见第 1 场/)
@@ -125,6 +140,21 @@ try {
     if (mode === '全场' || mode === '放弃首场') {
       await button('全场对象管理').click()
       await page.getByLabel('选择场景1 · 林医生').waitFor()
+      if (mode === '全场') {
+        const before = await send(review)
+        const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+        await search.fill('林医生')
+        for (const [label, option] of [['全部类型', '人物'], ['所属场次', '场景1'], ['处理状态', '待采用']]) {
+          await page.getByLabel(label, { exact: true }).click()
+          await page.getByText(option, { exact: true }).last().click()
+        }
+        assert.equal(await page.getByRole('article').count(), 3)
+        assert.equal(await page.getByText('匹配筛选', { exact: true }).count(), 1)
+        await page.getByRole('article', { name: '场景1 · 林医生' }).getByText('匹配筛选').waitFor()
+        assert.deepEqual(await send(review), before)
+        await button('清除筛选').click()
+        assert.equal(await page.getByText('匹配筛选', { exact: true }).count(), 0)
+      }
       assert.ok(await button('确认采用（1）').isEnabled(), mode)
       await button('确认采用（1）').click()
       await page.getByText(mode === '全场' ? '已采用 1 · 未采用 2' : '已采用 1 · 未采用 1').waitFor()
