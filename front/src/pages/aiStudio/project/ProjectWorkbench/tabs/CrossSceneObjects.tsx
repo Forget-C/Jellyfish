@@ -17,6 +17,15 @@ import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
+type Browse = {
+  search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean; selectedOnly?: boolean
+  member?: string; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
+}
+
+function readBrowse(key: string): Browse {
+  try { return JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch { return {} }
+}
+
 type Props = {
   blocked: boolean; browsing: boolean; retain: (input: string) => void
   projectId: string; chapterId: string; draft: DraftRead
@@ -99,7 +108,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
-  const [selectedOnly, setSelectedOnly] = useState(false)
+  const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
+  const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
+  const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
@@ -116,15 +127,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [switching, setSwitching] = useState(false)
   const switchButton = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (!mobile) setSwitching(false) }, [mobile])
-  const [expanded, setExpanded] = useState<string[]>([])
+  const [expanded, setExpanded] = useState<string[]>(saved.expanded ?? [])
   const [failed, setFailed] = useState<string[]>([])
-  const [member, setMember] = useState(focusId)
+  const [member, setMember] = useState(focusId ?? saved.member)
   const [conflicts, setConflicts] = useState<string[]>([])
-  const [search, setSearch] = useState('')
-  const [kind, setKind] = useState('')
-  const [scene, setScene] = useState('')
-  const [pendingOnly, setPendingOnly] = useState(false)
-  const [status, setStatus] = useState('')
+  const [search, setSearch] = useState(saved.search ?? '')
+  const [kind, setKind] = useState(saved.kind ?? '')
+  const [scene, setScene] = useState(saved.scene ?? '')
+  const [pendingOnly, setPendingOnly] = useState(!!saved.pendingOnly)
+  const [status, setStatus] = useState(saved.status ?? '')
   const [batch, setBatch] = useState<{
     group: string; mode: 'choose' | 'reuse' | 'clear'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
   }>()
@@ -167,12 +178,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing, retain])
   const [detail, setDetail] = useState<CrossSceneItem>()
-  const initialFocus = useRef(focusId)
-  useEffect(() => {
-    if (detail || review?.revision !== draft.revision || !initialFocus.current) return
-    document.getElementById('cross-object-' + initialFocus.current)?.focus()
-    initialFocus.current = undefined
-  }, [review, detail, draft.revision])
+  const initialFocus = useRef(focusId ?? saved.member)
+  const list = useRef<HTMLElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const anchor = useRef(saved)
+  const restored = useRef(false)
+  const rememberTop = (area: string, top: number) => {
+    if (!restored.current || detail) return
+    try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
+  }
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
@@ -250,7 +264,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const retainedGroup = previousOrder?.active && filtered.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
   const groups = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
-  const current = groups.find(group => group.members.some(item => id(item) === active)) ?? groups[0]
+  const missing = !!active && !items.some(row => id(row) === active)
+  const fallback = missing && (groups.find(group => group.key === anchor.current.group) ??
+    groups[Math.min(anchor.current.groupIndex ?? 0, groups.length - 1)])
+  const current = groups.find(group => group.members.some(item => id(item) === active)) || fallback || groups[0]
   const nextPending = groups.slice(groups.indexOf(current) + 1).find(group => group.pending) ??
     pending.find(group => group !== current)
   useLayoutEffect(() => {
@@ -267,6 +284,33 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const comparing = comparison?.comparing
   const configuring = comparing ? [] : comparison?.staged ?? []
   const groupMembers = current?.members ?? []
+  useLayoutEffect(() => {
+    if (detail || review?.revision !== draft.revision) return
+    const index = groupMembers.findIndex(row => id(row) === active)
+    const memberIndex = index >= 0 ? index : missing ? Math.min(anchor.current.memberIndex ?? 0, groupMembers.length - 1) : 0
+    const target = groupMembers[memberIndex]
+    const key = target && id(target)
+    const first = !restored.current
+    if (first && !focusId) {
+      try {
+        if (list.current) list.current.scrollTop = Number(localStorage.getItem(browseKey + ':list')) || 0
+        if (panel.current) panel.current.scrollTop = Number(localStorage.getItem(browseKey + ':panel')) || 0
+      } catch { /* 使用默认位置。 */ }
+    }
+    restored.current = true
+    if (initialFocus.current || missing) {
+      const card = key && document.getElementById('cross-object-' + key)
+      if (!switching) {
+        if (card) card.focus({ preventScroll: first && !focusId && !missing })
+        else (list.current ?? switchButton.current)?.focus()
+      }
+      initialFocus.current = undefined
+      if (missing) setMember(key)
+    }
+    anchor.current = { search, kind, scene, status, pendingOnly, selectedOnly, expanded,
+      member: key, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
+    try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
+  })
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
     !imageConflict(row) && !(id(row) in stories)
   const source = link && groupMembers.find(row => id(row) === id(link.source) &&
@@ -613,7 +657,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         <Radio.Button value={false}>{uiText("全部 {{length}}", { length: filtered.length })}</Radio.Button>
         <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pending.length })}</Radio.Button>
       </Radio.Group>
-  const navigation = <nav className="storyboard-groups" aria-label={uiText("对象分组")}>
+  const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
+      className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           const open = expanded.includes(group.key)
@@ -833,7 +878,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     </>}
     <div className="storyboard-progress">
       {!mobile && navigation}
-    <WorkspaceScrollPanel className="storyboard-cross-scene">
+    <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
+      className="storyboard-cross-scene">
     {detail ? <StoryboardObjectDetail target={{ item: { ...detail.candidate, asset_id: detail.asset_id,
       image_file_id: detail.image_file_id, story_id: detail.story_id }, saved: false, review: detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
@@ -940,7 +986,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
       const heading = sceneHeading(item)
-      return <article key={value} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
+      return <article key={value} onFocusCapture={() => setMember(value)} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
           {canSplit && splitting ? <Checkbox disabled={locked || value in stories}
             aria-label={uiText("拆分{{name}}", { name: name(item) })} checked={splitting.includes(value)}
