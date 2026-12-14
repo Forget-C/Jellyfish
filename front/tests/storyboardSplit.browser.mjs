@@ -1,4 +1,4 @@
-import { selectObjectGroup } from './storyboardObjectMenu.mjs'
+import { chooseMemberReference, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,8 +10,10 @@ const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 const page = await device({ viewport: { width: 1440, height: 900 } })
 try {
+  let editor
+  page.on('request', request => { editor = request.headers()['x-storyboard-window'] || editor })
   const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data })
+    const response = await page.request.fetch(url, { method, data, headers: editor ? { 'X-Storyboard-Window': editor } : {} })
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data
   }
@@ -91,6 +93,83 @@ try {
   assert.ok(!(await page.getByRole('region', { name: '场次成员' }).innerText()).includes(story_id))
   assert.deepEqual(after, [moved[0], { ...moved[1], story_id }, { ...moved[2], story_id }, moved[3]])
   assert.match(await groups.filter({ hasText: '男人' }).innerText(), /已确认身份/)
+  // 同场的另一身份、异类对象均不可合并，且提供冲突定位。
+  for (const [object_kind, object_name] of [['character', '护士'], ['prop', '病历']]) {
+    const key = crypto.randomUUID()
+    await send(path + '/context' + query, { revision: (await send(path + query)).revision, scene_id: 's1', scope: 'object',
+      object_id: key, object_action: 'add', object_name, object_kind, choices: { [key]: null } }, 'PUT')
+  }
+  await page.reload()
+  const initial = await send(path + query)
+  const unmerged = (await send(review)).items
+  for (const conflict of unmerged.filter(row => ['护士', '病历'].includes(row.candidate.name))) {
+    await assert.rejects(send(review, { revision: initial.revision, decisions: {}, adjustment: {
+      source_id: story_id, target_id: conflict.story_id,
+      member_ids: [after[1].candidate.id, after[2].candidate.id],
+    } }), /不能合并|不能重复采用/)
+  }
+  const dialog = page.getByRole('dialog', { name: '合并到其他对象' })
+  const open = async () => {
+    await selectObjectGroup(page, '林医生')
+    await button('合并到其他对象').click({ timeout: 5000 })
+    assert.ok(await button('确认合并').isDisabled())
+    assert.match(await dialog.innerText(), /场景1 · 林医生/)
+    assert.match(await dialog.innerText(), /场景2 · 爸爸/)
+  }
+  const choose = async name => {
+    await dialog.getByLabel('选择保留身份').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: name }).click()
+  }
+  await open()
+  await choose('病历')
+  assert.ok(await button('确认合并').isDisabled())
+  await choose('护士')
+  assert.ok(await button('确认合并').isDisabled())
+  await button('定位场景1 · 护士').click()
+  await page.getByRole('article', { name: '场景1 · 护士' }).waitFor()
+  assert.deepEqual((await send(review)).items, unmerged)
+  const combine = async () => {
+    await open()
+    await choose('林舟')
+    assert.match(await dialog.innerText(), /场景0 · 男人/)
+    await button('确认合并').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await page.getByRole('article').count(), 3)
+    await button('修改故事身份名称').click()
+    const field = page.getByRole('textbox', { name: '故事身份名称' })
+    await field.fill('林大夫')
+    await field.press('Enter')
+    await groups.filter({ hasText: '林大夫' }).waitFor()
+    assert.deepEqual((await send(path + query)).story_names, initial.story_names)
+  }
+  await combine()
+  await button('取消调整').click()
+  await page.reload()
+  assert.deepEqual((await send(review)).items, unmerged)
+  await combine()
+  await selectObjectGroup(page, '男人')
+  await chooseMemberReference(page, '场景3 · 小林', '已有角色')
+  const selection = page.waitForResponse(response => response.url().includes('/candidate-edits'))
+  await page.getByRole('checkbox', { name: '选择场景3 · 小林' }).check()
+  assert.ok((await selection).ok())
+  const staged = (await send(review)).items
+  const unrelated = staged.find(row => row.scene_id === 's3')
+  assert.equal(unrelated.image_file_id, 'object-browser-image')
+  assert.ok(unrelated.selected && !unrelated.adopted)
+  assert.deepEqual((await send(path + query)).story_names, initial.story_names)
+  await button('保存选项').press('Enter')
+  await page.getByRole('menuitem', { name: '仅保存修改' }).press('Enter')
+  await button('取消调整').waitFor({ state: 'hidden' })
+  await page.reload()
+  await selectObjectGroup(page, '林大夫')
+  assert.equal(await page.getByRole('article').count(), 3)
+  const kept = moved[0].story_id
+  const final = await send(path + query)
+  assert.equal(final.story_names[kept], '林大夫')
+  assert.ok(!(story_id in final.story_names))
+  assert.deepEqual(final.contexts, initial.contexts)
+  assert.deepEqual((await send(review)).items, staged.map(row =>
+    row.story_id === story_id ? { ...row, story_id: kept } : row))
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error
