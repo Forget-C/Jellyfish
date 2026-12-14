@@ -21,7 +21,7 @@ export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopt
 
 /** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
 export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
-  adjustment?: StoryAdjustment) {
+  adjustment?: StoryAdjustment, stories: Record<string, string> = {}) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
@@ -31,9 +31,10 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const confirmed = row.adopted || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
     const moved = adjustment && (adjustment.member_ids.includes(id) || adjustment.target_id === row.story_id)
-    const name = moved ? adjustment?.name || row.candidate.name : (confirmed && draft.story_names?.[row.story_id || id]) || row.candidate.name
+    const target = stories[id] ?? row.story_id ?? id
+    const name = moved ? adjustment?.name || row.candidate.name : (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const story = moved ? adjustment?.target_id : row.story_id || id
+    const story = moved ? adjustment?.target_id : target
     const key = moved && !story ? 'split' : confirmed ? 'story:' + kind + ':' + story : 'name:' + label
     let group = groups.get(key)
     if (!group) {
@@ -55,6 +56,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
 type NavigationProps = {
   projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
   focusId?: string; detail?: CrossSceneItem; adjustment?: StoryAdjustment; additions: CrossSceneItem[]
+  stories: Record<string, string>
   needsReview: (item: CrossSceneItem) => boolean
   state: (item: CrossSceneItem) => string
 }
@@ -62,7 +64,7 @@ type NavigationProps = {
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, adjustment, additions, needsReview, state }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, adjustment, additions, stories, needsReview, state }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
@@ -89,11 +91,11 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
   const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, draft.story_names?.[item.story_id || id(item)]]
+    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
       .some(value => value && compareName(value).includes(compareName(search))))
   const matches = new Set(visible)
   const filtering = selectedOnly || !!(kind || scene || status || search.trim())
-  const allGroups = objectGroups(items, draft, needsReview, adjustment)
+  const allGroups = objectGroups(items, draft, needsReview, adjustment, stories)
   // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
   const filter = JSON.stringify([kind, scene, status, search, pendingOnly, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
@@ -116,7 +118,10 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const active = member ?? previousOrder?.active
   const retainedGroup = previousOrder?.active && filtered.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
-  const groups = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
+  const matchesFilter = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
+  const outside = detail && allGroups.find(group => !matchesFilter.includes(group) &&
+    group.members.some(row => id(row) === id(detail)))
+  const groups = outside ? allGroups.filter(group => group === outside || matchesFilter.includes(group)) : matchesFilter
   const missing = !!active && !items.some(row => id(row) === active)
   const fallback = missing && (groups.find(group => group.key === anchor.current.group) ??
     groups[Math.min(anchor.current.groupIndex ?? 0, groups.length - 1)])
@@ -169,7 +174,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    allGroups, groups, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
+    allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,

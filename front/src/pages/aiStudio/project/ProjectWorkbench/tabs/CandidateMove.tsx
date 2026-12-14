@@ -67,7 +67,7 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
   </section>
   return <Popover placement="right" trigger="click" open={open} destroyOnHidden
     onOpenChange={value => { setSearch(''); setOpen(value) }} content={panel}>
-    <Button type="text" className="storyboard-move-trigger" icon={<SwapOutlined />} title={uiText("移动到分组")}
+    <Button type="text" className="storyboard-move-trigger" icon={<SwapOutlined aria-hidden />} title={uiText("移动到分组")}
       aria-label={uiText("移动到分组")} aria-description={name(item)} disabled={disabled} />
   </Popover>
 }

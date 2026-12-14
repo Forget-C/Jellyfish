@@ -5425,6 +5425,7 @@
   "所属场次": "Scene",
   "处理状态": "Review status",
   "已选 {{count}}": "Selected {{count}}",
+  "筛选外": "Outside filter",
   "筛选外 {{count}}": "Hidden {{count}}",
   "身份操作": "Identity actions",
   "同一身份": "Same identity",

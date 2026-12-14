@@ -126,6 +126,51 @@ try {
   await group(1).filter({ hasText: '林' }).click()
   await useReference('场景3 · 林医生', '已有角色')
   await check('object-browser-character')
+
+  const otherId = crypto.randomUUID()
+  const other = chapters + '/link/storyboard-drafts/' + otherId
+  let state = await send(other + query, body, 'PUT')
+  for (const [i, label] of ['甲医生', '乙医生', '丙医生', '林主任'].entries()) {
+    const key = crypto.randomUUID()
+    state = await send(other + '/context' + query, { revision: state.revision, scene_id: 's' + i, scope: 'object',
+      object_id: key, object_action: 'add', object_name: label, object_kind: 'character',
+      choices: { [key]: i === 3 ? 'object-browser-character' : null },
+      expected_images: i === 3 ? { [key]: 'object-browser-image' } : {},
+      story_ids: i === 3 ? { [key]: state.contexts.s0.objects[0].id } : {} }, 'PUT')
+  }
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=link&draft=' + otherId + '&step=configure')
+  await button('全场对象管理').click()
+  await filter.fill('甲医生')
+  await button('展开成员').click()
+  await button('定位场景3 · 林主任').click()
+  const moveHead = async label => {
+    await groups.getByRole('button', { name: '移动到分组' }).and(page.locator('[aria-description="场景3 · 林主任"]')).click({ timeout: 3000 })
+    await page.getByRole('region', { name: '移动「林主任」到分组' }).getByRole('button', { name: new RegExp(label) }).click()
+    await page.getByRole('heading', { name: label + ' / 第 4 场 · 场景3' }).waitFor({ timeout: 3000 })
+  }
+  await moveHead('乙医生')
+  await groups.getByText('筛选外', { exact: true }).waitFor()
+  await moveHead('甲医生')
+  assert.equal(await groups.getByText('未保存修改').count(), 0)
+  await moveHead('乙医生')
+  await moveHead('丙医生')
+  assert.deepEqual((await send(other + query)).contexts, state.contexts)
+  await page.getByRole('heading', { name: /丙医生/ }).getByRole('button').click()
+  assert.equal(await filter.inputValue(), '甲医生')
+  const saved = page.waitForResponse(r => r.url().includes('/cross-scene-objects?') && r.request().method() === 'POST')
+  await button('保存修改').click()
+  assert.ok((await saved).ok())
+  const { contexts } = await send(other + query)
+  assert.deepEqual(contexts.s3.objects, [{ ...state.contexts.s3.objects[0], story_id: state.contexts.s2.objects[0].id }])
+  assert.deepEqual(contexts.s1, state.contexts.s1)
+  await page.reload()
+  await button('清除筛选').click()
+  await button('定位场景3 · 林主任').click()
+  await moveHead('甲医生')
+  await button('返回').click()
+  await button('放弃修改').click()
+  await button('全场对象管理').waitFor()
+  assert.deepEqual((await send(other + query)).contexts, contexts)
 } finally {
   await cleanup()
 }

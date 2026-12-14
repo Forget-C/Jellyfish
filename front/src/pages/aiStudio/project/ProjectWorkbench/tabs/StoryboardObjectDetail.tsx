@@ -169,7 +169,7 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
       {groupHeading ? <h3>
-        <Button type="link" autoFocus disabled={saving} onClick={() => leave(back)}>{groupHeading.name}</Button>
+        <Button type="link" autoFocus disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>
         {' / '}{groupHeading.scene}
       </h3> : <>
         <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
