@@ -121,8 +121,22 @@ try {
     await page.getByText('新描述 · ' + value, { exact: true }).waitFor()
     assert.ok(await page.getByRole('checkbox', { name: '小张', exact: true }).isDisabled())
     await button('返回分镜配置').click()
+    const images = studio + '/entities/character/object-browser-character/images'
+    const image = images + '/' + (await send(images)).items[0].id
+    if (value === '蓝色外套') await send(image, { file_id: 'costume-image' }, 'PATCH')
     await button('全场对象管理').click()
-    assert.ok(await page.getByLabel('选择乙组 · 小张').isDisabled())
+    await page.getByText('已采用 2 · 未采用 1', { exact: true }).waitFor({ timeout: 3500 })
+    const updating = card('乙组 · 小张')
+    assert.equal(await updating.count(), 1)
+    await updating.getByText('已采用', { exact: true }).waitFor()
+    await updating.getByText('有更新', { exact: true }).waitFor()
+    assert.equal(await updating.getByRole('checkbox').count(), 0)
+    await page.getByText('待核对 1', { exact: true }).waitFor()
+    if (value === '蓝色外套') {
+      await updating.getByText('参考图已变化').waitFor()
+      await send(image, { file_id: 'object-browser-image' }, 'PATCH')
+    }
+    assert.deepEqual((await read()).contexts.b.objects, changed.contexts.b.objects)
     await button('核对更新').click({ timeout: 4000 })
     await page.getByRole('navigation', { name: '对象分组' }).waitFor()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
