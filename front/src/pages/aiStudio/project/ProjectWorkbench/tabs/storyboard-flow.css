@@ -491,7 +491,9 @@
 @media (max-width: 660px) {
   .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
 }
-.storyboard-summary { display: flex; align-items: center; margin-bottom: 8px; }
+.storyboard-summary-heading { display: flex; gap: 12px; align-items: center; min-height: 36px; margin-bottom: 8px; }
+.storyboard-summary-heading strong { display: block; max-width: min(28cqw, 200px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-summary { display: flex; align-items: center; flex: 1; min-width: 56px; }
 .storyboard-summary-list { display: grid; max-height: 40dvh; overflow-y: auto; gap: 4px; }
 .storyboard-summary-item { display: flex; align-items: center; width: 176px; min-width: 0; }
 .storyboard-summary-item > button:first-child, .storyboard-gallery-trigger {

@@ -19,7 +19,7 @@ export function useReferencePreview(photo: Photo, heading: Heading) {
     if (current >= 0) setPreview({ slides, current, trigger })
   }
   const gallery = preview && <Image.PreviewGroup
-    items={preview.slides.map(slide => ({ src: slide.src, alt: slide.alt }))}
+    items={preview.slides.map(slide => ({ src: slide.src, alt: slide.alt, fetchPriority: "auto" }))}
     preview={{
       open: true, current: preview.current,
       onChange: current => setPreview({ ...preview, current }),
@@ -62,7 +62,7 @@ export function StoryboardReferenceSummary({ members, photo, heading, locate, pr
     return () => observer.disconnect()
   }, [count])
   if (!count) return null
-  const visible = width >= count * 176 ? count : Math.max(1, Math.floor((width - 56) / 176))
+  const visible = width >= count * 176 ? count : Math.max(0, Math.floor((width - 56) / 176))
   const entries = [...references.values()].map(({ asset, rows }) => {
     const scenes = new Set(rows.map(row => row.scene_id))
     return <div className="storyboard-summary-item" key={asset.id}>
