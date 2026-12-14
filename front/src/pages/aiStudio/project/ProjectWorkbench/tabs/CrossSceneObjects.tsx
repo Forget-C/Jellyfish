@@ -54,8 +54,11 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
         setExpired(stale)
         if (stale) return
         setReview(data)
-        select(data.items.filter(row => !row.read_only && !row.adopted &&
-          !row.reason_code && row.story_id && row.selected !== false).map(row => row.candidate.id))
+        // 其他场次完成提取时，保留当前正在核对的选择，不从草稿恢复待核对项。
+        select(current => data.items.filter(row => !row.read_only && !row.adopted &&
+          (editing.current.some(item => item.candidate.id === row.candidate.id)
+            ? current.includes(row.candidate.id)
+            : !row.reason_code && row.story_id && row.selected !== false)).map(row => row.candidate.id))
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
