@@ -11,6 +11,8 @@ function readBrowse(key: string): Browse {
   try { return JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch { return {} }
 }
 
+export const storyGroupKey = (kind: CrossSceneItem['candidate']['kind'], story: string) => 'story:' + kind + ':' + story
+
 const kindOrder = ['character', 'scene', 'prop']
 export const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
   .replace(/[A-Z]/g, value => value.toLowerCase())
@@ -34,7 +36,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const key = confirmed ? 'story:' + kind + ':' + target : 'name:' + label
+    const key = confirmed ? storyGroupKey(kind, target) : 'name:' + label
     let group = groups.get(key)
     if (!group) {
       group = { key, kind, name, confirmed, members: [], pending: false, label }
@@ -156,9 +158,9 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   })
   const groupMembers = current?.members ?? []
   // 已选视图只暂存浏览位置，采用勾选始终使用同一份数据。
-  const previousView = useRef<Browse & { listTop: number; panelTop: number }>()
+  const previousView = useRef<Browse & { listTop: number; panelTop: number; order: typeof order.current }>()
   const inspectSelection = () => {
-    previousView.current = { ...anchor.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 }
+    previousView.current = { ...anchor.current, order: order.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 }
     setSelectedOnly(true)
     setSearch('')
     setKind('')
@@ -170,6 +172,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const returnToObjects = () => {
     const previous = previousView.current
     if (!previous) return
+    order.current = previous.order
     setSearch(previous.search ?? '')
     setKind(previous.kind ?? '')
     setScene(previous.scene ?? '')
@@ -213,8 +216,9 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
         else if (!showingDetail) (list.current ?? switchButton.current)?.focus()
       }
       initialFocus.current = undefined
-      if (missing) setMember(key)
     }
+    // 筛选可能把当前组排除。后续核对和暂留以此时实际展示的成员为准。
+    if (key && index < 0 && member) setMember(key)
     if (selectedOnly) return
     if (previousView.current) {
       if (list.current) list.current.scrollTop = previousView.current.listTop

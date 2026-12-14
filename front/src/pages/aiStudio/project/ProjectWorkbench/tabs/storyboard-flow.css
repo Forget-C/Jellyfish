@@ -475,6 +475,7 @@
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-groups strong { font-size: 13px; font-weight: 500; }
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
+.storyboard-object-group > .storyboard-confirm-group small { display: none; }
 .storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { min-width: 5em; text-align: end; }
 .storyboard-object-group > .storyboard-confirm-group {
   position: absolute;
@@ -491,7 +492,9 @@
 .storyboard-object-group:is(:hover, :focus-within) > .storyboard-confirm-group { opacity: 1; }
 @media (hover: none) {
   .storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { visibility: hidden; }
-  .storyboard-object-group > .storyboard-confirm-group { opacity: 1; }
+  .storyboard-object-group > .storyboard-confirm-group { opacity: 1; flex-direction: column; gap: 0; }
+  .storyboard-object-group > .storyboard-confirm-group small { display: block; line-height: 16px; }
+  .storyboard-object-group:has(> .storyboard-confirm-group small) .storyboard-group-pending { min-width: 100px; }
 }
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
@@ -521,7 +524,13 @@
 }
 .storyboard-cross-filters {
   display: grid;
-  grid-template-columns: minmax(160px, 240px) minmax(100px, 120px) minmax(120px, 160px) minmax(100px, 120px) 28px;
+  --search-min: 160px;
+  --kind-min: 100px;
+  --scene-min: 120px;
+  --status-min: 100px;
+  --reset-size: 28px;
+  grid-template-columns: minmax(var(--search-min), 240px) minmax(var(--kind-min), 120px)
+    minmax(var(--scene-min), 160px) minmax(var(--status-min), 120px) var(--reset-size);
   gap: 8px;
   min-width: 0;
 }
@@ -545,10 +554,10 @@
 @media (min-width: 768px) and (pointer: fine) {
   #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select) { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
   #storyboard-config .storyboard-cross-toolbar .ant-btn { padding-inline: 8px; }
-  #storyboard-config .storyboard-cross-filters .ant-btn-icon-only { width: 28px; }
+  #storyboard-config .storyboard-cross-filters .ant-btn-icon-only { width: var(--reset-size); }
 }
 @media (max-width: 767px), (pointer: coarse) {
-  .storyboard-cross-filters { grid-template-columns: minmax(160px, 240px) minmax(100px, 120px) minmax(120px, 160px) minmax(100px, 120px) 36px; }
+  .storyboard-cross-filters { --reset-size: 36px; }
   .storyboard-cross-options .ant-select, .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select, .ant-btn-icon-only) { min-height: 36px; min-width: 36px; }
 }
 @media (max-width: 767px) {

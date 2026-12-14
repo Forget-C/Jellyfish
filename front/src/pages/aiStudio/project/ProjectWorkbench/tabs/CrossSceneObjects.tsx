@@ -1,4 +1,4 @@
-import { objectGroups, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
+import { objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, ArrowRightOutlined, ReloadOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
@@ -488,7 +488,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     sending.current = true
     setSaving(true)
     const apply = (data: DraftRead) => {
-      const next = 'story:' + group.kind + ':' + id(group.members[0])
+      const next = storyGroupKey(group.kind, id(group.members[0]))
       parents.add(next)
       setExpanded(open => open.map(key => key === group.key ? next : key))
       clearComparison(group.members)
@@ -755,7 +755,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const toolbar = useRef<HTMLDivElement>(null)
   const stats = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
-  const resetButton = useRef<HTMLButtonElement>(null)
+  const filterGrid = useRef<HTMLDivElement>(null)
   const [compactFilters, setCompactFilters] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
   useLayoutEffect(() => {
@@ -765,10 +765,16 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     }
     const bar = toolbar.current!
     const progress = stats.current!
-    // 左侧最小宽度由搜索、三个下拉框、重置和四个间距组成，右侧按实际文案测量。
+    // 收纳和展开都使用完整筛选栏的列宽，避免切换时按收纳后的尺寸反复展开。
     const measure = () => {
-      const minimum = 160 + 100 + 120 + 100 + (resetButton.current?.offsetWidth ?? 28) + 4 * 8
-      const compact = bar.clientWidth - progress.offsetWidth - 32 - 16 < minimum
+      const style = getComputedStyle(bar)
+      const grid = getComputedStyle(filterGrid.current!)
+      const widths = ['--search-min', '--kind-min', '--scene-min', '--status-min', '--reset-size']
+      const minimum = widths.reduce((sum, name) => sum + parseFloat(grid.getPropertyValue(name)), 0)
+        + (widths.length - 1) * parseFloat(grid.columnGap)
+      const available = bar.clientWidth - progress.offsetWidth - parseFloat(style.paddingLeft)
+        - parseFloat(style.paddingRight) - parseFloat(style.columnGap)
+      const compact = available < minimum
       setCompactFilters(compact)
       if (!compact) setShowFilters(false)
     }
@@ -788,7 +794,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
   </>
-  const filters = <div className="storyboard-cross-filters" data-compact={!mobile && compactFilters}>
+  const filters = <div ref={filterGrid} className="storyboard-cross-filters" data-compact={!mobile && compactFilters}>
       <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
         onChange={event => changeFilter(setSearch)(event.target.value)} />
       {!mobile && compactFilters ? <Popover trigger="click" placement="bottomLeft" destroyOnHidden
@@ -805,7 +811,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         </Button>
       </Popover> : selectors}
       <Tooltip title={uiText("重置筛选")}>
-        <Button ref={resetButton} type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
+        <Button type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
           disabled={!(kind || scene || status || search)} onClick={() => clear()} />
       </Tooltip>
     </div>
@@ -823,7 +829,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           if (detail) {
             if (single && (id(detail) === id(item) || target === current)) setDetail(single)
             if (id(detail) === id(item)) {
-              const key = 'story:' + item.candidate.kind + ':' + next
+              const key = storyGroupKey(item.candidate.kind, next)
               setExpanded(open => open.includes(key) ? open : [...open, key])
             }
           } else if (group === current) {
@@ -918,6 +924,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             ? entry.groupKey === group.key : entry.key === comparisonKey(group.members[0]))
           const quick = !blocked && !browsing && canConfirm(group)
           const confirmationFailed = feedback?.state === 'failed'
+          const actionLabel = uiText(!quick ? "去核对" : confirmationFailed ? "重试确认" : "确认分组")
           const hint = uiText("确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。",
             { count: group.members.length, kind: uiText(objectKinds[group.kind]) })
           return <div key={id(group.members[0])} tabIndex={-1} className="storyboard-object-group" data-active={group === current}>
@@ -931,6 +938,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             <img src={buildFileDownloadUrl(image.main_image_file_id!)} alt={image.name} width={36} height={36}
               onError={() => setFailed(current => [...current, image.main_image_file_id!])} />
           </button>}
+          <Tooltip trigger={['hover', 'focus']} title={group.name} placement="topLeft">
           <Button type="text" aria-current={group === current} data-overview={!detail || !!compact}
             disabled={saving} onClick={() => {
               setSwitching(false)
@@ -944,7 +952,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             }}>
             {image ? <span /> : <Icon aria-hidden />}
             <span>
-              <strong title={group.name}>{group.name}</strong>
+              <strong>{group.name}</strong>
               <small>{uiText(objectKinds[group.kind])} · {compact && !group.first
                 ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
                 : uiText("{{count}} 场", { count: group.count })}
@@ -959,16 +967,20 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
                 : group.pending && <small className="storyboard-group-pending">{confirmationFailed ? feedback.error === uiText("范围已变化") ? feedback.error : uiText("暂存失败") : uiText("待核对")}</small>}
             </span>
           </Button>
+          </Tooltip>
           {!mobile && group.pending && (!feedback || confirmationFailed) && <Tooltip
             title={!quick ? group.name : confirmationFailed ? feedback.error + ' · ' + hint : hint} trigger={['hover', 'focus']}>
-            <Button type="link" size="small" className="storyboard-confirm-group"
+            <Button type="link" size="small" className="storyboard-confirm-group" aria-label={actionLabel} aria-description={quick ? hint : undefined}
               disabled={quick ? !!failedStage || awaitingTakeover || (saving && !queued) || !!text.failed || !!text.invalid.length
                 : saving || !!splitting}
               onClick={event => {
                 if (!quick) return openReviewGroup(group)
                 event.currentTarget.closest<HTMLElement>('.storyboard-object-group')?.focus({ preventScroll: true })
                 enqueue(group)
-              }}>{uiText(!quick ? "去核对" : confirmationFailed ? "重试确认" : "确认分组")}</Button>
+              }}>
+              {actionLabel}
+              {quick && <small>{uiText("全组 {{count}} 个 · 仅预选", { count: group.members.length })}</small>}
+            </Button>
           </Tooltip>}
           {!mobile && group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
             items: actions,
