@@ -193,7 +193,8 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
   </section>
 }
 
-export function ObjectResourceControls({ projectId, item, assets, assetId, groupReferences, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+export function ObjectResourceControls({ emptyReference, projectId, item, assets, assetId, groupReferences, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+  emptyReference?: boolean
   groupReferences?: AssetSummary[]
   remove?: () => void
   compact?: boolean; expired?: boolean
@@ -277,15 +278,18 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, group
     label: uiText(same === 'failed' ? "重试同名查询" : "同名查询中"),
     disabled: same !== 'failed', onClick: () => setAttempt(value => value + 1),
   }
-  const actions: { label: string; disabled?: boolean; onClick: () => void }[] = asset && !asset.main_image_file_id ? [prepare, choose]
+  const choices: { label: string; disabled?: boolean; onClick: () => void }[] = asset && !asset.main_image_file_id ? [prepare, choose]
     : expired && asset ? [update, choose] : asset || assetId ? [choose]
     : typeof same !== 'boolean' || !assets ? [choose, lookup] : hasSame ? [match, choose] : [choose, create]
+  const actions: typeof choices = emptyReference ? [...choices.filter(action => action !== choose && action !== create), create] : choices
   const more = actions.slice(capacity)
   if (unpictured || assetId) more.push({
     label: uiText(unpictured ? "仅使用文字" : "清除关联"),
     onClick: () => unpictured ? setUnpictured(undefined) : void direct(),
   })
   return <>
+    {emptyReference && <Button className="storyboard-reference-frame" type="dashed" disabled={disabled}
+      onClick={choose.onClick}>{uiText("选用参考")}</Button>}
     {compact ? <>
       <div ref={controls} className="storyboard-resource-actions" data-unpictured={!!unpictured}>
         {actions.slice(0, capacity).map(action => <Button key={action.label} aria-label={action.label}
@@ -308,7 +312,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, group
         options={related.map(row => ({ label: row.name, value: row.id }))}
         onChange={value => onChoose(value ?? null, related.find(row => row.id === value))} />
       {hasSame && !asset && <Button disabled={disabled} onClick={match.onClick}>{match.label}</Button>}
-      <Button disabled={disabled} aria-label={choose.label} onClick={choose.onClick}>{choose.label}</Button>
+      {!emptyReference && <Button disabled={disabled} aria-label={choose.label} onClick={choose.onClick}>{choose.label}</Button>}
       <ResourceCreateButton kind={item.kind} projectId={projectId} projectUpload initialName={item.name}
         onCreate={() => setEditor({})} onCreated={attach}>
         <Button disabled={disabled}>{uiText("新建资源")}</Button>
