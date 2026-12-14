@@ -39,7 +39,7 @@ try {
     const edited = name === '慢速交付' || name === '保存失败'
     const staged = await request(path + '/candidate-edits' + query, 'PUT', { revision: draft.revision,
       changes: { [scene]: { task_id: item.task_id, items: { [item.candidate.id]: edited
-        ? { name: '雨中人', description: '暂存风衣' } : { selected: true } } } } })
+        ? { name: '雨中人', description: '暂存风衣', story_id: item.candidate.id, reference_changed: true } : { selected: true } } } } })
     if (name === '保存失败') await request(path + '/temporary-edits' + query, 'PUT', { revision: staged.revision,
       inputs: { version: 0, opinions: {}, descriptions: { [state.runs[0].task_id]: { 0: '暂存镜头' } } } })
     const address = origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id
@@ -51,6 +51,7 @@ try {
     const confirmation = page.getByRole('dialog', { name: '尚未采用的修改' })
     const confirm = async () => {
       await confirmation.getByRole('button', { name: (scene === 'other' ? '乙组' : '下雨') + ' · 雨中人' }).waitFor()
+      await confirmation.getByText('故事身份 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
       if (name === '保存失败') await confirmation.getByText('下雨 · 镜头 1').waitFor()
       await discard.click()
     }
@@ -152,17 +153,23 @@ try {
       await other.getByRole('button', { name: '返回', exact: true }).click()
       await other.getByRole('button', { name: /慢速交付/ }).first().waitFor()
     }
-    const submitted = page.waitForResponse(res => res.url().includes('/deliver?'))
-    await create.click()
     if (edited) {
+      await create.click()
       await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).waitFor({ timeout: 5000 })
+      await confirmation.getByText('故事身份 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
+      await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).click()
+      await page.getByRole('article', { name: '乙组 · 雨中人' }).and(page.locator(':focus')).waitFor()
+      assert.deepEqual((await request(path + query)).candidate_edits, staged.candidate_edits)
+      await page.getByRole('button', { name: '分镜生成', exact: true }).click()
+      await create.click()
       await confirmation.getByRole('button', { name: '返回处理' }).click()
       await page.getByRole('checkbox', { name: '雨中人', exact: true }).waitFor()
       await page.getByText('暂存风衣', { exact: true }).waitFor()
       await page.getByRole('button', { name: '返回分镜配置', exact: true }).click()
-      await create.click()
-      await confirm()
     }
+    const submitted = page.waitForResponse(res => res.url().includes('/deliver?'))
+    await create.click()
+    if (edited) await confirm()
     const response = await submitted
     assert.ok(response.ok(), await response.text())
     const canvas = '**/canvases/' + state.canvas_id
@@ -211,6 +218,8 @@ try {
     await page.getByRole('button', { name: /新建方案/ }).first().waitFor()
     await page.getByRole('link', { name, exact: true }).waitFor()
     assert.equal((await request(base + '/canvases' + query)).pagination.total, 2)
+    const saved = await request(studio + '/generation-canvases/' + state.canvas_id + query)
+    assert.doesNotMatch(JSON.stringify(saved.document), /雨中人|暂存风衣/)
     await page.goto(address + '&task=' + state.runs[0].task_id)
     await page.waitForURL(canvas)
   }

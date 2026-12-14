@@ -108,6 +108,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
+  const [awaitingTakeover, setAwaitingTakeover] = useState(false)
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
   const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
@@ -168,6 +169,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           setAdjustment(value => value?.member_ids.some(key => keys.has(key)) ? undefined : value)
         }
         setReview(data)
+        if (!browsing) setAwaitingTakeover(false)
         // 其他场次完成提取时，保留当前正在核对的选择，不从草稿恢复待核对项。
         select(current => data.items.filter(row => !row.read_only && !row.adopted &&
           (editing.current.some(({ item }) => item.candidate.id === row.candidate.id) && !keys.has(row.candidate.id)
@@ -228,6 +230,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   // 候选一次暂存成功后，才把已采用成员的本地修改交给正式保存。
   const attach = async (rows: CrossSceneItem[], reference?: AssetSummary) => {
+    if (unavailableDraft) return false
     if (reference && (!reference.main_image_file_id || rows.some(row => row.candidate.kind !== reference.kind))) return false
     const pendingRows = rows.filter(row => !row.adopted)
     const apply = () => {
@@ -393,6 +396,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const multiple = allGroups.filter(group => group.members.some(item => !item.adopted && !previous(item))).length > 1
   const groupReady = ready.filter(row => groupMembers.includes(row))
   const setAdoption = (rows: CrossSceneItem[], checked: boolean) => {
+    if (disabled) return
     const keys = new Set(rows.map(id))
     select(current => checked ? [...new Set([...current, ...keys])] : current.filter(key => !keys.has(key)))
     // 待核对项的临时勾选不覆盖草稿里的采用意愿。
@@ -436,26 +440,31 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     resource(asset(item))?.name ?? uiText("纯文字"),
   ].filter(Boolean).join(' · ') }))
   useEffect(() => { editing.current = inputs }, [inputs])
-  const retained = browsing && inputs.map(row => row.input).join('\n')
+  const unsavedName = naming && naming.value.trim() !== current?.name ? naming.value : undefined
+  const retained = browsing && [...inputs.map(row => row.input), unsavedName].filter(Boolean).join('\n')
   useEffect(() => {
     if (!browsing) return
+    setAwaitingTakeover(true)
     if (retained) {
       retain(retained)
       setStories({})
       setAdjustment(undefined)
       setAssets({})
     }
+    setNaming(undefined)
+    setSplitting(undefined)
     setBatch(undefined)
     setFailedStage(undefined)
     setMerge(undefined)
     setLink(undefined)
     setComparison(undefined)
-  }, [browsing, retained, retain])
+  }, [browsing, retained, retain, failedStage])
   // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
   const edits = modified.filter(row => row.adopted && (!adjusted.includes(row) || id(row) in assets))
   const adoptedChanges = !!adjustment || edits.length > 0
   const submission = [...edits, ...additions]
-  const unavailableDraft = !!detail || blocked || saving || review?.revision !== draft.revision
+  // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
+  const unavailableDraft = !!detail || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
   const discard = async (item: CrossSceneItem) => {
     if (disabled || item.read_only || previous(item) || modified.includes(item)) return
@@ -504,6 +513,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     })
   }
   const assign = (rows: CrossSceneItem[], target?: string) => {
+    if (disabled) return
     const pendingRows = rows.filter(row => !row.adopted)
     const changes = Object.fromEntries(rows.filter(row => row.adopted).map(item => [id(item), target ?? id(item)]))
     const apply = () => setStories(current => ({ ...current, ...changes }))
