@@ -9,7 +9,7 @@ const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const page = await device({ hasTouch: true, viewport: { width: 1440, height: 900 } })
   const send = async (url, data, method = data ? 'POST' : 'GET') => {
     const response = await page.request.fetch(url, { method, data })
     assert.ok(response.ok(), await response.text())
@@ -63,6 +63,8 @@ try {
   await page.getByText('第 3 场 · 场景2 · 小张 · 造型0').waitFor()
   await page.keyboard.press('ArrowRight')
   await page.getByText('第 4 场 · 场景3 · 小张 · 造型1').waitFor()
+  await page.locator('.ant-image-preview-switch-prev').tap()
+  await page.getByText('第 3 场 · 场景2 · 小张 · 造型0').waitFor()
   await page.keyboard.press('Escape')
   await summary.locator('button:focus').waitFor()
   assert.ok(await preview.evaluate(el => el === document.activeElement))

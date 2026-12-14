@@ -44,6 +44,8 @@ export function StoryboardReferenceSummary({ members, photo, heading, locate, pr
   const uiText = useUiText()
   const bar = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
+  const [expanded, setExpanded] = useState(false)
+  const [locations, setLocations] = useState<string>()
   const references = new Map<string, { asset: AssetSummary; rows: CrossSceneItem[] }>()
   for (const item of members) {
     const asset = photo(item)
@@ -68,16 +70,23 @@ export function StoryboardReferenceSummary({ members, photo, heading, locate, pr
         <img width={32} height={32} src={buildFileDownloadUrl(asset.main_image_file_id!)} alt="" />
         <span>{asset.name}</span>
       </button>
-      <Popover trigger="click" content={<div className="storyboard-summary-list">
-        {rows.map(row => <Button type="text" key={row.candidate.id} onClick={() => locate(row)}>{heading(row)}</Button>)}
-      </div>}>
+      <Popover trigger="click" open={locations === asset.id}
+        onOpenChange={open => setLocations(open ? asset.id : undefined)}
+        content={<div className="storyboard-summary-list">
+          {rows.map(row => <Button type="text" key={row.candidate.id} onClick={() => {
+            setExpanded(false)
+            setLocations(undefined)
+            locate(row)
+          }}>{heading(row)}</Button>)}
+        </div>}>
         <Button type="link" size="small">{uiText("{{count}} 场", { count: scenes.size })}</Button>
       </Popover>
     </div>
   })
   return <div role="region" ref={bar} aria-label={uiText("本组参考")} className="storyboard-summary">
     {entries.slice(0, visible)}
-    {visible < count && <Popover trigger="click" content={<div className="storyboard-summary-list">{entries.slice(visible)}</div>}>
+    {visible < count && <Popover trigger="click" open={expanded} onOpenChange={setExpanded}
+      content={<div className="storyboard-summary-list">{entries.slice(visible)}</div>}>
       <Button size="small">+{count - visible}</Button>
     </Popover>}
   </div>
