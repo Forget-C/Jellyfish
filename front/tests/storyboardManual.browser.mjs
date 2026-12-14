@@ -215,10 +215,26 @@ try {
   await request(long + '/context' + query, 'PUT', { revision: lin.revision, scope: 'object', scene_id: 'main',
     object_action: 'add', object_id: 'engineer', object_kind: 'character', object_name: '工程师', choices: { engineer: null },
     object_span: { start: 0, end: 2 } })
+  await page.setViewportSize({ width: 1920, height: 1080 })
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=reading&draft=' + draftId + '&step=configure&scene=main')
   await button('查看林渡详情').click()
   const reading = detail.getByRole('region', { name: '本场原文' })
   await reading.waitFor()
+  const checkLayout = async () => {
+    const frame = await detail.boundingBox()
+    const header = await detail.getByRole('toolbar').boundingBox()
+    const field = await description.boundingBox()
+    const original = await reading.boundingBox()
+    assert.equal(header.height, 56)
+    assert.equal(header.x - frame.x, 16)
+    assert.equal(original.x - frame.x, 16)
+    assert.ok(field.height >= 144 && original.height >= 160)
+    assert.ok(frame.y + frame.height >= 1030)
+    assert.ok(Math.abs(frame.y + frame.height - original.y - original.height - 16) < 1)
+    assert.ok(original.height > frame.height * 0.26 && original.height < frame.height * 0.46)
+    return frame.height
+  }
+  await checkLayout()
   assert.equal(await reading.textContent(), scene)
   const mark = reading.getByRole('mark')
   assert.equal(await mark.count(), 1)
@@ -242,6 +258,10 @@ try {
   await group('林渡').click()
   await detail.getByRole('heading', { name: /林渡/ }).waitFor()
   assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
+  const height = await checkLayout()
+  await description.fill('长描述'.repeat(600))
+  assert.equal(await checkLayout(), height)
+  await description.fill('')
   const readingTop = () => reading.evaluate(node => node.scrollTop)
   await reading.evaluate(node => { node.scrollTop = 480 })
   await description.fill('工位前')
