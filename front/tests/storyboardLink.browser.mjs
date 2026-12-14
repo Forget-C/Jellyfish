@@ -171,6 +171,39 @@ try {
   await button('放弃修改').click()
   await button('全场对象管理').waitFor()
   assert.deepEqual((await send(other + query)).contexts, contexts)
+
+  // 后出现的单成员作为目标，不能因原文顺序而被移入成员的名称覆盖。
+  const pairId = crypto.randomUUID()
+  const pair = chapters + '/link/storyboard-drafts/' + pairId
+  const seed = await send(pair + query, body, 'PUT')
+  await send(pair + '/object-batch' + query, { revision: seed.revision, request_id: crypto.randomUUID(),
+    targets: { s0: null, s3: null } })
+  const pairReview = pair + '/cross-scene-objects' + query
+  for (let i = 0; i < 80 && (await send(pairReview)).items.length !== 2; i++) await delay(150)
+  const extracted = await send(pairReview)
+  const [a, b] = extracted.items
+  await send(pair + '/candidate-edits' + query, { revision: extracted.revision, changes: {
+    s0: batch(a, { selected: false, reference_changed: true, asset_id: 'object-browser-character',
+      image_file_id: 'object-browser-image' }), s3: batch(b, { selected: false }) } }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=link&draft=' + pairId + '&step=configure')
+  await button('全场对象管理').click()
+  const moveA = groups.getByRole('button', { name: '移动到分组' }).and(page.locator('[aria-description="场景0 · 林舟"]'))
+  await moveA.click()
+  await page.getByRole('region', { name: '移动「林舟」到分组' }).getByRole('button', { name: /林医生/ }).click({ timeout: 3000 })
+  await groups.getByRole('button', { name: /林医生.*2 场/ }).waitFor({ timeout: 4000 })
+  await page.reload()
+  await button('展开成员').click()
+  assert.deepEqual((await send(pairReview)).items.map(row => row.story_id), [b.candidate.id, b.candidate.id])
+  await moveA.click()
+  await button('独立为新分组').click()
+  await groups.getByRole('button', { name: /林舟.*1 场/ }).waitFor()
+  await page.reload()
+  await groups.getByRole('button', { name: /林医生.*1 场/ }).waitFor()
+  const separated = (await send(pairReview)).items
+  assert.ok(separated.every(row => !row.adopted && row.selected === false))
+  assert.equal(separated[0].image_file_id, 'object-browser-image')
+  assert.notEqual(separated[0].story_id, separated[1].story_id)
+  assert.deepEqual(separated.map(row => row.candidate.name), ['林舟', '林医生'])
 } finally {
   await cleanup()
 }

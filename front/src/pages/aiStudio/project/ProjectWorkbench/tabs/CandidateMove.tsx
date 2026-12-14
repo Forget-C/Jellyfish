@@ -15,16 +15,18 @@ type Props = {
   scenes: DraftRead['scenes']
   disabled: boolean
   locate: (id: string) => void
-  move: (target: CrossSceneItem) => void
+  move: (target: Group) => void
+  separate?: () => void
 }
 
-export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, disabled, locate, move }: Props) {
+export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const label = uiText("移动「{{name}}」到分组", { name: item.candidate.name })
   const query = compareName(search)
-  const targets = open ? groups.filter(target => target !== group && target.kind === group.kind && target.confirmed)
+  const targets = open ? groups.filter(target => target !== group && target.kind === group.kind &&
+    (target.confirmed || (target.members.length === 1 && !target.members[0].read_only)))
     .flatMap(target => {
       const names = [target.name, ...target.members.map(row => row.candidate.name)].map(compareName)
       if (!names.some(value => value.includes(query))) return []
@@ -32,8 +34,8 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
       const conflict = target.members.find(row => row.scene_id === item.scene_id)
       const exact = names.includes(query || compareName(item.candidate.name))
       const suggested = item.candidate.suggested_story_id === (first.story_id || first.candidate.id)
-      const rank = conflict ? 2 : exact || suggested ? 0 : 1
-      return [{ target, first, conflict, rank, index: scenes.findIndex(scene => scene.id === first.scene_id) + 1 }]
+      const rank = conflict ? 3 : !target.confirmed ? 2 : exact || suggested ? 0 : 1
+      return [{ target, conflict, rank, index: scenes.findIndex(scene => scene.id === first.scene_id) + 1 }]
     }).sort((a, b) => a.rank - b.rank || a.index - b.index) : []
   const panel = <section aria-label={label} className="storyboard-move-panel">
     <strong>{label}</strong>
@@ -41,10 +43,10 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
       aria-label={uiText("搜索分组或本场称呼")} onChange={event => setSearch(event.target.value)} />
     <div className="storyboard-move-list">
       {!targets.length && <small>{uiText(query ? "没有匹配的对象" : "没有可用分组")}</small>}
-      {targets.map(({ target, first, conflict, index }) => <div key={target.key}>
+      {targets.map(({ target, conflict, index }) => <div key={target.key}>
         <Button type="text" disabled={disabled || !!conflict} onClick={() => {
           setOpen(false)
-          move(first)
+          move(target)
         }}>
           <Icon aria-hidden />
           <span><strong>{target.name}</strong>
@@ -63,6 +65,10 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
         </details>
       </div>)}
     </div>
+    {separate && <Button size="small" disabled={disabled} onClick={() => {
+      setOpen(false)
+      separate()
+    }}>{uiText("独立为新分组")}</Button>}
     <Button size="small" disabled={!search} onClick={() => setSearch('')}>{uiText("清除搜索")}</Button>
   </section>
   return <Popover placement="right" trigger="click" open={open} destroyOnHidden

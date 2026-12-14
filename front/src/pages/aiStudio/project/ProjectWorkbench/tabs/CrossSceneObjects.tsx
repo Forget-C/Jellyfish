@@ -484,18 +484,18 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const conflict = destination && (current.kind !== destination.kind ? destination.members[0]
     : combined.find((item, i) => combined.slice(0, i).some(other => item.scene_id === other.scene_id)))
   const unavailable = combined.find(row => row.read_only || previous(row) || id(row) in stories)
-  const adjust = async (rows: CrossSceneItem[], target?: typeof current) => {
-    if (disabled || !identity || adjustment || !rows.length) return
+  const adjust = async (rows: CrossSceneItem[], target?: typeof current, sourceGroup = current) => {
+    if (disabled || !sourceGroup?.confirmed || adjustment || !rows.length) return
     const focus = target?.members[0] ?? rows[0]
-    const change = { source_id: identity, member_ids: rows.map(id), name: target?.name ?? focus.candidate.name,
+    const change = { source_id: story(sourceGroup.members[0]), member_ids: rows.map(id), name: target?.name ?? focus.candidate.name,
       target_id: target ? focus.story_id || id(focus) : undefined }
-    const remaining = groupMembers.find(row => !rows.includes(row))
+    const remaining = sourceGroup.members.find(row => !rows.includes(row))
     if (target ? conflict || unavailable : !remaining) return
     const locate = () => {
       placeAfter(remaining, rows[0])
       setMerge(undefined)
       setSplitting(undefined)
-      setMember(id(focus))
+      if (!detail && sourceGroup === current) setMember(id(focus))
     }
     if ((target ? combined : rows).some(row => row.adopted)) {
       setAdjustment(change)
@@ -572,8 +572,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
       name={name} scenes={draft.scenes} disabled={saving || awaitingTakeover || !!failedStage || review?.revision !== draft.revision ||
         !!adjustment || !!source || !!splitting}
+      separate={group.confirmed ? group.members.length > 1 ? () => void adjust([item], undefined, group) : undefined
+        : () => void stage([item], () => candidates.save([[item, { story_id: id(item) }]]), () => setComparison({}))}
       locate={clear} move={target => {
-        const next = story(target)
+        const next = story(target.members[0])
         const follow = () => {
           setComparison({})
           if (detail) {
@@ -594,7 +596,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             return updated
           })
           follow()
-        } else void stage([item], () => candidates.save([[item, { story_id: next }]]), follow)
+        } else {
+          const moved = target.confirmed ? [item] : [item, target.members[0]]
+          void stage(moved, () => candidates.save(moved.map(row => [row, { story_id: next }])), follow)
+        }
       }} />
   }
   const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}

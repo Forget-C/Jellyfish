@@ -130,8 +130,12 @@ def save(row, draft, review, body: CandidateSave):
             occupied.add(slot)
     row.candidate_edits = edits
     if changed:
-        # 首次确认按原文顺序取名，之后本场称呼变化不改写故事身份名称。
+        # 首次比对以首位成员为目标，主动移入单成员时以指定的目标称呼命名。
         names = dict(draft.story_names)
+        for key, story in reassigned.items():
+            if story == key:
+                target = items[key]
+                names.setdefault(story, edits[target.scene_id]['items'][key].get('name') or target.candidate.name)
         for item in review.items:
             change = edits.get(item.scene_id, {}).get('items', {}).get(item.candidate.id, {})
             if story := change.get('story_id'):
