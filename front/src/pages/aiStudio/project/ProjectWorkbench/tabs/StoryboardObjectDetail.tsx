@@ -4,7 +4,7 @@ import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Modal, Radio, Select, Space } from 'antd'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -91,7 +91,7 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
   const [kind, setKind] = useState(target.item.kind)
   const [span, setSpan] = useState(target.item.span)
   const item = { ...target.item, kind }
-  const raw = adding ? sourceSlice(draft.raw_text, scene.span) : ''
+  const raw = useMemo(() => sourceSlice(draft.raw_text, scene.span), [draft.raw_text, scene.span])
   const previous = !saved ? draft.contexts?.[scene.id]?.objects?.find(obj => obj.id === item.id) : undefined
   const staged = !saved ? draft.candidate_edits?.[scene.id]?.items[item.id] : undefined
   const current = { name: staged?.name ?? previous?.name ?? item.name,
@@ -129,8 +129,8 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
   const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
-      identity, span && sourceSlice(adding ? raw : draft.raw_text, span)].filter(Boolean).join('\n'))
-  }, [retain, dirty, scene.title, kind, name, description, asset, assetId, identity, span, adding, raw, draft.raw_text, uiText])
+      identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
+  }, [retain, dirty, scene.title, kind, name, description, asset, assetId, identity, span, raw, uiText])
   const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
@@ -191,19 +191,7 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
       return false
     } finally { setBusy(false); setSaving(false) }
   }
-  const [reading, setReading] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [clipped, setClipped] = useState(false)
-  const excerpt = useRef<HTMLSpanElement>(null)
-  useLayoutEffect(() => {
-    const element = excerpt.current
-    if (!element || expanded) return
-    const observer = new ResizeObserver(() => setClipped(element.scrollHeight > element.clientHeight))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [expanded, item.excerpt])
   const source = useRef<HTMLTextAreaElement>(null)
-  const locateButton = useRef<HTMLButtonElement>(null)
   const link = () => {
     const input = source.current
     if (!input) return
@@ -214,15 +202,6 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
     }
     setError('')
     setSpan(selected)
-  }
-  const locate = () => {
-    if (!span) return
-    setReading(true)
-    requestAnimationFrame(() => {
-      const offset = (index: number) => Array.from(draft.raw_text).slice(0, scene.span.start + index).join('').replace(/\r\n?/g, '\n').length
-      source.current?.focus()
-      source.current?.setSelectionRange(offset(span.start), offset(span.end))
-    })
   }
   const disabled = candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
   const leave = useWorkspaceDraft({
@@ -363,20 +342,10 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
           <Button disabled={busy} onClick={() => setSpan(null)}>{uiText("取消选段")}</Button>
         </> : uiText("未关联原文")}
       </Space>
-    </> : !span ? <span>{uiText("未关联原文")}</span> : <Space wrap>
-      <span ref={excerpt} className={expanded ? undefined : "storyboard-source-excerpt"}>{uiText("原文依据")} · {item.excerpt}</span>
-      {clipped && <Button type="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {uiText(expanded ? "收起" : "展开全文")}
-      </Button>}
-      <Button type="link" ref={locateButton} onClick={locate}>{uiText("定位原文")}</Button>
-    </Space>}
-    {reading && <>
-      <textarea readOnly ref={source} rows={6} aria-label={uiText("对象依据原文")} value={draft.raw_text} />
-      <Button onClick={() => {
-        setReading(false)
-        locateButton.current?.focus()
-      }}>{uiText("收起原文")}</Button>
-    </>}
+    </> : <section className="storyboard-scene-reading">
+      <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</h4>
+      <div role="region" aria-label={uiText("本场原文")} tabIndex={0}>{raw}</div>
+    </section>}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
     {!groupHeading && !!related.length && <details open={!!duplicate}>
       <summary>{uiText("其他场次（{{count}}）", { count: related.length })}</summary>

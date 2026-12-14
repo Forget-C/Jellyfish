@@ -23,6 +23,7 @@
   "作为独立对象": "Keep as a separate object",
   "加入已有对象": "Join existing object",
   "搜索身份或本场称呼": "Search by identity or scene name",
+  "{{count}} 个对象待核对": "{{count}} objects to review",
   "已选 {{count}} 个对象": "{{count}} objects selected",
   "同一场次只能选择一个对象": "Select only one object per scene",
   "比对{{name}}": "Compare {{name}}",
