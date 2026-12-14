@@ -1,3 +1,4 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -97,15 +98,26 @@ try {
   const cross = button('全场对象管理')
   assert.ok((await cross.boundingBox()).y > (await button('添加对象').boundingBox()).y)
   await cross.click()
+  const groups = page.getByRole('navigation', { name: '对象分组' })
+  await groups.getByRole('button', { name: /青衣.*2 场.*已确认身份/ }).waitFor()
+  assert.equal(await groups.getByRole('img').count(), 0)
+  await selectObjectGroup(page, '青衣')
+  assert.equal(await page.getByRole('article').count(), 2)
+  await page.getByRole('article', { name: '第5场 · 阿同' }).waitFor()
   const selectPair = async () => {
+    await selectObjectGroup(page, '青衣')
     await page.getByLabel('选择第2场 · 青衣').check()
-    await page.getByLabel('选择第5场 · 阿同').last().check()
+    if (!await page.getByLabel('选择第5场 · 阿同').isVisible()) {
+      await groups.getByRole('button', { name: /阿同.*已确认身份/ }).click()
+    }
+    await page.getByLabel('选择第5场 · 阿同').check()
   }
   const qing = page.getByLabel('选择第2场 · 青衣')
   const shuang = page.getByLabel('选择第2场 · 小双')
   await qing.check()
   const topRow = page.getByRole('article').first()
   const y = (await topRow.boundingBox()).y
+  await selectObjectGroup(page, '小双')
   await shuang.check()
   assert.equal(await button('身份操作').count(), 1)
   assert.equal((await topRow.boundingBox()).y, y)
@@ -114,6 +126,7 @@ try {
   await button('身份操作').click()
   await shuang.uncheck()
   const envelope = page.getByLabel('选择第5场 · 信封')
+  await selectObjectGroup(page, '信封')
   await envelope.check()
   assert.equal(await button('身份操作').count(), 0)
   await envelope.uncheck()

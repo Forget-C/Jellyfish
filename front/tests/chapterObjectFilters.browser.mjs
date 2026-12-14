@@ -1,3 +1,4 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -157,16 +158,18 @@ try {
   const submit = globalButton('确认采用（18）')
   await submit.waitFor()
   const top = (await submit.boundingBox()).y
-  assert.equal(await cross.getByRole('article').count(), 20)
-  await cross.getByRole('article').last().scrollIntoViewIfNeeded()
+  const groups = cross.getByRole('navigation', { name: '对象分组' }).getByRole('button')
+  assert.equal(await groups.count(), 20)
+  assert.equal(await cross.getByRole('article').count(), 1)
+  await groups.last().scrollIntoViewIfNeeded()
   assert.equal((await submit.boundingBox()).y, top)
   for (const [label, value] of [['全部类型', '道具'], ['所属场次', '合影'], ['处理状态', '待采用']]) {
     await cross.getByLabel(label, { exact: true }).click()
     await page.getByText(value, { exact: true }).last().click()
   }
-  assert.equal(await cross.getByRole('article').count(), 15)
+  assert.equal(await groups.count(), 15)
   await cross.getByRole('button', { name: '筛选外 3' }).click()
-  assert.equal(await cross.getByRole('article').count(), 20)
+  assert.equal(await groups.count(), 20)
   await globalButton('返回').click()
   await entry.and(page.locator(':focus')).waitFor()
   assert.ok(Math.abs((await originCard.boundingBox()).y - before) < 3)
@@ -212,6 +215,7 @@ try {
   await originCard.focus()
   await entry.click()
   assert.ok(await globalButton('确认采用').isDisabled())
+  await selectObjectGroup(page, '道具11')
   await saved(() => page.getByLabel('选择合影 · 道具11').check())
   await globalButton('确认采用（1）').click()
   await page.getByText('已采用 6 · 未采用 14').waitFor()
