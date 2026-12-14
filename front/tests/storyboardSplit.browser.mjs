@@ -1,0 +1,97 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-split-', port: 4989, apiPort: 8989,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+})
+const page = await device({ viewport: { width: 1440, height: 900 } })
+try {
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const parts = ['甲组。男人。', '乙组。林医生。', '甲组。爸爸。', '乙组。小林。']
+  const text = parts.join('')
+  let end = 0
+  const scenes = parts.map((part, i) => ({ id: 's' + i, title: '场景' + i, selected: true,
+    span: { start: end, end: end += part.length } }))
+  const chapters = studio + '/chapters'
+  await send(chapters, { id: 'split', project_id: 'canvas-project', index: 0, title: '身份', raw_text: text })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const id = crypto.randomUUID()
+  const path = chapters + '/split/storyboard-drafts/' + id
+  const query = '?project_id=canvas-project'
+  const draft = await send(path + query, { revision: 0, stage: 'configure', scenes,
+    source_version: createHash('sha256').update(text).digest('hex') }, 'PUT')
+  await send(path + '/object-batch' + query, { revision: draft.revision, request_id: crypto.randomUUID(),
+    targets: { s0: null, s1: null, s2: null, s3: null } })
+  const review = path + '/cross-scene-objects' + query
+  let rows
+  for (let i = 0; i < 80; i++) {
+    rows = await send(review)
+    if (rows.items.length === 4) break
+    await delay(150)
+  }
+  assert.equal(rows.items.length, 4)
+  const first = rows.items[0].candidate.id
+  const linked = await send(path + '/candidate-edits' + query, { revision: rows.revision,
+    changes: Object.fromEntries(rows.items.map(row => [row.scene_id, { task_id: row.task_id,
+      items: { [row.candidate.id]: { story_id: first, selected: false } } }])) }, 'PUT')
+  const original = await send(review, { revision: linked.revision, decisions: {
+    [first]: { task_id: rows.items[0].task_id, story_id: first, asset_id: 'object-browser-character',
+      image_file_id: 'object-browser-image' },
+  } })
+  const before = (await send(review)).items
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=split&draft=' + id + '&step=configure')
+  await button('全场对象管理').click()
+  const groups = page.getByRole('navigation', { name: '对象分组' }).getByRole('button')
+  const move = async () => {
+    await button('场景0 · 男人的更多操作').click()
+    await page.getByRole('menuitem', { name: '移出此组' }).click({ timeout: 4000 })
+    await button('修改故事身份名称').click()
+    const field = page.getByRole('textbox', { name: '故事身份名称' })
+    await field.fill('林舟')
+    await field.press('Enter')
+    await groups.filter({ hasText: '林舟' }).waitFor()
+    assert.match(await groups.first().innerText(), /3 场/)
+    assert.match(await groups.nth(1).innerText(), /林舟/)
+  }
+  await move()
+  assert.deepEqual((await send(path + query)).story_names, original.story_names)
+  await button('取消调整').click()
+  assert.equal(await groups.count(), 1)
+  await move()
+  await button('保存修改').click()
+  await button('取消调整').waitFor({ state: 'hidden' })
+  await page.reload()
+  await selectObjectGroup(page, '男人')
+  const moved = (await send(review)).items
+  assert.notEqual(moved[0].story_id, first)
+  assert.deepEqual(moved, [{ ...before[0], story_id: moved[0].story_id }, ...before.slice(1)])
+  assert.equal((await send(path + query)).story_names[moved[0].story_id], '林舟')
+  await button('选择拆分成员').click()
+  for (const name of ['场景1 · 林医生', '场景2 · 爸爸']) {
+    await page.getByRole('checkbox', { name: '拆分' + name }).check()
+  }
+  const saved = page.waitForResponse(response => response.url().includes('/cross-scene-objects') && response.request().method() === 'POST')
+  await button('拆分为新组').click()
+  assert.ok((await saved).ok())
+  await groups.filter({ hasText: '林医生' }).waitFor()
+  await page.reload()
+  await selectObjectGroup(page, '林医生')
+  assert.equal(await page.getByRole('article').count(), 2)
+  const after = (await send(review)).items
+  const story_id = after[1].story_id
+  assert.ok(story_id && story_id !== first && story_id !== moved[0].story_id)
+  assert.ok(!(await page.getByRole('region', { name: '场次成员' }).innerText()).includes(story_id))
+  assert.deepEqual(after, [moved[0], { ...moved[1], story_id }, { ...moved[2], story_id }, moved[3]])
+  assert.match(await groups.filter({ hasText: '男人' }).innerText(), /已确认身份/)
+} catch (error) {
+  console.error(await page.locator('body').innerText())
+  throw error
+} finally { await cleanup() }
