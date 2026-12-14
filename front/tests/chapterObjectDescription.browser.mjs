@@ -134,6 +134,23 @@ try {
     await page.getByText('待核对 1', { exact: true }).waitFor()
     if (value === '蓝色外套') {
       await updating.getByText('参考图已变化').waitFor()
+      const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+      await search.fill('小张')
+      await page.getByText('待核对 1', { exact: true }).waitFor()
+      const next = button('下一个待核对')
+      const focused = async (scene, label) => {
+        await next.click({ timeout: 3000 })
+        await detail.getByRole('heading', { name: scene }).waitFor()
+        await detail.getByRole('region', { name: label, exact: true }).and(page.locator(':focus')).waitFor({ timeout: 3000 })
+      }
+      await focused(/甲组/, '项目参考')
+      await focused(/乙组/, '核对更新')
+      await focused(/乙组/, '项目参考')
+      await focused(/甲组/, '项目参考')
+      await focused(/乙组/, '核对更新')
+      assert.equal(await page.getByRole('button', { name: '确认为同一对象' }).count(), 0)
+      await detail.getByRole('heading').getByRole('button').click()
+      await search.fill('')
       await send(image, { file_id: 'object-browser-image' }, 'PATCH')
     }
     assert.deepEqual((await read()).contexts.b.objects, changed.contexts.b.objects)
@@ -174,6 +191,7 @@ try {
   }
   await saveOnly()
   await keep.waitFor({ state: 'hidden' })
+  assert.equal(await button('下一个待核对').count(), 0)
   assert.equal(await name.inputValue(), '小张替身')
   await button('返回').click()
   await page.getByRole('tab', { name: '待采用 1' }).waitFor()
