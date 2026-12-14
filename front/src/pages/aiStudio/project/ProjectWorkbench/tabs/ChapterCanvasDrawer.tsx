@@ -53,7 +53,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     if (!draftId) readingDraft.current = undefined
   }, [draftId])
   const detailBack = useRef<() => void>()
-  const { transition: leave } = useWorkspaceDraftStatus()
+  const { transition: leave, feedback, retry } = useWorkspaceDraftStatus()
   const destination = useRef<string>()
   const restore = useRef<string>()
   const object = useRef<string>()
@@ -210,11 +210,11 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       object.current = target ?? (scene === view?.scene ? params.get('member') ?? undefined : undefined)
       openDraft(draftId, 'configure', undefined, false, scene, true, object.current)
     }
-    const closeCross = () => {
+    const closeCross = () => leave(() => {
       object.current = undefined
       restore.current = 'storyboard-cross-trigger'
       openDraft(draftId, 'configure', undefined, true, view?.scene)
-    }
+    })
     const chooseStep = (target: string) => {
       if (target !== step) go(target)
       else if (detailBack.current) detailBack.current()
@@ -250,11 +250,12 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       titleExtra={view && <>
         {autosave.heading}
         <span role="status" className="storyboard-status">
-          {details ? <Popover key={status} trigger="click" placement="bottomRight" content={
+          {view.cross && !editor.readOnly && feedback ? <span>{feedback}</span> : details ? <Popover key={status} trigger="click" placement="bottomRight" content={
             <div className="storyboard-status-details">{editor.notice}{autosave.feedback}{temporary.feedback}</div>
           }>
             <Button type="link" aria-label={status}>{status}</Button>
           </Popover> : status}
+          {view.cross && !editor.readOnly && retry && <Button type="link" onClick={() => void retry()}>{uiText("重试暂存")}</Button>}
           {retained && <Popover trigger="click" content={<div className="storyboard-status-details" style={{ whiteSpace: 'pre-wrap' }}>{retained}</div>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}

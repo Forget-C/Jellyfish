@@ -5,14 +5,29 @@ import { Alert, Button, Modal, Space } from 'antd'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { flushSync } from 'react-dom'
 
-type Draft = { exitLabels?: { title: string; cancel: string; confirm: string; description: string }; name: string; dirty: boolean; busy?: boolean; saveWarning?: string; saveBlockedReason?: string; preserveOnStageChange?: boolean; save?: () => Promise<boolean>; discard: () => void }
-type Transition = { action: () => void; cancel?: () => void }
+type Draft = {
+  feedback?: string
+  retry?: () => Promise<boolean>
+  waitOnExit?: boolean
+  exitLabels?: { save?: string; title: string; cancel: string; confirm: string; description: string }
+  name: string
+  dirty: boolean
+  busy?: boolean
+  saveWarning?: string
+  saveBlockedReason?: string
+  preserveOnStageChange?: boolean
+  save?: () => Promise<boolean>
+  discard: () => void
+}
+type Transition = { wait?: boolean; action: () => void; cancel?: () => void }
 type DraftContext = {
   register: (id: string, draft: MutableRefObject<Draft>) => () => void
   changed: () => void
   request: (transition: Transition) => void
   busy: boolean
   pendingNavigation: boolean
+  feedback?: string
+  retry?: () => Promise<boolean>
   dirtyNames: string[]
 }
 const Context = createContext<DraftContext | null>(null)
@@ -35,7 +50,10 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
   const busyDrafts = useCallback(() => [...drafts.current.values()].filter(draft => draft.current.busy), [])
   const request = useCallback((transition: Transition) => {
     if (!dirtyDrafts().length && !busyDrafts().length) transition.action()
-    else { setError(''); setPending(transition) }
+    else {
+      setError('')
+      setPending({ ...transition, wait: busyDrafts().some(draft => draft.current.waitOnExit) })
+    }
   }, [dirtyDrafts, busyDrafts])
   const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
     if (historyAction === 'REPLACE' && currentLocation.pathname === nextLocation.pathname && nextLocation.state?.directingContextSync) return false
@@ -62,6 +80,11 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
     try {
       for (const draft of dirtyDrafts()) {
         if (save) {
+          // 暂存重试成功后，按最新编辑状态决定继续离开或核对尚未保存的正式修改。
+          if (draft.current.retry) {
+            if (await draft.current.retry()) setPending({ ...pending, wait: true })
+            return
+          }
           if (!await draft.current.save?.()) { setError(uiText("{{name}}未保存成功，请处理页面中的提示后重试。", { name: draft.current.name })); return }
         } else draft.current.discard()
       }
@@ -71,17 +94,23 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
     } catch { setError(uiText("保存未完成，修改已保留。请检查页面中的错误后重试。")) }
     finally { setSaving(false) }
   }
-  const value = { register, changed, request, pendingNavigation: !!pending, busy: busyDrafts().length > 0, dirtyNames: dirtyDrafts().map(draft => draft.current.name) }
+  const active = [...drafts.current.values()].find(draft => draft.current.feedback)?.current
+  const value = { feedback: active?.feedback, retry: active?.retry, register, changed, request, pendingNavigation: !!pending, busy: busyDrafts().length > 0, dirtyNames: dirtyDrafts().map(draft => draft.current.name) }
   const processing = busyDrafts().length > 0
   const hasChanges = dirtyDrafts().length > 0
+  useEffect(() => {
+    if (!pending?.wait || processing || hasChanges || saving) return
+    setPending(undefined)
+    pending.action()
+  }, [pending, processing, hasChanges, saving])
   const saveBlocked = dirtyDrafts().find(draft => draft.current.saveBlockedReason)?.current.saveBlockedReason
-  const labels = !processing && dirtyDrafts().find(draft => draft.current.exitLabels)?.current.exitLabels
+  const labels = processing ? undefined : dirtyDrafts().find(draft => draft.current.exitLabels)?.current.exitLabels
   const configuration = hasChanges && dirtyDrafts().some(draft => !draft.current.save)
   return <Context.Provider value={value}>{children}
     <Modal zIndex={2000} title={labels ? labels.title : processing ? uiText("当前操作尚未完成") : configuration ? uiText("有未提交的配置") : hasChanges ? uiText("有未保存的修改") : uiText("当前操作已结束")} open={!!pending} onCancel={cancel} closable={!saving} maskClosable={false} footer={<Space wrap>
       <Button disabled={saving} onClick={cancel}>{labels ? labels.cancel : processing ? uiText("留在当前页") : configuration ? uiText("继续填写") : uiText("取消，继续编辑")}</Button>
       {(hasChanges || processing) && <Button danger disabled={saving || processing} onClick={() => { void finish(false) }}>{labels ? labels.confirm : configuration ? uiText("放弃配置") : uiText("放弃修改并继续")}</Button>}
-      {!configuration && <Button type="primary" loading={saving} disabled={processing || !!saveBlocked} onClick={() => { void finish(true) }}>{hasChanges || processing ? uiText("保存后继续") : uiText("继续")}</Button>}
+      {!configuration && <Button type="primary" loading={saving} disabled={processing || !!saveBlocked} onClick={() => { void finish(true) }}>{labels?.save ?? (hasChanges || processing ? uiText("保存后继续") : uiText("继续"))}</Button>}
     </Space>}>
       <p>{labels ? labels.description : processing ? uiText("请等待当前操作完成后再切换。") : configuration ? uiText("切换前，请处理尚未提交的配置。")
         : hasChanges ? uiText("继续前，请处理以下修改。保存不会确认版本、开始生成或改变当前采用。") : uiText("当前没有未保存的修改，可以继续切换。")}</p>
@@ -102,7 +131,7 @@ export function useWorkspaceDraft(draft: Draft) {
   const register = context?.register
   const changed = context?.changed
   useEffect(() => register?.(id, latest), [register, id])
-  useEffect(() => { changed?.() }, [changed, draft.dirty, draft.name, draft.busy, draft.saveBlockedReason])
+  useEffect(() => { changed?.() }, [changed, draft.dirty, draft.name, draft.feedback, draft.busy, draft.saveBlockedReason])
   return (action: () => void, cancel?: () => void) => context ? context.request({ action, cancel }) : action()
 }
 
@@ -119,5 +148,5 @@ export function WorkspaceWriteBoundary({ busy, children }: { busy: boolean; chil
 
 export function useWorkspaceDraftStatus() {
   const context = useContext(Context)
-  return { managed: !!context, names: context?.dirtyNames || [], pendingNavigation: context?.pendingNavigation || false, resolve: () => context?.request({ action: () => {} }), transition: (action: () => void) => context ? context.request({ action }) : action() }
+  return { feedback: context?.feedback, retry: context?.retry, managed: !!context, names: context?.dirtyNames || [], pendingNavigation: context?.pendingNavigation || false, resolve: () => context?.request({ action: () => {} }), transition: (action: () => void) => context ? context.request({ action }) : action() }
 }
