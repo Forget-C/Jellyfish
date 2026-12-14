@@ -198,7 +198,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const {
     allGroups, groups, outside, current, groupMembers, nextPending, pendingCount, total, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
-    selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail: opened, names, additions, stories, needsReview, state })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
@@ -654,6 +654,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         const follow = () => {
           setComparison({})
           if (detail) {
+            if (single && (id(detail) === id(item) || target === current)) setDetail(single)
             if (id(detail) === id(item)) {
               const key = 'story:' + item.candidate.kind + ':' + next
               setExpanded(open => open.includes(key) ? open : [...open, key])
@@ -708,7 +709,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           const only = group.members.length === 1 ? group.members[0] : undefined
-          const compact = only && group.name === only.candidate.name
+          const compact = only && !parents.has(group.key) && group.name === only.candidate.name
           const open = expanded.includes(group.key)
           const rows = group === current ? checked : group.members.filter(eligible)
           const actions = group.confirmed ? [
