@@ -656,7 +656,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       </Radio.Group>
   type Group = typeof allGroups[number]
   const moveButton = (item: CrossSceneItem, group: Group) => {
-    if (mobile || blocked || item.read_only) return null
+    if (blocked || item.read_only) return null
     return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
       name={name} scenes={draft.scenes} disabled={saving || awaitingTakeover || !!failedStage || review?.revision !== draft.revision ||
         !!splitting}
@@ -702,6 +702,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             }
           }} />
   )
+  const switcher = <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
+        icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}>
+        <span>{current?.name || uiText("切换对象")}</span>
+      </Button>
   const singleActions = single && current && <>
     {!inUse(single) && <Checkbox disabled={disabled || single.read_only} aria-label={uiText("选择{{name}}", { name: name(single) })}
       checked={chosen.includes(single)} onChange={event => setAdoption([single], event.target.checked)} />}
@@ -734,7 +738,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
           const image = compact && photo(only)
           return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
-          {!mobile && !compact && <Button type="text" className="storyboard-group-toggle"
+          {!compact && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
             icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
             onClick={() => setExpanded(open ? expanded.filter(key => key !== group.key) : [...expanded, group.key])} />}
@@ -772,7 +776,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
             </span>
           </Button>
-          {group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
+          {!mobile && group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
             items: actions,
             onClick: ({ key }) => switchMember(() => {
               const first = group.members[0]
@@ -788,8 +792,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <Button type="text" className="storyboard-move-trigger" disabled={disabled}
               aria-label={group.name + ' · ' + uiText("分组操作")} icon={<MoreOutlined aria-hidden />} />
           </StoryboardMenu>}
-          {compact && moveButton(only, group)}
-          {!mobile && open && !compact && group.members.map(item => {
+          {!mobile && compact && moveButton(only, group)}
+          {open && !compact && group.members.map(item => {
             const reference = resource(asset(item))
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
@@ -812,7 +816,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                     {text.problem(item) && ' · ' + uiText("待修正")}</small>
                 </span>
               </Button>
-              {moveButton(item, group)}
+              {!mobile && moveButton(item, group)}
             </div>
           })}
           </div>
@@ -826,7 +830,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       }
     }}>
       <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
-        onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
+        focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
         {tabs}
         {navigation}
@@ -937,10 +941,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {(!detail || single) && <>{!mobile && filters}
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      {mobile ? <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
-        icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}>
-        <span>{current?.name || uiText("切换对象")}</span>
-      </Button> : tabs}
+      {mobile ? switcher : tabs}
       {nextPending && !splitting &&
         <Button disabled={disabled} onClick={() => {
           locateMember(nextPending.members[0], true)
@@ -965,7 +966,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted} groupHeading={{ name: current?.name ?? detail.candidate.name,
-        scene: sceneHeading(detail), single: !!single, actions: singleActions,
+        scene: sceneHeading(detail), single: !!single, actions: <>
+          {mobile && !single && switcher}
+          {mobile && current && moveButton(detail, current)}
+          {singleActions}
+        </>,
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
           scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],
         attach: reference => attach([detail], reference) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),

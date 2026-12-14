@@ -472,9 +472,9 @@
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
-  .storyboard-object-group { padding-left: 0; }
+  .storyboard-object-group:has(> .storyboard-group-toggle) { padding-left: 36px; }
   .storyboard-single-image { inset-inline-start: 8px; }
-  .storyboard-groups :is(.storyboard-group-toggle, .storyboard-group-child) { display: none; }
+  .storyboard-object-detail .storyboard-switch { max-width: 50%; }
   .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
   .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }
   .storyboard-object-picker :is(.ant-input-affix-wrapper, .ant-select, .ant-btn, .ant-radio-button-wrapper) { min-height: 36px; }
