@@ -2,6 +2,7 @@ import { compareName, objectGroups, updateSource, useCrossSceneNavigation } from
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
+import { useCandidateText } from './useCandidateText'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
@@ -84,6 +85,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const [detailDirty, setDetailDirty] = useState(false)
   const [refresh, retry] = useState(0)
   const draftId = draft.id
   const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses])
@@ -134,6 +136,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const [failedStage, setFailedStage] = useState<{ retry: () => Promise<boolean>; keys: string[]; referenceMember?: string }>()
   const [staging, setStaging] = useState<'pending' | 'saved'>()
+  const text = useCandidateText(candidates.save, data => { onUpdate(data); setStaging('saved') }, blocked || saving, setError)
   useEffect(() => {
     if (staging !== 'saved') return
     const timer = setTimeout(() => setStaging(undefined), 2000)
@@ -329,7 +332,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const adoptedChanges = !!adjustment || edits.length > 0
   const submission = [...edits, ...additions]
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
-  const unavailableDraft = !!detail || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
+  const unavailableDraft = !!detail || text.busy || text.failed || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
   const configureReferences = <Button disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
     {uiText("批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
@@ -416,11 +419,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     finally { setSaving(false) }
   }
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving, dirty: !browsing && (!!failedStage || !!modified.length),
-    retry: failedStage?.retry, waitOnExit: staging === 'pending',
-    feedback: failedStage ? uiText("暂存失败") : staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
+    name: uiText("全场对象管理"), busy: saving || text.busy, dirty: !browsing && (text.failed || !!failedStage || !!modified.length),
+    retry: failedStage?.retry, waitOnExit: text.busy || staging === 'pending',
+    feedback: text.failed || failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
-    discard: () => { setStories({}); setAssets({}); setAdjustment(undefined); setFailedStage(undefined) },
+    discard: () => { text.discard(); setStories({}); setAssets({}); setAdjustment(undefined); setFailedStage(undefined) },
     save: () => save(edits, false),
     exitLabels: failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
@@ -512,19 +515,25 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <strong>{group.name} · {uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}</strong>
     {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(inUse(row) ? "已采用" : "待采用")}</div>)}
   </section>
+  const switchMember = (action: () => void) => {
+    text.flush()
+    if (detailDirty) leave(action)
+    else action()
+  }
   const openDetail = (item: CrossSceneItem) => {
     const show = () => {
       setMember(id(item))
       setDetail(item)
       setSwitching(false)
     }
-    if (detail) leave(show)
+    if (detail) switchMember(show)
     else show()
   }
   const closeDetail = (target?: string) => {
     if (!detail) return
     const key = target ?? id(detail)
     setDetail(undefined)
+    setDetailDirty(false)
     restoreMember(key)
   }
   const locateMember = (item: CrossSceneItem, navigate = false) => {
@@ -588,7 +597,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           <Button type="text" aria-current={group === current}
             disabled={saving} onClick={() => {
               setSwitching(false)
-              if (detail) return leave(() => closeDetail(group === current ? undefined : id(group.members[0])))
+              if (detail) return switchMember(() => closeDetail(group === current ? undefined : id(group.members[0])))
               setSplitting(undefined)
               setLink(undefined)
               setComparison({})
@@ -795,7 +804,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
-      busy={saving || blocked} setBusy={setSaving} onDirty={() => {}} retain={browsing ? retain : undefined}
+      candidateText={inUse(detail) ? undefined : text.editor(detail)}
+      busy={saving || blocked} setBusy={setSaving} onDirty={setDetailDirty} retain={browsing ? retain : undefined}
       locateConflict={row => leave(() => closeDetail(row.id))} back={() => closeDetail()}
       onSaved={data => {
         onUpdate(data)

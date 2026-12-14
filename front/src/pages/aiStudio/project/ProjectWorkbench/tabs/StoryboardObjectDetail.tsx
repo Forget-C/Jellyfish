@@ -10,9 +10,11 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
 import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
+import type { CandidateTextEditor } from './useCandidateText'
 import type { ReferenceTarget } from './StoryboardReferences'
 
 type Props = {
+  candidateText?: CandidateTextEditor
   groupHeading?: { name: string; scene: string }
   target: ReferenceTarget
   projectId: string
@@ -28,7 +30,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -44,12 +46,12 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
   const locked = !!review && (extraction === 'running' || extraction === 'queued')
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   const busy = submitting || locked || replaced
-  const outdated = !!review && (draft.revision !== revision || replaced)
+  const outdated = !!review && ((!candidateText && draft.revision !== revision) || replaced)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
-  const [name, setName] = useState(current.name)
+  const [name, setName] = useState(candidateText?.initial?.name ?? current.name)
   const [decision, setDecision] = useState(previous && (staged?.description === undefined || staged.description === null) ? 'keep' : 'custom')
-  const [custom, setCustom] = useState(current.description)
+  const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
   const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
   const [assetId, choose] = useState(item.asset_id ?? null)
   const [error, setError] = useState('')
@@ -67,7 +69,7 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
     other.kind === item.kind && (other.story_id || other.id) === identity)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || textChanged || assetId !== (item.asset_id ?? null)
+  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && (!candidateText || !name.trim())) || assetId !== (item.asset_id ?? null)
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
       identity, span && sourceSlice(adding ? raw : draft.raw_text, span)].filter(Boolean).join('\n'))
@@ -133,6 +135,16 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
     } finally { setBusy(false); setSaving(false) }
   }
   const [reading, setReading] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [clipped, setClipped] = useState(false)
+  const excerpt = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const element = excerpt.current
+    if (!element || expanded) return
+    const observer = new ResizeObserver(() => setClipped(element.scrollHeight > element.clientHeight))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [expanded, item.excerpt])
   const source = useRef<HTMLTextAreaElement>(null)
   const locateButton = useRef<HTMLButtonElement>(null)
   const link = () => {
@@ -155,7 +167,7 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
       source.current?.setSelectionRange(offset(span.start), offset(span.end))
     })
   }
-  const disabled = busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const disabled = candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
   const leave = useWorkspaceDraft({
     name: uiText("对象详情"), dirty: dirty && !retain, busy: saving, discard: back,
     save: () => save(review ? 'stage' : 'save'),
@@ -169,7 +181,7 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
       {groupHeading ? <h3>
-        <Button type="link" autoFocus disabled={saving} onClick={() => leave(back)}>{groupHeading.name}</Button>
+        <Button type="link" autoFocus disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>
         {' / '}{groupHeading.scene}
       </h3> : <>
         <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
@@ -199,12 +211,19 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
       </Radio.Group>
     </div>}
     <label>{uiText("本场名称")}
-      <Input status={!name.trim() && name ? "error" : undefined} maxLength={255} disabled={busy} value={name} onChange={event => setName(event.target.value)} />
+      <Input status={!name.trim() && name ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
+        onChange={event => {
+          setName(event.target.value)
+          candidateText?.change({ name: event.target.value, description })
+        }} />
     </label>
     {!!name && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
-      <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description} readOnly={decision !== 'custom'}
-        onChange={event => setCustom(event.target.value)} />
+      <Input.TextArea autoSize={{ minRows: 3 }} maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
+        onChange={event => {
+          setCustom(event.target.value)
+          candidateText?.change({ name, description: event.target.value })
+        }} />
     </label>
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
@@ -242,7 +261,10 @@ export function StoryboardObjectDetail({ groupHeading, target, draft, scene, bac
         </> : uiText("未关联原文")}
       </Space>
     </> : !span ? <span>{uiText("未关联原文")}</span> : <Space wrap>
-      <span>{uiText("原文依据")} · {item.excerpt}</span>
+      <span ref={excerpt} className={expanded ? undefined : "storyboard-source-excerpt"}>{uiText("原文依据")} · {item.excerpt}</span>
+      {clipped && <Button type="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {uiText(expanded ? "收起" : "展开全文")}
+      </Button>}
       <Button type="link" ref={locateButton} onClick={locate}>{uiText("定位原文")}</Button>
     </Space>}
     {reading && <>

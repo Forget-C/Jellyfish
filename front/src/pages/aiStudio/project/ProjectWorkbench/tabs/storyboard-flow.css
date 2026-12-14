@@ -774,6 +774,7 @@
 .storyboard-object-detail > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35%; }
 .storyboard-object-detail > header small { margin-inline-end: auto; }
 .storyboard-object-detail > header span[role=alert], .storyboard-object-detail > [role=alert] { color: var(--app-danger, #ba3131); }
+.storyboard-source-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .storyboard-object-detail summary { cursor: pointer; }
 .storyboard-object-detail :is(h4, p) { margin: 0; }
 .storyboard-object-detail .ant-select { width: min(220px, 100%); min-width: 160px; }
