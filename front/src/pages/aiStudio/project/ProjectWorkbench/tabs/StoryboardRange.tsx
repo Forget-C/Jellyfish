@@ -1,17 +1,19 @@
 import type { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { Button, Checkbox, Dropdown, Modal, Radio, Select, Space, Tooltip } from 'antd'
-import { AppstoreOutlined, MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { CrossSceneIcon } from './CrossSceneObjects'
+import { MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
+export function StoryboardRange({ projectId, chapterId, draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
   changeModel: (scene: DraftScene) => void
   continuity: ReturnType<typeof useSceneContinuity>
   warning: (scene: DraftScene) => ReactNode
+  projectId: string; chapterId: string
   cross: () => void
   summary: ReactNode
   children: ReactNode
@@ -55,7 +57,7 @@ export function StoryboardRange({ draft, current, busy, continuity, choose, sele
         continuity.open(current)
       }}>{uiText("承接")}</Button>
       <Button aria-expanded={expanded} onClick={toggle}>{uiText("生成范围")}</Button>
-      <Button id="storyboard-cross-trigger" aria-label={uiText("全场对象管理")} icon={<AppstoreOutlined />} onClick={cross}>
+      <Button id="storyboard-cross-trigger" aria-label={uiText("全场对象管理")} icon={<CrossSceneIcon projectId={projectId} chapterId={chapterId} draft={draft} />} onClick={cross}>
         {uiText("全场对象管理")}
       </Button>
     </div>

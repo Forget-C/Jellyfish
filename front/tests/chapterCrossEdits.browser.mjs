@@ -181,6 +181,7 @@ try {
   await joint.click()
   assert.equal((await rejected).status(), 409)
   await li.and(page.locator(':focus')).waitFor({ timeout: 5000 })
+  assert.ok(await page.getByText('待核对 1', { exact: true }).isVisible())
   assert.ok(await li.isChecked())
   assert.ok(await joint.isDisabled())
   const unchanged = await send(path + query)

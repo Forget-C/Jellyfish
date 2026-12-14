@@ -1,9 +1,9 @@
-import { DownOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, UserOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, DownOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, UserOutlined } from '@ant-design/icons'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectUpdateComparison, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -28,7 +28,7 @@ const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/
   .replace(/[A-Z]/g, value => value.toLowerCase())
 
 /** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
-function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
+function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
@@ -45,8 +45,10 @@ function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
       groups.set(key, group)
       labels.set(label, (labels.get(label) ?? 0) + 1)
     }
+    group.pending ||= pending(row) || (confirmed
+      ? group.members.some(item => item.scene_id === row.scene_id)
+      : group.members.length > 0)
     group.members.push(row)
-    group.pending ||= !!row.reason_code || (!confirmed && group.members.length > 1)
   }
   return [...groups.values()].map(group => ({ ...group,
     count: new Set(group.members.map(item => item.scene_id)).size,
@@ -68,6 +70,23 @@ function MemberSource({ draft, item }: { draft: DraftRead; item: CrossSceneItem 
   </div>
 }
 
+/** 入口按整份草稿计算，不能从当前场次或生成范围推断待核对组数。 */
+export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'projectId' | 'chapterId' | 'draft'>) {
+  const uiText = useUiText()
+  const [items, setItems] = useState<CrossSceneItem[]>([])
+  const tasks = JSON.stringify(draft.object_task_statuses)
+  useEffect(() => {
+    const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
+    void request.then(({ data }) => setItems(data?.items ?? []))
+      .catch(() => { if (!request.isCancelled) setItems([]) })
+    return () => request.cancel()
+  }, [projectId, chapterId, draft.id, draft.revision, tasks])
+  const count = objectGroups(items, draft).filter(group => group.pending).length
+  return <Badge size="small" count={count} overflowCount={Infinity} title={uiText("待核对 {{count}}", { count })}>
+    <AppstoreOutlined />
+  </Badge>
+}
+
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
 export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
@@ -81,6 +100,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [search, setSearch] = useState('')
   const [kind, setKind] = useState('')
   const [scene, setScene] = useState('')
+  const [pendingOnly, setPendingOnly] = useState(false)
   const [status, setStatus] = useState('')
   const [sharing, setSharing] = useState(false)
   const [shared, setShared] = useState<string>()
@@ -136,18 +156,22 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     (item.reason_code === 'image_changed' && !(id(item) in assets))
   const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
     (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
-  const state = (item: CrossSceneItem) => item.adopted ? '已采用' : unresolved(item) || previous(item) ? '待核对' : '待采用'
+  const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
+  const state = (item: CrossSceneItem) => needsReview(item) ? '待核对' : item.adopted ? '已采用' : '待采用'
   const visible = items.filter(item => (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
     && (!status || status === state(item)) && compareName(item.candidate.name).includes(compareName(search)))
   const matches = new Set(visible)
-  const groups = objectGroups(items, draft).filter(group => group.members.some(row => matches.has(row)))
+  const filtering = !!(kind || scene || status || search.trim())
+  const filtered = objectGroups(items, draft, needsReview).filter(group => group.members.some(row => matches.has(row)))
+  const pending = filtered.filter(group => group.pending)
+  const groups = pendingOnly ? pending : filtered
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
   const photo = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
     return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
   }
   const illustrated = current?.members.some(photo)
-  const shown = new Set(groups.flatMap(group => group.members))
+  const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const additions = chosen.filter(item => !item.adopted)
   const hidden = additions.filter(item => !shown.has(item))
   const clear = (target?: string) => {
@@ -155,6 +179,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     setKind('')
     setScene('')
     setStatus('')
+    setPendingOnly(false)
     if (target) {
       setMember(target)
       requestAnimationFrame(() => document.getElementById('identity-' + target)?.focus())
@@ -288,11 +313,14 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("处理状态")} value={status} onChange={setStatus}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
-      <Button disabled={!search && !kind && !scene && !status} onClick={() => clear()}>{uiText("清除筛选")}</Button>
+      <Button disabled={!filtering && !pendingOnly} onClick={() => clear()}>{uiText("清除筛选")}</Button>
     </div>
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      <span>{uiText("待核对 {{count}}", { count: items.filter(item => state(item) === '待核对').length })}</span>
+      <Radio.Group value={pendingOnly} onChange={event => setPendingOnly(event.target.value)}>
+        <Radio.Button value={false}>{uiText("全部 {{length}}", { length: filtered.length })}</Radio.Button>
+        <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pending.length })}</Radio.Button>
+      </Radio.Group>
       <span>{uiText("已选 {{count}}", { count: additions.length })}</span>
       <Button type="link" disabled={!hidden.length} onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
@@ -349,7 +377,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       action={<Button onClick={() => clear(id(duplicate))}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
-    {!!items.length && !visible.length && <Empty description={uiText("没有匹配的对象")} />}
+    {!!items.length && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
     {current?.members.map(item => {
       const value = id(item)
@@ -375,6 +403,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           {!item.adopted && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
             checked={selectedHere} onChange={event => toggle(event.target.checked)} />}
           <h3 title={heading}>{heading}</h3>
+          {filtering && matches.has(item) && <Tag color="processing">{uiText("匹配筛选")}</Tag>}
           <Tag color={item.adopted ? 'success' : undefined}>{uiText(item.adopted ? "已采用" : "待采用")}</Tag>
           {item.adopted && !blocked && <StoryboardMenu menu={{ items: [
             { key: 'identity', label: uiText(selectedHere ? "退出身份操作" : "加入身份操作"), onClick: () => toggle(!selectedHere) },
