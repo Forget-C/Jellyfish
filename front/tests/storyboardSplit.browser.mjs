@@ -51,7 +51,7 @@ try {
   const before = (await send(review)).items
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=split&draft=' + id + '&step=configure')
   await button('全场对象管理').click()
-  const groups = page.getByRole('navigation', { name: '对象分组' }).getByRole('button')
+  const groups = page.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
   const move = async () => {
     await button('场景0 · 男人的更多操作').click()
     await page.getByRole('menuitem', { name: '移出此组' }).click({ timeout: 4000 })
