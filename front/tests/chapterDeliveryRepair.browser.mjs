@@ -1,3 +1,4 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -50,8 +51,11 @@ try {
   await page.getByLabel('选择离场 · 阿青').check()
   await page.getByRole('button', { name: '身份操作' }).click()
   await page.getByRole('menuitem', { name: '关联为同一身份' }).click()
+  await page.getByRole('navigation', { name: '对象分组' }).getByText(/人物 · 2 场/).waitFor()
   await control({ pause_worker: false })
+  await selectObjectGroup(page, '阿青', 2)
   await page.getByLabel('选择转场 · 阿青').waitFor()
+  await selectObjectGroup(page, '阿青', 1)
   assert.ok(await page.getByLabel('选择开场 · 阿青').isChecked())
   await page.getByRole('article', { name: '离场 · 阿青' }).getByText('开场 · 阿青', { exact: true }).waitFor()
   const source = page.getByLabel('选择开场 · 阿青')

@@ -121,7 +121,7 @@ try {
   await button('保存修改').click()
   await button('查看建议').waitFor()
   await page.reload()
-  await button('原文与解释').click()
+  await button('返回对象').waitFor()
   await button('查看建议').click()
   await page.getByText('已忽略 · 关闭顶灯').waitFor()
   await page.getByText('原文依据 · 转身。', { exact: true }).waitFor()
