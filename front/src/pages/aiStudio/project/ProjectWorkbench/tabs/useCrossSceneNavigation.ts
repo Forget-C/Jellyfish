@@ -26,7 +26,8 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
   const labels = new Map<string, number>()
-  for (const row of items) {
+  const sequence = new Map(draft.scenes.map((scene, index) => [scene.id, index]))
+  for (const row of [...items].sort((a, b) => sequence.get(a.scene_id)! - sequence.get(b.scene_id)!)) {
     const { kind, id } = row.candidate
     const confirmed = row.adopted || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
@@ -99,7 +100,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
   const filter = JSON.stringify([kind, scene, status, search, pendingOnly, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
-  const previousOrder = order.current?.filter === filter ? order.current : undefined
+  const previousOrder = order.current
+  const parents = useRef(new Set<string>())
   if (previousOrder) {
     const rank = (group: typeof allGroups[number]) => previousOrder.ranks.get(group.key) ??
       previousOrder.ranks.get(id(group.members[0])) ?? allGroups.length
@@ -115,8 +117,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   }
   const filtered = allGroups.filter(group => group.members.some(row => matches.has(row)))
   const pending = filtered.filter(group => group.pending)
-  const active = member ?? previousOrder?.active
-  const retainedGroup = previousOrder?.active && filtered.find(group => group.members.some(row =>
+  const active = member ?? (previousOrder?.filter === filter ? previousOrder.active : undefined)
+  const retainedGroup = previousOrder?.filter === filter && previousOrder.active && filtered.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
   const matchesFilter = pendingOnly ? filtered.filter(group => group.pending || group === retainedGroup) : filtered
   const outside = detail && allGroups.find(group => !matchesFilter.includes(group) &&
@@ -133,10 +135,16 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     if (draft.revision !== review?.revision) return
     if (placement && placement.filter !== filter) setPlacement(undefined)
     const ranks = new Map<string, number>()
+    const growing: string[] = []
     allGroups.forEach((group, index) => {
+      if (group.members.length > 1) {
+        if (!parents.current.has(group.key) && group.members.some(row => order.current?.ranks.has(id(row)))) growing.push(group.key)
+        parents.current.add(group.key)
+      }
       ranks.set(group.key, index)
       group.members.forEach(row => ranks.set(id(row), index))
     })
+    if (growing.length) setExpanded(open => [...new Set([...open, ...growing])])
     order.current = { filter, ranks, active: current && id(current.members[0]) }
   })
   const groupMembers = current?.members ?? []
@@ -180,7 +188,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
+    parents: parents.current, allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,

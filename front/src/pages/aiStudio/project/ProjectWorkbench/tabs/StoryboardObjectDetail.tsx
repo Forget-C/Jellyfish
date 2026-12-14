@@ -117,7 +117,8 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
   const currentStory = previous ? previous.story_id || previous.id : review?.story_id || item.story_id || item.id
   const linked = peers.some(peer => peer.value === currentStory)
   const initial = linked || currentStory !== item.id ? currentStory : ''
-  const [identity, setIdentity] = useState(initial)
+  const [localIdentity, setIdentity] = useState(initial)
+  const identity = groupHeading ? initial : localIdentity
   const duplicate = draft.contexts?.[scene.id]?.objects?.find(other => other.id !== item.id &&
     other.kind === item.kind && (other.story_id || other.id) === identity)
   const identityChanged = identity !== initial
