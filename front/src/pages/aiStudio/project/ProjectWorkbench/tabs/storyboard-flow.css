@@ -464,30 +464,76 @@
 @media (max-width: 660px) {
   .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
 }
-.storyboard-cross-scene .ant-select { width: 180px; max-width: 100%; }
-.storyboard-cross-scene > article {
+.storyboard-member-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container (min-width: 600px) {
+  .storyboard-member-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 960px) {
+  .storyboard-member-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.storyboard-member-grid > article {
   display: grid;
-  grid-template-columns: var(--cross-check-width, 20px) 54px minmax(0, 1fr) minmax(0, 380px);
-  align-items: center;
-  gap: 12px;
-  padding: 8px;
-  border-bottom: 1px solid var(--app-border, #e4e8ef);
+  grid-template-columns: minmax(0, 1fr);
+  --action-height: 24px;
+  grid-template-rows: var(--action-height) 100px repeat(2, var(--action-height));
+  font-size: 13px;
+  gap: 8px;
+  padding: 12px;
   background: var(--app-surface, #fff);
+  border: 1px solid var(--app-border, #e4e8ef);
+  border-radius: 12px;
 }
-@media (pointer: coarse) {
-  .storyboard-cross-scene { --cross-check-width: 36px; }
-  .storyboard-cross-scene > article > .ant-checkbox-wrapper {
-    min-height: 36px;
-    justify-content: center;
-    align-items: center;
-  }
+
+#storyboard-config :is(.storyboard-cross-stats, .storyboard-cross-filters) .ant-btn {
+  min-height: 28px;
+  height: 28px;
+  font-size: 13px;
 }
-.storyboard-cross-scene article strong { margin-inline-end: 8px; }
-.storyboard-cross-scene article summary { cursor: pointer; }
-.storyboard-cross-scene details:not([open]) summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container (width < 760px) {
-  .storyboard-cross-scene > article { grid-template-columns: var(--cross-check-width, 20px) 54px minmax(0, 1fr); }
-  .storyboard-cross-scene > article > :last-child { grid-column: 2 / -1; }
+.storyboard-member-grid :is(header, footer, .storyboard-member-info, .storyboard-member-body) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.storyboard-member-grid h3, .storyboard-member-body > div:last-child, .storyboard-member-grid .ant-select { flex: 1; min-width: 0; }
+.storyboard-member-grid :is(h3, strong, footer, .ant-tag, .storyboard-member-info > span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.storyboard-member-grid :is(h3, strong) { display: block; font-size: 13px; margin: 0; }
+.storyboard-member-grid .ant-tag { margin: 0; }
+.storyboard-member-body { gap: 10px; }
+.storyboard-member-body > .anticon { font-size: 18px; }
+.storyboard-member-placeholder {
+  flex: 0 0 100px;
+  height: 100px;
+  display: grid;
+  place-items: center;
+  background: var(--app-selected, #e4edfb);
+  font-size: 22px;
+}
+.storyboard-member-body p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  line-height: 20px;
+  overflow: hidden;
+  margin: 4px 0 0;
+}
+.storyboard-member-grid :is(footer, .storyboard-member-info) { color: var(--app-text-secondary); font-size: 12px; }
+.storyboard-member-info > :last-child { margin-left: auto; }
+.storyboard-member-context { width: min(340px, 75vw); max-height: 40dvh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+#storyboard-config .storyboard-member-grid :is(.ant-btn, .ant-select) {
+  height: var(--action-height);
+  min-height: var(--action-height);
+  font-size: 12px;
+}
+#storyboard-config .storyboard-member-grid .ant-btn { padding-inline: 4px; }
+#storyboard-config .storyboard-member-grid .ant-btn-icon-only { width: var(--action-height); }
+@media (max-width: 767px), (pointer: coarse) {
+  .storyboard-member-grid > article { --action-height: 36px; }
+  #storyboard-config :is(.storyboard-cross-stats, .storyboard-cross-filters) .ant-btn { height: 36px; }
+  .storyboard-member-grid .ant-checkbox-wrapper { width: 36px; height: 36px; justify-content: center; align-items: center; }
 }
 
 @media (min-width: 768px) {
