@@ -73,6 +73,7 @@ try {
   await picker.getByText('场景0 · 已有角色').waitFor()
   await button('作为独立对象').click()
   await open()
+  await button('下一个待核对').click()
   await link('场景2 · 林舟').click()
   assert.equal(await options.count(), 2)
   assert.ok(await button('加入已有对象').isDisabled())

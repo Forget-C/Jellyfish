@@ -80,7 +80,8 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
   }, [key, persisted, step, scene, context, cross])
   useLayoutEffect(() => {
     if (!step) return
-    if (step === 'configure' && !context && !cross) {
+    if (cross) return
+    if (step === 'configure' && !context) {
       if (scene && !wasDetail.current) document.getElementById('storyboard-scene-' + scene)?.focus({ preventScroll: true })
       return
     }
