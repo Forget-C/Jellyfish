@@ -8,7 +8,7 @@ import { ObjectUpdateComparison, objectKinds } from '../../../directing/Storyboa
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -77,6 +77,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
   const [member, setMember] = useState(focusId)
+  const [conflicts, setConflicts] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [kind, setKind] = useState('')
   const [scene, setScene] = useState('')
@@ -127,8 +128,14 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const chosen = items.filter(item => !item.read_only && !previous(item) && selected.includes(id(item)))
-  const unresolved = (item: CrossSceneItem) => item.reason_code && (item.reason_code === 'image_changed'
-    ? !(id(item) in assets) : !(id(item) in stories))
+  const changeReference = (keys: string[], value: string | null) => {
+    setAssets({ ...assets, ...Object.fromEntries(keys.map(key => [key, value])) })
+    setConflicts(current => current.filter(key => !keys.includes(key)))
+  }
+  const imageConflict = (item: CrossSceneItem) => conflicts.includes(id(item)) ||
+    (item.reason_code === 'image_changed' && !(id(item) in assets))
+  const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
+    (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
   const state = (item: CrossSceneItem) => item.adopted ? '已采用' : unresolved(item) || previous(item) ? '待核对' : '待采用'
   const visible = items.filter(item => (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
     && (!status || status === state(item)) && compareName(item.candidate.name).includes(compareName(search)))
@@ -137,7 +144,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
   const photo = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
-    return reference?.main_image_file_id && !(item.reason_code === 'image_changed' && unresolved(item)) ? reference : undefined
+    return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
   }
   const illustrated = current?.members.some(photo)
   const shown = new Set(groups.flatMap(group => group.members))
@@ -219,8 +226,30 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     setError('')
     try {
       if (!await confirmImpact(rows.map(item => item.scene_id))) return
-      const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+      const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions },
+      })
+      const { data } = await submit().catch(async cause => {
+        const rejected = cause instanceof ApiError && cause.status < 500
+        if (rejected && cause.status !== 409) throw cause
+        const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
+        // 仅核实原提交，不把旧决定套到新的修订或提取批次。
+        if (!rejected && latest?.revision === review.revision + 1) return submit()
+        if (latest && latest.revision === review.revision) {
+          const changed = items.filter(item => {
+            const reference = asset(item)
+            return reference && resource(reference)?.main_image_file_id !==
+              latest.assets.find(row => row.kind === item.candidate.kind && row.id === reference)?.main_image_file_id
+          })
+          const target = changed.find(item => decisions[id(item)])
+          if (target) {
+            setReview({ ...review, assets: latest.assets })
+            setConflicts(current => [...current, ...changed.map(id)])
+            clear(id(target))
+            return { data: null }
+          }
+        }
+        throw cause
       })
       if (data) {
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
@@ -282,7 +311,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             <Select disabled={saving} aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
               style={{ width: 160 }} options={options(chosen[0])} onChange={setShared} />
             <Button disabled={!shared || blocked || expired || saving} onClick={() => {
-              setAssets({ ...assets, ...Object.fromEntries(chosen.map(item => [id(item), shared!])) })
+              changeReference(chosen.map(id), shared!)
               setSharing(false)
             }}>{uiText("应用共享参考")}</Button>
           </Space>}>
@@ -312,7 +341,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         })}
       </nav>
     <WorkspaceScrollPanel className="storyboard-cross-scene">
-    {adoptedChanges && <Alert type="info" message={uiText("已采用对象有未提交修改，不能暂存。")} />}
     {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
@@ -370,7 +398,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           </Popover>}
           {old ? <Popover trigger="click" content={<ObjectUpdateComparison previous={old} item={candidate} />}>
             <Button>{uiText("查看更新")}</Button>
-          </Popover> : unresolved(item) ? <Tag color="warning">{uiText(item.reason!)}</Tag>
+          </Popover> : unresolved(item) ? <Tag color="warning">{uiText(imageConflict(item) ? "参考图已变化" : item.reason!)}</Tag>
+            : edits.includes(item) ? <span title={uiText("已采用对象有未提交修改，不能暂存。")}>{uiText("已采用对象有未提交修改，不能暂存。")}</span>
             : item.adopted && selectedHere ? <Tag>{uiText("已选中")}</Tag>
               : <span title={reference?.name}>{reference?.name ?? uiText("纯文字")}</span>}
         </div>
@@ -380,11 +409,11 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
-          {unresolved(item) && item.reason_code === 'image_changed' && <Button disabled={saving}
-            onClick={() => setAssets({ ...assets, [value]: null })}>{uiText("仅用文字")}</Button>}
+          {imageConflict(item) && <Button disabled={saving}
+            onClick={() => changeReference([value], null)}>{uiText("仅用文字")}</Button>}
           <Select disabled={saving} aria-label={uiText("{{name}}的本场参考", { name: name(item) })}
             value={asset(item) ?? ''} options={[{ value: '', label: uiText("纯文字") }, ...(options(item) ?? [])]}
-            onChange={next => setAssets({ ...assets, [value]: next || null })} />
+            onChange={next => changeReference([value], next || null)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
       </article>
     })}
