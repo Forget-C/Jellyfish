@@ -13,7 +13,57 @@ import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
 import type { CandidateTextEditor } from './useCandidateText'
 import type { ReferenceTarget } from './StoryboardReferences'
 
+type TextField = 'name' | 'description'
+type Choice = 'keep' | 'new' | 'custom'
+export type MemberText = Record<TextField, string> & {
+  choices?: Partial<Record<TextField, Choice>>
+  custom?: Partial<Record<TextField, string>>
+}
+
+type UpdateEditor = { value?: MemberText; change: (value: MemberText) => void }
+
+function UpdateFields({ editor, current, incoming, busy }: {
+  editor: UpdateEditor; current: MemberText; incoming: MemberText; busy: boolean
+}) {
+  const uiText = useUiText()
+  const value = editor.value ?? { name: current.name, description: current.description }
+  const field = (key: TextField) => {
+    const name = key === 'name'
+    const choice = value.choices?.[key]
+    const different = current[key] !== incoming[key]
+    const select = (next: Choice) => editor.change({
+      ...value, choices: { ...value.choices, [key]: next },
+      [key]: next === 'new' ? incoming[key] : next === 'keep' ? current[key] : value.custom?.[key] ?? current[key],
+    })
+    const props = {
+      value: value[key], disabled: busy, readOnly: different && choice !== 'custom',
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        const text = event.target.value
+        editor.change({ ...value, [key]: text, custom: { ...value.custom, [key]: text } })
+      },
+    }
+    return <div>
+      {different && <>
+        <p>{uiText(name ? "当前名称" : "当前描述")} · {current[key]}</p>
+        <p>{uiText(name ? "新名称" : "新描述")} · {incoming[key]}</p>
+        <Radio.Group value={choice ?? null} disabled={busy} onChange={event => select(event.target.value)}>
+          <Radio value="keep">{uiText(name ? "保留当前名称" : "保留当前描述")}</Radio>
+          <Radio value="new">{uiText(name ? "使用新名称" : "使用新描述")}</Radio>
+          <Radio value="custom">{uiText(name ? "自定义名称" : "自定义描述")}</Radio>
+        </Radio.Group>
+      </>}
+      <label>{uiText(name ? "本场名称" : "本场描述")}
+        {name ? <Input {...props} maxLength={255} status={!value.name.trim() ? 'error' : undefined} />
+          : <Input.TextArea {...props} maxLength={2000} autoSize={{ minRows: 3 }} />}
+      </label>
+      {name && !value.name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
+    </div>
+  }
+  return <>{field('name')}{field('description')}</>
+}
+
 type Props = {
+  updateEditor?: UpdateEditor
   candidateText?: CandidateTextEditor
   groupHeading?: { name: string; scene: string; single?: boolean; actions?: React.ReactNode
     attach: (asset?: AssetSummary) => Promise<boolean> }
@@ -31,7 +81,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -47,7 +97,7 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
   const locked = !!review && (extraction === 'running' || extraction === 'queued')
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   const busy = submitting || locked || replaced
-  const outdated = !!review && ((!candidateText && draft.revision !== revision) || replaced)
+  const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [name, setName] = useState(candidateText?.initial?.name ?? current.name)
@@ -206,6 +256,7 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
+    {previous && updateEditor ? <UpdateFields current={previous} incoming={item} editor={updateEditor} busy={busy} /> : <>
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
       <p>{uiText("新描述")} · {item.description}</p>
@@ -230,6 +281,7 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
           candidateText?.change({ name, description: event.target.value })
         }} />
     </label>
+    </>}
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}

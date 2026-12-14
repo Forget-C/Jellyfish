@@ -24,6 +24,7 @@ from app.services.directing.workspace import WorkspaceService
 class CrossSceneDecision(Contract):
     """正式采用时再次核对用户所见的候选与参考图。"""
     task_id: Identity | None
+    review_update: bool = False
     name: Text | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     story_id: Identity = Field(description='本草稿同类型的故事身份，允许先采用任意成员。')
@@ -314,24 +315,27 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             choice = decisions[obj.id]
             if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
-            if not entry.adopted and obj.id in objects:
+            updating = not entry.adopted and obj.id in objects
+            if choice.review_update != updating or updating and (choice.name is None or choice.description is None):
                 raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
             if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id
                                    or choice.asset_id != entry.asset_id):
                 raise HTTPException(409, '请逐项核对存在冲突的对象')
             if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
-            value = AdoptedObject(**obj.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
+            # 核对只处理文字，原有选段和对象身份不从重提结果覆盖。
+            source = objects[obj.id] if updating else obj
+            value = AdoptedObject(**source.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
             if choice.name is not None or choice.description is not None:
-                if not entry.adopted:
+                if not entry.adopted and not updating:
                     raise HTTPException(409, '请先暂存候选文字再确认采用')
                 if choice.name is not None:
                     value.name = choice.name.strip()
                 if choice.description is not None:
                     value.description = choice.description.strip()
-            names.setdefault(choice.story_id, obj.name)
+            names.setdefault(choice.story_id, source.name)
             objects[obj.id] = value
         context.objects = list(objects.values())
         context.skipped_objects = False
