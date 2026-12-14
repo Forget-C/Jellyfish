@@ -840,6 +840,12 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert (await submit()).raise_for_status().json()['data'] == committed
             assert await read() == committed
 
+            # 同一原修订的另一决定不能冒领丢失的回执。
+            different = {**joint, 'decisions': {first: joint['decisions'][first]}}
+            assert (await client.post(path + '/cross-scene-objects', params=query, headers=new,
+                                      json=different)).status_code == 409
+            assert await read() == committed
+
             # 只提交两名成员的最终归属。旧窗口不能提交中间试选，读取也不能只看到一半。
             async def move(window, decisions):
                 return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
@@ -945,6 +951,29 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert confirmed['contexts']['a']['objects'][0] == {
                 **linked['contexts']['a']['objects'][0], 'name': '小雨', 'description': '新蓝衣'}
             assert confirmed['object_review_states']['a'] == 'reviewed'
+
+            # 删除资源与同时改名、变更参考的正式提交竞争，只允许完整写入或整批拒绝。
+            costume = uuid4().hex
+            (await client.post('entities/character', json={
+                'id': costume, 'project_id': project, 'name': '待删造型'})).raise_for_status()
+            (await client.post(f'entities/character/{costume}/images', json={
+                'file_id': files[1], 'view_angle': 'FRONT', 'is_primary': True})).raise_for_status()
+            changes = {first: {**reference, 'asset_id': costume, 'image_file_id': files[1], 'name': '新造型'}}
+            saved, deleted, during = await asyncio.gather(resolve(confirmed['revision'], changes),
+                client.delete(f'entities/character/{costume}'), read())
+            assert saved.status_code in (200, 409)
+            assert deleted.status_code in (200, 409)
+            last = await read()
+            assert during['contexts'] in (confirmed['contexts'], last['contexts'])
+            if saved.is_success:
+                assert last['contexts']['a']['objects'][0] == {
+                    **confirmed['contexts']['a']['objects'][0], 'asset_id': costume,
+                    'image_file_id': files[1], 'name': '新造型'}
+                replay = await resolve(confirmed['revision'], changes)
+                assert replay.raise_for_status().json()['data']['revision'] == last['revision']
+            else:
+                assert last['contexts'] == confirmed['contexts']
+                assert last['revision'] == confirmed['revision']
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

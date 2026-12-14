@@ -557,9 +557,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             return reference && resource(reference)?.main_image_file_id !==
               latest.assets.find(row => row.kind === item.candidate.kind && row.id === reference)?.main_image_file_id
           })
-          const target = changed.find(item => decisions[id(item)])
+          const target = changed.find(item => decisions[id(item)] || group_changes[id(item)]?.reference_changed)
           if (target) {
             setReview({ ...review, assets: latest.assets })
+            setDetail(undefined)
             clear(id(target))
             return { data: null }
           }
@@ -1006,7 +1007,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       {!mobile && navigation}
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
-    {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted} groupHeading={{ name: current?.name ?? detail.candidate.name,
+    {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
+    {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted + ':' + imageConflict(detail)} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: singleActions,
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
           scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],
@@ -1033,7 +1035,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         closeDetail()
       }} /> : <>
     {replaced && <Alert type="warning" closable message={uiText("已显示最新提取结果，请核对未保存输入。")} />}
-    {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
     {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")} />}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: name(duplicate) })}
