@@ -142,6 +142,27 @@ try {
       assert.ok(await next.isDisabled())
       await button('核对更新').click()
       await detail.getByRole('heading', { name: /乙组/ }).waitFor()
+      const viewport = page.viewportSize()
+      const header = detail.getByRole('toolbar')
+      const reference = detail.getByRole('region', { name: '项目参考', exact: true })
+      const original = detail.getByRole('region', { name: '本场原文' })
+      for (const [width, height] of [[683, 384], [1024, 440], [375, 768]]) {
+        await page.setViewportSize({ width, height })
+        await reference.getByText('参考图已变化').waitFor({ timeout: 3000 })
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.ok((await header.boundingBox()).height <= (height <= 440 ? 44 : 56))
+        if (width === 375) {
+          assert.ok((await name.boundingBox()).y < (await description.boundingBox()).y)
+          assert.ok((await description.boundingBox()).y < (await reference.boundingBox()).y)
+          assert.ok((await reference.boundingBox()).y < (await original.boundingBox()).y)
+        }
+        await button('定位依据').click({ timeout: 3000 })
+        const title = await header.boundingBox()
+        const text = await original.boundingBox()
+        assert.ok(title.y >= 0 && title.y + title.height <= text.y && text.y < height, JSON.stringify({width, height, title, text}))
+        assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth))
+      }
+      await page.setViewportSize(viewport)
       await next.click({ timeout: 3000 })
       await updating.waitFor()
       assert.equal(await detail.count(), 0)

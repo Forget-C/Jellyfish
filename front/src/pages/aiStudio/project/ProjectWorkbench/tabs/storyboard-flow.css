@@ -881,6 +881,30 @@
   border-radius: 8px;
   background: var(--app-background, #f4f6fa);
 }
+.app-workspace-scroll:has(> .storyboard-object-detail) { scroll-padding-block-start: 56px; }
+@container (max-width: 539px) {
+  .storyboard-object-detail > header { gap: 4px; overflow-x: auto; }
+  .storyboard-object-detail > header .ant-btn { padding-inline: 6px; }
+  .storyboard-member-reference .storyboard-reference-frame { max-height: 22dvh; }
+}
+@media (max-height: 500px) {
+  #storyboard-config:has(.storyboard-object-detail) > .ant-drawer-body { padding-block: 4px; }
+  #storyboard-config:has(.storyboard-object-detail) > .app-page-toolbar { min-height: 44px; padding-block: 4px; }
+  @container (min-width: 600px) and (max-width: 799px) {
+    #storyboard-config:has(.storyboard-object-detail) > .app-page-toolbar { flex-wrap: nowrap; }
+    #storyboard-config:has(.storyboard-object-detail) .resource-editor-page-heading { flex: 1; }
+    #storyboard-config:has(.storyboard-object-detail) .resource-editor-page-actions { flex: none; }
+    #storyboard-config:has(.storyboard-object-detail) .storyboard-step-title { display: none; }
+  }
+  .app-workspace-scroll:has(> .storyboard-object-detail) { scroll-padding-block-start: 40px; padding-bottom: 0; }
+  .storyboard-generation .app-workspace-scroll > .storyboard-object-detail { gap: 8px; padding-bottom: 8px; }
+  .storyboard-object-detail > header { height: 40px; }
+  .storyboard-member-fields { gap: 8px; }
+  .storyboard-member-text textarea.ant-input { min-height: 80px; }
+  .storyboard-scene-reading { min-height: 124px; }
+  .storyboard-scene-reading > [role=region] { margin-top: 4px; padding: 8px; min-height: 84px; }
+  .storyboard-member-reference .storyboard-reference-frame { max-height: 24dvh; }
+}
 .storyboard-object-detail summary { cursor: pointer; }
 .storyboard-object-detail :is(h4, p) { margin: 0; }
 .storyboard-object-detail .ant-select { width: min(220px, 100%); min-width: 160px; }
