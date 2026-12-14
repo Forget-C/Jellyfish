@@ -464,7 +464,14 @@
 @media (max-width: 767px) {
   .storyboard-object-group { padding-left: 0; }
   .storyboard-groups :is(.storyboard-group-toggle, .storyboard-group-child) { display: none; }
-  .storyboard-groups { max-height: min(112px, 16dvh); }
+  .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
+  .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }
+  .storyboard-object-picker :is(.ant-input-affix-wrapper, .ant-select, .ant-btn, .ant-radio-button-wrapper) { min-height: 36px; }
+  .storyboard-object-picker .storyboard-groups { margin-top: 8px; }
+  .storyboard-progress:has(.storyboard-cross-scene) { grid-template-rows: minmax(0, 1fr); }
+  .storyboard-cross-stats .storyboard-switch { order: -1; width: 100%; justify-content: flex-start; }
+  .storyboard-switch > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .storyboard-cross-stats > .ant-space:empty { display: none; }
 }
 .storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }
 .storyboard-cross-filters {

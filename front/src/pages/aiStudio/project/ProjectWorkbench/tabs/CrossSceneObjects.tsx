@@ -4,7 +4,7 @@ import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Modal, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Grid, Modal, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -107,6 +107,10 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [splitting, setSplitting] = useState<string[]>()
   const [placement, setPlacement] = useState<{ source: string; moved: string }>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
+  const mobile = !Grid.useBreakpoint().md
+  const [switching, setSwitching] = useState(false)
+  const switchButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (!mobile) setSwitching(false) }, [mobile])
   const [expanded, setExpanded] = useState<string[]>([])
   const [preview, setPreview] = useState<CrossSceneItem>()
   const previewTrigger = useRef<HTMLButtonElement>()
@@ -514,7 +518,82 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     else locate()
   }
   const enlarged = preview && photo(preview)
+  const filters = <div className="storyboard-cross-filters">
+      <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
+        onChange={event => setSearch(event.target.value)} />
+      <Select aria-label={uiText("全部类型")} value={kind} onChange={setKind}
+        options={Object.entries({ '': '全部类型', ...objectKinds }).map(([value, label]) => ({ value, label: uiText(label) }))} />
+      <Select aria-label={uiText("所属场次")} value={scene} onChange={setScene}
+        options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
+      <Select aria-label={uiText("处理状态")} value={status} onChange={setStatus}
+        options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
+      <Button disabled={!filtering && !pendingOnly} onClick={() => clear()}>{uiText("清除筛选")}</Button>
+    </div>
+  const tabs = <Radio.Group value={pendingOnly} onChange={event => setPendingOnly(event.target.value)}>
+        <Radio.Button value={false}>{uiText("全部 {{length}}", { length: filtered.length })}</Radio.Button>
+        <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pending.length })}</Radio.Button>
+      </Radio.Group>
+  const navigation = <nav className="storyboard-groups" aria-label={uiText("对象分组")}>
+        {groups.map(group => {
+          const Icon = kindIcons[group.kind]
+          const open = expanded.includes(group.key)
+          return <div key={group.key} className="storyboard-object-group">
+          {!mobile && group.members.length > 1 && <Button type="text" className="storyboard-group-toggle"
+            aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
+            icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
+            onClick={() => setExpanded(open ? expanded.filter(key => key !== group.key) : [...expanded, group.key])} />}
+          <Button type="text" aria-current={group === current}
+            disabled={saving} onClick={() => {
+              setSwitching(false)
+              if (detail) return leave(() => closeDetail(id(group.members[0])))
+              setSplitting(undefined)
+              setLink(undefined)
+              setComparison(undefined)
+              setMember(id(group.members[0]))
+            }}>
+            <Icon aria-hidden />
+            <span>
+              <strong title={group.name}>{group.name}</strong>
+              <small>{uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}
+                {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
+              </small>
+            </span>
+            <span>
+              {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
+              <small>{uiText(group.confirmed ? "已确认身份" : "名称分组")}</small>
+            </span>
+          </Button>
+          {!mobile && open && group.members.length > 1 && group.members.map(item => {
+            const reference = photo(item)
+            const file = reference?.main_image_file_id
+            const broken = imageConflict(item) || !!file && failed.includes(file)
+            const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
+            return <div className="storyboard-group-child" key={id(item)}>
+              {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
+                onClick={event => { previewTrigger.current = event.currentTarget; setPreview(item) }}>
+                <img src={buildFileDownloadUrl(file)} alt={reference.name} width={32} height={32}
+                  onError={() => setFailed(current => [...current, file])} />
+              </button> : <span title={uiText(broken ? "图片加载失败" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
+              <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
+                onClick={() => locateMember(item)}>
+                <span>
+                  <strong>{item.candidate.name}</strong>
+                  <small>{uiText("第 {{index}} 场", { index })} · {uiText(!group.confirmed && group.pending ? "待核对" : state(item))}</small>
+                </span>
+              </Button>
+            </div>
+          })}
+          </div>
+        })}
+      </nav>
   return <>
+    {mobile && <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
+      onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
+      {filters}
+      {tabs}
+      {navigation}
+      {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
+    </Modal>}
     <Modal afterClose={() => previewTrigger.current?.focus()} open={!!enlarged} footer={null} title={preview && name(preview)} onCancel={() => setPreview(undefined)}>
       {enlarged && <img style={{ width: '100%', maxHeight: '70dvh', objectFit: 'contain' }} alt={enlarged.name}
         src={buildFileDownloadUrl(enlarged.main_image_file_id!)} />}
@@ -565,28 +644,18 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {error && <Alert type="error" message={error} />}
       </Space>
     </Modal>}
-    {!detail && <><div className="storyboard-cross-filters">
-      <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
-        onChange={event => setSearch(event.target.value)} />
-      <Select aria-label={uiText("全部类型")} value={kind} onChange={setKind}
-        options={Object.entries({ '': '全部类型', ...objectKinds }).map(([value, label]) => ({ value, label: uiText(label) }))} />
-      <Select aria-label={uiText("所属场次")} value={scene} onChange={setScene}
-        options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
-      <Select aria-label={uiText("处理状态")} value={status} onChange={setStatus}
-        options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
-      <Button disabled={!filtering && !pendingOnly} onClick={() => clear()}>{uiText("清除筛选")}</Button>
-    </div>
+    {!detail && <>{!mobile && filters}
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      <Radio.Group value={pendingOnly} onChange={event => setPendingOnly(event.target.value)}>
-        <Radio.Button value={false}>{uiText("全部 {{length}}", { length: filtered.length })}</Radio.Button>
-        <Radio.Button value={true}>{uiText("待核对 {{count}}", { count: pending.length })}</Radio.Button>
-      </Radio.Group>
+      {mobile ? <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
+        icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}>
+        <span>{current?.name || uiText("切换对象")}</span>
+      </Button> : tabs}
       <span>{uiText("已选 {{count}}", { count: additions.length })}</span>
       <Button type="link" disabled={!hidden.length} onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
       </Button>
-      <Space size={8}>
+      <Space size={8} wrap={mobile}>
         {!blocked && !source && !comparison && comparable && comparable.length > 0 && current?.pending &&
           <Button disabled={disabled} onClick={() => {
             setComparison({ rows: comparable, checked: comparable.filter(row => !repeated(row)).map(id), staged: [], comparing: true })
@@ -623,58 +692,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     </div>
     </>}
     <div className="storyboard-progress">
-      <nav className="storyboard-groups" aria-label={uiText("对象分组")}>
-        {groups.map(group => {
-          const Icon = kindIcons[group.kind]
-          const open = expanded.includes(group.key)
-          return <div key={group.key} className="storyboard-object-group">
-          {group.members.length > 1 && <Button type="text" className="storyboard-group-toggle"
-            aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
-            icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
-            onClick={() => setExpanded(open ? expanded.filter(key => key !== group.key) : [...expanded, group.key])} />}
-          <Button type="text" aria-current={group === current}
-            disabled={saving} onClick={() => {
-              if (detail) return leave(() => closeDetail(id(group.members[0])))
-              setSplitting(undefined)
-              setLink(undefined)
-              setComparison(undefined)
-              setMember(id(group.members[0]))
-            }}>
-            <Icon aria-hidden />
-            <span>
-              <strong title={group.name}>{group.name}</strong>
-              <small>{uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}
-                {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
-              </small>
-            </span>
-            <span>
-              {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
-              <small>{uiText(group.confirmed ? "已确认身份" : "名称分组")}</small>
-            </span>
-          </Button>
-          {open && group.members.length > 1 && group.members.map(item => {
-            const reference = photo(item)
-            const file = reference?.main_image_file_id
-            const broken = imageConflict(item) || !!file && failed.includes(file)
-            const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
-            return <div className="storyboard-group-child" key={id(item)}>
-              {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
-                onClick={event => { previewTrigger.current = event.currentTarget; setPreview(item) }}>
-                <img src={buildFileDownloadUrl(file)} alt={reference.name} width={32} height={32}
-                  onError={() => setFailed(current => [...current, file])} />
-              </button> : <span title={uiText(broken ? "图片加载失败" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
-                onClick={() => locateMember(item)}>
-                <span>
-                  <strong>{item.candidate.name}</strong>
-                  <small>{uiText("第 {{index}} 场", { index })} · {uiText(!group.confirmed && group.pending ? "待核对" : state(item))}</small>
-                </span>
-              </Button>
-            </div>
-          })}
-          </div>
-        })}
-      </nav>
+      {!mobile && navigation}
     <WorkspaceScrollPanel className="storyboard-cross-scene">
     {detail ? <StoryboardObjectDetail target={{ item: { ...detail.candidate, asset_id: detail.asset_id,
       image_file_id: detail.image_file_id, story_id: detail.story_id }, saved: false, review: detail, trigger: null }}
