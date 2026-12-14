@@ -551,6 +551,17 @@
   border-bottom: 1px solid var(--app-border, #e4e8ef);
 }
 .storyboard-summary-heading { margin-bottom: 12px; overflow-x: auto; }
+.storyboard-summary-heading .storyboard-select-group {
+  flex: none;
+  min-width: 28px;
+  height: 28px;
+  align-items: center;
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .storyboard-summary-heading .storyboard-select-group { min-width: 36px; height: 36px; }
+}
 .storyboard-group-summary { margin-inline-end: auto; min-width: 0; }
 .storyboard-group-summary small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-summary-compact { display: none; }

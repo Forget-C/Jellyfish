@@ -261,7 +261,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
   type Group = typeof allGroups[number]
   const multiple = allGroups.filter(group => group.members.some(item => !item.adopted && !previous(item))).length > 1
-  const groupReady = ready.filter(row => groupMembers.includes(row))
+  const groupReady = ready.filter(row => groupMembers.includes(row) && !imageConflict(row) && !repeated(row))
+  const selectedInGroup = groupReady.filter(row => additions.includes(row)).length
   const setAdoption = (rows: CrossSceneItem[], checked: boolean) => {
     if (disabled) return
     const keys = new Set(rows.map(id))
@@ -1093,9 +1094,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
       </>}
       {selectedOnly && <Tag closable onClose={() => setSelectedOnly(false)}>{uiText("查看已选")}</Tag>}
-      {!single && !blocked && !comparing && !splitting && !!groupReady.length &&
-        <Button disabled={disabled || groupReady.every(row => additions.includes(row))}
-          onClick={() => setAdoption(groupReady, true)}>{uiText("全选本组")}</Button>}
       {!!hidden.length && <Button type="link" onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
       </Button>}
@@ -1142,6 +1140,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
     {current && <div className="storyboard-summary-heading">
+    {!blocked && !comparing && !splitting && !!groupReady.length && <Checkbox
+      className="storyboard-select-group" aria-label={uiText("全选本组")} disabled={disabled}
+      checked={selectedInGroup === groupReady.length} indeterminate={selectedInGroup > 0 && selectedInGroup < groupReady.length}
+      onChange={event => setAdoption(groupReady, event.target.checked)}>
+      <span className="storyboard-summary-wide">{uiText("全选本组")}</span>
+    </Checkbox>}
     <div className="storyboard-group-summary">
       <strong title={current.name}>{current.name}</strong>
       <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}
