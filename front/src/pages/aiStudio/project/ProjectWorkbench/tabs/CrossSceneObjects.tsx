@@ -1012,7 +1012,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {detail ? <StoryboardObjectDetail key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail)} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {mobile && current && moveButton(detail, current)}
-          {!single && nextButton}
           {detailActions}
         </>,
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
