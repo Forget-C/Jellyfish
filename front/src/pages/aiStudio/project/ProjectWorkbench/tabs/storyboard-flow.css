@@ -584,7 +584,7 @@
   font-size: 13px;
   white-space: nowrap;
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) {
   .storyboard-summary-heading .storyboard-select-group { min-width: 36px; height: 36px; }
 }
 .storyboard-group-summary { margin-inline-end: auto; min-width: 0; }
@@ -692,6 +692,7 @@
 #storyboard-config .storyboard-member-grid .ant-btn-icon-only { width: var(--action-height); }
 @media (max-width: 767px), (pointer: coarse) {
   .storyboard-member-grid > article { --action-height: 36px; }
+  #storyboard-config .storyboard-identity-action,
   #storyboard-config :is(.storyboard-cross-stats, .storyboard-summary-heading) button,
   .storyboard-summary-list button { min-height: 36px; min-width: 36px; }
   #storyboard-config :is(.storyboard-cross-stats, .storyboard-cross-filters) .ant-btn { height: 36px; }
@@ -703,6 +704,7 @@
 }
 @media (min-width: 768px) and (pointer: coarse) {
   .storyboard-object-group { padding-left: 36px; }
+  #storyboard-config .storyboard-object-group > .storyboard-confirm-group { top: 10px; min-height: 36px; min-width: 36px; }
   .storyboard-group-child > :first-child, .storyboard-groups .storyboard-group-toggle { width: 36px; height: 36px; }
 }
 .storyboard-progress > .app-workspace-scroll:not([hidden]):has(.storyboard-scene-tools),

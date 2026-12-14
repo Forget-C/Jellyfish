@@ -85,7 +85,7 @@ export function StoryboardReferenceSummary({ members, photo, heading, locate, pr
   })
   return <div role="region" ref={bar} aria-label={uiText("本组参考")} className="storyboard-summary">
     {entries.slice(0, visible)}
-    {visible < count && <Popover trigger="click" open={expanded} onOpenChange={setExpanded}
+    {visible < count && <Popover destroyOnHidden trigger="click" open={expanded} onOpenChange={setExpanded}
       content={<div className="storyboard-summary-list">{entries.slice(visible)}</div>}>
       <Button size="small">+{count - visible}</Button>
     </Popover>}

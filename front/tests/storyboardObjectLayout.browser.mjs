@@ -54,6 +54,7 @@ try {
   await button('全场对象管理').waitFor()
   const matrix = [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [1024, 440], [390, 844], [375, 768]]
   const problems = []
+  const columns = new Set()
   const measure = async control => control.evaluate(el => {
     const { x, y, width, height } = el.getBoundingClientRect()
     return { x, y, width, height, font: getComputedStyle(el).fontSize,
@@ -69,7 +70,7 @@ try {
     await page.goto(url)
     const entry = button(en ? 'Manage all scene objects' : '全场对象管理')
     const members = page.getByRole('region', { name: en ? 'Scene members' : '场次成员' })
-    for (const [width, height] of [...matrix, [768, 800], [767, 800]]) {
+    for (const [width, height] of [...matrix, [768, 800], [767, 800], [683, 384]]) {
       await page.setViewportSize({ width, height })
       const key = [locale, theme, width, height].join('-')
       await entry.waitFor()
@@ -141,6 +142,14 @@ try {
         await move.focus()
         assert.ok((await measure(move)).visible)
       }
+      const left = width < 768 ? button(en ? 'Switch object' : '切换对象') :
+        page.getByRole('textbox', { name: en ? 'Search objects' : '搜索对象', exact: true })
+      const next = button(en ? 'Next group' : '下一组')
+      const counter = page.getByText(en ? 'Groups to review 0' : '待核对 0 组', { exact: true })
+      const [query, progress, jump] = await Promise.all([left, counter, next].map(control => control.boundingBox()))
+      assert.ok(query.x + query.width <= progress.x && progress.x + progress.width <= jump.x, key)
+      assert.ok([query, progress].every(rect => Math.abs(rect.y + rect.height / 2 - jump.y - jump.height / 2) <= 2), key)
+      assert.ok(jump.x + jump.width <= width && jump.height >= (width < 768 ? 36 : 28), key)
       const summary = page.getByRole('region', { name: en ? 'Group references' : '本组参考' })
       await summary.scrollIntoViewIfNeeded()
       await settle()
@@ -184,6 +193,7 @@ try {
       }
       const frame = await members.boundingBox()
       const rects = await members.getByRole('article').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
+      columns.add(new Set(rects.map(rect => rect.x)).size)
       assert.equal(new Set(rects.map(rect => rect.x)).size, frame.width < 600 ? 1 : frame.width < 960 ? 2 : 3)
       const overflow = await members.evaluate(el => {
         const root = el.closest('[role=dialog]')
@@ -192,7 +202,7 @@ try {
           .map(el => [el.tagName, el.innerText.slice(0, 20), el.scrollWidth, el.clientWidth])
       })
       if (overflow.length) problems.push([key, overflow.slice(0, 4)])
-      if (height === 440) {
+      if (height <= 440) {
         const last = members.getByRole('article').last().getByRole('button', { name: en ? 'View source text' : '查看原文' })
         const top = (await summary.boundingBox()).y
         await last.scrollIntoViewIfNeeded()
@@ -207,6 +217,7 @@ try {
       await entry.and(page.locator(':focus')).waitFor()
     }
   }
+  assert.deepEqual(columns, new Set([1, 2, 3]))
   assert.deepEqual(problems, [], JSON.stringify(problems))
   await page.close()
 
@@ -244,6 +255,20 @@ try {
   assert.ok(location.visible && location.x >= 0 && location.x + location.width <= 375)
   await target.tap()
   await touch.getByRole('article').nth(2).and(touch.locator(':focus')).waitFor()
+  await tap('确认采用（3）').waitFor()
+  await target.waitFor({ state: 'hidden' })
+  await touch.setViewportSize({ width: 1280, height: 900 })
+  const selectGroup = touch.getByRole('checkbox', { name: '全选本组' }).locator('xpath=ancestor::label')
+  assert.ok((await selectGroup.boundingBox()).height >= 36)
+  await tap('确认采用（3）').waitFor()
+  const tree = touch.getByRole('navigation', { name: '对象分组' })
+  const expand = tree.getByRole('button', { name: '展开成员' })
+  if (await expand.count()) await expand.first().tap()
+  await tree.getByRole('button', { name: /^定位/ }).first().tap()
+  await touch.setViewportSize({ width: 683, height: 384 })
+  const locate = tap('定位依据')
+  await locate.tap()
+  await touch.getByRole('region', { name: '本场原文' }).getByRole('mark').waitFor()
   await tap('确认采用（3）').waitFor()
   await tap('返回').tap()
   await tap('全场对象管理').and(touch.locator(':focus')).waitFor()
