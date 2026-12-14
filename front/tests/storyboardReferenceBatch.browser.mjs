@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-reference-batch-', port: 4874, apiPort: 8874,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const button = name => page.getByRole('button', { name, exact: true })
+  const id = crypto.randomUUID()
+  const chapters = studio + '/chapters'
+  const path = chapters + '/reference-batch/storyboard-drafts/' + id
+  const query = '?project_id=canvas-project'
+  const parts = ['甲组。小张。小李。', '乙组。小张。', ...Array(3).fill('甲组。小张。')]
+  const text = parts.join('')
+  let end = 0
+  await send(chapters, { id: 'reference-batch', project_id: 'canvas-project', index: 0, title: '批量参考', raw_text: text })
+  const draft = await send(path + query, { revision: 0, stage: 'configure',
+    scenes: parts.map((part, i) => ({ id: 's' + i, title: '场景' + i,
+      span: { start: end, end: end += part.length } })),
+    source_version: createHash('sha256').update(text).digest('hex') }, 'PUT')
+  await send(path + '/object-batch' + query, { revision: draft.revision, request_id: crypto.randomUUID(),
+    targets: Object.fromEntries(draft.scenes.map(scene => [scene.id, null])) })
+  const review = path + '/cross-scene-objects' + query
+  for (let i = 0; i < 80 && (await send(review)).items.length < 6; i++) await delay(150)
+  const before = await send(review)
+  const rows = before.items.filter(row => row.candidate.name === '小张')
+  const story = rows[0].candidate.id
+  const staged = await send(path + '/candidate-edits' + query, { revision: before.revision,
+    changes: Object.fromEntries(rows.map((row, index) => [row.scene_id, { task_id: row.task_id,
+      items: { [row.candidate.id]: { story_id: story, selected: index !== 4 } } }])) }, 'PUT')
+  await send(review, { revision: staged.revision, decisions: Object.fromEntries(rows.slice(0, 3).map((row, index) =>
+    [row.candidate.id, { task_id: row.task_id, story_id: story, ...(index === 0
+      ? { asset_id: 'costume-character', image_file_id: 'costume-image' } : {}) }])) })
+  const read = () => send(path + query)
+  await send(studio + '/entities/character', { id: 'coat', name: '大衣', project_id: 'canvas-project' })
+  await send(studio + '/entities/character/coat/images', { file_id: 'costume-image', is_primary: true })
+  const initial = await read()
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=reference-batch&draft=' + id + '&step=configure')
+  await button('全场对象管理').click()
+  await button('确认采用（2）').waitFor()
+  await page.getByLabel('所属场次').click()
+  await page.getByText('场景4', { exact: true }).last().click()
+  const panel = page.getByRole('dialog', { name: '批量配置参考' })
+  const configure = async name => {
+    await button('批量配置参考').click({ timeout: 4000 })
+    await panel.getByLabel('项目参考').click()
+    await page.getByText(name, { exact: true }).last().click()
+  }
+  await configure('已有角色')
+  await panel.getByText('新增 4 · 替换 0 · 暂不可处理 0').waitFor()
+  await panel.getByText('场次明细').click()
+  await panel.getByText('场景1', { exact: true }).waitFor()
+  await button('应用到 4 场').click()
+  await panel.waitFor({ state: 'hidden' })
+  await button('保存并采用（2）').waitFor()
+  assert.deepEqual((await read()).contexts, initial.contexts)
+  const references = async () => (await send(review)).items.filter(row => row.candidate.name === '小张').map(row => row.asset_id)
+  assert.deepEqual(await references(), ['costume-character', null, null, 'object-browser-character', 'object-browser-character'])
+  await button('返回').click()
+  await button('放弃配置').click()
+  await button('全场对象管理').click()
+  await button('确认采用（2）').waitFor()
+  assert.deepEqual(await references(), ['costume-character', null, null, 'object-browser-character', 'object-browser-character'])
+  await configure('大衣')
+  await panel.getByText('全部场次', { exact: true }).click({ timeout: 3000 })
+  await panel.getByText('新增 2 · 替换 3 · 暂不可处理 0').waitFor()
+  await button('应用到 5 场').click()
+  await panel.waitFor({ state: 'hidden' })
+  assert.deepEqual((await read()).contexts, initial.contexts)
+  assert.deepEqual(await references(), ['costume-character', null, null, 'coat', 'coat'])
+  await configure('已有角色')
+  assert.ok(await panel.getByRole('radio', { name: '指定场次' }).isChecked())
+  assert.ok(await button('应用到 0 场').isDisabled())
+  assert.ok(await button('保存并采用（2）').isDisabled())
+  await panel.getByRole('checkbox', { name: '场景4' }).check()
+  await panel.getByRole('button', { name: /取.*消/ }).click()
+  await panel.waitFor({ state: 'hidden' })
+  assert.ok(await button('保存并采用（2）').isEnabled())
+  assert.deepEqual(await references(), ['costume-character', null, null, 'coat', 'coat'])
+  await configure('已有角色')
+  await panel.getByRole('checkbox', { name: '场景4' }).check()
+  await panel.getByRole('checkbox', { name: '场景1' }).check()
+  await panel.getByText('新增 0 · 替换 2 · 暂不可处理 0').waitFor()
+  await button('应用到 2 场').click()
+  await panel.waitFor({ state: 'hidden' })
+  assert.deepEqual((await read()).contexts, initial.contexts)
+  await button('保存选项').click()
+  await page.getByRole('menuitem', { name: '仅保存修改' }).click()
+  await button('确认采用（2）').waitFor()
+  assert.deepEqual(await references(), ['coat', 'object-browser-character', 'coat', 'coat', 'object-browser-character'])
+  const final = await send(review)
+  assert.equal(final.items.find(row => row.candidate.name === '小李').asset_id, null)
+  assert.equal(final.items.find(row => row.scene_id === 's4').selected, false)
+} finally { await cleanup() }
