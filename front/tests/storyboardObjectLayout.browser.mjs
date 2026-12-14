@@ -170,7 +170,7 @@ try {
         await switcher.and(page.locator(':focus')).waitFor({ timeout: 3000 })
       }
       const source = members.getByRole('article').first().getByRole('button', { name: en ? 'View source text' : '查看原文' })
-      const action = button(en ? 'Select this group' : '全选本组')
+      const action = page.getByRole('checkbox', { name: en ? 'Select this group' : '全选本组' }).locator('xpath=ancestor::label')
       const batch = button(en ? 'Configure references in bulk' : '批量配置参考')
       assert.ok((await measure(batch)).visible, key)
       if (width < 768) {

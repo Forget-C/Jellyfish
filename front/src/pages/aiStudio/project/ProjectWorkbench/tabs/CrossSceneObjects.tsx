@@ -260,7 +260,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
   type Group = typeof allGroups[number]
   const multiple = allGroups.filter(group => group.members.some(item => !item.adopted && !previous(item))).length > 1
-  const groupReady = ready.filter(row => groupMembers.includes(row))
+  const groupReady = ready.filter(row => groupMembers.includes(row) && !imageConflict(row) && !repeated(row))
+  const selectedInGroup = groupReady.filter(row => additions.includes(row)).length
   const setAdoption = (rows: CrossSceneItem[], checked: boolean) => {
     if (disabled) return
     const keys = new Set(rows.map(id))
@@ -486,19 +487,29 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     }
     sending.current = true
     setSaving(true)
-    void writeDecision(true, group.members).then(({ data }) => {
-      if (!data) throw new Error(uiText("草稿保存失败"))
+    const apply = (data: DraftRead) => {
       const next = 'story:' + group.kind + ':' + id(group.members[0])
       parents.add(next)
       setExpanded(open => open.map(key => key === group.key ? next : key))
       clearComparison(group.members)
       onUpdate(data)
       finish()
+    }
+    void writeDecision(true, group.members).then(({ data }) => {
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      apply(data)
     }).catch(async cause => {
-      if (cause instanceof ApiError && cause.status === 409) {
+      if (!(cause instanceof ApiError) || cause.status === 409 || cause.status >= 500) {
         // 不重放旧分组。刷新后只允许用户针对眼前的完整范围重新确认。
         const latest = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId }).catch(() => null)
         if (latest?.data) {
+          // 回执丢失时逐场核实批次与归属，不能只凭修订增加推断成功。
+          if (latest.data.revision === draft.revision + 1 && group.members.every(row => {
+            const batch = latest.data?.candidate_edits?.[row.scene_id]
+            return batch && batch.task_id === row.task_id && batch.items[id(row)]?.story_id === id(group.members[0])
+          })) return apply(latest.data)
+          if (latest.data.revision === draft.revision && !(cause instanceof ApiError && cause.status === 409))
+            return finish(apiErrorMessage(cause))
           onUpdate(latest.data)
           retry(value => value + 1)
           finish(uiText("范围已变化"))
@@ -1076,9 +1087,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         <span role="status">{uiText("没有待核对的对象")}</span>
         <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
       </>}
-      {!single && !blocked && !comparing && !splitting && !!groupReady.length &&
-        <Button disabled={disabled || groupReady.every(row => additions.includes(row))}
-          onClick={() => setAdoption(groupReady, true)}>{uiText("全选本组")}</Button>}
     </div>
     <div className="storyboard-progress">
       {!mobile && navigation}
@@ -1122,6 +1130,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
     {current && <div className="storyboard-summary-heading">
+    {!blocked && !comparing && !splitting && !!groupReady.length && <Checkbox
+      className="storyboard-select-group" aria-label={uiText("全选本组")} disabled={disabled}
+      checked={selectedInGroup === groupReady.length} indeterminate={selectedInGroup > 0 && selectedInGroup < groupReady.length}
+      onChange={event => setAdoption(groupReady, event.target.checked)}>
+      <span className="storyboard-summary-wide">{uiText("全选本组")}</span>
+    </Checkbox>}
     <div className="storyboard-group-summary">
       <strong title={current.name}>{current.name}</strong>
       <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}
