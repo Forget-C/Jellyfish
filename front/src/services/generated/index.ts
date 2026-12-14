@@ -586,6 +586,7 @@ export type { Source } from './models/Source';
 export type { SourceExplanation } from './models/SourceExplanation';
 export type { SourceSpan } from './models/SourceSpan';
 export type { StopGeneration } from './models/StopGeneration';
+export type { StoryAdjustment } from './models/StoryAdjustment';
 export type { StoryboardAnswer } from './models/StoryboardAnswer';
 export type { StoryboardApplication } from './models/StoryboardApplication';
 export type { StoryboardAttemptRead } from './models/StoryboardAttemptRead';
