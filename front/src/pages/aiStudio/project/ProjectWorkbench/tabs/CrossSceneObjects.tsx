@@ -562,7 +562,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       locate={clear} move={target => void stage([item], () => candidates.save([[item, {
         story_id: target.story_id || id(target),
       }]]), () => {
-        setComparison(undefined)
+        setComparison({})
         setMember(id(item))
       })} />
   }

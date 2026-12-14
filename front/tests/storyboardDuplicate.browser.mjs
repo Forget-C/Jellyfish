@@ -61,7 +61,7 @@ try {
   await move.getByRole('button', { name: '定位门口 · 小张' }).click()
   assert.deepEqual(await send(review), before)
   await cards.first().getByText('已采用', { exact: true }).waitFor()
-  await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: /待核对/ }).click()
+  await groups.locator('button[aria-current]').filter({ hasText: '待核对' }).click()
   await cards.filter({ hasText: '黑衣' }).getByRole('button', { name: /更多操作$/ }).click()
   await page.getByRole('menuitem', { name: '放弃候选' }).click()
   await button('确认放弃').click()
