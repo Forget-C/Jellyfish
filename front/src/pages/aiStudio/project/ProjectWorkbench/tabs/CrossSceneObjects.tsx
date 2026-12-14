@@ -937,10 +937,19 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
             const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
-            const status = <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
-              {previous(item) && ' · ' + uiText("有更新")}
-              {modified.includes(item) && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}
-              {text.problem(item) && ' · ' + uiText("待修正")}</small>
+            const localText = text.unsaved.find(entry => comparisonKey(entry.row) === comparisonKey(item))
+            const unsaved = modified.includes(item) || !!localText
+            const states = [
+              (localText?.failed || failedStage?.keys.includes(id(item))) && uiText("暂存失败"),
+              (text.problem(item) || invalidName === item || incomplete === item) && uiText("待修正"),
+              item.read_only && uiText("重提中"),
+              imageConflict(item) && uiText("参考失效"),
+              pendingUpdate(item) && uiText("有更新"),
+              uiText(inUse(item) ? "已采用" : "待采用"),
+            ].filter(Boolean)
+            const number = uiText("第 {{index}} 场", { index })
+            const status = <small>{number} · {states[0]}
+              {unsaved && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}</small>
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
                 onClick={event => openPreview(group.members, item, event.currentTarget)}>
@@ -949,7 +958,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               </button> : file && !imageConflict(item) ?
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />{status}</>}>
+              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />
+                {number} · {states.join(' · ')}{unsaved && ' · ' + uiText("未保存修改")}</>}>
                 <Button type="text" disabled={saving} aria-label={uiText("定位{{name}}", { name: name(item) })}
                   aria-pressed={!!detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
                   <span>
