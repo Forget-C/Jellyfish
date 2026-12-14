@@ -153,6 +153,18 @@ try {
   await child.press('Enter')
   const memberDetail = page.getByRole('heading', { name: '小张 / 第 2 场 · 场景1' })
   await memberDetail.waitFor({ timeout: 3000 })
+  await page.setViewportSize({ width: 1024, height: 440 })
+  await pane.evaluate(node => { node.scrollTop = 92 })
+  await nav.evaluate(node => { node.scrollTop = 40 })
+  const top = node => node.scrollTop
+  const offsets = [await pane.evaluate(top), await nav.evaluate(top)]
+  assert.ok(offsets.every(value => value > 0))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await page.reload()
+  await memberDetail.waitFor({ timeout: 4000 })
+  assert.equal(await queryField.inputValue(), '小张')
+  await page.waitForFunction(([right, left]) => document.querySelector('.storyboard-cross-scene')?.scrollTop === right && document.querySelector('nav[aria-label=对象分组]')?.scrollTop === left, offsets, { timeout: 3000 })
+  await page.setViewportSize({ width: 1440, height: 900 })
   await nav.getByRole('button', { name: '收起成员' }).first().click()
   assert.ok(await memberDetail.isVisible())
   await arrows.first().click()

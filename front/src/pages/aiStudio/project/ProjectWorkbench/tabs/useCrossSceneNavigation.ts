@@ -4,7 +4,7 @@ import type { CrossSceneItem, CrossSceneOverview, DraftRead } from '../../../../
 
 type Browse = {
   search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean; selectedOnly?: boolean
-  member?: string; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
+  member?: string; detail?: boolean; expandedDetail?: boolean; task?: string | null; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
 }
 
 function readBrowse(key: string): Browse {
@@ -54,7 +54,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
 
 type NavigationProps = {
   projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
-  focusId?: string; detail?: CrossSceneItem; names: Record<string, string>; additions: CrossSceneItem[]
+  focusId?: string; names: Record<string, string>; additions: CrossSceneItem[]
   stories: Record<string, string>
   needsReview: (item: CrossSceneItem) => boolean
   state: (item: CrossSceneItem) => string
@@ -63,10 +63,13 @@ type NavigationProps = {
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, names, additions, stories, needsReview, state }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, state }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
+  const [openedId, setOpenedId] = useState(saved.expandedDetail ? saved.member : undefined)
+  const detail = items.find(row => id(row) === openedId)
+  const setDetail = (row?: CrossSceneItem) => setOpenedId(row && id(row))
   const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
   const [placement, setPlacement] = useState<{ source: string; moved: string; filter: string }>()
   const mobile = !Grid.useBreakpoint().md
@@ -87,7 +90,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const restored = useRef(false)
   const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
-    if (!restored.current || detail) return
+    if (!restored.current) return
+    if (area === ':panel' && anchor.current.detail) area = ':detail'
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
@@ -149,17 +153,24 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   })
   const groupMembers = current?.members ?? []
   useLayoutEffect(() => {
-    if ((detail && groupMembers.length > 1) || review?.revision !== draft.revision) return
+    if (review?.revision !== draft.revision) return
     const index = groupMembers.findIndex(row => id(row) === active)
     const memberIndex = index >= 0 ? index : missing ? Math.min(anchor.current.memberIndex ?? 0, groupMembers.length - 1) : 0
     const target = groupMembers[memberIndex]
     const key = target && id(target)
     const first = !restored.current
+    const showingDetail = !!target && (groupMembers.length === 1 || detail === target)
     if (first && !focusId) {
       try {
         if (list.current) list.current.scrollTop = Number(localStorage.getItem(browseKey + ':list')) || 0
-        if (panel.current) panel.current.scrollTop = Number(localStorage.getItem(browseKey + ':panel')) || 0
+        overviewTop.current = Number(localStorage.getItem(browseKey + ':panel')) || 0
+        if (panel.current) panel.current.scrollTop = showingDetail
+          ? saved.member === key && saved.task === target?.task_id ? Number(localStorage.getItem(browseKey + ':detail')) || 0 : 0
+          : overviewTop.current
       } catch { /* 使用默认位置。 */ }
+    }
+    if (!first && showingDetail && (!anchor.current.detail || anchor.current.member !== key) && panel.current) {
+      panel.current.scrollTop = 0
     }
     restored.current = true
     if (initialFocus.current || missing) {
@@ -172,13 +183,13 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
           const rect = card.getBoundingClientRect()
           if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) card.scrollIntoView({ block: 'nearest' })
         } else if (card) card.focus({ preventScroll: first && !focusId && !missing })
-        else (list.current ?? switchButton.current)?.focus()
+        else if (!showingDetail) (list.current ?? switchButton.current)?.focus()
       }
       initialFocus.current = undefined
       if (missing) setMember(key)
     }
     anchor.current = { search, kind, scene, status, pendingOnly, selectedOnly, expanded,
-      member: key, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
+      member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
   })
   const restoreMember = (key: string) => {
@@ -188,7 +199,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    parents: parents.current, allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
+    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,

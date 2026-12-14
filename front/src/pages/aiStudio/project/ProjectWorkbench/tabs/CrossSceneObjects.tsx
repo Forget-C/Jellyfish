@@ -126,7 +126,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing, retain, discardText])
   const [detailDirty, setDetailDirty] = useState(false)
-  const [opened, setDetail] = useState<CrossSceneItem>()
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
@@ -201,9 +200,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const {
     allGroups, groups, outside, current, groupMembers, nextPending, pendingCount, total, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
-    parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    opened, setDetail, parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
-  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail: opened, names, additions, stories, needsReview, state })
+  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, state })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
   const detail = single ?? groupMembers.find(row => opened && id(row) === id(opened))
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
