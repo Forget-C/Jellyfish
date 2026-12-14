@@ -274,7 +274,7 @@ try {
   const cross = button('全场对象管理')
   await cross.press('Enter')
   const allScenes = page.getByRole('dialog', { name: /全场对象管理.*清晨/ })
-  const adopt = allScenes.getByRole('button', { name: /^确认采用（/ })
+  const adopt = allScenes.getByRole('button', { name: /^确认采用/ })
   assert.equal((await adopt.boundingBox()).y, (await button('关闭').boundingBox()).y)
   assert.ok(Math.abs((await adopt.boundingBox()).y - (await button('返回').boundingBox()).y) < 8)
   await page.reload()
