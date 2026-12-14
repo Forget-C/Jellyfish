@@ -190,9 +190,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const imageConflict = (item: CrossSceneItem) => !!asset(item) &&
     (!expectedImage(item) || expectedImage(item) !== resource(asset(item))?.main_image_file_id)
-  const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
-    (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories) &&
-      !(previous(item) && formal[id(item)]))
+  const unresolved = (item: CrossSceneItem) => previous(item)
+    ? id(item) in assets && imageConflict(item)
+    : imageConflict(item) || (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
   const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && !unresolved(item))
@@ -263,12 +263,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const allSafe = ready.length === additions.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(inUse).length
-
-  const duplicate = items.find(item => (item.adopted || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
-    other.candidate.kind === item.candidate.kind && (other.adopted || additions.includes(other)) && story(other) === story(item)))
+  const duplicate = items.find(item => (inUse(item) || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
+    other.candidate.kind === item.candidate.kind && (inUse(other) || additions.includes(other)) && story(other) === story(item)))
   const unavailableReason = (row: CrossSceneItem) => {
     if (row.read_only) return uiText("重提中 · 只读")
-    if (previous(row)) return uiText("核对更新")
     if (story(row) !== identity) return uiText("待核对")
     if (groupMembers.some(other => other !== row && row.scene_id === other.scene_id)) return uiText("本场已有成员")
   }
@@ -494,6 +492,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const reference = asset(item)
       const fields = formal[id(item)]
       return [id(item), { name: fields?.name, description: fields?.description, review_update: !!previous(item) && !!fields,
+        reference_changed: id(item) in assets,
         task_id: item.task_id, story_id: story(item),
         asset_id: reference, image_file_id: expectedImage(item) }]
     }))
@@ -514,7 +513,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         return !old || !value || value.name.trim() !== old.name || value.description.trim() !== old.description ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
-      if (!await confirmImpact([...changed, ...adjusted.filter(row => row.adopted)].map(item => item.scene_id))) return false
+      if (!await confirmImpact([...changed, ...adjusted.filter(inUse)].map(item => item.scene_id))) return false
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions, group_changes, group_names },
       })
@@ -559,9 +558,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const combined = [...groupMembers, ...(destination?.members ?? [])]
   const conflict = destination && (current.kind !== destination.kind ? destination.members[0]
     : combined.find((item, i) => combined.slice(0, i).some(other => item.scene_id === other.scene_id)))
-  const unavailable = combined.find(row => row.read_only || previous(row))
+  const unavailable = combined.find(row => row.read_only)
   const adjust = async (rows: CrossSceneItem[], target?: typeof current, sourceGroup = current) => {
-    if (disabled || !sourceGroup?.confirmed || !rows.length || rows.some(row => row.read_only || previous(row))) return
+    if (disabled || !sourceGroup?.confirmed || !rows.length || rows.some(row => row.read_only)) return
     const focus = target?.members[0] ?? rows[0]
     const change = { source_id: story(sourceGroup.members[0]), member_ids: rows.map(id), name: target?.name ?? focus.candidate.name,
       target_id: target ? story(focus) : undefined }
@@ -573,7 +572,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setSplitting(undefined)
       if (!detail && sourceGroup === current) setMember(id(focus))
     }
-    if ((target ? combined : rows).some(row => row.adopted || id(row) in stories)) {
+    if ((target ? combined : rows).some(row => inUse(row) || id(row) in stories)) {
       const next = change.target_id ?? 'new:' + crypto.randomUUID()
       setNames(values => ({ ...values, [next]: change.name }))
       setStories(values => {
@@ -657,7 +656,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       </Radio.Group>
   type Group = typeof allGroups[number]
   const moveButton = (item: CrossSceneItem, group: Group) => {
-    if (mobile || blocked || previous(item) || item.read_only) return null
+    if (mobile || blocked || item.read_only) return null
     return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
       name={name} scenes={draft.scenes} disabled={saving || awaitingTakeover || !!failedStage || review?.revision !== draft.revision ||
         !!splitting}
@@ -678,7 +677,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             setMember(id(remaining ?? item))
           }
         }
-        if (item.adopted || id(item) in stories || target.members.some(row => id(row) in stories)) {
+        if (inUse(item) || id(item) in stories || target.members.some(row => id(row) in stories)) {
           setStories(values => {
             const updated = { ...values }
             if (next === item.story_id) delete updated[id(item)]
@@ -1059,7 +1058,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const sameName = !current?.confirmed && repeated(item)
       const selectedHere = chosen.includes(item)
       const toggle = (checked: boolean) => setAdoption([item], checked)
-      const readOnly = unavailableDraft || item.read_only || !!old
+      const readOnly = unavailableDraft || item.read_only
       const locked = readOnly || !!failedStage
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))

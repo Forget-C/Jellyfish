@@ -1,4 +1,4 @@
-import { reviewReferences } from './storyboardObjectMenu.mjs'
+import { chooseMemberReference, reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -313,6 +313,33 @@ try {
   assert.equal(removed.contexts.b.skipped_objects, false)
   assert.deepEqual((await send(cross)).items.map(item => item.candidate.name), ['小张', '老李'])
   assert.deepEqual(await resource(), originalResource)
+  // 先调整归属及参考，再核对更新。选择范围仍只有未采用的老李。
+  await send(control, { group_members: ['小张'], group_description: '新披肩' })
+  await extract(['a'])
+  await page.reload()
+  await selectObjectGroup(page, '小张')
+  await keep.waitFor()
+  const target = (await send(cross)).items.find(row => row.scene_id === 'b')
+  await button('移动到分组').and(page.locator('[aria-description="甲组 · 小张"]')).click({ timeout: 3000 })
+  await page.getByRole('region', { name: '移动「小张」到分组' }).getByRole('button', { name: /老李/ }).click()
+  await chooseMemberReference(page, '甲组 · 小张', '换装参考')
+  assert.equal(await keep.isChecked(), false)
+  await saveOnly()
+  await button('确认改稿').click()
+  await button('确认采用（1）').waitFor()
+  await page.reload()
+  const moved = await read()
+  assert.equal(moved.contexts.a.objects[0].story_id, target.candidate.id)
+  assert.equal(moved.contexts.a.objects[0].asset_id, 'costume-character')
+  assert.equal(moved.contexts.a.objects[0].description, '甲组服装')
+  assert.equal(moved.object_review_states.a, 'pending')
+  await button('核对更新').click()
+  await useNew.check()
+  await saveOnly()
+  await useNew.waitFor({ state: 'hidden' })
+  const updated = await read()
+  assert.deepEqual(updated.contexts.a.objects[0], { ...moved.contexts.a.objects[0], description: '新披肩' })
+  assert.equal(updated.object_review_states.a, 'reviewed')
   console.log('Scene object description passed')
 } catch (error) {
   console.error(error, await page.locator('body').innerText(), output)
