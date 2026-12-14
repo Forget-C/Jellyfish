@@ -752,17 +752,60 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     if (single) setDetail(undefined)
     set(value)
   }
-  const filters = <div className="storyboard-cross-filters">
-      <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
-        onChange={event => changeFilter(setSearch)(event.target.value)} />
+  const toolbar = useRef<HTMLDivElement>(null)
+  const stats = useRef<HTMLDivElement>(null)
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const resetButton = useRef<HTMLButtonElement>(null)
+  const [compactFilters, setCompactFilters] = useState(false)
+  const [showFilters, setShowFilters] = useState(false)
+  useLayoutEffect(() => {
+    if (mobile) {
+      setShowFilters(false)
+      return
+    }
+    const bar = toolbar.current!
+    const progress = stats.current!
+    // 左侧最小宽度由搜索、三个下拉框、重置和四个间距组成，右侧按实际文案测量。
+    const measure = () => {
+      const minimum = 160 + 100 + 120 + 100 + (resetButton.current?.offsetWidth ?? 28) + 4 * 8
+      const compact = bar.clientWidth - progress.offsetWidth - 32 - 16 < minimum
+      setCompactFilters(compact)
+      if (!compact) setShowFilters(false)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    observer.observe(progress)
+    return () => observer.disconnect()
+  }, [mobile])
+  const count = [kind, scene, status].filter(Boolean).length
+  const filterLabel = count ? uiText("筛选（{{count}}）", { count }) : uiText("筛选")
+  const selectors = <>
       <Select aria-label={uiText("全部类型")} value={kind} onChange={changeFilter(setKind)}
         options={Object.entries({ '': '全部类型', ...objectKinds }).map(([value, label]) => ({ value, label: uiText(label) }))} />
       <Select aria-label={uiText("所属场次")} value={scene} onChange={changeFilter(setScene)}
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
+  </>
+  const filters = <div className="storyboard-cross-filters" data-compact={!mobile && compactFilters}>
+      <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
+        onChange={event => changeFilter(setSearch)(event.target.value)} />
+      {!mobile && compactFilters ? <Popover trigger="click" placement="bottomLeft" destroyOnHidden
+        open={showFilters} onOpenChange={setShowFilters}
+        content={<div role="group" aria-label={uiText("筛选")} className="storyboard-cross-options"
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return
+            event.stopPropagation()
+            setShowFilters(false)
+            filterButton.current?.focus()
+          }}>{selectors}</div>}>
+        <Button ref={filterButton} aria-label={filterLabel} aria-expanded={showFilters} aria-pressed={!!count}>
+          {filterLabel}
+        </Button>
+      </Popover> : selectors}
       <Tooltip title={uiText("重置筛选")}>
-        <Button type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
+        <Button ref={resetButton} type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
           disabled={!(kind || scene || status || search)} onClick={() => clear()} />
       </Tooltip>
     </div>
@@ -815,8 +858,15 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             }
           }} />
   )
+  const adoptionStats = <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
   const switcher = <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
-        icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}>
+        icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}
+        onKeyDown={event => {
+          if (switching && event.key === 'Escape') {
+            event.stopPropagation()
+            setSwitching(false)
+          }
+        }}>
         <span>{current?.name || uiText("切换对象")}</span>
       </Button>
   const detailActions = detail && current && <>
@@ -940,10 +990,19 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
             const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
-            const status = <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}
-              {previous(item) && ' · ' + uiText("有更新")}
-              {modified.includes(item) && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}
-              {text.problem(item) && ' · ' + uiText("待修正")}</small>
+            const localText = text.unsaved.find(entry => comparisonKey(entry.row) === comparisonKey(item))
+            const unsaved = modified.includes(item) || !!localText
+            const states = [
+              (localText?.failed || failedStage?.keys.includes(id(item))) && uiText("暂存失败"),
+              (text.problem(item) || invalidName === item || incomplete === item) && uiText("待修正"),
+              item.read_only && uiText("重提中"),
+              imageConflict(item) && uiText("参考失效"),
+              pendingUpdate(item) && uiText("有更新"),
+              uiText(inUse(item) ? "已采用" : "待采用"),
+            ].filter(Boolean)
+            const number = uiText("第 {{index}} 场", { index })
+            const status = <small>{number} · {states[0]}
+              {unsaved && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}</small>
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
                 onClick={event => openPreview(group.members, item, event.currentTarget)}>
@@ -952,7 +1011,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               </button> : file && !imageConflict(item) ?
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />{status}</>}>
+              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />
+                {number} · {states.join(' · ')}{unsaved && ' · ' + uiText("未保存修改")}</>}>
                 <Button type="text" disabled={saving} aria-label={uiText("定位{{name}}", { name: name(item) })}
                   aria-pressed={!!detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
                   <span>
@@ -974,9 +1034,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         setSwitching(false)
       }
     }}>
-      <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
+      <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
+        {adoptionStats}
         {navigation}
         {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
       </Modal>
@@ -1081,14 +1142,13 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         {error && <Alert type="error" message={error} />}
       </Space>
     </Modal>}
-    <div role="toolbar" aria-label={uiText("对象筛选与进度")} className="storyboard-cross-toolbar">
+    <div ref={toolbar} role="toolbar" aria-label={uiText("对象筛选与进度")} className="storyboard-cross-toolbar">
       {!mobile && filters}
-      <div className="storyboard-cross-stats">
-        <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
+      <div ref={stats} className="storyboard-cross-stats">
+        {mobile ? switcher : adoptionStats}
         <span className="storyboard-cross-count" data-pending={pending.length > 0}>
           {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
         </span>
-        {mobile && switcher}
         {nextButton}
       </div>
     </div>
