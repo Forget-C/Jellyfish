@@ -1,10 +1,11 @@
 import { AppstoreOutlined, DeleteOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, UserOutlined } from '@ant-design/icons'
+import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
-import { ObjectResourceControls, ObjectUpdateComparison, objectKinds } from '../../../directing/StoryboardObjectCards'
+import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -140,12 +141,13 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing])
+  const [detail, setDetail] = useState<CrossSceneItem>()
   const initialFocus = useRef(focusId)
   useEffect(() => {
-    if (!review || !initialFocus.current) return
+    if (detail || review?.revision !== draft.revision || !initialFocus.current) return
     document.getElementById('cross-object-' + initialFocus.current)?.focus()
     initialFocus.current = undefined
-  }, [review])
+  }, [review, detail, draft.revision])
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
@@ -282,7 +284,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const edits = modified.filter(row => row.adopted)
   const adoptedChanges = edits.length > 0
   const submission = [...edits, ...additions]
-  const disabled = blocked || expired || saving || review?.revision !== draft.revision
+  const disabled = !!detail || blocked || expired || saving || review?.revision !== draft.revision
   const discard = async (item: CrossSceneItem) => {
     if (disabled || !eligible(item)) return
     setSaving(true)
@@ -371,7 +373,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
-  useWorkspaceDraft({
+  const leave = useWorkspaceDraft({
     name: uiText("全场对象管理"), busy: saving, dirty: !browsing && !!modified.length,
     discard: () => { setStories({}); setAssets({}) },
     save: canStage && !blocked && !duplicate ? stage : undefined,
@@ -426,9 +428,16 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
+  const closeDetail = (target?: string) => {
+    if (!detail) return
+    const key = target ?? id(detail)
+    initialFocus.current = key
+    setDetail(undefined)
+    setMember(key)
+  }
   return <>
     {actions && createPortal(<>
-      {!browsing && !comparing && !!modified.length &&
+      {!detail && !browsing && !comparing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Space.Compact>
         <Button type="primary" disabled={disabled || comparing || !!source || !!duplicate || submission.some(unresolved) || !submission.length}
@@ -441,7 +450,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         </StoryboardMenu>}
       </Space.Compact>
     </>, actions)}
-    <div className="storyboard-cross-filters">
+    {!detail && <><div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
         onChange={event => setSearch(event.target.value)} />
       <Select aria-label={uiText("全部类型")} value={kind} onChange={setKind}
@@ -503,12 +512,18 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         </>}
       </Space>
     </div>
+    </>}
     <div className="storyboard-progress">
       <nav className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           return <Button type="text" key={group.key} aria-current={group === current}
-            disabled={saving} onClick={() => { setLink(undefined); setComparison(undefined); setMember(id(group.members[0])) }}>
+            disabled={saving} onClick={() => {
+              if (detail) return leave(() => closeDetail(id(group.members[0])))
+              setLink(undefined)
+              setComparison(undefined)
+              setMember(id(group.members[0]))
+            }}>
             <Icon aria-hidden />
             <span>
               <strong title={group.name}>{group.name}</strong>
@@ -524,6 +539,16 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         })}
       </nav>
     <WorkspaceScrollPanel className="storyboard-cross-scene">
+    {detail ? <StoryboardObjectDetail target={{ item: { ...detail.candidate, asset_id: detail.asset_id,
+      image_file_id: detail.image_file_id, story_id: detail.story_id }, saved: false, review: detail, trigger: null }}
+      projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
+      busy={saving || blocked} setBusy={setSaving} onDirty={() => {}} retain={browsing ? retain : undefined}
+      locateConflict={row => leave(() => closeDetail(row.id))} back={() => closeDetail()}
+      onSaved={data => {
+        clear()
+        onUpdate(data)
+        closeDetail()
+      }} /> : <>
     {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
@@ -654,9 +679,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           {candidate.span && candidate.excerpt && <Popover trigger="click" content={<MemberSource draft={draft} item={item} />}>
             <Button type="link">{uiText("查看原文")}</Button>
           </Popover>}
-          {old ? <Popover trigger="click" content={<ObjectUpdateComparison previous={old} item={candidate} />}>
-            <Button>{uiText("查看更新")}</Button>
-          </Popover> : sameName && !imageConflict(item) ? <Tag color="warning">{uiText("本场同名")}</Tag>
+          {old ? <Button disabled={disabled || item.read_only || comparing}
+            onClick={() => leave(() => setDetail(item))}>{uiText("核对更新")}</Button> : sameName && !imageConflict(item) ? <Tag color="warning">{uiText("本场同名")}</Tag>
             : unresolved(item) ? <Tag color="warning">{uiText(imageConflict(item) ? "参考图已变化" : item.reason!)}</Tag>
             : edits.includes(item) ? <span title={uiText("已采用对象有未提交修改，不能暂存。")}>{uiText("已采用对象有未提交修改，不能暂存。")}</span>
             : item.adopted && selectedHere ? <Tag>{uiText("已选中")}</Tag>
@@ -677,6 +701,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       </article>
     })}
     </div>
+    </>}
     </WorkspaceScrollPanel>
     </div>
   </>
