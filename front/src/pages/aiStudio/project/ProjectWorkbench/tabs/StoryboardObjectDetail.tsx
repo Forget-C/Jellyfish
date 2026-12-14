@@ -265,7 +265,8 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
       </>}
     </header>
     <div className="storyboard-member-fields">
-    <div className="storyboard-member-text">
+    <div className="storyboard-member-text" tabIndex={updateEditor ? -1 : undefined}
+      role={updateEditor ? 'region' : undefined} aria-label={updateEditor ? uiText("核对更新") : undefined}>
     <Space wrap>
       {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
@@ -300,7 +301,7 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
     </label>
     </>}
     </div>
-    <section className="storyboard-member-reference" aria-label={uiText("项目参考")}>
+    <section tabIndex={-1} className="storyboard-member-reference" aria-label={uiText("项目参考")}>
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}

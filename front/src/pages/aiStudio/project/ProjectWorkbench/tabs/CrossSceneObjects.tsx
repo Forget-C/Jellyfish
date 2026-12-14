@@ -199,7 +199,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && !unresolved(item))
   const {
-    allGroups, groups, outside, current, groupMembers, nextPending, pendingCount, total, matches, filtering,
+    allGroups, groups, outside, current, groupMembers, pendingCount, total, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
@@ -608,7 +608,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (detailDirty) leave(action)
     else action()
   }
+  const [lastIssue, setLastIssue] = useState<string>()
   const openDetail = (item: CrossSceneItem) => {
+    setLastIssue(undefined)
     const show = () => {
       setDetailDirty(false)
       setMember(id(item))
@@ -644,6 +646,39 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (detail) switchMember(locate)
     else locate()
   }
+  // 统计按组去重，导航则按同组内的具体问题依次定位。
+  const issues: { row: CrossSceneItem; area: 'text' | 'reference' | 'group' | 'identity' }[] = []
+  const start = groups.indexOf(current)
+  for (const group of [...groups.slice(start), ...groups.slice(0, start)]) {
+    if (!group.pending || group === outside) continue
+    if (!group.confirmed && group.members.length > 1 && group.members.some(eligible) &&
+      !(group === current && comparing && !detail)) issues.push({ row: group.members[0], area: 'group' })
+    if (!group.confirmed && group.members.length === 1 && eligible(group.members[0])) {
+      issues.push({ row: group.members[0], area: 'identity' })
+    }
+    for (const row of group.members) {
+      if (row.read_only) continue
+      if (previous(row)) issues.push({ row, area: 'text' })
+      if (imageConflict(row)) issues.push({ row, area: 'reference' })
+    }
+  }
+  const index = detail ? issues.findIndex(({ row, area }) => row === detail && lastIssue === id(row) + ':' + area) : -1
+  const next = issues[index + 1] ?? (issues.length > 1 ? issues[0] : undefined)
+  const nextButton = next && !splitting && <Button disabled={disabled} onClick={() => {
+    const { row, area } = next
+    if (area === 'group') locateMember(row, true)
+    else {
+      openDetail(row)
+      setLastIssue(id(row) + ':' + area)
+      requestAnimationFrame(() => {
+        const section = panel.current?.querySelector<HTMLElement>(area === 'identity'
+          ? '.storyboard-identity-action' : '.storyboard-member-' + area)
+        section?.focus({ preventScroll: true })
+        section?.scrollIntoView({ block: 'nearest' })
+      })
+    }
+    requestAnimationFrame(() => list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' }))
+  }}>{uiText("下一个待核对")}</Button>
   const selecting = !!batch || comparing || !!splitting
   const filters = <div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
@@ -724,7 +759,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       !current.confirmed && current.pending && eligible(single)
         ? { key: 'separate', label: uiText("作为独立对象"), onClick: () => void decide(false, [single]) } : null,
     ] }}>
-      <Button type="text" disabled={disabled} aria-label={uiText("分组操作")} icon={<MoreOutlined />} />
+      <Button type="text" className="storyboard-identity-action" disabled={disabled} aria-label={uiText("分组操作")} icon={<MoreOutlined />} />
     </StoryboardMenu>}
   </>
   const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
@@ -948,12 +983,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
       {mobile ? switcher : tabs}
-      {nextPending && !splitting &&
-        <Button disabled={disabled} onClick={() => {
-          locateMember(nextPending.members[0], true)
-          requestAnimationFrame(() => document.querySelector('.storyboard-groups [aria-current=true]')
-            ?.scrollIntoView({ block: 'nearest' }))
-        }}>{uiText("下一个待核对")}</Button>}
+      {nextButton}
       {pendingOnly && !pendingCount && review && <>
         <span role="status">{uiText("没有待核对的对象")}</span>
         <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
@@ -976,6 +1006,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {mobile && !single && switcher}
           {mobile && current && moveButton(detail, current)}
+          {!single && nextButton}
           {singleActions}
         </>,
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
