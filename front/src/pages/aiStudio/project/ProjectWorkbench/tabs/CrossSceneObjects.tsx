@@ -1,8 +1,8 @@
-import { EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
+import { DownOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Input, Popover, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectUpdateComparison, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -68,7 +68,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [status, setStatus] = useState('')
   const [sharing, setSharing] = useState(false)
   const [shared, setShared] = useState<string>()
-  const [confirmation, confirm] = useState<CrossSceneAdoption>()
   const editing = useRef<CrossSceneItem[]>([])
   const [expired, setExpired] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -122,7 +121,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const groups = objectGroups(items, draft).filter(group => group.members.some(row => matches.has(row)))
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
   const shown = new Set(groups.flatMap(group => group.members))
-  const hidden = chosen.filter(item => !shown.has(item))
+  const additions = chosen.filter(item => !item.adopted)
+  const hidden = additions.filter(item => !shown.has(item))
   const clear = (target?: string) => {
     setSearch('')
     setKind('')
@@ -134,13 +134,13 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     }
   }
   const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
-  const allSafe = ready.length === chosen.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
+  const allSafe = ready.length === additions.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
-  const duplicate = chosen.find(item => items.some(other => other !== item && other.scene_id === item.scene_id &&
-    other.candidate.kind === item.candidate.kind && (other.adopted || chosen.includes(other)) && story(other) === story(item)))
+  const duplicate = items.find(item => (item.adopted || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
+    other.candidate.kind === item.candidate.kind && (other.adopted || additions.includes(other)) && story(other) === story(item)))
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
     .map(row => ({ value: row.id, label: row.name }))
   const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
@@ -159,9 +159,15 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       setAssets({})
     }
     setSharing(false)
-    confirm(undefined)
   }, [browsing, retained, retain])
-  const adoptedChanges = modified.some(row => row.adopted)
+  // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
+  const edits = modified.filter(row => row.adopted)
+  const adoptedChanges = edits.length > 0
+  const submission = [...edits, ...additions]
+  const disabled = blocked || expired || saving || review?.revision !== draft.revision
+  const label = additions.length
+    ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
+    : uiText(adoptedChanges ? "保存修改" : "确认采用")
   const canStage = !!changes.length && !adoptedChanges && !expired && !modified.some(row => row.read_only)
   const stage = async () => {
     setSaving(true)
@@ -182,48 +188,47 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     discard: () => { setStories({}); setAssets({}) },
     save: canStage && !blocked && !duplicate ? stage : undefined,
   })
-  const prepare = (rows: CrossSceneItem[], safe: boolean) => {
-    if (!review) return
-    confirm({ revision: review.revision, safe_only: safe, decisions: Object.fromEntries(rows.map(item => {
-      const reference = safe ? item.asset_id : asset(item)
-      return [id(item), { task_id: item.task_id, story_id: safe ? item.story_id! : story(item),
+  const save = async (rows: CrossSceneItem[], safe: boolean) => {
+    if (disabled || !review) return
+    const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
+      const reference = asset(item)
+      return [id(item), { task_id: item.task_id, story_id: story(item),
         asset_id: reference, image_file_id: resource(reference)?.main_image_file_id }]
-    })) })
-  }
-  const save = async () => {
-    if (blocked || !confirmation || saving) return
+    }))
     setSaving(true)
+    setError('')
     try {
-      const changed = items.filter(item => {
-        const choice = confirmation.decisions[id(item)]
-        return choice && (!item.adopted || choice.story_id !== item.story_id ||
-          choice.asset_id !== item.asset_id || (choice.image_file_id ?? null) !== item.image_file_id)
-      })
-      if (!await confirmImpact(changed.map(item => item.scene_id))) return
+      if (!await confirmImpact(rows.map(item => item.scene_id))) return
       const { data } = await StudioChaptersService.adoptCrossSceneObjects({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: confirmation,
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions },
       })
       if (data) {
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
         const remaining = <T,>(values: Record<string, T>) =>
-          Object.fromEntries(Object.entries(values).filter(([key]) => !confirmation.decisions[key]))
+          Object.fromEntries(Object.entries(values).filter(([key]) => !decisions[key]))
         setStories(remaining)
         setAssets(remaining)
-        select([])
+        select(current => current.filter(key => !decisions[key]))
         setShared(undefined)
         onUpdate(data)
       }
     } catch (cause) { setError(apiErrorMessage(cause)) }
-    finally { setSaving(false); confirm(undefined) }
+    finally { setSaving(false) }
   }
   return <>
     {actions && createPortal(<>
       {!browsing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
-        onClick={() => prepare(chosen, allSafe)}>
-        {uiText("确认采用（{{count}}）", { count: chosen.length })}
-      </Button>
+      <Space.Compact>
+        <Button type="primary" disabled={disabled || !!duplicate || submission.some(unresolved) || !submission.length}
+          onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
+        {adoptedChanges && !!additions.length && <StoryboardMenu menu={{ items: [
+          { key: 'save', label: uiText("仅保存修改"), onClick: () => void save(edits, false) },
+        ] }}>
+          <Button type="primary" aria-label={uiText("保存选项")} icon={<DownOutlined />}
+            disabled={disabled || edits.some(unresolved)} />
+        </StoryboardMenu>}
+      </Space.Compact>
     </>, actions)}
     <div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
@@ -239,7 +244,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
       <span>{uiText("待核对 {{count}}", { count: items.filter(item => state(item) === '待核对').length })}</span>
-      <span>{uiText("已选 {{count}}", { count: chosen.length })}</span>
+      <span>{uiText("已选 {{count}}", { count: additions.length })}</span>
       <Button type="link" disabled={!hidden.length} onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
       </Button>
@@ -324,7 +329,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {old && <ObjectUpdateComparison previous={old} item={item.candidate} />}
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         </div>
-        {chosen.includes(item) && !blocked ? <Space wrap>
+        {(item.adopted || chosen.includes(item)) && !blocked ? <Space wrap>
           <Select disabled={saving} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
@@ -340,16 +345,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         </span>}
       </article>
     })}
-    <Modal open={!blocked && !!confirmation} title={uiText("核对受影响的场次")} okText={uiText("确认采用")} cancelText={uiText("取消")}
-      confirmLoading={saving} onCancel={() => confirm(undefined)} onOk={() => void save()}>
-      <p>{uiText("仅更新下列对象，依据变化的场次及依赖其承接的后场需重新生成。")}</p>
-      <div style={{ maxHeight: '48vh', overflowY: 'auto' }}>{items.map(item => {
-        const choice = confirmation?.decisions[id(item)]
-        if (!choice) return null
-        const identity = items.find(row => id(row) === choice.story_id)
-        return <p key={id(item)}>{name(item)} · {identity ? name(identity) : uiText("已确认身份")} · {resource(choice.asset_id)?.name ?? uiText("纯文字")}</p>
-      })}</div>
-    </Modal>
     </WorkspaceScrollPanel>
     </div>
   </>

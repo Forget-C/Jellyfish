@@ -127,7 +127,6 @@ try {
       await page.getByLabel('选择场景1 · 林医生').waitFor()
       assert.ok(await button('确认采用（1）').isEnabled(), mode)
       await button('确认采用（1）').click()
-      await button('确认采用').click()
       await page.getByText(mode === '全场' ? '已采用 1 · 未采用 2' : '已采用 1 · 未采用 1').waitFor()
     } else {
       await button('查看场次 · 场景1').click()
