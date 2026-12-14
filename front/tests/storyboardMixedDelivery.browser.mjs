@@ -1,4 +1,4 @@
-import { selectObjectGroup } from './storyboardObjectMenu.mjs'
+import { chooseMemberReference, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -75,20 +75,17 @@ try {
   assert.ok(await button('确认采用（1）').isEnabled())
   assert.equal(await source.isChecked(), false)
   await source.check()
-  await page.getByLabel('场景0 · 阿玉的本场参考').click()
-  await page.getByText('已有角色', { exact: true }).last().click()
+  await chooseMemberReference(page, '场景0 · 阿玉', '已有角色')
   const chun = page.getByLabel('选择场景0 · 小春')
   await selectObjectGroup(page, '小春')
   await chun.check()
-  await page.getByLabel('场景0 · 小春的本场参考').click()
-  await page.getByText('已有角色', { exact: true }).last().click()
+  await chooseMemberReference(page, '场景0 · 小春', '已有角色')
   await chun.uncheck()
   const search = page.getByRole('textbox', { name: '搜索跨场对象' })
   await search.fill('阿玉')
   await button('确认采用（2）').click()
   await page.getByText('已采用 2 · 未采用 2').waitFor()
-  await button('暂存修改').click()
-  await button('暂存修改').waitFor({ state: 'hidden' })
+  assert.equal(await button('暂存修改').count(), 0)
   const other = await device()
   await other.goto(page.url())
   await other.getByRole('button', { name: '接管编辑', exact: true }).click()

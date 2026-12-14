@@ -317,7 +317,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     {picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
       objectName={item.name} sameName={picker === 'same'} assetId={assetId} disabled={disabled}
       onSave={attach} onClose={close} />}
-    {editor && <ResourceEditorDrawer open kind={editor.kind ?? item.kind} assetId={editor.assetId} projectId={projectId}
+    {editor && <ResourceEditorDrawer open drawer kind={editor.kind ?? item.kind} assetId={editor.assetId} projectId={projectId}
       objectKind={editor.kind ? item.kind : undefined} seed={editor.kind ? editor : seed}
       onKindChange={(kind, name, description) => setEditor({ kind, name, description })}
       onMainImageSaved={compact && editor.assetId ? () => void direct(editor.assetId) : undefined}

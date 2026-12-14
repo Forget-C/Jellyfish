@@ -1,4 +1,4 @@
-import { objectMenu, reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
+import { objectMenu, reviewReferences, chooseMemberReference, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -1746,9 +1746,8 @@ try {
     await page.getByLabel('共享项目参考').click()
     await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
     await button('应用共享参考').click()
-    await page.getByLabel('乙组 · 同名00的本场参考').click()
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '换装参考' }).last().click()
-    assert.equal((await request(path + query)).revision, before.revision)
+    await chooseMemberReference(page, '乙组 · 同名00', '换装参考')
+    assert.deepEqual((await request(path + query)).contexts, before.contexts)
     await button('确认采用（2）').click()
     await page.getByText('已采用 40 · 未采用 10', { exact: true }).waitFor()
     await page.reload()
@@ -1791,7 +1790,7 @@ try {
     await button('全场对象管理').click()
     await page.getByText('已采用 40 · 未采用 10', { exact: true }).waitFor()
     await selectObjectGroup(page, '同名00')
-    await page.getByLabel('乙组 · 同名00的本场参考').waitFor()
+    await page.getByRole('article', { name: '乙组 · 同名00' }).getByRole('button', { name: '重新选用' }).waitFor()
     assert.equal(await page.getByRole('article', { name: '乙组 · 同名00' }).getByRole('checkbox').count(), 0)
     await button('返回').click()
     await page.getByText('已选 0/3', { exact: true }).waitFor()
