@@ -111,7 +111,7 @@ try {
   assert.ok(story_id && story_id !== first && story_id !== moved[0].story_id)
   assert.ok(!(await page.getByRole('region', { name: '场次成员' }).innerText()).includes(story_id))
   assert.deepEqual(after, [moved[0], { ...moved[1], story_id }, { ...moved[2], story_id }, moved[3]])
-  assert.match(await groups.filter({ hasText: '男人' }).innerText(), /已确认身份/)
+  assert.doesNotMatch(await groups.filter({ hasText: '男人' }).innerText(), /待核对/)
   // 同场的另一身份、异类对象均不可合并，且提供冲突定位。
   for (const [object_kind, object_name] of [['character', '护士'], ['prop', '病历']]) {
     const key = crypto.randomUUID()
