@@ -122,6 +122,13 @@ try {
   const result = await send(review)
   assert.deepEqual(result.items.filter(row => row.adopted).map(row => row.scene_id), ['s0', 's1', 's3'])
   assert.equal(result.items.find(row => row.scene_id === 's1').image_file_id, 'object-browser-image')
+  assert.equal(result.items.find(row => row.scene_id === 's2').image_file_id, 'costume-image')
+  await button('清除筛选').click()
+  await parents.filter({ hasText: '3 场' }).click()
+  await button('全选本组').click()
+  await button('确认采用（1）').click()
+  await page.getByText('已采用 4 · 未采用 2').waitFor()
+  assert.equal((await send(review)).items.find(row => row.scene_id === 's2').adopted, true)
 } finally {
   await cleanup()
 }
