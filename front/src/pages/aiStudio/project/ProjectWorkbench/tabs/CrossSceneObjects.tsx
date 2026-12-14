@@ -487,19 +487,29 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     }
     sending.current = true
     setSaving(true)
-    void writeDecision(true, group.members).then(({ data }) => {
-      if (!data) throw new Error(uiText("草稿保存失败"))
+    const apply = (data: DraftRead) => {
       const next = 'story:' + group.kind + ':' + id(group.members[0])
       parents.add(next)
       setExpanded(open => open.map(key => key === group.key ? next : key))
       clearComparison(group.members)
       onUpdate(data)
       finish()
+    }
+    void writeDecision(true, group.members).then(({ data }) => {
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      apply(data)
     }).catch(async cause => {
-      if (cause instanceof ApiError && cause.status === 409) {
+      if (!(cause instanceof ApiError) || cause.status === 409 || cause.status >= 500) {
         // 不重放旧分组。刷新后只允许用户针对眼前的完整范围重新确认。
         const latest = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId }).catch(() => null)
         if (latest?.data) {
+          // 回执丢失时逐场核实批次与归属，不能只凭修订增加推断成功。
+          if (latest.data.revision === draft.revision + 1 && group.members.every(row => {
+            const batch = latest.data?.candidate_edits?.[row.scene_id]
+            return batch && batch.task_id === row.task_id && batch.items[id(row)]?.story_id === id(group.members[0])
+          })) return apply(latest.data)
+          if (latest.data.revision === draft.revision && !(cause instanceof ApiError && cause.status === 409))
+            return finish(apiErrorMessage(cause))
           onUpdate(latest.data)
           retry(value => value + 1)
           finish(uiText("范围已变化"))
