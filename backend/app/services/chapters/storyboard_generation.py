@@ -125,12 +125,12 @@ async def rename_identity(db, project_id, chapter_id, draft_id, story_id, body: 
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     draft = read_draft(row)
     await storyboard_objects.load_object_statuses(db, project_id, draft)
-    adopted = any((obj.story_id or obj.id) == story_id for context in draft.contexts.values() for obj in context.objects)
+    adopted = any((obj.story_id or obj.id) == story_id for scene in draft.contexts for obj in draft.contexts[scene].objects)
     staged = any(edit.story_id == story_id for batch in draft.candidate_edits.values() for edit in batch.items.values())
     if not adopted and not staged:
         raise HTTPException(409, '请先确认故事身份')
     name = body.name.strip()
-    if draft.story_names.get(story_id) != name:
+    if (row.story_names or {}).get(story_id) != name:
         row.story_names = {**draft.story_names, story_id: name}
         row.revision += 1
         row.record_action()

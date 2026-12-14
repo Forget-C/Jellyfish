@@ -202,6 +202,13 @@ try {
         items: { [row.candidate.id]: { story_id: story, selected: row.scene_id === 's1' } } }])) }, 'PUT')
     const confirmed = await send(path + query)
     assert.equal(confirmed.story_names[story], '男人')
+    if (mode === '全场') {
+      for (const [revision, name, status] of [[confirmed.revision, '  ', 422], [confirmed.revision, '长'.repeat(256), 422],
+        [rows.revision, '过期名字', 409]]) {
+        const invalid = await page.request.patch(path + '/story-names/' + story + query, { data: { revision, name } })
+        assert.equal(invalid.status(), status)
+      }
+    }
     if (mode === '放弃首场') {
       await send(path + '/context' + query, { scope: 'references', scene_id: 's0', object_action: 'discard',
         object_task: rows.items[0].task_id, revision: (await send(review)).revision }, 'PUT')

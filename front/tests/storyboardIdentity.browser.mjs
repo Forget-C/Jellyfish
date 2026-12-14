@@ -109,11 +109,11 @@ try {
     await page.getByRole('menuitem', { name: action }).click()
     await page.getByRole('menu').waitFor({ state: 'hidden' })
   }
-  const selectPair = async () => {
-    await selectObjectGroup(page, '青衣')
+  const selectPair = async (separate = false) => {
+    await selectObjectGroup(page, '青衣', separate ? 2 : undefined)
     await identityAction('第2场 · 青衣')
     if (!await button('第5场 · 阿同的更多操作').isVisible()) {
-      await groups.getByRole('button', { name: /阿同.*已确认身份/ }).click()
+      await selectObjectGroup(page, '青衣', 5)
     }
     await identityAction('第5场 · 阿同')
   }
@@ -148,7 +148,7 @@ try {
   await open.waitFor()
   await page.getByText('已选 0/5').waitFor()
   await cross.click()
-  await selectPair()
+  await selectPair(true)
   await page.getByRole('button', { name: '身份操作' }).click()
   await page.getByRole('menuitem', { name: '关联为同一身份' }).click()
   await button('共享参考').click()
