@@ -1,4 +1,4 @@
-import { DownOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
+import { DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
@@ -33,9 +33,10 @@ function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
   const labels = new Map<string, number>()
   for (const row of items) {
-    const { kind, name, id } = row.candidate
+    const { kind, id } = row.candidate
     const confirmed = row.adopted || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || row.reason_code === 'updated'
+    const name = (confirmed && draft.story_names?.[row.story_id || id]) || row.candidate.name
     const label = kind + ':' + compareName(name)
     const key = confirmed ? 'story:' + kind + ':' + (row.story_id || id) : 'name:' + label
     let group = groups.get(key)
@@ -61,6 +62,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
+  const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [member, setMember] = useState(focusId)
   const [conflicts, setConflicts] = useState<string[]>([])
   const [search, setSearch] = useState('')
@@ -123,10 +125,12 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
   const state = (item: CrossSceneItem) => item.adopted ? '已采用' : unresolved(item) || previous(item) ? '待核对' : '待采用'
   const visible = items.filter(item => (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || status === state(item)) && compareName(item.candidate.name).includes(compareName(search)))
+    && (!status || status === state(item)) && [item.candidate.name, draft.story_names?.[item.story_id || id(item)]]
+      .some(value => value && compareName(value).includes(compareName(search))))
   const matches = new Set(visible)
   const groups = objectGroups(items, draft).filter(group => group.members.some(row => matches.has(row)))
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
+  const identity = current?.confirmed ? current.members[0].story_id || id(current.members[0]) : undefined
   const shown = new Set(groups.flatMap(group => group.members))
   const additions = chosen.filter(item => !item.adopted)
   const hidden = additions.filter(item => !shown.has(item))
@@ -175,6 +179,27 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const label = additions.length
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
     : uiText(adoptedChanges ? "保存修改" : "确认采用")
+  const rename = async (value: string) => {
+    if (!identity || disabled || !current) return
+    const name = value.trim()
+    if (!name || name === current.name) {
+      setNaming(undefined)
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.renameStoryboardIdentity({
+        projectId, chapterId, draftId, storyId: identity, xStoryboardWindow,
+        requestBody: { revision: draft.revision, name },
+      })
+      if (data) {
+        setNaming(undefined)
+        onUpdate(data)
+      }
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
   const canStage = !!changes.length && !adoptedChanges && !expired && !modified.some(row => row.read_only)
   const stage = async () => {
     setSaving(true)
@@ -331,6 +356,29 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
     {!!items.length && !visible.length && <Empty description={uiText("没有匹配的对象")} />}
+    {current && identity && <Space wrap>
+      {naming?.id === identity ? <>
+        <Input autoFocus aria-label={uiText("故事身份名称")} value={naming.value} maxLength={255} disabled={disabled}
+          onChange={event => setNaming({ id: identity, value: event.target.value })}
+          onBlur={() => void rename(naming.value)} onPressEnter={event => event.currentTarget.blur()}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              setNaming(undefined)
+            }
+          }} />
+        <span onMouseDown={event => event.preventDefault()}>
+          <StoryboardMenu menu={{ items: [...new Set(current.members.map(row => row.candidate.name))]
+            .map(label => ({ key: label, label, onClick: () => void rename(label) })) }}>
+            <Button disabled={disabled}>{uiText("选用本场称呼")}</Button>
+          </StoryboardMenu>
+        </span>
+      </> : <>
+        <strong>{current.name}</strong>
+        {!browsing && <Button type="text" icon={<EditOutlined />} disabled={disabled} aria-label={uiText("修改故事身份名称")}
+          onClick={() => setNaming({ id: identity, value: current.name })} />}
+      </>}
+    </Space>}
     {current?.members.map(item => {
       const value = id(item)
       const old = previous(item)

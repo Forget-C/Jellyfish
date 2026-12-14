@@ -435,6 +435,13 @@ async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draf
     return success_response(await storyboard_generation.extract_batch(db, project_id, chapter_id, draft_id, body))
 
 
+@router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/story-names/{story_id}', operation_id='rename_storyboard_identity')
+async def rename_storyboard_identity(chapter_id: str, project_id: str, draft_id: UUID, story_id: str,
+        body: storyboard_generation.StoryNameEdit, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """只修改已确认的故事身份名称，保留本场称呼和分镜依据。"""
+    return success_response(await storyboard_generation.rename_identity(db, project_id, chapter_id, draft_id, story_id, body))
+
+
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='storyboard_cross_scene_objects')
 async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
         db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_identity.CrossSceneOverview]:

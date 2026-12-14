@@ -127,6 +127,9 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
             update_notes(row, draft, edit.shooting_notes)
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         invalidate_runs(row, draft.scenes, {scene.id})
+    if edit.object_action in ('add', 'adopt', 'refresh'):
+        names = {obj.story_id or obj.id: obj.name for obj in context.objects}
+        row.story_names = names | draft.story_names
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
     row.revision += 1
     await db.flush()
