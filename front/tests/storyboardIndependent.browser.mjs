@@ -49,7 +49,7 @@ try {
     }
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=independent&draft=' + id + '&step=configure')
     if (mode === '全场' || mode === '放弃首场') {
-      await button('跨场对象').click()
+      await button('全场对象管理').click()
       await page.getByLabel('选择场景1 · 林医生').waitFor()
       assert.ok(await button('确认采用（1）').isEnabled(), mode)
       await button('确认采用（1）').click()

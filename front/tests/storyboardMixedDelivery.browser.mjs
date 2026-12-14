@@ -63,7 +63,7 @@ try {
   await button('查看场次 · 场景2').click()
   await button('提取对象').click()
   await panel.getByText('待采用 1').waitFor()
-  await button('跨场对象').click()
+  await button('全场对象管理').click()
   const source = page.getByLabel('选择场景0 · 阿玉')
   const follower = page.getByLabel('选择场景2 · 阿玉')
   await source.check()
@@ -97,7 +97,7 @@ try {
   await page.reload()
   await search.fill('')
   await page.getByRole('article', { name: '场景0 · 小春' }).getByRole('img', { name: '已有角色' }).waitFor()
-  await button('本场对象').click()
+  await button('返回').click()
   await button('查看场次 · 场景0').click()
   const images = studio + '/entities/character/object-browser-character/images'
   await send(images + '/' + (await send(images)).items[0].id, { file_id: 'costume-image' }, 'PATCH')

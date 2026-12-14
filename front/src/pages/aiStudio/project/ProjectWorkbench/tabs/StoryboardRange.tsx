@@ -1,17 +1,18 @@
 import type { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { Button, Checkbox, Dropdown, Modal, Radio, Select, Space, Tooltip } from 'antd'
-import { MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, MoreOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, children }: {
+export function StoryboardRange({ draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
   changeModel: (scene: DraftScene) => void
   continuity: ReturnType<typeof useSceneContinuity>
   warning: (scene: DraftScene) => ReactNode
+  cross: () => void
   summary: ReactNode
   children: ReactNode
   draft: DraftRead; current: DraftScene; busy: boolean; extract: (ids: string[]) => void
@@ -46,7 +47,7 @@ export function StoryboardRange({ draft, current, busy, continuity, choose, sele
         onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>
       {children}
     </div>
-    <div className="storyboard-range-mobile">
+    <div className="storyboard-range-access">
       <Select aria-label={uiText("当前场次")} value={current.id} onChange={choose}
         options={scenes.map((scene, index) => ({ value: scene.id, label: index + 1 + ' · ' + scene.title }))} />
       <Button aria-label={uiText("当前场次承接")} onClick={() => {
@@ -54,6 +55,9 @@ export function StoryboardRange({ draft, current, busy, continuity, choose, sele
         continuity.open(current)
       }}>{uiText("承接")}</Button>
       <Button aria-expanded={expanded} onClick={toggle}>{uiText("生成范围")}</Button>
+      <Button id="storyboard-cross-trigger" aria-label={uiText("全场对象管理")} icon={<AppstoreOutlined />} onClick={cross}>
+        {uiText("全场对象管理")}
+      </Button>
     </div>
     <div className="storyboard-range-items" data-expanded={expanded}>
       {scenes.map((scene, index) => {

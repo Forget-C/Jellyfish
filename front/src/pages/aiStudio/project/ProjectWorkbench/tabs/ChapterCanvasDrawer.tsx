@@ -169,11 +169,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   useEffect(() => {
     if (restore.current && !contextId && !view?.cross) {
       const id = restore.current
-      // 对象区首次测量后才确定跨场入口是否收纳。
       queueMicrotask(() => {
         if (restore.current !== id) return
-        const target = document.getElementById(id) ?? (id === 'storyboard-cross-trigger'
-          ? document.querySelector<HTMLButtonElement>('.storyboard-object-actions button[id^="context-"]') : null)
+        const target = document.getElementById(id)
         if (target && !target.matches(':disabled')) { target.focus(); restore.current = undefined }
       })
     }
@@ -208,7 +206,12 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       if (value) setDraft(value)
       openDraft(draftId, repairing ? 'progress' : step, undefined, true, contextId)
     }
+    const openCross = (scene: string, target?: string) => {
+      object.current = target
+      openDraft(draftId, 'configure', undefined, false, scene, true)
+    }
     const closeCross = () => {
+      object.current = undefined
       restore.current = 'storyboard-cross-trigger'
       openDraft(draftId, 'configure', undefined, true, view?.scene)
     }
@@ -243,7 +246,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       <div className="storyboard-actions" ref={setActions} />
       <Button type="text" icon={<CloseOutlined />} aria-label={uiText("关闭")} onClick={() => leave(onClose)} />
     </>} open drawer
-      title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
+      title={uiText(view?.cross ? "全场对象管理 · {{title}}" : "生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
       titleExtra={view && <>
         {autosave.heading}
         <span role="status" className="storyboard-status">
@@ -290,9 +293,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               }} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
               referencePanel={context && <StoryboardReferenceEditor key={"references-" + context.id} onDirty={setReferencesDirty}
                 readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
+                onCross={id => leave(() => openCross(context.id, id))}
                 focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />}
               referencesDirty={referencesDirty} detailBack={detailBack} progress={step === 'progress'} actions={editor.verifying ? null : actions}
-              cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
+              cross={view.cross} onCross={openCross}
               focusId={object.current} onContext={(id, objectId, triggerId) => leave(() => {
                 restore.current = triggerId
                 object.current = objectId

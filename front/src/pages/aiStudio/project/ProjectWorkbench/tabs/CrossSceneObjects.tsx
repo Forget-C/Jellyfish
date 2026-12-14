@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Input, Popover, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
@@ -15,11 +16,12 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 type Props = {
   blocked: boolean; browsing: boolean; retain: (input: string) => void
   projectId: string; chapterId: string; draft: DraftRead
-  back: () => void; onUpdate: (draft: DraftRead) => void
+  focusId?: string
+  actions: HTMLDivElement | null; onUpdate: (draft: DraftRead) => void
 }
 
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
-export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapterId, draft, back, onUpdate }: Props) {
+export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
@@ -63,6 +65,12 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing])
+  const initialFocus = useRef(focusId)
+  useEffect(() => {
+    if (!review || !initialFocus.current) return
+    document.getElementById('cross-object-' + initialFocus.current)?.focus()
+    initialFocus.current = undefined
+  }, [review])
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
@@ -129,7 +137,7 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
     finally { setSaving(false) }
   }
   useWorkspaceDraft({
-    name: uiText("跨场对象"), busy: saving, dirty: !browsing && !!modified.length,
+    name: uiText("全场对象管理"), busy: saving, dirty: !browsing && !!modified.length,
     discard: () => { setStories({}); setAssets({}) },
     save: canStage && !blocked && !duplicate ? stage : undefined,
   })
@@ -168,16 +176,14 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
     finally { setSaving(false); confirm(undefined) }
   }
   return <>
-    <header className="storyboard-cross-heading">
-      <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
-      <strong>{uiText("跨场对象")}</strong>
+    {actions && createPortal(<>
       {!browsing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Button type="primary" disabled={blocked || expired || saving || !!duplicate || chosen.some(unresolved) || !chosen.length}
         onClick={() => prepare(chosen, allSafe)}>
         {uiText("确认采用（{{count}}）", { count: chosen.length })}
       </Button>
-    </header>
+    </>, actions)}
     <div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
         onChange={event => setSearch(event.target.value)} />
@@ -235,7 +241,7 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
       const old = previous(item)
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
-      return <article key={value} aria-label={name(item)}>
+      return <article key={value} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <Checkbox id={'identity-' + value} disabled={saving || blocked || expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
