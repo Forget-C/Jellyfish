@@ -40,13 +40,45 @@ try {
     }
     assert.fail('等待对象提取超时')
   }
-  await extract(['a', 'b'])
+  const extracted = await extract(['a', 'b'])
+  const url = origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure'
+  const button = (p, name) => p.getByRole('button', { name, exact: true })
+  const toggle = async checkbox => {
+    const done = page.waitForResponse(res => res.url().includes('/candidate-edits?'))
+    await checkbox.click()
+    assert.ok((await done).ok())
+  }
+  await page.goto(url)
+  const refs = page.getByRole('region', { name: '对象参考' })
+  await toggle(refs.getByLabel('选择小张'))
+  await button(page, '跨场对象').click()
+  const zhang = page.getByLabel('选择甲组 · 小张')
+  await zhang.waitFor()
+  assert.ok(!await zhang.isChecked())
+  await toggle(page.getByLabel('选择乙组 · 小王'))
+  await page.reload()
+  await zhang.waitFor()
+  assert.ok(!await zhang.isChecked())
+  await button(page, '本场对象').click()
+  await button(page, '查看场次 · 乙组').click()
+  const wang = refs.getByLabel('选择小王')
+  await wang.waitFor()
+  assert.ok(!await wang.isChecked())
+  assert.ok(await refs.getByLabel('选择老李').isChecked())
+  await toggle(refs.getByRole('checkbox', { name: '全选', exact: true }))
+  await button(page, '跨场对象').click()
+  await zhang.waitFor()
+  assert.ok(!await zhang.isChecked())
+  assert.ok(await page.getByLabel('选择乙组 · 小王').isChecked())
+  assert.ok(await page.getByLabel('选择乙组 · 老李').isChecked())
+  const unchanged = await read()
+  for (const key of ['revision', 'contexts', 'scenes', 'runs', 'waiting_scene_ids', 'object_task_ids']) {
+    assert.deepEqual(unchanged[key], extracted[key])
+  }
   const review = await send(cross)
   await send(cross, { revision: review.revision, decisions: Object.fromEntries(review.items.slice(0, 2).map(row => [row.candidate.id,
     { task_id: row.task_id, story_id: row.candidate.id }])) })
   const initial = await read()
-  const url = origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure'
-  const button = (p, name) => p.getByRole('button', { name, exact: true })
   const open = async (p, name) => {
     await button(p, '查看场次 · 乙组').click()
     await p.getByRole('tab', { name: '待采用 1' }).click()
@@ -70,7 +102,6 @@ try {
   assert.equal(await page.getByText('有未采用修改', { exact: true }).count(), 0)
   assert.equal((await read()).revision, initial.revision)
   await button(page, '查看场次 · 乙组').click()
-  const refs = page.getByRole('region', { name: '对象参考' })
   await refs.getByRole('tab', { name: '待采用 1', selected: true }).waitFor()
   assert.deepEqual(await refs.getByRole('tab').allTextContents(), ['待采用 1', '已采用 1'])
   assert.equal(await refs.getByText('本次生成仅使用已采用对象').count(), 0)
