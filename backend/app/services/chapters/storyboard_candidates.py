@@ -67,7 +67,7 @@ def apply_text(candidate, change):
 
 
 def story_ids(items):
-    """当前批次可供暂存关联的身份，正式采用时仍须核对所选范围。"""
+    """同一草稿内可供关联和采用的同类身份，包含已核对但未采用的成员。"""
     return {(item.candidate.kind, item.story_id or item.candidate.id) for item in items}
 
 
