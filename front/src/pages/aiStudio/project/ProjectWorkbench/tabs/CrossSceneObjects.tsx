@@ -113,7 +113,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
-  const [assets, setAssets] = useState<Record<string, string | null>>({})
+  // 保留用户选用时的主图，刷新项目资源后仍需按原图核对和提交。
+  const [assets, setAssets] = useState<Record<string, AssetSummary | null>>({})
   const [link, setLink] = useState<{ source: CrossSceneItem; search: string; target?: string }>()
   const [comparison, setComparison] = useState<{
     rows: CrossSceneItem[]; checked: string[]; staged: string[]; comparing: boolean
@@ -130,14 +131,13 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [expanded, setExpanded] = useState<string[]>(saved.expanded ?? [])
   const [failed, setFailed] = useState<string[]>([])
   const [member, setMember] = useState(focusId ?? saved.member)
-  const [conflicts, setConflicts] = useState<string[]>([])
   const [search, setSearch] = useState(saved.search ?? '')
   const [kind, setKind] = useState(saved.kind ?? '')
   const [scene, setScene] = useState(saved.scene ?? '')
   const [pendingOnly, setPendingOnly] = useState(!!saved.pendingOnly)
   const [status, setStatus] = useState(saved.status ?? '')
   const [batch, setBatch] = useState<{
-    group: string; mode: 'choose' | 'reuse' | 'clear'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
+    group: string; mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
   }>()
   const editing = useRef<{ item: CrossSceneItem; input: string }[]>([])
   const [replaced, setReplaced] = useState(false)
@@ -192,7 +192,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
   const id = (item: CrossSceneItem) => item.candidate.id
   const story = (item: CrossSceneItem) => stories[id(item)] ?? item.story_id ?? id(item)
-  const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
+  const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.id ?? null : item.asset_id
+  const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const chosen = items.filter(item => !item.read_only && !previous(item) && selected.includes(id(item)))
   const reloadAssets = async () => {
@@ -218,18 +219,17 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setAssets(current => {
         const next = { ...current }
         for (const row of rows) {
-          if (row.adopted) next[id(row)] = reference?.id ?? null
+          if (row.adopted) next[id(row)] = reference ?? null
           else delete next[id(row)]
         }
         return next
       })
-      setConflicts(current => current.filter(value => !rows.some(row => id(row) === value)))
       return true
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
-  const imageConflict = (item: CrossSceneItem) => conflicts.includes(id(item)) ||
-    (item.reason_code === 'image_changed' && !(id(item) in assets))
+  const imageConflict = (item: CrossSceneItem) => !!asset(item) &&
+    (!expectedImage(item) || expectedImage(item) !== resource(asset(item))?.main_image_file_id)
   const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
     (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
   const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
@@ -332,15 +332,20 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const adjusting = adjustment && groupMembers.some(row => adjustment.member_ids.includes(id(row)))
   const identity = adjusting ? adjustment.target_id || 'split'
     : !comparing && current?.confirmed ? current.members[0].story_id || id(current.members[0]) : undefined
-  const photo = (item: CrossSceneItem) => {
+  const validReference = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
-    return reference?.main_image_file_id && !imageConflict(item) && !failed.includes(reference.main_image_file_id) ? reference : undefined
+    return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
   }
+  const photo = (item: CrossSceneItem) => {
+    const reference = validReference(item)
+    return reference && !failed.includes(reference.main_image_file_id!) ? reference : undefined
+  }
+  const retryImage = (file: string) => setFailed(current => current.filter(value => value !== file))
   const sceneHeading = (item: CrossSceneItem) => uiText("第 {{index}} 场 · {{title}}", {
     index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
   })
   const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
-  const groupReferences = [...new Set(members.map(photo).filter((row): row is AssetSummary => !!row))]
+  const groupReferences = [...new Set(members.map(validReference).filter((row): row is AssetSummary => !!row))]
   const illustrated = groupReferences.length > 0
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const hidden = additions.filter(item => !shown.has(item))
@@ -376,11 +381,13 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     other.candidate.kind === item.candidate.kind && (other.adopted || additions.includes(other)) && story(other) === story(item)))
   const available = groupMembers.filter(row => !row.read_only && !previous(row) && story(row) === identity &&
     !groupMembers.some(other => other !== row && row.scene_id === other.scene_id))
+  const repairing = batch?.mode === 'repair'
   const clearing = batch?.mode === 'clear'
   const reference = batch?.mode === 'reuse' ? groupReferences.find(row => row.id === batch.reference) : resource(batch?.reference)
-  const alternatives = (preset?: string) => preset ? available.filter(row => photo(row)?.id !== preset) : available
+  const alternatives = (preset?: string) => preset ? available.filter(row => validReference(row)?.id !== preset) : available
   const configured = available.filter(row => asset(row))
-  const applicable = clearing ? configured : alternatives(batch?.mode === 'reuse' ? batch.reference : undefined)
+  const applicable = repairing ? available.filter(row => asset(row) === batch.reference && imageConflict(row))
+    : clearing ? configured : alternatives(batch?.mode === 'reuse' ? batch.reference : undefined)
   const empty = available.filter(row => !asset(row))
   const openBatch = (preset?: AssetSummary) => {
     setError('')
@@ -389,15 +396,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const targetsForReference = applicable.filter(row =>
     (batch?.scope === 'all' || (batch?.scope === 'empty' ? !asset(row) : batch?.checked.includes(id(row)))) &&
-    (clearing || reference && (asset(row) !== reference.id || imageConflict(row))))
+    (clearing || reference?.main_image_file_id && (asset(row) !== reference.id || imageConflict(row))))
   const added = targetsForReference.filter(row => !asset(row)).length
   useEffect(() => {
     if (batch && batch.group !== current?.key) setBatch(undefined)
   }, [batch, current?.key])
-  const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
+  const changes = candidateChoices(items, stories)
   const adjusted = items.filter(row => adjustment?.member_ids.includes(id(row)))
   const modified = items.filter(item => adjusted.includes(item) || id(item) in stories && story(item) !== item.story_id ||
-    id(item) in assets && (asset(item) !== (item.asset_id ?? null) || item.reason_code === 'image_changed'))
+    id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
   const inputs = modified.map(item => ({ item, input: [
     name(item), item.candidate.description,
     adjusted.includes(item) ? adjustment?.name : draft.story_names?.[story(item)] || items.find(row => id(row) === story(item))?.candidate.name,
@@ -541,7 +548,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
       return [id(item), { task_id: item.task_id, story_id: story(item),
-        asset_id: reference, image_file_id: resource(reference)?.main_image_file_id }]
+        asset_id: reference, image_file_id: expectedImage(item) }]
     }))
     setSaving(true)
     setError('')
@@ -565,7 +572,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           const target = changed.find(item => decisions[id(item)])
           if (target) {
             setReview({ ...review, assets: latest.assets })
-            setConflicts(current => [...current, ...changed.map(id)])
             clear(id(target))
             return { data: null }
           }
@@ -708,7 +714,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                 onClick={event => openPreview(group.members, item, event.currentTarget)}>
                 <img src={buildFileDownloadUrl(file)} alt={reference.name} width={32} height={32}
                   onError={() => setFailed(current => [...current, file])} />
-              </button> : <span title={uiText(broken ? "图片加载失败" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
+              </button> : file && !imageConflict(item) ?
+                <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
+                : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
               <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
                 onClick={() => locateMember(item, true)}>
                 <span>
@@ -786,29 +794,46 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       </Space>
     </Modal>}
     {batch && current?.key === batch.group && <Modal open styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      title={uiText(clearing ? "批量清除参考" : batch.mode === 'reuse' ? "应用到其他场次" : "批量配置参考")}
-      okText={uiText(clearing ? "清除 {{count}} 场参考" : "应用到 {{count}} 场", { count: targetsForReference.length })}
-      okButtonProps={{ disabled: disabled || !targetsForReference.length }}
-      confirmLoading={saving} onCancel={() => { if (!saving) setBatch(undefined) }}
+      title={uiText(repairing ? "核对主图" : clearing ? "批量清除参考" : batch.mode === 'reuse' ? "应用到其他场次" : "批量配置参考")}
+      okText={repairing ? uiText("更新本组参考图") : uiText(clearing ? "清除 {{count}} 场参考" : "应用到 {{count}} 场", { count: targetsForReference.length })}
+      okButtonProps={{ disabled: disabled || !targetsForReference.length, loading: saving && { delay: 200 } }}
+      onCancel={() => { if (!saving) setBatch(undefined) }}
       onOk={async () => {
         if (targetsForReference.length && await attach(targetsForReference, reference)) setBatch(undefined)
       }}>
       <Space direction="vertical" style={{ width: '100%' }}>
+        {repairing && <>
+          <strong>{reference?.name}</strong>
+          <Image.PreviewGroup>
+            <Space wrap align="start">
+              {[...new Set(applicable.map(expectedImage))].map(file => file && <div key={file}>
+                <div>{uiText("原参考图")}</div>
+                <Image width={140} height={140} style={{ objectFit: 'contain' }} alt={uiText("原参考图")}
+                  src={buildFileDownloadUrl(file)} />
+              </div>)}
+              <div>
+                <div>{uiText("当前主图")}</div>
+                <Image width={140} height={140} style={{ objectFit: 'contain' }} alt={uiText("当前主图")}
+                  src={buildFileDownloadUrl(reference?.main_image_file_id)} />
+              </div>
+            </Space>
+          </Image.PreviewGroup>
+        </>}
         {batch.mode === 'reuse' && <strong>{reference?.name}</strong>}
         {batch.mode === 'choose' && <Select aria-label={uiText("项目参考")} placeholder={uiText("项目参考")} style={{ width: '100%' }}
           disabled={saving} value={batch.reference} onChange={value => setBatch({ ...batch, reference: value })}
           options={review?.assets.filter(row => row.kind === current.kind && row.main_image_file_id)
             .map(row => ({ value: row.id, label: row.name }))} />}
-        <Radio.Group disabled={saving} value={batch.scope}
+        {!repairing && <Radio.Group disabled={saving} value={batch.scope}
           onChange={event => setBatch({ ...batch, scope: event.target.value })}>
           {!clearing && !!empty.length && empty.length < applicable.length && <Radio value="empty">{uiText("仅未配置参考的场次")}</Radio>}
           <Radio value="all">{uiText("全部场次")}</Radio>
           <Radio value="custom">{uiText("指定场次")}</Radio>
-        </Radio.Group>
+        </Radio.Group>}
         {batch.scope === 'custom' && <Checkbox.Group disabled={saving} value={batch.checked}
           options={applicable.map(row => ({ label: title(row), value: id(row) }))}
           onChange={checked => setBatch({ ...batch, checked })} />}
-        {clearing ? targetsForReference.map(row => <div key={id(row)}>{sceneHeading(row)}</div>) : <>
+        {clearing || repairing ? targetsForReference.map(row => <div key={id(row)}>{sceneHeading(row)}</div>) : <>
           <span>{uiText("新增 {{added}} · 替换 {{replaced}} · 暂不可处理 {{blocked}}", {
             added, replaced: targetsForReference.length - added, blocked: groupMembers.length - available.length,
           })}</span>
@@ -986,7 +1011,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {members.map(item => {
       const value = id(item)
       const old = previous(item)
-      const reference = photo(item)
+      const reference = validReference(item)
+      const changed = imageConflict(item)
+      const projectAsset = resource(asset(item))
       const { candidate } = item
       const Icon = kindIcons[candidate.kind]
       const sameName = !current?.confirmed && repeated(item)
@@ -1029,7 +1056,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           </StoryboardMenu>}
         </header>
         <div className="storyboard-member-body">
-          {reference ? <button type="button" className="storyboard-gallery-trigger"
+          {reference && failed.includes(reference.main_image_file_id!) ?
+            <span className="storyboard-member-placeholder" title={uiText("图片加载失败")}>
+              <Button onClick={() => retryImage(reference.main_image_file_id!)}>{uiText("重试图片")}</Button>
+            </span> : reference ? <button type="button" className="storyboard-gallery-trigger"
             onClick={event => openPreview(members, item, event.currentTarget)}>
             <img width={100} height={100} alt={reference.name} src={buildFileDownloadUrl(reference.main_image_file_id!)}
               onError={() => setFailed(current => [...current, reference.main_image_file_id!])} />
@@ -1047,8 +1077,14 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           <Button type="link" disabled={saving} onClick={() => leave(() => onScene(item.scene_id, value))}>{uiText("前往本场")}</Button>
           {item.read_only ? <Tag>{uiText("重提中 · 只读")}</Tag>
             : old ? <Button disabled={disabled || comparing}
-            onClick={() => leave(() => setDetail(item))}>{uiText("核对更新")}</Button> : sameName && !imageConflict(item) ? <Tag color="warning">{uiText("本场同名")}</Tag>
-            : unresolved(item) ? <Tag color="warning">{uiText(imageConflict(item) ? "参考图已变化" : item.reason!)}</Tag>
+            onClick={() => leave(() => setDetail(item))}>{uiText("核对更新")}</Button> : sameName && !changed ? <Tag color="warning">{uiText("本场同名")}</Tag>
+            : changed && projectAsset?.main_image_file_id && available.includes(item) ?
+              <Button type="link" disabled={locked} onClick={() => {
+                setError('')
+                setBatch({ group: current.key, mode: 'repair', reference: projectAsset.id, scope: 'all', checked: [] })
+              }}>{uiText("核对主图")}</Button>
+            : unresolved(item) ? <Tag color="warning">{uiText(!changed ? item.reason! : !projectAsset
+              ? "项目资源已删除" : !projectAsset.main_image_file_id ? "主图已移除" : "参考图已变化")}</Tag>
             : edits.includes(item) ? <span title={uiText("已采用对象有未提交修改，不能暂存。")}>{uiText("已采用对象有未提交修改，不能暂存。")}</span>
             : item.adopted && selectedHere ? <Tag>{uiText("已选中")}</Tag>
               : <span title={reference?.name}>{reference?.name ?? uiText("纯文字")}</span>}
@@ -1061,10 +1097,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />}
-          {imageConflict(item) && <Button disabled={locked}
+          {changed && <Button disabled={locked}
             onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
           <ObjectResourceControls compact groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
-            assetId={asset(item)} expired={imageConflict(item)} disabled={locked}
+            assetId={asset(item)} expired={changed} disabled={locked}
             reloadAssets={reloadAssets} onChoose={(_, reference) => attach([item], reference)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
       </article>
