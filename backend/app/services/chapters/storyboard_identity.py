@@ -28,8 +28,9 @@ class CrossSceneDecision(Contract):
 
 
 class StoryAdjustment(Contract):
-    """在当前已确认身份中拆出一组成员，不改变采用范围。"""
+    """未指定目标时拆出一组成员，指定目标时将整个原身份合并到该身份。"""
     source_id: Identity
+    target_id: Identity | None = None
     member_ids: list[Identity] = Field(min_length=1)
     name: Text | None = Field(default=None, max_length=255)
 
@@ -143,21 +144,45 @@ async def overview(db, project_id, draft):
 
 
 def _adjust(row, draft, review, change, decisions):
-    """按锁内快照核对原组，分配不依赖首个成员的新身份。"""
+    """在同一草稿修订内核对完整成员范围，统一保存关系与依赖名称。"""
     members = [item for item in review.items if item.story_id == change.source_id]
     moved = [item for item in members if item.candidate.id in change.member_ids]
-    if (len(moved) != len(change.member_ids) or len(moved) == len(members)
-            or any(item.read_only or item.reason_code == 'updated' for item in moved)):
-        raise HTTPException(409, '请重新核对要拆分的成员')
-    target = uuid4().hex
-    draft.story_names[target] = change.name.strip() if change.name else moved[0].candidate.name
+    if len(moved) != len(change.member_ids):
+        raise HTTPException(409, '请重新核对身份成员')
+    target = change.target_id
+    if target:
+        kept = [item for item in review.items if item.story_id == target]
+        combined = moved + kept
+        confirmed = {item.story_id for item in combined if item.adopted or item.story_id != item.candidate.id}
+        confirmed.update(edit.story_id for batch in draft.candidate_edits.values() for edit in batch.items.values())
+        if (target == change.source_id or len(members) != len(moved) or not kept
+                or not {target, change.source_id} <= confirmed):
+            raise HTTPException(409, '请重新核对要合并的身份')
+        if len({item.candidate.kind for item in combined}) != 1:
+            raise HTTPException(409, '不同类型的对象不能合并')
+        if len({item.scene_id for item in combined}) != len(combined):
+            raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+        if any(item.candidate.id in decisions and decisions[item.candidate.id].story_id != target for item in kept):
+            raise HTTPException(409, '请重新核对要保留的身份')
+        draft.story_names.pop(change.source_id, None)
+        default_name = draft.story_names.get(target, kept[0].candidate.name)
+    else:
+        if len(moved) == len(members):
+            raise HTTPException(409, '请重新核对要拆分的成员')
+        combined = moved
+        target = uuid4().hex
+        default_name = moved[0].candidate.name
+    adopted = {obj.id for context in draft.contexts.values() for obj in context.objects}
+    if any(item.read_only or (not item.adopted and item.candidate.id in adopted) for item in combined):
+        raise HTTPException(409, '请重新核对身份成员')
+    draft.story_names[target] = change.name.strip() if change.name else default_name
     edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
     affected = set()
     for item in moved:
         key = item.candidate.id
         if key in decisions:
             if decisions[key].story_id != change.source_id:
-                raise HTTPException(409, '请重新核对要拆分的成员')
+                raise HTTPException(409, '请重新核对身份成员')
             decisions[key] = decisions[key].model_copy(update={'story_id': target})
         if item.adopted:
             context = draft.contexts[item.scene_id]
