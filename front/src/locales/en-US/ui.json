@@ -1,4 +1,7 @@
 {
+  "下一个待核对": "Next pending review",
+  "没有待核对的对象": "No objects pending review",
+  "恢复全部": "Show all",
   "全选本组": "Select this group",
   "取消全部选择": "Deselect all",
   "切换对象": "Switch object",
