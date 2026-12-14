@@ -160,7 +160,7 @@ try {
   const top = (await submit.boundingBox()).y
   const groups = cross.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
   assert.equal(await groups.count(), 20)
-  assert.equal(await cross.getByRole('article').count(), 1)
+  assert.equal(await cross.getByRole('region', { name: '对象详情' }).count(), 1)
   await groups.last().scrollIntoViewIfNeeded()
   assert.equal((await submit.boundingBox()).y, top)
   for (const [label, value] of [['全部类型', '道具'], ['所属场次', '合影'], ['处理状态', '待采用']]) {
@@ -168,8 +168,10 @@ try {
     await page.getByText(value, { exact: true }).last().click()
   }
   assert.equal(await groups.count(), 15)
-  await cross.getByRole('button', { name: '筛选外 3' }).click()
-  assert.equal(await groups.count(), 20)
+  await globalButton('筛选外 3').click()
+  assert.equal(await groups.count(), 18)
+  await globalButton('返回全部对象').click()
+  assert.equal(await groups.count(), 15)
   await globalButton('返回').click()
   await entry.and(page.locator(':focus')).waitFor()
   assert.ok(Math.abs((await originCard.boundingBox()).y - before) < 3)
