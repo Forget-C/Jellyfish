@@ -7,7 +7,7 @@ export async function reviewReferences(page) {
 }
 
 export async function selectObjectGroup(page, name, firstScene) {
-  let group = page.getByRole('navigation', { name: '对象分组' }).getByRole('button')
+  let group = page.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
     .filter({ has: page.getByText(name, { exact: true }) })
   if (firstScene) group = group.filter({ hasText: '首见第 ' + firstScene + ' 场' })
   await group.click()
