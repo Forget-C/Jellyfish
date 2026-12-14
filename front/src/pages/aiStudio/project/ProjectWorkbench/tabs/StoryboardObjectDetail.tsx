@@ -189,10 +189,12 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
       </>}
       <small>{uiText(objectKinds[kind])}</small>
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
+      {!groupHeading && <>
       {review && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
         onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
+      </>}
     </header>
     <Space wrap>
       {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}

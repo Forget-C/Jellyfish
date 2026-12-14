@@ -7,6 +7,8 @@
  */
 export type CrossSceneDecision = {
     task_id: (string | null);
+    name?: (string | null);
+    description?: (string | null);
     /**
      * 本草稿同类型的故事身份，允许先采用任意成员。
      */

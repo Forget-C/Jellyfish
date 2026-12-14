@@ -24,6 +24,8 @@ from app.services.directing.workspace import WorkspaceService
 class CrossSceneDecision(Contract):
     """正式采用时再次核对用户所见的候选与参考图。"""
     task_id: Identity | None
+    name: Text | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
     story_id: Identity = Field(description='本草稿同类型的故事身份，允许先采用任意成员。')
     asset_id: Identity | None = None
     image_file_id: Identity | None = None
@@ -322,6 +324,13 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             value = AdoptedObject(**obj.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
+            if choice.name is not None or choice.description is not None:
+                if not entry.adopted:
+                    raise HTTPException(409, '请先暂存候选文字再确认采用')
+                if choice.name is not None:
+                    value.name = choice.name.strip()
+                if choice.description is not None:
+                    value.description = choice.description.strip()
             names.setdefault(choice.story_id, obj.name)
             objects[obj.id] = value
         context.objects = list(objects.values())

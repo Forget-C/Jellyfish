@@ -10,7 +10,7 @@ type Pending = { row: CrossSceneItem; text: Text; failed?: boolean }
 export type CandidateTextEditor = {
   initial?: Text
   change: (text: Text) => void
-  flush: () => void
+  flush?: () => void
   busy: boolean
 }
 
