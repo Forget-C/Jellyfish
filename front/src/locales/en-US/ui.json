@@ -1,6 +1,8 @@
 {
   "仅放弃此候选，保留其他成员和项目资源。": "Discard only this candidate. Keep other members and project resources.",
-  "下一个待核对": "Next pending review",
+  "下一组": "Next group",
+  "跳转至下一个待核对分组": "Go to the next group to review",
+  "待核对对象正在重新提取，请稍后再试": "Objects for review are being re-extracted. Try again shortly.",
   "没有待核对的对象": "No objects pending review",
   "恢复全部": "Show all",
   "全选本组": "Select this group",
@@ -2341,6 +2343,7 @@
   "已添加 {{createdCount}} 个模型{{value2}}": "Added {{createdCount}} models{{value2}}",
   "已清理 {{length}} 条旧的未采用设计关联线，已采用关系保留": "Removed unused design connections ({{length}}). Adopted connections were retained.",
   "已用作{{label}}": "Used for {{label}}",
+  "范围已变化": "Scope changed",
   "重试确认": "Retry confirmation",
   "确认分组": "Confirm group",
   "确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。": "Confirm all {{count}} objects in this group as the same {{kind}}. Eligible objects will be preselected and take effect on adoption.",
