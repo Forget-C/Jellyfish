@@ -1,4 +1,4 @@
-import { reviewReferences } from './storyboardObjectMenu.mjs'
+import { reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -55,6 +55,7 @@ try {
   const zhang = page.getByLabel('选择甲组 · 小张')
   await zhang.waitFor()
   assert.ok(!await zhang.isChecked())
+  await selectObjectGroup(page, '小王')
   await toggle(page.getByLabel('选择乙组 · 小王'))
   await page.reload()
   await zhang.waitFor()
@@ -69,7 +70,9 @@ try {
   await button(page, '全场对象管理').click()
   await zhang.waitFor()
   assert.ok(!await zhang.isChecked())
+  await selectObjectGroup(page, '小王')
   assert.ok(await page.getByLabel('选择乙组 · 小王').isChecked())
+  await selectObjectGroup(page, '老李')
   assert.ok(await page.getByLabel('选择乙组 · 老李').isChecked())
   const unchanged = await read()
   for (const key of ['revision', 'contexts', 'scenes', 'runs', 'waiting_scene_ids', 'object_task_ids']) {
@@ -88,6 +91,7 @@ try {
   await page.goto(url)
   await button(page, '全场对象管理').click()
   const initialChoice = page.getByLabel('选择乙组 · 老李')
+  await selectObjectGroup(page, '老李')
   await initialChoice.waitFor()
   assert.ok(await initialChoice.isChecked())
   const deselect = page.waitForResponse(res => res.url().includes('/candidate-edits?'))
@@ -128,6 +132,7 @@ try {
   await button(page, '返回分镜配置').click()
   await button(page, '全场对象管理').click()
   const choice = page.getByLabel('选择乙组 · 老李')
+  await selectObjectGroup(page, '老李')
   await choice.waitFor()
   assert.ok(!await choice.isChecked())
   assert.ok(await button(page, '确认采用').isDisabled())
@@ -235,6 +240,7 @@ try {
   assert.deepEqual(observed.runs, queued.runs)
   assert.equal(observed.revision, queued.revision)
   await button(other, '全场对象管理').click()
+  await selectObjectGroup(other, '小张')
   const selected = other.getByLabel('选择乙组 · 李师傅')
   await selected.waitFor()
   assert.ok(await selected.isChecked())
