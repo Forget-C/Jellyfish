@@ -109,7 +109,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [placement, setPlacement] = useState<{ source: string; moved: string }>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [expanded, setExpanded] = useState<string[]>([])
-  const [preview, setPreview] = useState<{ item: CrossSceneItem; trigger: HTMLButtonElement }>()
+  const [preview, setPreview] = useState<CrossSceneItem>()
+  const previewTrigger = useRef<HTMLButtonElement>()
   const [failed, setFailed] = useState<string[]>([])
   const [member, setMember] = useState(focusId)
   const [conflicts, setConflicts] = useState<string[]>([])
@@ -517,15 +518,12 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     if (detail) leave(locate)
     else locate()
   }
-  const enlarged = preview && photo(preview.item)
+  const enlarged = preview && photo(preview)
   return <>
-    {preview && enlarged && <Modal open footer={null} title={name(preview.item)} onCancel={() => {
-      setPreview(undefined)
-      requestAnimationFrame(() => preview.trigger.focus())
-    }}>
-      <img style={{ width: '100%', maxHeight: '70dvh', objectFit: 'contain' }} alt={enlarged.name}
-        src={buildFileDownloadUrl(enlarged.main_image_file_id!)} />
-    </Modal>}
+    <Modal afterClose={() => previewTrigger.current?.focus()} open={!!enlarged} footer={null} title={preview && name(preview)} onCancel={() => setPreview(undefined)}>
+      {enlarged && <img style={{ width: '100%', maxHeight: '70dvh', objectFit: 'contain' }} alt={enlarged.name}
+        src={buildFileDownloadUrl(enlarged.main_image_file_id!)} />}
+    </Modal>
     {actions && createPortal(<>
       {!detail && !browsing && !comparing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
@@ -666,7 +664,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
-                onClick={event => setPreview({ item, trigger: event.currentTarget })}>
+                onClick={event => { previewTrigger.current = event.currentTarget; setPreview(item) }}>
                 <img src={buildFileDownloadUrl(file)} alt={reference.name} width={32} height={32}
                   onError={() => setFailed(current => [...current, file])} />
               </button> : <span title={uiText(broken ? "图片加载失败" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
