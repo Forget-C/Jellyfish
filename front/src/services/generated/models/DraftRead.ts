@@ -28,6 +28,10 @@ export type DraftRead = {
     delivered?: boolean;
     delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;
+    /**
+     * 草稿内独立维护的故事身份名称，按故事身份 ID 索引。
+     */
+    story_names?: Record<string, string>;
     candidate_edits?: Record<string, CandidateBatch>;
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;

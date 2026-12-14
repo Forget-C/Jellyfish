@@ -34,6 +34,7 @@ import type { ObjectBatch } from '../models/ObjectBatch';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
+import type { StoryNameEdit } from '../models/StoryNameEdit';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -1261,6 +1262,48 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
                 'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Rename Storyboard Identity
+     * 只修改已确认的故事身份名称，保留本场称呼和分镜依据。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static renameStoryboardIdentity({
+        chapterId,
+        draftId,
+        storyId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        storyId: string,
+        projectId: string,
+        requestBody: StoryNameEdit,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/story-names/{story_id}',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+                'story_id': storyId,
             },
             headers: {
                 'x-storyboard-window': xStoryboardWindow,
