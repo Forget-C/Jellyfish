@@ -686,6 +686,26 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert (await partial(new, revision)).status_code == 409
             assert (await stage(old, result['revision'], batch, name='旧窗口')).status_code == 409
 
+            async def edit_text(version):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                    'revision': version, 'decisions': {second: {'task_id': batch, 'story_id': source,
+                                                               'name': '  细雨  ', 'description': '淅淅沥沥'}}})
+
+            formal, temporary = await asyncio.gather(edit_text(result['revision']),
+                stage(new, result['revision'], batch, name='稍后核对'))
+            assert sorted([formal.status_code, temporary.status_code]) == [200, 409]
+            version = (await read())['revision']
+            if formal.is_success:
+                (await stage(new, version, batch, name='稍后核对')).raise_for_status()
+            else:
+                (await edit_text(version)).raise_for_status()
+            result = await read()
+            rain = result['contexts']['a']['objects'][0]
+            assert (rain['name'], rain['description']) == ('细雨', '淅淅沥沥')
+            assert result['candidate_edits']['a']['items'][first]['selected'] is False
+            assert result['candidate_edits']['a']['items'][first]['name'] == '稍后核对'
+            assert result['candidate_edits']['b']['items'][source]['selected'] is False
+
             # 拆出正式成员与改写未采用候选争用同一修订，归属与新名称不可部分生效。
             async def split(version):
                 return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
