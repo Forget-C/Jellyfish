@@ -436,9 +436,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     })
   }
   const assign = (rows: CrossSceneItem[], target?: string) => {
-    const changes = Object.fromEntries(rows.map(item => [id(item), target ?? id(item)]))
-    if (rows.some(item => item.adopted)) setStories({ ...stories, ...changes })
-    else void stage(rows, () => candidates.save(rows.map(row => [row, { story_id: changes[id(row)] }])))
+    const pendingRows = rows.filter(row => !row.adopted)
+    const changes = Object.fromEntries(rows.filter(row => row.adopted).map(item => [id(item), target ?? id(item)]))
+    const apply = () => setStories(current => ({ ...current, ...changes }))
+    if (pendingRows.length) void stage(rows, () => candidates.save(pendingRows.map(row => [row, { story_id: target ?? id(row) }])), apply)
+    else apply()
   }
   const label = additions.length
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
@@ -931,7 +933,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const sameName = !current?.confirmed && repeated(item)
       const selectedHere = chosen.includes(item)
       const toggle = (checked: boolean) => setAdoption([item], checked)
-      const locked = saving || blocked || !!failedStage || item.read_only || !!old
+      const locked = disabled || item.read_only || !!old
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
       const heading = sceneHeading(item)
@@ -986,7 +988,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           {candidate.span && candidate.excerpt && <Popover trigger="click" content={<MemberSource draft={draft} item={item} />}>
             <Button type="link">{uiText("查看原文")}</Button>
           </Popover>}
-          <Button type="link" disabled={saving} onClick={() => leave(() => onScene(item.scene_id, value))}>{uiText("前往本场")}</Button>
+          <Button type="link" disabled={saving && staging !== 'pending'} onClick={() => leave(() => onScene(item.scene_id, value))}>{uiText("前往本场")}</Button>
           {item.read_only ? <Tag>{uiText("重提中 · 只读")}</Tag>
             : old ? <Button disabled={disabled || comparing}
             onClick={() => leave(() => setDetail(item))}>{uiText("核对更新")}</Button> : sameName && !imageConflict(item) ? <Tag color="warning">{uiText("本场同名")}</Tag>

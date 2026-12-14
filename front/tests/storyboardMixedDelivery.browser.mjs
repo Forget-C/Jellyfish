@@ -72,7 +72,7 @@ try {
   await button('身份操作').click()
   await page.getByRole('menuitem', { name: '关联为同一身份' }).click()
   await source.uncheck()
-  assert.ok(await button('确认采用（1）').isEnabled())
+  await page.getByRole('button', { name: '确认采用（1）', disabled: false }).waitFor()
   assert.equal(await source.isChecked(), false)
   await source.check()
   await chooseMemberReference(page, '场景0 · 阿玉', '已有角色')
