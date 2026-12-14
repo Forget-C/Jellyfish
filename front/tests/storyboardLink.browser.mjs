@@ -213,6 +213,24 @@ try {
   await button('全场对象管理').waitFor()
   assert.deepEqual((await send(other + query)).contexts, contexts)
 
+  await button('全场对象管理').click()
+  await button('定位场景3 · 林主任').click()
+  await moveHead('甲医生')
+  const local = page.getByRole('textbox', { name: '本场描述' })
+  await local.fill('本机未提交描述')
+  const secondDevice = await device()
+  await secondDevice.goto(page.url())
+  await secondDevice.getByRole('button', { name: '接管编辑' }).click()
+  await button('接管编辑').waitFor()
+  await button('核对未保存输入').click()
+  await page.getByText(/场景3.*林主任.*本机未提交描述.*丙医生 → 甲医生.*已有角色/).last().waitFor({ timeout: 3000 })
+  await button('核对未保存输入').click()
+  await button('接管编辑').click()
+  await button('接管编辑').waitFor({ state: 'hidden' })
+  await secondDevice.close()
+  assert.deepEqual((await send(other + query)).contexts, contexts)
+  assert.notEqual(await local.inputValue(), '本机未提交描述')
+
   // 后出现的单成员作为目标，不能因原文顺序而被移入成员的名称覆盖。
   const pairId = crypto.randomUUID()
   const pair = chapters + '/link/storyboard-drafts/' + pairId

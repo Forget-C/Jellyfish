@@ -132,8 +132,6 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const fallback = missing && (groups.find(group => group.key === anchor.current.group) ??
     groups[Math.min(anchor.current.groupIndex ?? 0, groups.length - 1)])
   const current = groups.find(group => group.members.some(item => id(item) === active)) || fallback || groups[0]
-  const nextPending = groups.slice(groups.indexOf(current) + 1).find(group => group.pending) ??
-    pending.find(group => group !== current)
   useLayoutEffect(() => {
     // 草稿先于总览刷新，不能让新旧数据拼成的过渡分组覆盖浏览顺序。
     if (draft.revision !== review?.revision) return
@@ -199,7 +197,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, nextPending, pendingCount: pending.length, total: filtered.length, matches, filtering,
+    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pendingCount: pending.length, total: filtered.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
