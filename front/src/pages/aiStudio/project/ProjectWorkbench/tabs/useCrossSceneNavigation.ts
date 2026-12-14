@@ -86,8 +86,10 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const panel = useRef<HTMLDivElement>(null)
   const anchor = useRef(saved)
   const restored = useRef(false)
+  const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
     if (!restored.current || detail) return
+    if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
   const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
@@ -157,7 +159,13 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     if (initialFocus.current || missing) {
       const card = key && document.getElementById('cross-object-' + key)
       if (!switching) {
-        if (card) card.focus({ preventScroll: first && !focusId && !missing })
+        if (card && !first && !missing && anchor.current.group === current?.key && panel.current) {
+          panel.current.scrollTop = overviewTop.current
+          card.focus({ preventScroll: true })
+          const bounds = panel.current.getBoundingClientRect()
+          const rect = card.getBoundingClientRect()
+          if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) card.scrollIntoView({ block: 'nearest' })
+        } else if (card) card.focus({ preventScroll: first && !focusId && !missing })
         else (list.current ?? switchButton.current)?.focus()
       }
       initialFocus.current = undefined
