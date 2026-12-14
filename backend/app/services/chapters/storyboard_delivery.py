@@ -279,8 +279,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     document = assemble_scenes(draft, candidates, links)
     append_notes(document, draft, tasks)
     document.name = draft.name
-    if len(selected) > 1:
-        consolidate(document, tasks)
+    consolidate(document, tasks, draft.story_names)
     record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
@@ -308,6 +307,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     row.contexts = None
     row.temporary_edits = None
     row.candidate_edits = None
+    row.story_names = None
     row.delivery_request = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
