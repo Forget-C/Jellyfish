@@ -791,6 +791,22 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert len(committed['contexts']['b']['objects']) == 1
             assert (await submit()).raise_for_status().json()['data'] == committed
             assert await read() == committed
+
+            # 只提交两名成员的最终归属。旧窗口不能提交中间试选，读取也不能只看到一半。
+            async def move(window, decisions):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
+                    'revision': committed['revision'], 'decisions': decisions})
+
+            moves = {first: {'task_id': batch, 'story_id': target}, second: {'task_id': batch, 'story_id': source}}
+            stale, moved, during = await asyncio.gather(move(old, {first: moves[first]}), move(new, moves), read())
+            assert stale.status_code == 409
+            final = moved.raise_for_status().json()['data']
+            assert during['contexts'] in (committed['contexts'], final['contexts'])
+            assert {obj['id']: obj['story_id'] for obj in final['contexts']['a']['objects']} == {
+                first: target, second: source}
+            assert final['contexts']['b'] == committed['contexts']['b']
+            assert (await move(new, {first: moves[first]})).status_code == 409
+            assert await read() == final
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
