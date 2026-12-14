@@ -51,7 +51,7 @@ try {
     const confirmation = page.getByRole('dialog', { name: '尚未采用的修改' })
     const confirm = async () => {
       await confirmation.getByRole('button', { name: (scene === 'other' ? '乙组' : '下雨') + ' · 雨中人' }).waitFor()
-      await confirmation.getByText('故事身份 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
+      await confirmation.getByText('所属分组 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
       if (name === '保存失败') await confirmation.getByText('下雨 · 镜头 1').waitFor()
       await discard.click()
     }
@@ -156,7 +156,7 @@ try {
     if (edited) {
       await create.click()
       await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).waitFor({ timeout: 5000 })
-      await confirmation.getByText('故事身份 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
+      await confirmation.getByText('所属分组 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
       await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).click()
       await page.getByRole('article', { name: '乙组 · 雨中人' }).and(page.locator(':focus')).waitFor()
       assert.deepEqual((await request(path + query)).candidate_edits, staged.candidate_edits)

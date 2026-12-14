@@ -47,7 +47,7 @@ try {
   await pendingStage.promise
   const status = page.locator('.storyboard-status')
   await status.getByText('正在暂存').waitFor({ timeout: 3000 })
-  const locked = await Promise.all([li, button('确认选用'), page.getByLabel('甲组 · 老李的故事身份')].map(control => control.isDisabled()))
+  const locked = await Promise.all([li, button('确认选用'), page.getByLabel('移动到分组').and(page.locator('[aria-description="甲组 · 老李"]'))].map(control => control.isDisabled()))
   releaseStage.resolve()
   await applying
   assert.deepEqual(locked, [true, true, true])
@@ -91,14 +91,10 @@ try {
   await page.getByLabel('处理状态').click()
   await page.getByText('全部状态', { exact: true }).last().click()
   await selectObjectGroup(page, '小张')
-  await button('甲组 · 小张的更多操作').click()
-  await page.getByRole('menuitem', { name: '加入身份操作' }).click()
   await chooseMemberReference(page, '甲组 · 小张', '已有角色')
   assert.ok(await page.getByText('已采用对象有未提交修改，不能暂存。').isVisible())
   assert.equal(await stage.count(), 0)
   assert.match(await status.innerText(), /未保存修改/)
-  await button('甲组 · 小张的更多操作').click()
-  await page.getByRole('menuitem', { name: '退出身份操作' }).click()
   assert.equal(await stage.count(), 0)
   assert.match(await status.innerText(), /未保存修改/)
   const marks = page.getByRole('navigation', { name: '对象分组' }).getByText('未保存修改', { exact: true })

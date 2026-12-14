@@ -149,7 +149,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   })
   const groupMembers = current?.members ?? []
   useLayoutEffect(() => {
-    if (detail || review?.revision !== draft.revision) return
+    if ((detail && groupMembers.length > 1) || review?.revision !== draft.revision) return
     const index = groupMembers.findIndex(row => id(row) === active)
     const memberIndex = index >= 0 ? index : missing ? Math.min(anchor.current.memberIndex ?? 0, groupMembers.length - 1) : 0
     const target = groupMembers[memberIndex]

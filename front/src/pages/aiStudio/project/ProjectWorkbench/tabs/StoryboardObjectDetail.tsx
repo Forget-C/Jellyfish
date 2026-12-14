@@ -1,3 +1,6 @@
+import { SwapOutlined } from '@ant-design/icons'
+import { CandidateMove } from './CandidateMove'
+import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Modal, Radio, Select, Space } from 'antd'
@@ -230,6 +233,12 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
       description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
+  const groups = groupHeading ? [] : objectGroups(draft.scenes.flatMap(other =>
+    (draft.contexts?.[other.id]?.objects ?? []).map(candidate => ({
+      candidate, scene_id: other.id, story_id: candidate.story_id || candidate.id, task_id: null, adopted: true,
+    }))), draft)
+  const own = groups.find(group => group.members.some(row => row.story_id === (identity || item.id)))
+  const member = review ?? { candidate: { ...item, name }, scene_id: scene.id, adopted: saved, task_id: null }
   const [showAll, setShowAll] = useState(false)
   const [preview, setPreview] = useState<string>()
   const references = groupHeading?.references.filter(row => row.resource.id !== assetId) ?? []
@@ -329,14 +338,18 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
     </Modal>}
     </section>
     </div>
-    <h4>{uiText("故事身份")}</h4>
-    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy || !!previous} value={identity}
-      style={{ width: '100%' }} onChange={setIdentity} options={[
-        { label: uiText("独立身份"), value: '' },
-        ...(!linked && initial ? [{ label: uiText("沿用已确认的故事身份"), value: initial }] : []),
-        ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
-          .map(peer => ({ label: peer.scene.title + ' · ' + peer.obj.name, value: peer.value })),
-      ]} />
+    {!groupHeading && <Space>
+      <strong>{uiText("所属分组")}</strong>
+      <span>{own?.name || draft.story_names?.[identity] || name || uiText("独立为新分组")}</span>
+      <CandidateMove item={member} groups={groups} group={own} icon={SwapOutlined}
+        name={row => row.candidate.name} scenes={draft.scenes} disabled={busy || !!previous}
+        locate={id => {
+          const conflict = draft.contexts?.[scene.id]?.objects?.find(other => other.id === id)
+          if (conflict) locateConflict(conflict)
+        }}
+        move={target => setIdentity(target.members[0].story_id!)}
+        separate={identity ? () => setIdentity('') : undefined} />
+    </Space>}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
       action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
     {adding ? <>
@@ -364,7 +377,7 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
       }}>{uiText("收起原文")}</Button>
     </>}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
-    {!!related.length && <details open={!!duplicate}>
+    {!groupHeading && !!related.length && <details open={!!duplicate}>
       <summary>{uiText("其他场次（{{count}}）", { count: related.length })}</summary>
     {related.map(({ scene, obj }) => <div key={scene.id + obj.id}>
       {obj.image_file_id && <Image width={84} height={84} style={{ objectFit: 'cover' }}

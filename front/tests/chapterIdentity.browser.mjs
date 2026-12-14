@@ -524,7 +524,7 @@ try {
   await button('全场对象管理').and(page.locator(':focus')).waitFor()
   await reviewReferences(page)
   await button('定位待核对对象').click()
-  await button('甲成员07独立身份').click()
+  await button('甲成员07独立为新分组').click()
   await check('甲成员07').check()
   await counts('可采用 1 · 已选 1 · 待核对 1')
   await button('定位待核对对象').click()

@@ -241,7 +241,7 @@ try {
   assert.equal(await note.inputValue(), '深色外套')
   await page.setViewportSize({ width: 375, height: 768 })
   await snapshot('edit')
-  await detail.getByLabel('小玉的故事身份').press('Enter')
+  await detail.getByLabel('移动到分组').press('Enter')
   await page.keyboard.press('Escape')
   await detail.getByRole('img', { name: '小玉已选参考图' }).tap()
   await page.locator('.ant-image-preview').waitFor()
