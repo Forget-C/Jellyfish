@@ -5,7 +5,7 @@ import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Modal, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
+import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene, type SourceSpan } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
@@ -348,10 +348,7 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
           <Button disabled={busy} onClick={() => setSpan(null)}>{uiText("取消选段")}</Button>
         </> : uiText("未关联原文")}
       </Space>
-    </> : <section className="storyboard-scene-reading">
-      <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</h4>
-      <div role="region" aria-label={uiText("本场原文")} tabIndex={0}>{raw}</div>
-    </section>}
+    </> : <SceneReading raw={raw} span={item.span} excerpt={item.excerpt} />}
     {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
     {!groupHeading && !!related.length && <details open={!!duplicate}>
       <summary>{uiText("其他场次（{{count}}）", { count: related.length })}</summary>
@@ -361,5 +358,34 @@ export function StoryboardObjectDetail({ updateEditor, candidateText, groupHeadi
       <p>{scene.title} · {obj.description}</p>
     </div>)}
     </details>}
+  </section>
+}
+
+function SceneReading({ raw, span, excerpt }: { raw: string; span?: SourceSpan | null; excerpt?: string | null }) {
+  const uiText = useUiText()
+  const region = useRef<HTMLDivElement>(null)
+  const mark = useRef<HTMLElement>(null)
+  const chars = useMemo(() => Array.from(raw), [raw])
+  const start = span?.start, end = span?.end
+  const highlight = useMemo(() => {
+    if (start == null || end == null || !Number.isInteger(start) || !Number.isInteger(end)
+      || start < 0 || start >= end || end > chars.length || !excerpt?.trim()
+      || chars.slice(start, end).join('') !== excerpt) return
+    return { before: chars.slice(0, start).join(''), excerpt, after: chars.slice(end).join('') }
+  }, [chars, start, end, excerpt])
+  const locate = () => {
+    const node = region.current
+    if (!node) return
+    node.scrollTop = mark.current ? node.scrollTop + mark.current.getBoundingClientRect().top
+      - node.getBoundingClientRect().top - node.clientHeight / 3 : 0
+  }
+  useLayoutEffect(locate, [highlight, raw])
+  return <section className="storyboard-scene-reading">
+    <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: chars.length })}
+      {highlight && <Button type="link" size="small" onClick={locate}>{uiText("定位依据")}</Button>}
+    </h4>
+    <div role="region" ref={region} aria-label={uiText("本场原文")} tabIndex={0}>
+      {highlight ? <>{highlight.before}<mark ref={mark}>{highlight.excerpt}</mark>{highlight.after}</> : raw}
+    </div>
   </section>
 }
