@@ -47,10 +47,15 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const card = name => page.getByRole('article', { name, exact: true })
   const person = card('甲组 · 老王')
+  const goToScene = async () => {
+    await person.getByText('老王', { exact: true }).click()
+    await button('甲组 · 老王的更多操作').click()
+    await page.getByRole('menuitem', { name: '前往本场' }).click()
+  }
   await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=review&draft=' + id + '&step=configure')
   await button('全场对象管理').click()
   await selectObjectGroup(page, '老李')
-  await person.getByRole('button', { name: '前往本场' }).click({ timeout: 4000 })
+  await goToScene()
   await request(control, { hold_reference_update: true, group_members: ['小张', '老王', '阿霞',
     { kind: 'character', name: '小李', excerpt: '前台的小李来到门口。', description: '前台' }] })
   await button('重新提取').click()
@@ -82,7 +87,7 @@ try {
   assert.equal(newcomer.reason_code, 'identity_unconfirmed')
   assert.equal(newcomer.story_id, null)
   // 在旧批次只读期间编辑已采用对象，新描述到达时必须同时保留未提交的参考选择供核对。
-  await person.getByRole('button', { name: '前往本场' }).click()
+  await goToScene()
   await request(control, { hold_reference_update: true, group_description: '雨天大衣' })
   await button('重新提取').click()
   await dialog.getByRole('button', { name: '确认提取' }).click()

@@ -289,6 +289,9 @@ try {
   await extract(['b'])
   await page.reload()
   const removeUpdate = async () => {
+    const entry = page.getByRole('article', { name: '乙组 · 小张' }).getByText('小张', { exact: true })
+    await entry.or(button('乙组 · 小张的更多操作')).waitFor()
+    if (await entry.isVisible()) await entry.click()
     await button('乙组 · 小张的更多操作').click({ timeout: 3500 })
     await page.getByRole('menuitem', { name: '移除对象' }).click()
     await page.getByText('本次更新将一并移除，保留其他候选和项目资源。').waitFor()

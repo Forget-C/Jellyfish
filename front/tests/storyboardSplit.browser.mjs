@@ -72,6 +72,7 @@ try {
   await chooseMemberReference(page, '场景0 · 男人', '已有角色')
   await toggle()
   const move = async () => {
+    if (!await button('场景0 · 男人的更多操作').isVisible()) await page.getByRole('article', { name: '场景0 · 男人' }).getByText('男人', { exact: true }).click()
     await button('场景0 · 男人的更多操作').click()
     await page.getByRole('menuitem', { name: '移出此组' }).click({ timeout: 4000 })
     await button('分组操作').click()

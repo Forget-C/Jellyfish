@@ -73,12 +73,17 @@ try {
   await exit.getByRole('button', { name: '继续编辑' }).click({ timeout: 4000 })
   const formal = page.getByRole('article', { name: '场景1 · 小张' })
   await formal.getByRole('img', { name: '已有角色' }).waitFor()
-  for (const action of [button('场次划分'), button('关闭'), formal.getByRole('button', { name: '前往本场' })]) {
+  for (const action of [button('场次划分'), button('关闭')]) {
     await action.click()
     await exit.getByRole('button', { name: '继续编辑' }).click()
     await exit.waitFor({ state: 'hidden' })
     await formal.getByRole('img', { name: '已有角色' }).waitFor()
   }
+  await formal.getByText('小张', { exact: true }).click()
+  await button('场景1 · 小张的更多操作').click()
+  await page.getByRole('menuitem', { name: '前往本场' }).click()
+  await exit.getByRole('button', { name: '继续编辑' }).click()
+  await page.getByRole('heading').getByRole('button', { name: '小张' }).click()
   await button('返回').click()
   await exit.getByRole('button', { name: '放弃修改' }).click()
   await button('全场对象管理').click()
