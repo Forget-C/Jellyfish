@@ -76,7 +76,7 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
       await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
       return page
     }
-    return { api, studio, origin: 'http://127.0.0.1:' + port, output, device, cleanup }
+    return { api, studio, origin: 'http://127.0.0.1:' + port, output, browser, device, cleanup }
   } catch (error) {
     await cleanup()
     throw error
