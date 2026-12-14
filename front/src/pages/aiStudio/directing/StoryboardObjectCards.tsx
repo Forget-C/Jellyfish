@@ -15,6 +15,7 @@ type Candidate = AdoptedObject
 type Props = {
   projectId: string
   focusId?: string
+  onCross: (id: string) => void
   browseKey: string
   review?: CrossSceneItem[]
   adopted?: Candidate[]
@@ -86,7 +87,7 @@ export function ObjectUpdateComparison({ previous, item }: { previous: Candidate
 }
 
 /** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
-export function StoryboardObjectCards({ focusId, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChoices,
+export function StoryboardObjectCards({ focusId, onCross, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChoices,
   onStoryIds, browseKey, reloadAssets }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
@@ -168,8 +169,12 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
         {previous ? <div id={'review-' + item.id} tabIndex={-1}>
           <ObjectUpdateComparison previous={previous} item={item} />
         </div> : conflict && <Alert type="warning" message={uiText(conflict.reason!)} action={
-          <Button id={'review-' + item.id} aria-label={item.name + resolveLabel}
-            onClick={() => onStoryIds({ ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
+          <Space wrap>
+            <Button type="link" aria-label={uiText("在全场核对{{name}}", { name: item.name })}
+              onClick={() => onCross(item.id)}>{uiText("在全场核对")}</Button>
+            <Button id={'review-' + item.id} aria-label={item.name + resolveLabel}
+              onClick={() => onStoryIds({ ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
+          </Space>
         } />}
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
         <Space wrap>

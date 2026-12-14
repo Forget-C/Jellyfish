@@ -11,10 +11,10 @@ import { FilmService, StudioChaptersService, type CrossSceneItem, type DraftRead
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { focusId?: string; onDirty: (value: boolean) => void; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
+type Props = { focusId?: string; onCross: (id: string) => void; onDirty: (value: boolean) => void; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
 
 /** 仅核对本场对象，保存候选编辑与确认采用分别处理。 */
-export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
+export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
@@ -270,7 +270,7 @@ export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectI
               {uiText("放弃候选")}
             </Button>
           </Space>}
-          <StoryboardObjectCards projectId={projectId} focusId={focusId}
+          <StoryboardObjectCards onCross={onCross} projectId={projectId} focusId={focusId}
             browseKey={'storyboard-objects:' + JSON.stringify([projectId, chapterId, draft.id, scene.id])}
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
             review={editingSaved ? undefined : review} adopted={editingSaved ? undefined : initial?.objects}

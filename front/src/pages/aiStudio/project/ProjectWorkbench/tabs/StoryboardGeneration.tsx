@@ -48,7 +48,7 @@ type Props = {
   detailBack: React.MutableRefObject<(() => void) | undefined>
   onUpdate: (value: DraftRead, started?: boolean) => void
   cross?: boolean
-  onCross: (open: boolean) => void
+  onCross: (scene: string) => void
   focusId?: string
   onContext: (id: string, objectId?: string, triggerId?: string) => void
   actions: HTMLDivElement | null
@@ -565,9 +565,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         <small>{uiText("补齐后请再次发起")}</small>
       </>}
     </div>
-  if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("跨场对象")}>
-    <CrossSceneObjects blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
-      back={() => onCross(false)} />
+  if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
+    <CrossSceneObjects focusId={focusId} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+      actions={actions} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
     {actions && createPortal(<>
@@ -632,7 +632,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {progress ? <><Space wrap>{summary}
         {!!blockedScenes.length && blockers(uiText("受阻") + ' ' + blockedScenes.length)}
       </Space>{navigation}</> :
-        <StoryboardRange continuity={continuity} warning={scene => issueLabel(scene) &&
+        <StoryboardRange cross={() => transition(() => {
+          lastCard.current = undefined
+          setObject(undefined)
+          setObjectChanged(false)
+          closeNote()
+          onCross(configured.id)
+        })} continuity={continuity} warning={scene => issueLabel(scene) &&
           blockers(uiText("受阻") + ' · ' + scene.title, false, [scene], true)} changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
@@ -837,15 +843,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                     onClick={() => extractScene(scene.id)}>{uiText(extractionLabel)}</Button>)}
                   {!progress && compactObjects !== 'narrow' && <Button disabled={busy || supplement !== undefined}
                     onClick={event => addObject(event.currentTarget)}>{uiText("添加对象")}</Button>}
-                  {!compactObjects && !progress && <Button id="storyboard-cross-trigger" disabled={busy && !browsing} onClick={() => onCross(true)}>
-                    {uiText("跨场对象")}
-                  </Button>}
                   {progress && <Button disabled={busy || supplement !== undefined} id={'context-' + scene.id}
                     onClick={() => onContext(scene.id)}>{uiText("核对身份与参考")}</Button>}
                   {!progress && <StoryboardMenu menu={{ items: [
                     ...(compactObjects === 'narrow' ? [{ key: 'add', label: uiText("添加对象"), disabled: busy || supplement !== undefined,
                       onClick: () => addObject(document.getElementById('context-' + scene.id)) }] : []),
-                    ...(compactObjects ? [{ key: 'cross', label: uiText("跨场对象"), onClick: () => { lastCard.current = undefined; onCross(true) } }] : []),
                     { key: 'references', disabled: browsing, label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
                     ...(candidateTask || !context?.skipped_objects ? [{ type: 'divider' as const }] : []),
                     ...(!browsing && candidateTask ? [{ key: 'discard', label: uiText("放弃剩余候选"), disabled: extracting,
