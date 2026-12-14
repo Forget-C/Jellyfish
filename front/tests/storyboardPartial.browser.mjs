@@ -58,6 +58,7 @@ try {
   await checks.nth(4).uncheck()
   await page.getByText('已选 3 个对象').waitFor()
   const compareCard = page.getByRole('article', { name: '场景1 · 小张' })
+  assert.equal(await compareCard.getByText('前往本场').count(), 0)
   const compareDetail = page.getByRole('heading', { name: '小张 / 第 2 场 · 场景1' })
   const compareNav = page.getByRole('navigation', { name: '对象分组' })
   await page.setViewportSize({ width: 767, height: 760 })
@@ -93,6 +94,9 @@ try {
   for (const entry of [compareCard.getByRole('button', { name: '小张 乙组服装' }), button('定位场景1 · 小张')]) {
     await entry.click()
     await compareDetail.waitFor()
+    await button('场景1 · 小张的更多操作').click()
+    await page.getByRole('menuitem', { name: '前往本场' }).waitFor()
+    await page.keyboard.press('Escape')
     assert.ok(await button('确认采用（1）').isDisabled())
     await compareDetail.getByRole('button', { name: '小张' }).click()
     await compareCard.and(page.locator(':focus')).waitFor()
@@ -230,6 +234,8 @@ try {
   assert.equal((await send(review)).items.find(row => row.scene_id === 's2').adopted, true)
   await page.setViewportSize({ width: 1440, height: 900 })
   const remove = async (index, action) => {
+    const card = page.getByRole('article', { name: '场景' + index + ' · 小张' })
+    if (await card.isVisible()) await card.getByText('小张', { exact: true }).click()
     await button('场景' + index + ' · 小张的更多操作').or(button('分组操作')).click()
     await page.getByRole('menuitem', { name: action, exact: true }).click({ timeout: 3000 })
   }
