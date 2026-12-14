@@ -95,6 +95,7 @@ try {
   assert.ok(await button('确认采用（2）').isDisabled())
   await button('展开成员').click()
   await button('定位场景2 · 阿玉').click()
+  await page.getByRole('heading', { name: /第 3 场 · 场景2/ }).getByRole('button').click()
   await button('预览场景0 · 阿玉').click()
   await page.getByText(/第 1 场 · 场景0 · 阿玉 · 已有角色/).waitFor()
   await page.keyboard.press('Escape')
