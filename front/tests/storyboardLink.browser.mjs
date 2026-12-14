@@ -43,7 +43,7 @@ try {
   const review = path + '/cross-scene-objects' + query
   for (let i = 0; i < 80 && (await send(review)).items.length < 5; i++) await delay(150)
   const before = await send(review)
-  const [first, second, , doctor] = before.items.filter(row => !row.adopted)
+  const [first, second, third, doctor] = before.items.filter(row => !row.adopted)
   const edits = path + '/candidate-edits' + query
   const batch = (row, change) => ({ task_id: row.task_id, items: { [row.candidate.id]: change } })
   for (const target of [foreign, prop]) {
@@ -54,6 +54,8 @@ try {
   await send(edits, { revision: before.revision, changes: {
     s0: batch(first, { story_id: first.candidate.id, reference_changed: true,
       asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }),
+    s1: batch(second, { story_id: second.candidate.id }),
+    s2: batch(third, { story_id: first.candidate.id }),
     s3: batch(doctor, { selected: false }),
   } }, 'PUT')
   await send(edits, { revision: (await send(review)).revision, changes: {
@@ -65,39 +67,34 @@ try {
     await page.getByText('已采用 1 · 未采用 4').waitFor()
   }
   await open()
-  const link = name => page.getByRole('article', { name }).getByRole('button', { name: '关联已有对象' })
-  await link('场景1 · 林舟').click({ timeout: 4000 })
-  const picker = page.getByRole('region', { name: '关联已有对象' })
-  const options = picker.getByRole('radio')
-  assert.equal(await options.count(), 1)
-  await picker.getByText('场景0 · 已有角色').waitFor()
-  await button('作为独立对象').click()
-  await open()
-  await button('下一个待核对').click()
-  await link('场景2 · 林舟').click()
-  assert.equal(await options.count(), 2)
-  assert.ok(await button('加入已有对象').isDisabled())
-  await picker.getByText('首见第 1 场', { exact: false }).click()
-  await button('加入已有对象').click()
-  await picker.waitFor({ state: 'hidden' })
   const groups = page.getByRole('navigation', { name: '对象分组' })
-  await groups.getByRole('button', { name: /林医生/ }).click()
-  const snapshot = await send(review)
-  await link('场景3 · 林医生').click()
-  await button('取消关联').click()
-  assert.deepEqual(await send(review), snapshot)
-  await link('场景3 · 林医生').click()
-  await picker.getByRole('textbox').fill('林先生')
-  assert.equal(await options.count(), 1)
-  await picker.getByRole('textbox').fill('林舟')
-  assert.equal(await options.count(), 2)
-  await picker.getByText('首见第 1 场', { exact: false }).click()
-  await button('加入已有对象').click()
-  await picker.waitFor({ state: 'hidden' })
+  const scope = (await send(path + query)).scenes
+  const filter = page.getByRole('textbox', { name: '搜索跨场对象' })
+  await filter.fill('林医生')
+  await groups.getByRole('button', { name: '移动到分组' }).click({ timeout: 4000 })
+  const move = page.getByRole('region', { name: '移动「林医生」到分组' })
+  const search = move.getByRole('textbox')
+  await search.fill('陌生人')
+  await move.getByText('没有匹配的对象').waitFor()
+  await move.getByRole('button', { name: '清除搜索' }).click()
+  await search.fill('林先生')
+  const targets = move.getByRole('button', { name: /首见第/ })
+  assert.equal(await targets.count(), 1)
+  await search.fill('林舟')
+  assert.equal(await targets.count(), 2)
+  await move.locator('summary').first().click()
+  await move.getByText(/场景0 · 林先生/).waitFor()
+  const staged = page.waitForResponse(response => response.url().includes('/candidate-edits') && response.ok())
+  await targets.filter({ hasText: '首见第 1 场' }).click()
+  await staged
+  await move.waitFor({ state: 'hidden' })
+  assert.equal(await filter.inputValue(), '林医生')
+  await button('清除筛选').click()
   await open()
   const after = (await send(review)).items.filter(row => !row.adopted)
   assert.deepEqual(after.map(row => row.story_id), [first, second, first, first].map(row => row.candidate.id))
-  assert.equal(after[3].candidate.name, doctor.candidate.name)
+  assert.deepEqual(after[3].candidate, doctor.candidate)
+  assert.deepEqual((await send(path + query)).scenes, scope)
   assert.equal(after[3].selected, false)
   assert.equal(after[0].image_file_id, 'object-browser-image')
   assert.ok(!after[2].asset_id && !after[3].asset_id)

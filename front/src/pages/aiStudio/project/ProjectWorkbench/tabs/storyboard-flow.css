@@ -854,3 +854,38 @@
 .storyboard-references article:hover {
   border-color: color-mix(in srgb, var(--app-accent, #245fc5) 65%, var(--app-border, #e4e8ef));
 }
+
+.storyboard-object-group:has(> .storyboard-move-trigger) { padding-inline-end: 36px; }
+.storyboard-object-group > .storyboard-move-trigger { position: absolute; inset-inline-end: 0; top: 10px; }
+.storyboard-groups .ant-btn.storyboard-move-trigger {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  opacity: 0;
+}
+.storyboard-groups .storyboard-move-trigger .anticon { width: 16px; height: 16px; font-size: 14px; }
+.storyboard-object-group:is(:hover, :focus-within, [data-active=true]) .storyboard-move-trigger,
+.storyboard-groups .storyboard-move-trigger.ant-popover-open { opacity: 1; }
+@media (hover: none), (pointer: coarse) {
+  .storyboard-groups .ant-btn.storyboard-move-trigger { opacity: 1; }
+}
+.storyboard-move-panel {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 296px;
+  max-height: min(420px, 100dvh - 56px);
+  overflow-wrap: anywhere;
+}
+.storyboard-move-list { overflow-y: auto; scrollbar-gutter: stable; }
+.storyboard-move-list > div > .ant-btn {
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  justify-content: flex-start;
+}
+.storyboard-move-list small { display: block; font-size: 12px; color: var(--app-text-secondary); }
+.storyboard-move-list details { padding-inline-start: 14px; font-size: 12px; }
+.storyboard-move-list summary { cursor: pointer; }
