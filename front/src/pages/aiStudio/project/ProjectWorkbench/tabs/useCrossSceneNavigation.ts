@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CrossSceneItem, CrossSceneOverview, DraftRead } from '../../../../../services/generated'
 
 type Browse = {
-  search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean; selectedOnly?: boolean
+  search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean
   member?: string; detail?: boolean; expandedDetail?: boolean; task?: string | null; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
 }
 
@@ -70,7 +70,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [openedId, setOpenedId] = useState(saved.expandedDetail ? saved.member : undefined)
   const detail = items.find(row => id(row) === openedId)
   const setDetail = (row?: CrossSceneItem) => setOpenedId(row && id(row))
-  const [selectedOnly, setSelectedOnly] = useState(!!saved.selectedOnly)
+  const [selectedOnly, setSelectedOnly] = useState(false)
   const [placement, setPlacement] = useState<{ source: string; moved: string; filter: string }>()
   const mobile = !Grid.useBreakpoint().md
   const [switching, setSwitching] = useState(false)
@@ -90,7 +90,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const restored = useRef(false)
   const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
-    if (!restored.current) return
+    if (!restored.current || selectedOnly) return
     if (area === ':panel' && anchor.current.detail) area = ':detail'
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
@@ -130,7 +130,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const retainedGroup = previousOrder?.filter === filter && previousOrder.active && allGroups.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
   const matchesFilter = status === '待核对' && retainedGroup ? allGroups.filter(group => filtered.includes(group) || group === retainedGroup) : filtered
-  const outside = detail && allGroups.find(group => !matchesFilter.includes(group) &&
+  const outside = !selectedOnly && detail && allGroups.find(group => !matchesFilter.includes(group) &&
     group.members.some(row => id(row) === id(detail)))
   const groups = outside ? allGroups.filter(group => group === outside || matchesFilter.includes(group)) : matchesFilter
   const missing = !!active && !items.some(row => id(row) === active)
@@ -155,6 +155,30 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     order.current = { filter, ranks, active: current && id(current.members[0]) }
   })
   const groupMembers = current?.members ?? []
+  // 已选视图只暂存浏览位置，采用勾选始终使用同一份数据。
+  const previousView = useRef<Browse & { listTop: number; panelTop: number }>()
+  const inspectSelection = () => {
+    previousView.current = { ...anchor.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 }
+    setSelectedOnly(true)
+    setSearch('')
+    setKind('')
+    setScene('')
+    setStatus('')
+    setOpenedId(undefined)
+    setMember(undefined)
+  }
+  const returnToObjects = () => {
+    const previous = previousView.current
+    if (!previous) return
+    setSearch(previous.search ?? '')
+    setKind(previous.kind ?? '')
+    setScene(previous.scene ?? '')
+    setStatus(previous.status ?? '')
+    setExpanded(previous.expanded ?? [])
+    setMember(previous.member)
+    setOpenedId(previous.expandedDetail ? previous.member : undefined)
+    setSelectedOnly(false)
+  }
   useLayoutEffect(() => {
     if (review?.revision !== draft.revision) return
     const index = groupMembers.findIndex(row => id(row) === active)
@@ -191,7 +215,13 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       initialFocus.current = undefined
       if (missing) setMember(key)
     }
-    anchor.current = { search, kind, scene, status, selectedOnly, expanded,
+    if (selectedOnly) return
+    if (previousView.current) {
+      if (list.current) list.current.scrollTop = previousView.current.listTop
+      if (panel.current) panel.current.scrollTop = previousView.current.panelTop
+      previousView.current = undefined
+    }
+    anchor.current = { search, kind, scene, status, expanded,
       member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
   })
@@ -204,7 +234,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   return {
     opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus,
-    selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   }
 }
