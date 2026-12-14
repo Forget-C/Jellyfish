@@ -464,6 +464,23 @@
 @media (max-width: 660px) {
   .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
 }
+.storyboard-summary { display: flex; align-items: center; margin-bottom: 8px; }
+.storyboard-summary-list { display: grid; max-height: 40dvh; overflow-y: auto; gap: 4px; }
+.storyboard-summary-item { display: flex; align-items: center; width: 176px; min-width: 0; }
+.storyboard-summary-item > button:first-child, .storyboard-gallery-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+.storyboard-summary-item img, .storyboard-gallery-trigger img { object-fit: contain; }
+.storyboard-summary-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-gallery-caption { color: white; background: rgb(0 0 0 / 64%); padding: 4px 12px; border-radius: 6px; }
 .storyboard-member-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 @container (min-width: 600px) {
   .storyboard-member-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

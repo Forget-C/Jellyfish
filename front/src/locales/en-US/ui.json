@@ -743,6 +743,7 @@
   "{{command}}指令引用": "{{command}} instruction references",
   "{{count}} 个对象，其中 {{selected}} 个已选用资源": "{{count}} objects, {{selected}} with selected assets",
   "{{count}} 场": "Scenes: {{count}}",
+  "本组参考": "Group references",
   "{{display_name}}（实验）": "{{display_name}} (experimental)",
   "{{error_message}} · 可在素材管理或运行历史查看详情": "{{error_message}} · See the media manager or run history for details",
   "{{index}}. {{title}} · 编辑章节": "{{index}}. {{title}} · Edit chapter",

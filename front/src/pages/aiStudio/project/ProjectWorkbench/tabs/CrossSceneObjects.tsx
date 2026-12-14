@@ -1,3 +1,4 @@
+import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, DeleteOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, UserOutlined } from '@ant-design/icons'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
@@ -232,6 +233,11 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     const reference = resource(asset(item))
     return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
   }
+  const sceneHeading = (item: CrossSceneItem) => uiText("第 {{index}} 场 · {{title}}", {
+    index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
+  })
+  const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
+  const locateMember = (item: CrossSceneItem) => document.getElementById('cross-object-' + id(item))?.focus()
   const illustrated = members.some(photo)
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const additions = chosen.filter(item => !item.adopted)
@@ -650,6 +656,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       </>}
     </Space>}
     {!!items.length && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
+    {gallery}
+    <StoryboardReferenceSummary members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
     {members.map(item => {
       const value = id(item)
@@ -667,9 +675,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       const locked = saving || blocked || expired || item.read_only || !!old
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
-      const heading = uiText("第 {{index}} 场 · {{title}}", {
-        index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
-      })
+      const heading = sceneHeading(item)
       return <article key={value} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
           {comparison && comparing ? <Checkbox disabled={locked || invalid}
@@ -698,8 +704,10 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           </StoryboardMenu>}
         </header>
         <div className="storyboard-member-body">
-          {reference ? <Image width={100} height={100} alt={reference.name} style={{ objectFit: 'contain' }}
-            src={buildFileDownloadUrl(reference.main_image_file_id!)} /> : illustrated ?
+          {reference ? <button type="button" className="storyboard-gallery-trigger"
+            onClick={event => openPreview(members, item, event.currentTarget)}>
+            <img width={100} height={100} alt={reference.name} src={buildFileDownloadUrl(reference.main_image_file_id!)} />
+          </button> : illustrated ?
             <span className="storyboard-member-placeholder" aria-label={uiText("暂无参考图")}><Icon /></span> : <Icon />}
           <div>
             <strong title={candidate.name}>{candidate.name}</strong>
