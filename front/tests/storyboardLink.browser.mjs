@@ -1,3 +1,4 @@
+import { chooseMemberReference } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -99,6 +100,34 @@ try {
   assert.equal(after[3].selected, false)
   assert.equal(after[0].image_file_id, 'object-browser-image')
   assert.ok(!after[2].asset_id && !after[3].asset_id)
+
+  const group = index => groups.locator('button[aria-current]').filter({ hasText: '首见第 ' + index + ' 场' })
+  await group(1).filter({ hasText: '林' }).click()
+  const quick = page.getByRole('dialog', { name: '本组参考' })
+  const useReference = async (member, name) => {
+    const card = page.getByRole('article', { name: member, exact: true })
+    await card.getByRole('button', { name: /^(重新)?选用$/ }).click()
+    await quick.waitFor({ timeout: 4000 })
+    await quick.getByRole('button', { name, exact: true }).click()
+    await quick.waitFor({ state: 'hidden' })
+    await card.getByRole('img', { name, exact: true }).waitFor()
+  }
+  await useReference('场景2 · 林舟', '已有角色')
+  await chooseMemberReference(page, '场景3 · 林医生', '换装参考')
+  await group(2).click()
+  await chooseMemberReference(page, '场景1 · 林舟', '已有角色')
+  const check = async last => {
+    await open()
+    const rows = (await send(review)).items.filter(row => !row.adopted)
+    assert.deepEqual(rows.map(row => row.asset_id), ['object-browser-character', 'object-browser-character',
+      'object-browser-character', last])
+    assert.deepEqual(rows.map(row => [row.story_id, row.selected, row.reason_code]),
+      after.map(row => [row.story_id, row.selected, row.reason_code]))
+  }
+  await check('costume-character')
+  await group(1).filter({ hasText: '林' }).click()
+  await useReference('场景3 · 林医生', '已有角色')
+  await check('object-browser-character')
 } finally {
   await cleanup()
 }
