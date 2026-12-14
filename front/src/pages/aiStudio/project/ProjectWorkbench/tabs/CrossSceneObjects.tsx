@@ -169,14 +169,14 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const attach = async (rows: CrossSceneItem[], reference?: AssetSummary) => {
     if (unavailableDraft) return false
     if (reference && (!reference.main_image_file_id || rows.some(row => row.candidate.kind !== reference.kind))) return false
-    const pendingRows = rows.filter(row => !inUse(row))
+    const pendingRows = rows.filter(row => !inUse(row) && !(id(row) in stories) && !(id(row) in assets))
     const apply = () => {
       if (reference) setReview(current => current && { ...current,
         assets: [...current.assets.filter(row => row.id !== reference.id), reference] })
       setAssets(current => {
         const next = { ...current }
         for (const row of rows) {
-          if (inUse(row)) next[id(row)] = reference ?? null
+          if (!pendingRows.includes(row)) next[id(row)] = reference ?? null
           else delete next[id(row)]
         }
         return next
@@ -340,10 +340,14 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     } finally { setSaving(false) }
   }
   const adjusted = items.filter(row => id(row) in stories && story(row) !== row.story_id)
-  const adjustment = adjusted.length > 0
+  const grouped = items.filter(row => adjusted.includes(row) || (!inUse(row) && id(row) in assets &&
+    (asset(row) !== (row.asset_id ?? null) || expectedImage(row) !== (row.image_file_id ?? undefined))))
+  const adjustment = grouped.length > 0
   const resetMembership = () => {
     setStories({})
     setNames({})
+    setAssets(values => Object.fromEntries(Object.entries(values).filter(([key]) =>
+      items.some(row => id(row) === key && inUse(row)))))
   }
   const incomplete = items.find(item => {
     const old = previous(item)
@@ -524,7 +528,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setError('')
     try {
       // 连续合并、拆分和移动仅提交最终差异，不把途经的分组或未勾选候选纳入采用。
-      const group_changes = Object.fromEntries(adjusted.map(row => [id(row), { task_id: row.task_id, story_id: story(row) }]))
+      const group_changes = Object.fromEntries(grouped.map(row => {
+        const dependent = !inUse(row) && id(row) in assets && !decisions[id(row)]
+        return [id(row), { task_id: row.task_id, story_id: story(row), ...(dependent && {
+          reference_changed: true, asset_id: asset(row), image_file_id: expectedImage(row),
+        }) }]
+      }))
       const group_names = Object.fromEntries(adjusted.map(story).filter(key => names[key]).map(key => [key, names[key]]))
       const changed = rows.filter(row => {
         const old = previous(row)
@@ -697,7 +706,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             setMember(id(remaining ?? item))
           }
         }
-        if (inUse(item)) {
+        if (inUse(item) || id(item) in stories || target.members.some(row => id(row) in stories)) {
           setStories(values => {
             const updated = { ...values }
             if (next === item.story_id) delete updated[id(item)]

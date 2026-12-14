@@ -44,6 +44,9 @@ class StoryAdjustment(Contract):
 class MemberChange(Contract):
     task_id: Identity | None
     story_id: Identity
+    reference_changed: bool = False
+    asset_id: Identity | None = None
+    image_file_id: Identity | None = None
 
 
 class CrossSceneAdoption(Contract):
@@ -230,7 +233,7 @@ def _adjust(row, draft, review, change, decisions):
     return affected
 
 
-def _apply_membership(row, draft, items, body, decisions):
+def _apply_membership(row, draft, items, body, decisions, assets):
     """仅按原归属和最终归属核对同场冲突。新分组的临时标识只在这次请求内有效。"""
     changes = body.group_changes
     targets = {change.story_id for change in changes.values()}
@@ -255,6 +258,10 @@ def _apply_membership(row, draft, items, body, decisions):
             if (item.read_only or change.task_id != item.task_id or not story
                     or (target not in fresh and (kind, target) not in existing)):
                 raise HTTPException(409, '请重新核对身份成员')
+            if change.reference_changed:
+                if item.adopted or key in decisions or (change.asset_id and (
+                        not change.image_file_id or assets.get((kind, change.asset_id)) != change.image_file_id)):
+                    raise HTTPException(409, '请更新失效的项目参考')
             if key in decisions:
                 if decisions[key].story_id != target:
                     raise HTTPException(409, '请重新核对身份成员')
@@ -269,7 +276,11 @@ def _apply_membership(row, draft, items, body, decisions):
                     affected.add(item.scene_id)
             else:
                 batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
-                batch['items'].setdefault(key, {})['story_id'] = story
+                candidate = batch['items'].setdefault(key, {})
+                candidate['story_id'] = story
+                if change.reference_changed:
+                    candidate.update(reference_changed=True, asset_id=change.asset_id,
+                                     image_file_id=change.image_file_id if change.asset_id else None)
             item.story_id = story
         if story:
             slot = (item.scene_id, story)
@@ -297,7 +308,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     affected = _adjust(row, draft, review, body.adjustment, decisions) if body.adjustment else set()
     if body.group_changes or body.group_names:
-        affected = _apply_membership(row, draft, items, body, decisions)
+        affected = _apply_membership(row, draft, items, body, decisions, assets)
     identities = storyboard_candidates.story_ids(review.items)
     identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
     names = dict(draft.story_names)
