@@ -631,6 +631,52 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert skipped['object_review_states']['a'] == 'reviewed'
             assert not (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']['candidates']
 
+            # 同名整组来自独立提取批次。换批或移组后不得只写入范围中仍有效的那一场。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            (await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})).raise_for_status()
+            await extract(old)
+            await extract(old, 'b')
+
+            async def group_review():
+                response = await client.get(path + '/cross-scene-objects', params=query)
+                return response.raise_for_status().json()['data']
+
+            def group_changes(snapshot):
+                members = [row for row in snapshot['items'] if row['candidate']['kind'] == 'character']
+                return {row['scene_id']: {'task_id': row['task_id'], 'items': {
+                    row['candidate']['id']: {'story_id': members[0]['candidate']['id']}}} for row in members}
+
+            async def confirm_group(version, changes):
+                return await client.put(path + '/candidate-edits', params=query, headers=old, json={
+                    'revision': version, 'changes': changes})
+
+            before = await group_review()
+            stale_group = group_changes(before)
+            await extract(old, 'b')
+            latest = await group_review()
+            version = latest['revision']
+            assert (await confirm_group(before['revision'], stale_group)).status_code == 409
+            assert (await confirm_group(version, stale_group)).status_code == 409
+            assert not (await read())['candidate_edits']
+            assert await group_review() == latest
+            changes = group_changes(latest)
+            own = next(iter(changes['b']['items']))
+            separate = {'b': {'task_id': changes['b']['task_id'], 'items': {own: {'story_id': own}}}}
+            confirmed, moved = await asyncio.gather(confirm_group(version, changes), confirm_group(version, separate))
+            assert sorted([confirmed.status_code, moved.status_code]) == [200, 409]
+            winner = changes if confirmed.is_success else separate
+            saved = await read()
+            assert saved['revision'] == version + 1
+            assert set(saved['candidate_edits']) == set(winner)
+            assert (await confirm_group(version, changes)).status_code == 409
+            assert await read() == saved
+            for row in (await group_review())['items']:
+                patch = winner.get(row['scene_id'], {}).get('items', {}).get(row['candidate']['id'])
+                if patch:
+                    assert row['story_id'] == patch['story_id']
+                assert not row['adopted']
+
             # 第二份草稿只采用一项，未选候选的暂存与正式采用争用同一修订。
             foreign_story = key
             path = other

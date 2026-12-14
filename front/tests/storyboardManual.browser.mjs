@@ -209,9 +209,12 @@ try {
     { id: 'lead', title: '开头', span: { start: 0, end: 4 } },
     { id: 'main', title: '工厂', span: { start: 4, end: Array.from(raw).length } },
   ], source_version: createHash('sha256').update(raw).digest('hex') })
-  await request(long + '/context' + query, 'PUT', { revision: saved.revision, scope: 'object', scene_id: 'main',
+  const lin = await request(long + '/context' + query, 'PUT', { revision: saved.revision, scope: 'object', scene_id: 'main',
     object_action: 'add', object_id: 'lin', object_kind: 'character', object_name: '林渡', choices: { lin: null },
     object_span: { start: Array.from(prefix).length, end: Array.from(prefix + quote).length } })
+  await request(long + '/context' + query, 'PUT', { revision: lin.revision, scope: 'object', scene_id: 'main',
+    object_action: 'add', object_id: 'engineer', object_kind: 'character', object_name: '工程师', choices: { engineer: null },
+    object_span: { start: 0, end: 2 } })
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=reading&draft=' + draftId + '&step=configure&scene=main')
   await button('查看林渡详情').click()
   const reading = detail.getByRole('region', { name: '本场原文' })
@@ -232,6 +235,32 @@ try {
   assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
   await reading.selectText()
   assert.equal(await page.evaluate(() => getSelection().getRangeAt(0).toString()), scene)
+  await button('返回对象列表').click()
+  await button('全场对象管理').click()
+  const group = text => page.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
+    .filter({ has: page.getByText(text, { exact: true }) })
+  await group('林渡').click()
+  await detail.getByRole('heading', { name: /林渡/ }).waitFor()
+  assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
+  const readingTop = () => reading.evaluate(node => node.scrollTop)
+  await reading.evaluate(node => { node.scrollTop = 480 })
+  await description.fill('工位前')
+  assert.equal(await readingTop(), 480)
+  await description.fill('')
+  await group('工程师').click()
+  await detail.getByRole('heading', { name: /工程师/ }).waitFor()
+  assert.equal(await readingTop(), 0)
+  await reading.evaluate(node => { node.scrollTop = 260 })
+  await group('林渡').click()
+  assert.equal(await readingTop(), 480)
+  await button('定位依据').click()
+  assert.ok(Math.abs(await offset() - 1 / 3) < 0.04)
+  await group('工程师').click()
+  assert.equal(await readingTop(), 260)
+  await button('返回').click()
+  await button('全场对象管理').click()
+  await group('工程师').click()
+  assert.equal(await readingTop(), 0)
   console.log('Manual objects passed')
 } catch (error) {
   console.error(output)
