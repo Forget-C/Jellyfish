@@ -15,7 +15,8 @@ import type { ReferenceTarget } from './StoryboardReferences'
 
 type Props = {
   candidateText?: CandidateTextEditor
-  groupHeading?: { name: string; scene: string }
+  groupHeading?: { name: string; scene: string; single?: boolean; actions?: React.ReactNode
+    attach: (asset?: AssetSummary) => Promise<boolean> }
   target: ReferenceTarget
   projectId: string
   chapterId: string
@@ -53,7 +54,8 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
   const [decision, setDecision] = useState(previous && (staged?.description === undefined || staged.description === null) ? 'keep' : 'custom')
   const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
   const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
-  const [assetId, choose] = useState(item.asset_id ?? null)
+  const [localAsset, choose] = useState(item.asset_id ?? null)
+  const assetId = groupHeading ? item.asset_id ?? null : localAsset
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
@@ -181,13 +183,14 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
       {groupHeading ? <h3>
-        <Button type="link" autoFocus disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>
+        {groupHeading.single ? groupHeading.name : <Button type="link" autoFocus disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>}
         {' / '}{groupHeading.scene}
       </h3> : <>
         <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
         <strong>{adding ? uiText("添加对象") : item.name}</strong>
       </>}
       <small>{uiText(objectKinds[kind])}</small>
+      {groupHeading?.actions}
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {!groupHeading && <>
       {review && <Button disabled={disabled || !changed}
@@ -237,10 +240,11 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
     {assets && <Space wrap>
       <ObjectResourceControls projectId={projectId} item={adding ? { ...item, name, description } : item}
         assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
+          if (groupHeading) return groupHeading.attach(resource)
           choose(id)
           if (adding && !name.trim() && resource) setName(resource.name)
         }} reloadAssets={reloadAssets} />
-      {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
+      {assetId && <Button disabled={busy} onClick={() => groupHeading ? void groupHeading.attach() : choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     <h4>{uiText("故事身份")}</h4>
     <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy || !!previous} value={identity}

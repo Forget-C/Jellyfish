@@ -128,7 +128,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const items = review?.items ?? []
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
   const id = (item: CrossSceneItem) => item.candidate.id
-  const detail = opened && items.find(item => id(item) === id(opened))
   const story = (item: CrossSceneItem) => stories[id(item)] ?? item.story_id ?? id(item)
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.id ?? null : item.asset_id
   const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
@@ -201,7 +200,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
-  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, names, additions, stories, needsReview, state })
+  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail: opened, names, additions, stories, needsReview, state })
+  const single = groupMembers.length === 1 ? groupMembers[0] : undefined
+  const detail = single ?? groupMembers.find(row => opened && id(row) === id(opened))
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
     !imageConflict(row) && !(id(row) in stories)
   const source = link && groupMembers.find(row => id(row) === id(link.source) &&
@@ -438,23 +439,31 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
     : uiText(adoptedChanges ? "保存修改" : "确认采用")
   const rename = async (value: string) => {
-    if (!identity || disabled || !current) return
+    const key = identity ?? (single && id(single))
+    if (!key || disabled || !current) return
     const name = value.trim()
     if (!name || name === current.name) {
       setNaming(undefined)
       return
     }
-    if (adjusted.some(row => story(row) === identity)) {
-      setNames(values => ({ ...values, [identity]: name }))
+    if (adjusted.some(row => story(row) === key)) {
+      setNames(values => ({ ...values, [key]: name }))
       setNaming(undefined)
       return
     }
     setSaving(true)
     setError('')
     try {
+      let revision = draft.revision
+      if (!identity && single) {
+        const staged = await candidates.save([[single, { story_id: key }]])
+        if (!staged.data) return
+        revision = staged.data.revision
+        onUpdate(staged.data)
+      }
       const { data } = await StudioChaptersService.renameStoryboardIdentity({
-        projectId, chapterId, draftId, storyId: identity, xStoryboardWindow,
-        requestBody: { revision: draft.revision, name },
+        projectId, chapterId, draftId, storyId: key, xStoryboardWindow,
+        requestBody: { revision, name },
       })
       if (data) {
         setNaming(undefined)
@@ -668,10 +677,38 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         }
       }} />
   }
+  const nameInput = naming && (
+        <Input autoFocus aria-label={uiText("故事身份名称")} value={naming.value} maxLength={255} disabled={disabled}
+          onChange={event => setNaming({ ...naming, value: event.target.value })}
+          onBlur={() => void rename(naming.value)} onPressEnter={event => event.currentTarget.blur()}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              setNaming(undefined)
+            }
+          }} />
+  )
+  const singleActions = single && current && <>
+    {!inUse(single) && <Checkbox disabled={disabled || single.read_only} aria-label={uiText("选择{{name}}", { name: name(single) })}
+      checked={chosen.includes(single)} onChange={event => setAdoption([single], event.target.checked)} />}
+    {adjustment && <Button disabled={saving} onClick={() => resetMembership()}>{uiText("取消调整")}</Button>}
+    {naming?.id === (identity ?? story(single)) ? nameInput : !blocked && !single.read_only && <StoryboardMenu menu={{ items: [
+      { key: 'rename', label: uiText("修改故事身份名称"), onClick: () => setNaming({ id: identity ?? story(single), value: current.name }) },
+      canAdjust && destinations.length ? { key: 'merge', label: uiText("合并到其他对象"), onClick: () => setMerge({ source: current.key }) } : null,
+      !previous(single) ? { key: 'discard', label: uiText(single.adopted ? "移除对象" : "放弃候选"), danger: true,
+        disabled: !!adjustment || modified.includes(single), onClick: () => void discard(single) } : null,
+      !current.confirmed && current.pending && eligible(single)
+        ? { key: 'separate', label: uiText("作为独立对象"), onClick: () => assign([single]) } : null,
+    ] }}>
+      <Button type="text" disabled={disabled} aria-label={uiText("分组操作")} icon={<MoreOutlined />} />
+    </StoryboardMenu>}
+  </>
   const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
       className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
+          const only = group.members.length === 1 ? group.members[0] : undefined
+          const compact = only && group.name === only.candidate.name
           const open = expanded.includes(group.key)
           const rows = group === current ? checked : group.members.filter(eligible)
           const actions = group.confirmed ? [
@@ -680,24 +717,38 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
             ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
           ] : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
+          const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
+          const image = compact && photo(only)
           return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
-          {!mobile && group.members.length > 1 && <Button type="text" className="storyboard-group-toggle"
+          {!mobile && !compact && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
             icon={<RightOutlined aria-hidden rotate={open ? 90 : 0} />}
             onClick={() => setExpanded(open ? expanded.filter(key => key !== group.key) : [...expanded, group.key])} />}
+          {image && <button className="storyboard-single-image" type="button"
+            aria-label={uiText("预览{{name}}", { name: name(only) })}
+            onClick={event => openPreview(group.members, only, event.currentTarget)}>
+            <img src={buildFileDownloadUrl(image.main_image_file_id!)} alt={image.name} width={36} height={36}
+              onError={() => setFailed(current => [...current, image.main_image_file_id!])} />
+          </button>}
           <Button type="text" aria-current={group === current}
             disabled={saving} onClick={() => {
               setSwitching(false)
+              if (only) {
+                if (!compact && !open) setExpanded([...expanded, group.key])
+                return openDetail(only)
+              }
               if (detail) return switchMember(() => closeDetail(group === current ? undefined : id(group.members[0])))
               setSplitting(undefined)
               setLink(undefined)
               setComparison({})
               setMember(id(group.members[0]))
             }}>
-            <Icon aria-hidden />
+            {image ? <span /> : <Icon aria-hidden />}
             <span>
               <strong title={group.name}>{group.name}</strong>
-              <small>{uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}
+              <small>{uiText(objectKinds[group.kind])} · {compact && !group.first
+                ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
+                : uiText("{{count}} 场", { count: group.count })}
                 {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
               </small>
             </span>
@@ -725,8 +776,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <Button type="text" className="storyboard-move-trigger" disabled={disabled}
               aria-label={group.name + ' · ' + uiText("分组操作")} icon={<MoreOutlined aria-hidden />} />
           </StoryboardMenu>}
-          {group.members.length === 1 && moveButton(group.members[0], group)}
-          {!mobile && open && group.members.length > 1 && group.members.map(item => {
+          {compact && moveButton(only, group)}
+          {!mobile && open && !compact && group.members.map(item => {
             const reference = resource(asset(item))
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
@@ -871,7 +922,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {error && <Alert type="error" message={error} />}
       </Space>
     </Modal>}
-    {!detail && <>{!mobile && filters}
+    {(!detail || single) && <>{!mobile && filters}
     <div className="storyboard-cross-stats">
       <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
       {mobile ? <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
@@ -889,7 +940,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
       </>}
       {selectedOnly && <Tag closable onClose={() => setSelectedOnly(false)}>{uiText("查看已选")}</Tag>}
-      {!blocked && !comparing && !source && !splitting && !!groupReady.length &&
+      {!single && !blocked && !comparing && !source && !splitting && !!groupReady.length &&
         <Button disabled={disabled || groupReady.every(row => additions.includes(row))}
           onClick={() => setAdoption(groupReady, true)}>{uiText("全选本组")}</Button>}
       {!!hidden.length && <Button type="link" onClick={() => clear(id(hidden[0]))}>
@@ -913,7 +964,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted} groupHeading={{ name: current?.name ?? detail.candidate.name,
-        scene: sceneHeading(detail) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
+        scene: sceneHeading(detail), single: !!single, actions: singleActions,
+        attach: reference => attach([detail], reference) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
       image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
@@ -980,15 +1032,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {current && <div className="storyboard-summary-heading">
     {!identity ? <strong title={current.name}>{current.name}</strong> : <Space wrap>
       {naming?.id === identity ? <>
-        <Input autoFocus aria-label={uiText("故事身份名称")} value={naming.value} maxLength={255} disabled={disabled}
-          onChange={event => setNaming({ id: identity, value: event.target.value })}
-          onBlur={() => void rename(naming.value)} onPressEnter={event => event.currentTarget.blur()}
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              event.stopPropagation()
-              setNaming(undefined)
-            }
-          }} />
+        {nameInput}
         <span onMouseDown={event => event.preventDefault()}>
           <StoryboardMenu menu={{ items: [...new Set(current.members.map(row => row.candidate.name))]
             .map(label => ({ key: label, label, onClick: () => void rename(label) })) }}>
