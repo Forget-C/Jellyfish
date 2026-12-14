@@ -662,6 +662,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 (await partial(new, submitted)).raise_for_status()
             # 忽略成功回执，按原修订和原决定核实，不重复采用或撤权。
             applied = await read()
+            # 旧窗口即便重放与新窗口完全相同的决定，也不能领取成功回执或继续暂存。
+            late_stage, late_formal = await asyncio.gather(
+                stage(old, applied['revision'], batch, selected=True), partial(old, submitted))
+            assert late_stage.status_code == late_formal.status_code == 409
+            assert await read() == applied
             replay = await partial(new, submitted)
             assert replay.raise_for_status().json()['data'] == applied
             assert applied['revision'] == submitted + 1
