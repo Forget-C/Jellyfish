@@ -57,7 +57,7 @@ function UpdateFields({ editor, current, incoming, busy }: {
       </>}
       <label>{uiText(name ? "本场名称" : "本场描述")}
         {name ? <Input {...props} maxLength={255} status={!value.name.trim() ? 'error' : undefined} />
-          : <Input.TextArea {...props} maxLength={2000} autoSize={{ minRows: 3 }} />}
+          : <Input.TextArea {...props} maxLength={2000} />}
       </label>
       {name && !value.name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     </div>
@@ -275,7 +275,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     </label>
     {(!!name || !!candidateText) && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
-      <Input.TextArea autoSize={{ minRows: 3 }} maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
+      <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
         onChange={event => {
           setCustom(event.target.value)
           candidateText?.change({ name, description: event.target.value })
@@ -394,9 +394,10 @@ function SceneReading({ raw, span, excerpt, positions, objectKey }: {
     return () => { positions.set(key, node.scrollTop) }
   }, [key, positions])
   return <section className="storyboard-scene-reading">
-    <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: chars.length })}
+    <Space>
+      <h4>{uiText("本场原文")} · {uiText("{{n}} 字", { n: chars.length })}</h4>
       {highlight && <Button type="link" size="small" onClick={locate}>{uiText("定位依据")}</Button>}
-    </h4>
+    </Space>
     <div role="region" ref={region} aria-label={uiText("本场原文")} tabIndex={0}>
       {highlight ? <>{highlight.before}<mark ref={mark}>{highlight.excerpt}</mark>{highlight.after}</> : raw}
     </div>

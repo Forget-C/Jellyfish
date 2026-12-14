@@ -536,7 +536,7 @@
 @media (max-width: 660px) {
   .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
 }
-.storyboard-summary-heading, .storyboard-cross-scene .storyboard-object-detail > header {
+.storyboard-summary-heading, .storyboard-object-detail > header {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -799,7 +799,34 @@
 }
 .storyboard-reference-main small { font-size: 12px; }
 .storyboard-reference-description { font-size: 12px; line-height: 18px; display: -webkit-box; margin-block: 4px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.storyboard-object-detail { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.storyboard-generation .app-workspace-scroll > .storyboard-object-detail {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  gap: 16px;
+  padding-top: 0;
+  font-size: 14px;
+}
+.storyboard-member-text > div:has(textarea), .storyboard-member-text label:has(textarea) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.storyboard-member-text textarea.ant-input {
+  flex: 1;
+  min-height: 144px;
+  resize: none;
+}
+.storyboard-scene-reading { display: flex; flex-direction: column; min-height: 200px; }
+@container (min-width: 540px) {
+  .storyboard-member-fields:has(~ .storyboard-scene-reading) {
+    flex: 3 0 0;
+    min-height: min-content;
+    max-height: 480px;
+  }
+  .storyboard-scene-reading { flex: 2 0 0; }
+}
 .storyboard-member-fields { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 540px) {
   .storyboard-member-fields { grid-template-columns: minmax(0, 1fr) clamp(200px, 28%, 280px); }
@@ -823,19 +850,6 @@
 .storyboard-reference-reuse .ant-btn[aria-expanded] { flex: none; }
 .storyboard-reference-reuse .ant-btn span { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-reference-reuse img { object-fit: contain; }
-.storyboard-object-detail > header {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: -16px;
-  min-height: 50px;
-  background: var(--app-surface, #fff);
-  border-bottom: 1px solid var(--app-border, #e4e8ef);
-}
 .storyboard-object-detail > header h3 { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
 .storyboard-object-detail > header h3 .ant-btn { max-width: 100%; padding-inline: 0; }
 .storyboard-object-detail > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35%; }
@@ -844,7 +858,8 @@
 .storyboard-scene-reading mark { color: inherit; background: var(--app-selected, #e4edfb); box-shadow: inset 0 -2px var(--app-accent, #245fc5); }
 .storyboard-scene-reading > [role=region] {
   margin-top: 8px;
-  max-height: 40dvh;
+  flex: 1 0 0;
+  min-height: 160px;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
