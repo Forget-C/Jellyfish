@@ -534,6 +534,7 @@
 @container (min-width: 960px) {
   .storyboard-member-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+#storyboard-config .storyboard-member-grid > article { outline-offset: -2px; }
 .storyboard-member-grid > article {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
