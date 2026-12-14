@@ -1,12 +1,13 @@
 """对比各场已确认身份与待采用候选。故事身份与本场图片分别处理。"""
 from collections import Counter, defaultdict
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
-from app.core.contracts.directing.common import Contract, Identity
+from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
@@ -26,10 +27,18 @@ class CrossSceneDecision(Contract):
     image_file_id: Identity | None = None
 
 
+class StoryAdjustment(Contract):
+    """在当前已确认身份中拆出一组成员，不改变采用范围。"""
+    source_id: Identity
+    member_ids: list[Identity] = Field(min_length=1)
+    name: Text | None = Field(default=None, max_length=255)
+
+
 class CrossSceneAdoption(Contract):
     revision: int
     safe_only: bool = False
-    decisions: dict[Identity, CrossSceneDecision] = Field(min_length=1)
+    decisions: dict[Identity, CrossSceneDecision]
+    adjustment: StoryAdjustment | None = None
 
 
 class CrossSceneItem(Contract):
@@ -133,18 +142,51 @@ async def overview(db, project_id, draft):
     return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)
 
 
+def _adjust(row, draft, review, change, decisions):
+    """按锁内快照核对原组，分配不依赖首个成员的新身份。"""
+    members = [item for item in review.items if item.story_id == change.source_id]
+    moved = [item for item in members if item.candidate.id in change.member_ids]
+    if (len(moved) != len(change.member_ids) or len(moved) == len(members)
+            or any(item.read_only or item.reason_code == 'updated' for item in moved)):
+        raise HTTPException(409, '请重新核对要拆分的成员')
+    target = uuid4().hex
+    draft.story_names[target] = change.name.strip() if change.name else moved[0].candidate.name
+    edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
+    affected = set()
+    for item in moved:
+        key = item.candidate.id
+        if key in decisions:
+            if decisions[key].story_id != change.source_id:
+                raise HTTPException(409, '请重新核对要拆分的成员')
+            decisions[key] = decisions[key].model_copy(update={'story_id': target})
+        if item.adopted:
+            context = draft.contexts[item.scene_id]
+            next(obj for obj in context.objects if obj.id == key).story_id = target
+            affected.add(item.scene_id)
+        else:
+            batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
+            batch['items'].setdefault(key, {})['story_id'] = target
+        item.story_id = target
+    row.candidate_edits = edits
+    return affected
+
+
 def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
-    decisions = body.decisions
+    decisions = dict(body.decisions)
+    if not decisions and not body.adjustment:
+        raise HTTPException(422, '请选择要保存的对象')
     items = {item.candidate.id: item for item in review.items}
     if row.revision != body.revision or not decisions.keys() <= items.keys():
         raise HTTPException(409, '对象已变化，请重新核对')
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
+    affected = _adjust(row, draft, review, body.adjustment, decisions) if body.adjustment else set()
     identities = storyboard_candidates.story_ids(review.items)
     identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
     names = dict(draft.story_names)
     contexts = dict(row.contexts or {})
-    affected = set()
+    for key in affected:
+        contexts[key] = draft.contexts[key].model_dump(mode='json')
     for scene in draft.scenes:
         entries = [item for item in review.items if item.scene_id == scene.id]
         target = [item for item in entries if item.candidate.id in decisions]

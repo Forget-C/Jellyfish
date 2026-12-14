@@ -664,6 +664,27 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert (await partial(new, revision)).status_code == 409
             assert (await stage(old, result['revision'], batch, name='旧窗口')).status_code == 409
 
+            # 拆出正式成员与改写未采用候选争用同一修订，归属与新名称不可部分生效。
+            async def split(version):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                    'revision': version, 'decisions': {}, 'adjustment': {
+                        'source_id': source, 'member_ids': [second], 'name': '另一件道具'}})
+
+            separated, edited = await asyncio.gather(split(result['revision']),
+                stage(new, result['revision'], batch, name='并发候选'))
+            assert sorted([separated.status_code, edited.status_code]) == [200, 409]
+            restored = await read()
+            if edited.is_success:
+                assert restored['contexts'] == result['contexts']
+                assert restored['story_names'] == result['story_names']
+                (await split(restored['revision'])).raise_for_status()
+            result = await read()
+            identity = result['contexts']['a']['objects'][0]['story_id']
+            assert identity != source and result['story_names'][identity] == '另一件道具'
+            assert result['candidate_edits']['b']['items'][source] == restored['candidate_edits']['b']['items'][source]
+            assert not result['contexts'].get('b', {}).get('objects')
+            assert len(result['contexts']['a']['objects']) == 1
+
             # 在另一场候选的主图已替换时，不能先保存第一场的修改和采用。
             role = uuid4().hex
             (await client.post('entities/character', json={
