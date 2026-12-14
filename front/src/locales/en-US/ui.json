@@ -1,4 +1,5 @@
 {
+  "核对更新": "Review update",
   "本场同名": "Same name in this scene",
   "本场已有{{name}}，不能重复关联": "{{name}} already belongs to this identity in this scene",
   "仅放弃此候选及其暂存修改，保留其他成员。": "Discard only this candidate and its staged changes. Other members will be kept.",
