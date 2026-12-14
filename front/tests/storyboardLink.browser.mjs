@@ -273,6 +273,51 @@ try {
   assert.equal(separated[0].image_file_id, 'object-browser-image')
   assert.notEqual(separated[0].story_id, separated[1].story_id)
   assert.deepEqual(separated.map(row => row.candidate.name), ['林舟', '林医生'])
+  // 先出现的已采用对象也可以移入未确认的异名单成员组。
+  const mixedId = crypto.randomUUID()
+  const mixed = chapters + '/link/storyboard-drafts/' + mixedId
+  const earlier = await manual(mixed, 'character')
+  await send(mixed + '/object-batch' + query, { revision: earlier.revision, request_id: crypto.randomUUID(),
+    targets: { s3: null } })
+  const mixedReview = mixed + '/cross-scene-objects' + query
+  for (let i = 0; i < 80 && (await send(mixedReview)).items.length < 2; i++) await delay(150)
+  const initial = await send(mixedReview)
+  const later = initial.items[1]
+  await send(mixed + '/candidate-edits' + query, { revision: initial.revision, changes: {
+    s3: batch(later, { selected: false, reference_changed: true, asset_id: 'object-browser-character',
+      image_file_id: 'object-browser-image' }) } }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=link&draft=' + mixedId + '&step=configure')
+  await button('全场对象管理').click()
+  await moveA.click()
+  await page.getByRole('region', { name: '移动「林舟」到分组' }).getByRole('button', { name: /林医生/ }).click()
+  await groups.getByRole('button', { name: /林医生.*2 场/ }).waitFor({ timeout: 4000 })
+  await panel.getByRole('button', { name: '已有角色 · 1 场' }).click()
+  await preview.getByRole('button', { name: /^选 *用$/ }).click()
+  await button('保存修改').click()
+  await button('保存修改').waitFor({ state: 'hidden' })
+  const updated = await send(mixed + query)
+  assert.equal(updated.story_names[later.candidate.id], '林医生')
+  assert.equal(updated.contexts.s0.objects[0].story_id, later.candidate.id)
+  assert.equal(updated.contexts.s0.objects[0].asset_id, 'object-browser-character')
+  assert.equal((await send(mixedReview)).items[1].adopted, false)
+
+  const pending = chapters + '/link/storyboard-drafts/' + crypto.randomUUID()
+  const draft = await send(pending + query, body, 'PUT')
+  await send(pending + '/object-batch' + query, { revision: draft.revision, request_id: crypto.randomUUID(),
+    targets: { s0: null, s1: null } })
+  const pendingReview = pending + '/cross-scene-objects' + query
+  for (let i = 0; i < 80 && (await send(pendingReview)).items.length < 2; i++) await delay(150)
+  const unconfirmed = await send(pendingReview)
+  assert.deepEqual(unconfirmed.items.map(row => row.story_id), [null, null])
+  const change = Object.fromEntries(unconfirmed.items.map(row => [row.candidate.id, {
+    task_id: row.task_id, story_id: 'new:doctor',
+  }]))
+  const regrouped = await send(pendingReview, { revision: unconfirmed.revision, decisions: {},
+    group_changes: change, group_names: { 'new:doctor': '林医生' } })
+  const joined = (await send(pendingReview)).items
+  assert.equal(regrouped.story_names[joined[0].story_id], '林医生')
+  assert.equal(joined[0].story_id, joined[1].story_id)
+  assert.ok(joined.every(row => !row.adopted && !row.reason_code))
 } finally {
   await cleanup()
 }

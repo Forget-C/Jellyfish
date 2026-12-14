@@ -901,6 +901,10 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                     'revision': version, 'decisions': choices})
 
             version = overview['revision']
+            unsafe = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': version, 'safe_only': True, 'decisions': {first: decision}})
+            assert unsafe.status_code == 409
+            assert (await read())['revision'] == version
             kept, added = await asyncio.gather(resolve(version, {first: decision}), resolve(version, {source: addition}))
             assert sorted([kept.status_code, added.status_code]) == [200, 409]
             intermediate = await read()
@@ -946,6 +950,10 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             prior = review['revision']
             reassigned = {'task_id': fresh, 'story_id': target}
             reference = {**reassigned, 'asset_id': role, 'image_file_id': files[0], 'reference_changed': True}
+            ignored = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': prior, 'group_changes': {first: reference}, 'decisions': {}})
+            assert ignored.status_code == 409
+            assert (await read())['revision'] == prior
             moved = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
                 'revision': prior, 'group_changes': {first: reassigned}, 'decisions': {first: reference}})
             linked = moved.raise_for_status().json()['data']

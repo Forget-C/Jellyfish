@@ -29,7 +29,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
   const sequence = new Map(draft.scenes.map((scene, index) => [scene.id, index]))
   for (const row of [...items].sort((a, b) => sequence.get(a.scene_id)! - sequence.get(b.scene_id)!)) {
     const { kind, id } = row.candidate
-    const confirmed = row.adopted || linked.has(row.story_id) ||
+    const confirmed = row.adopted || id in stories || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
     const target = stories[id] ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name

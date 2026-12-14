@@ -731,8 +731,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           }
         }
         if (inUse(item) || id(item) in stories || target.members.some(row => id(row) in stories)) {
+          if (!target.confirmed) setNames(values => ({ ...values, [next]: target.name }))
           setStories(values => {
             const updated = { ...values }
+            if (!target.confirmed) updated[id(target.members[0])] = next
             if (next === item.story_id) delete updated[id(item)]
             else updated[id(item)] = next
             return updated
@@ -782,6 +784,16 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         icon={<MoreOutlined aria-hidden />} />
     </StoryboardMenu>}
   </>
+  const groupActions = (group: Group, mergeable: boolean) => [
+    { key: 'rename', label: uiText("修改故事身份名称") },
+    ...(mergeable ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
+    ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
+  ]
+  const runGroupAction = (group: Group, key: string) => {
+    setSplitting(key === 'split' ? [] : undefined)
+    if (key === 'merge') setMerge({ source: group.key })
+    if (key === 'rename') setNaming({ id: story(group.members[0]), value: group.name })
+  }
   const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
       className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
@@ -790,12 +802,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           const compact = only && !parents.has(group.key) && group.name === only.candidate.name
           const open = expanded.includes(group.key)
           const rows = group === current ? checked : group.members.filter(eligible)
-          const actions = group.confirmed ? [
-            { key: 'rename', label: uiText("修改故事身份名称") },
-            ...(allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)
-              ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
-            ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
-          ] : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
+          const actions = group.confirmed ? groupActions(group,
+            allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)) : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
           const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
           const image = compact && photo(only)
           return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
@@ -844,9 +852,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               closeDetail(id(first))
               setMember(id(first))
               setSwitching(false)
-              setSplitting(key === 'split' ? [] : undefined)
-              if (key === 'merge') setMerge({ source: group.key })
-              if (key === 'rename') setNaming({ id: story(first)!, value: group.name })
+              runGroupAction(group, key)
               if (key === 'separate') void decide(false, rows)
             }),
           }}>
@@ -1065,13 +1071,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <StoryboardReferenceSummary
       members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
     {identity && !blocked && !splitting && !naming && <div className="storyboard-summary-compact">
-      <StoryboardMenu menu={{ items: [
-        { key: 'rename', label: uiText("修改故事身份名称"), onClick: () => setNaming({ id: identity, value: current.name }) },
-        canAdjust && destinations.length ? { key: 'merge', label: uiText("合并到其他对象"),
-          onClick: () => setMerge({ source: current.key }) } : null,
-        canSplit && groupMembers.length > 2 ? { key: 'split', label: uiText("选择拆分成员"), onClick: () => setSplitting([]) } : null,
-        adjustment ? { key: 'cancel', label: uiText("取消调整"), onClick: resetMembership } : null,
-      ] }}>
+      <StoryboardMenu menu={{
+        items: [...groupActions(current, !!destinations.length),
+          adjustment ? { key: 'cancel', label: uiText("取消调整") } : null],
+        onClick: ({ key }) => key === 'cancel' ? resetMembership() : runGroupAction(current, key),
+      }}>
         <Button disabled={disabled} aria-label={uiText("分组操作")} icon={<MoreOutlined aria-hidden />} />
       </StoryboardMenu>
     </div>}

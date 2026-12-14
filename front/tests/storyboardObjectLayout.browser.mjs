@@ -161,7 +161,9 @@ try {
       if (overflow.length) problems.push([key, overflow.slice(0, 4)])
       if (height === 440) {
         const last = members.getByRole('article').last().getByRole('button', { name: en ? 'View source text' : '查看原文' })
+        const top = (await summary.boundingBox()).y
         await last.scrollIntoViewIfNeeded()
+        assert.equal((await summary.boundingBox()).y, top, key)
         assert.ok((await measure(last)).visible, key)
         await last.press('Enter')
         await page.getByRole('region', { name: en ? 'Object source text' : '对象依据原文' }).waitFor()

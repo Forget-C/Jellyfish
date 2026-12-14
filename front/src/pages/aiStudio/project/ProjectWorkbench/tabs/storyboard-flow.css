@@ -538,9 +538,6 @@
   .storyboard-summary-compact { display: flex; }
   .storyboard-summary-heading .storyboard-summary-wide { display: none; }
 }
-@media (max-height: 500px) {
-  .storyboard-summary-heading { position: static; }
-}
 .storyboard-group-summary small { color: var(--app-text-secondary); white-space: nowrap; }
 .storyboard-cross-scene .storyboard-object-detail > header h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-cross-scene .storyboard-object-detail > header h3 .ant-btn { max-width: 45%; }

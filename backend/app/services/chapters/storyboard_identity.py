@@ -42,9 +42,11 @@ class StoryAdjustment(Contract):
 
 
 class MemberChange(Contract):
+    """同一请求中具有相同目标身份的成员归入同组。"""
     task_id: Identity | None
-    story_id: Identity
-    reference_changed: bool = False
+    story_id: Identity = Field(description='本草稿同类型身份，或仅本次请求有效的 new: 临时标识，后者须在 group_names 中命名。')
+    reference_changed: bool = Field(default=False, description=(
+        '仅用于未列入 decisions 的未采用候选。已采用对象（含待核对更新）修改参考须通过 decisions 提交。'))
     asset_id: Identity | None = None
     image_file_id: Identity | None = None
 
@@ -255,21 +257,22 @@ def _apply_membership(row, draft, items, body, decisions, assets):
         story = item.story_id
         if change:
             target = change.story_id
-            if (item.read_only or change.task_id != item.task_id or not story
+            if (item.read_only or change.task_id != item.task_id
                     or (target not in fresh and (kind, target) not in existing)):
                 raise HTTPException(409, '请重新核对身份成员')
+            context = draft.contexts.get(item.scene_id)
+            member = next((obj for obj in context.objects if obj.id == key), None) if context else None
             if change.reference_changed:
-                if item.adopted or key in decisions or (change.asset_id and (
+                if member or key in decisions or (change.asset_id and (
                         not change.image_file_id or assets.get((kind, change.asset_id)) != change.image_file_id)):
                     raise HTTPException(409, '请更新失效的项目参考')
             if key in decisions:
                 if decisions[key].story_id != target:
                     raise HTTPException(409, '请重新核对身份成员')
                 decisions[key] = decisions[key].model_copy(update={'story_id': fresh.get(target, target)})
-            removed.add(story)
+            if story:
+                removed.add(story)
             story = fresh.get(target, target)
-            context = draft.contexts.get(item.scene_id)
-            member = next((obj for obj in context.objects if obj.id == key), None) if context else None
             if member:
                 if (member.story_id or key) != story:
                     member.story_id = story if story != key else None
@@ -329,6 +332,9 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
             updating = not entry.adopted and obj.id in objects
+            if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id
+                                   or choice.asset_id != entry.asset_id):
+                raise HTTPException(409, '请逐项核对存在冲突的对象')
             if choice.review_update:
                 if not updating or choice.name is None or choice.description is None:
                     raise HTTPException(409, '请重新核对更新内容')
@@ -346,9 +352,6 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                     objects[obj.id] = old.model_copy(update={
                         'name': choice.name.strip(), 'description': choice.description.strip()})
                     continue
-            if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id
-                                   or choice.asset_id != entry.asset_id):
-                raise HTTPException(409, '请逐项核对存在冲突的对象')
             if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
             # 核对只处理文字，原有选段和对象身份不从重提结果覆盖。
