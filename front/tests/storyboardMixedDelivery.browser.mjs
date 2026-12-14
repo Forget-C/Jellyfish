@@ -93,6 +93,7 @@ try {
   await button('接管编辑').waitFor({ state: 'hidden' })
   await other.close()
   await page.reload()
+  await page.getByText('已采用 2 · 未采用 2').waitFor()
   await search.fill('')
   await selectObjectGroup(page, '小春')
   await page.getByRole('article', { name: '场景0 · 小春' }).getByRole('img', { name: '已有角色' }).waitFor()
