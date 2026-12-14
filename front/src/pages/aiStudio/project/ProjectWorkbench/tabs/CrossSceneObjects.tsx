@@ -203,7 +203,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && (!unresolved(item) || imageConflict(item)))
   const {
-    allGroups, groups, outside, current, groupMembers, pending, pendingTotal, matches, filtering,
+    allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus,
     opened, setDetail, parents, selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
@@ -213,8 +213,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
     !imageConflict(row) && !(id(row) in stories)
   const members = groupMembers
-  const pendingMembers = current?.confirmed ? members.filter(row =>
-    needsReview(row) || members.some(other => other !== row && other.scene_id === row.scene_id)).length : 0
+  const pendingMembers = current?.confirmed ? members.filter(row => affected.has(row)).length : 0
   const comparing = !blocked && current?.pending && !current.confirmed && members.length > 1 && members.some(eligible)
   const repeated = (row: CrossSceneItem) => members.some(other => other !== row && other.scene_id === row.scene_id)
   // 比对仅覆盖本次提取批次，不覆盖创作者的采用勾选。
@@ -667,9 +666,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (detailDirty) leave(action)
     else action()
   }
-  const [lastIssue, setLastIssue] = useState<string>()
   const openDetail = (item: CrossSceneItem) => {
-    setLastIssue(undefined)
     const show = () => {
       setDetailDirty(false)
       setMember(id(item))
@@ -686,14 +683,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setDetail(undefined)
     restoreMember(key)
   }
-  const locateMember = (item: CrossSceneItem, navigate = false) => {
+  const locateMember = (item: CrossSceneItem) => {
     const key = id(item)
     const locate = () => {
-      if (navigate) {
-        setComparison({})
-        if (detail) closeDetail(key)
-        else setMember(key)
-      }
       requestAnimationFrame(() => {
         const card = document.getElementById('cross-object-' + key)
         card?.focus({ preventScroll: true })
@@ -705,39 +697,32 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (detail) switchMember(locate)
     else locate()
   }
-  // 统计按组去重，导航则按同组内的具体问题依次定位。
-  const issues: { row: CrossSceneItem; area: 'text' | 'reference' | 'group' | 'identity' }[] = []
-  const start = groups.indexOf(current)
-  for (const group of [...groups.slice(start), ...groups.slice(0, start)]) {
-    if (!group.pending || group === outside) continue
-    if (!group.confirmed && group.members.length > 1 && group.members.some(eligible) &&
-      !(group === current && comparing && !detail)) issues.push({ row: group.members[0], area: 'group' })
-    if (!group.confirmed && group.members.length === 1 && eligible(group.members[0])) {
-      issues.push({ row: group.members[0], area: 'identity' })
-    }
-    for (const row of group.members) {
-      if (row.read_only) continue
-      if (pendingUpdate(row)) issues.push({ row, area: 'text' })
-      if (imageConflict(row)) issues.push({ row, area: 'reference' })
-    }
-  }
-  const index = detail ? issues.findIndex(({ row, area }) => row === detail && lastIssue === id(row) + ':' + area) : -1
-  const next = issues[index + 1] ?? (issues.length > 1 ? issues[0] : undefined)
-  const nextButton = next && !splitting && <Button disabled={disabled} onClick={() => {
-    const { row, area } = next
-    if (area === 'group') locateMember(row, true)
-    else {
-      openDetail(row)
-      setLastIssue(id(row) + ':' + area)
-      requestAnimationFrame(() => {
-        const section = panel.current?.querySelector<HTMLElement>(area === 'identity'
-          ? '.storyboard-identity-action' : '.storyboard-member-' + area)
-        section?.focus({ preventScroll: true })
-        section?.scrollIntoView({ block: 'nearest' })
-      })
-    }
-    requestAnimationFrame(() => list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' }))
-  }}>{uiText("下一个待核对")}</Button>
+  const openReviewGroup = (group: Group) => switchMember(() => {
+    const first = group.members[0]
+    const multiple = group.members.length > 1
+    setDetailDirty(false)
+    setMember(id(first))
+    setDetail(multiple ? undefined : first)
+    setSwitching(false)
+    if (multiple) setExpanded(open => open.includes(group.key) ? open : [...open, group.key])
+    requestAnimationFrame(() => {
+      list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+      if (panel.current) panel.current.scrollTop = 0
+      if (multiple || !!pendingUpdate(first) === !!imageConflict(first)) return
+      const section = panel.current?.querySelector<HTMLElement>(pendingUpdate(first)
+        ? '.storyboard-member-text' : '.storyboard-member-reference')
+      section?.focus({ preventScroll: true })
+      section?.scrollIntoView({ block: 'nearest' })
+    })
+  })
+  const navigable = pending.filter(group => group.members.some(row => matches.has(row) && affected.has(row) && !row.read_only))
+  const after = groups.indexOf(current) + 1
+  const next = [...groups.slice(after), ...groups.slice(0, after)].find(group => navigable.includes(group) &&
+    (group !== current || !!detail && !single))
+  const nextButton = <Tooltip title={pending.length && !navigable.length
+    ? uiText("待核对对象正在重新提取，请稍后再试") : uiText("跳转至下一个待核对分组")}>
+    <Button disabled={!next || !!splitting || saving} onClick={() => next && openReviewGroup(next)}>{uiText("下一组")}</Button>
+  </Tooltip>
   const selecting = !!batch || comparing || !!splitting
   const changeFilter = (set: (value: string) => void) => (value: string) => {
     if (single) setDetail(undefined)
