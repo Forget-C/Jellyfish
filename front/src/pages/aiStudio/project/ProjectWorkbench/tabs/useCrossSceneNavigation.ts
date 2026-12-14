@@ -202,7 +202,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
+    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,

@@ -1,6 +1,8 @@
 {
   "仅放弃此候选，保留其他成员和项目资源。": "Discard only this candidate. Keep other members and project resources.",
-  "下一个待核对": "Next pending review",
+  "下一组": "Next group",
+  "跳转至下一个待核对分组": "Go to the next group to review",
+  "待核对对象正在重新提取，请稍后再试": "Objects for review are being re-extracted. Try again shortly.",
   "没有待核对的对象": "No objects pending review",
   "恢复全部": "Show all",
   "全选本组": "Select this group",
