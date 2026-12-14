@@ -194,7 +194,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const unresolved = (item: CrossSceneItem) => previous(item)
     ? id(item) in assets && imageConflict(item)
     : imageConflict(item) || (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
-  const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
+  const pendingUpdate = (item: CrossSceneItem) => {
+    const old = previous(item)
+    const value = formal[id(item)]
+    return !!old && (!value || (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key]))
+  }
+  const needsReview = (item: CrossSceneItem) => previous(item) ? pendingUpdate(item) || imageConflict(item) : !!unresolved(item)
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && (!unresolved(item) || imageConflict(item)))
   const {
@@ -208,6 +213,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
     !imageConflict(row) && !(id(row) in stories)
   const members = groupMembers
+  const pendingMembers = current?.confirmed ? members.filter(row =>
+    needsReview(row) || members.some(other => other !== row && other.scene_id === row.scene_id)).length : 0
   const comparing = !blocked && current?.pending && !current.confirmed && members.length > 1 && members.some(eligible)
   const repeated = (row: CrossSceneItem) => members.some(other => other !== row && other.scene_id === row.scene_id)
   // 比对仅覆盖本次提取批次，不覆盖创作者的采用勾选。
@@ -340,11 +347,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setAssets(values => Object.fromEntries(Object.entries(values).filter(([key]) =>
       items.some(row => id(row) === key && inUse(row)))))
   }
-  const incomplete = items.find(item => {
-    const old = previous(item)
-    const value = formal[id(item)]
-    return old && value && (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key])
-  })
+  const incomplete = items.find(item => formal[id(item)] && pendingUpdate(item))
   const invalidName = items.find(item => formal[id(item)] && !formal[id(item)].name.trim())
   const modified = items.filter(item => id(item) in formal || adjusted.includes(item) ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
@@ -666,7 +669,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     }
     for (const row of group.members) {
       if (row.read_only) continue
-      if (previous(row)) issues.push({ row, area: 'text' })
+      if (pendingUpdate(row)) issues.push({ row, area: 'text' })
       if (imageConflict(row)) issues.push({ row, area: 'reference' })
     }
   }
@@ -1066,7 +1069,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {current && <div className="storyboard-summary-heading">
     <div className="storyboard-group-summary">
       <strong title={current.name}>{current.name}</strong>
-      <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}</small>
+      <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}
+        {pendingMembers > 0 && <> · <span>{uiText("{{count}} 个对象待核对", { count: pendingMembers })}</span></>}
+      </small>
     </div>
     <StoryboardReferenceSummary
       members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
