@@ -1,11 +1,11 @@
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
-import { AppstoreOutlined, DeleteOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
-import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { candidateChanged, candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Grid, Modal, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Grid, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -431,14 +431,24 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const submission = [...edits, ...additions]
   const disabled = !!detail || blocked || saving || review?.revision !== draft.revision
   const discard = async (item: CrossSceneItem) => {
-    if (disabled || !eligible(item)) return
+    if (disabled || item.read_only || previous(item) || modified.includes(item)) return
+    const key = id(item)
+    const staged = candidateChanged(draft.candidate_edits?.[item.scene_id]?.items[key])
+    const loss = item.adopted ? uiText("只移除本场对象及其关联，保留项目资源与待核对候选。")
+      : uiText(staged ? "仅放弃此候选及其暂存修改，保留其他成员。" : "仅放弃此候选，保留其他成员和项目资源。")
+    const confirmed = await confirmImpact(item.adopted ? [item.scene_id] : [], undefined, loss, undefined, {
+      title: item.adopted ? uiText("移除对象 · {{name}}", { name: name(item) }) : uiText("放弃候选") + ' · ' + name(item),
+      okText: uiText(item.adopted ? "确认移除" : "确认放弃"),
+    })
+    if (!confirmed) return
     setSaving(true)
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId, xStoryboardWindow,
-        requestBody: { revision: draft.revision, scene_id: item.scene_id, scope: 'object',
-          object_task: item.task_id, object_action: 'discard', object_id: id(item), choices: { [id(item)]: null } },
+        requestBody: { revision: draft.revision, scene_id: item.scene_id, object_id: key,
+          ...(item.adopted ? { scope: 'remove_object' as const } : { scope: 'object' as const,
+            object_task: item.task_id, object_action: 'discard' as const, choices: { [key]: null } }) },
       })
       if (data) {
         setLink(undefined)
@@ -1030,19 +1040,16 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           {!comparison && !current?.confirmed && !blocked && eligible(item) &&
             <Button type="text" icon={<LinkOutlined />} aria-label={uiText("关联已有对象")} title={uiText("关联已有对象")}
               disabled={disabled} onClick={() => setLink({ source: item, search: '' })} />}
-          {sameName && !comparison && !blocked && eligible(item) &&
-            <Popconfirm title={uiText("放弃候选")} description={uiText("仅放弃此候选及其暂存修改，保留其他成员。")}
-              okText={uiText("确认放弃")} cancelText={uiText("取消")} onConfirm={() => discard(item)}>
-              <Button type="text" icon={<DeleteOutlined />} aria-label={uiText("放弃候选")} title={uiText("放弃候选")}
-                disabled={disabled} />
-            </Popconfirm>}
-          {(item.adopted || canSplit) && !blocked && <StoryboardMenu menu={{ items: [
+          {!comparison && !blocked && !old && <StoryboardMenu menu={{ items: [
             canSplit && !source && reference ? { key: 'apply', label: uiText("应用到其他场次"), disabled,
               onClick: () => openBatch(reference) } : null,
             canSplit && !splitting ? { key: 'move', label: uiText("移出此组"), disabled: value in stories,
               onClick: () => void adjust([item]) } : null,
             item.adopted ? { key: 'identity', label: uiText(selectedHere ? "退出身份操作" : "加入身份操作"),
               onClick: () => toggle(!selectedHere) } : null,
+            { key: 'discard', label: uiText(item.adopted ? "移除对象" : "放弃候选"), danger: true,
+              disabled: disabled || !!splitting || !!adjustment || modified.includes(item),
+              onClick: () => void discard(item) },
           ] }}>
             <Button id={item.adopted ? 'identity-' + value : undefined} type="text" icon={<MoreOutlined />} disabled={locked}
               aria-label={uiText("{{name}}的更多操作", { name: name(item) })} />
