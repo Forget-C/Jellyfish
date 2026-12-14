@@ -1002,7 +1002,7 @@ try {
       await button('提取对象').click()
       await button('确认采用').waitFor()
       if (n) {
-        await page.getByLabel('阿青的故事身份').click()
+        await page.getByLabel('阿青的所属分组').click()
         await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).click()
         await page.getByRole('checkbox', { name: '阿青', exact: true }).check()
       }
@@ -1041,7 +1041,7 @@ try {
       await reviewReferences(page)
       await button('提取对象').click()
       if (sceneIndex) {
-        await page.getByLabel('阿青的故事身份').click()
+        await page.getByLabel('阿青的所属分组').click()
         await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).first().click()
         await page.getByRole('checkbox', { name: '阿青', exact: true }).check()
       }

@@ -147,7 +147,7 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
       const selected = item.id in choices
       const conflict = pending.find(row => row.candidate.id === item.id)
       const previous = adopted?.find(obj => obj.id === item.id)
-      const resolveLabel = uiText(conflict?.reason_code === 'image_changed' ? "仅用文字" : conflict?.story_id ? "沿用身份" : "独立身份")
+      const resolveLabel = uiText(conflict?.reason_code === 'image_changed' ? "仅用文字" : conflict?.story_id ? "沿用分组" : "独立为新分组")
       return <Card size="small" key={item.id}>
         <div className="storyboard-object-summary">
           {asset?.main_image_file_id && <Image width={84} height={84} style={{ objectFit: 'contain' }}
@@ -179,8 +179,8 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
         <Space wrap>
           {!previous && identities.some(option => option.kind === item.kind) &&
-            <Select allowClear disabled={!selected && !conflict} aria-label={uiText("{{name}}的故事身份", { name: item.name })}
-              placeholder={uiText("沿用已确认的故事身份")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
+            <Select allowClear disabled={!selected && !conflict} aria-label={uiText("{{name}}的所属分组", { name: item.name })}
+              placeholder={uiText("沿用已确认的所属分组")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
               options={identities.filter(option => option.kind === item.kind)}
               onChange={value => onStoryIds({ ...storyIds, [item.id]: value ?? item.id })} />}
           <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={choices[item.id]}

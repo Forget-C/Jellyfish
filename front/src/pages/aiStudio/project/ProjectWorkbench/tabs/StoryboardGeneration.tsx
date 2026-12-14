@@ -635,7 +635,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {hasObjects && <p>{uiText("创建画布会放弃下列修改。选择场次或对象可返回处理。")}</p>}
       {discard?.objects.map(row => {
         const edit = draft.candidate_edits?.[row.scene_id]?.items[row.candidate.id]
-        const fields = [edit?.story_id && uiText("故事身份"), edit?.reference_changed && uiText("参考图"),
+        const fields = [edit?.story_id && uiText("所属分组"), edit?.reference_changed && uiText("参考图"),
           edit?.name != null && uiText("本场名称"), edit?.description != null && uiText("描述")]
         return <div key={row.scene_id + ':' + row.candidate.id}>
           <Button type="link" onClick={() => { setDiscard(undefined); onCross(row.scene_id, row.candidate.id) }}>

@@ -176,8 +176,8 @@ try {
   await page.getByLabel('本场名称').fill('李师傅')
   await page.getByLabel('本场描述').fill('蓝色风衣')
   assert.ok(await generate(page).isDisabled())
-  await page.getByLabel('老李的故事身份').click()
-  await page.getByText('甲组 · 小张', { exact: true }).last().click()
+  await page.getByLabel('移动到分组').click()
+  await page.getByRole('button', { name: /小张.*首见第 1 场/ }).click()
   await page.getByLabel('老李的项目参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()
   const images = studio + '/entities/character/object-browser-character/images'

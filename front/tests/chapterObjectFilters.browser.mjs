@@ -298,5 +298,5 @@ try {
   const box = await more.boundingBox()
   assert.ok(box.width >= 36 && box.height >= 36)
   await tablet.touchscreen.tap(box.x + 2, box.y + 2)
-  await tablet.getByRole('menuitem', { name: '加入身份操作' }).waitFor()
+  await tablet.getByRole('menuitem', { name: '移除对象' }).waitFor()
 } finally { await cleanup() }

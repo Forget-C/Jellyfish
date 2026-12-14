@@ -1,6 +1,6 @@
 import { SwapOutlined } from '@ant-design/icons'
 import { Button, Input, Popover } from 'antd'
-import { useState, type ElementType } from 'react'
+import { useRef, useState, type ElementType } from 'react'
 import type { CrossSceneItem, DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { compareName, type objectGroups } from './useCrossSceneNavigation'
@@ -8,7 +8,7 @@ import { compareName, type objectGroups } from './useCrossSceneNavigation'
 type Group = ReturnType<typeof objectGroups>[number]
 type Props = {
   item: CrossSceneItem
-  group: Group
+  group?: Group
   groups: Group[]
   icon: ElementType
   name: (item: CrossSceneItem) => string
@@ -21,23 +21,30 @@ type Props = {
 
 export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate }: Props) {
   const uiText = useUiText()
+  const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const label = uiText("移动「{{name}}」到分组", { name: item.candidate.name })
   const query = compareName(search)
-  const targets = open ? groups.filter(target => target !== group && target.kind === group.kind &&
+  const targets = open ? groups.filter(target => target !== group && target.kind === item.candidate.kind &&
     (target.confirmed || (target.members.length === 1 && !target.members[0].read_only)))
     .flatMap(target => {
       const names = [target.name, ...target.members.map(row => row.candidate.name)].map(compareName)
       if (!names.some(value => value.includes(query))) return []
       const first = target.members[0]
-      const conflict = target.members.find(row => row.scene_id === item.scene_id)
+      const conflict = target.members.find(row => row.scene_id === item.scene_id && row.candidate.id !== item.candidate.id)
       const exact = names.includes(query || compareName(item.candidate.name))
       const suggested = item.candidate.suggested_story_id === (first.story_id || first.candidate.id)
       const rank = conflict ? 3 : !target.confirmed ? 2 : exact || suggested ? 0 : 1
       return [{ target, conflict, rank, index: scenes.findIndex(scene => scene.id === first.scene_id) + 1 }]
     }).sort((a, b) => a.rank - b.rank || a.index - b.index) : []
-  const panel = <section aria-label={label} className="storyboard-move-panel">
+  const panel = <section aria-label={label} className="storyboard-move-panel"
+    onKeyDown={event => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus()
+    }}>
     <strong>{label}</strong>
     <Input autoFocus value={search} placeholder={uiText("搜索分组或本场称呼")}
       aria-label={uiText("搜索分组或本场称呼")} onChange={event => setSearch(event.target.value)} />
@@ -73,7 +80,7 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
   </section>
   return <Popover placement="right" trigger="click" open={open} destroyOnHidden
     onOpenChange={value => { setSearch(''); setOpen(value) }} content={panel}>
-    <Button type="text" className="storyboard-move-trigger" icon={<SwapOutlined aria-hidden />} title={uiText("移动到分组")}
+    <Button ref={trigger} type="text" className="storyboard-move-trigger" icon={<SwapOutlined aria-hidden />} title={uiText("移动到分组")}
       aria-label={uiText("移动到分组")} aria-description={name(item)} disabled={disabled} />
   </Popover>
 }
