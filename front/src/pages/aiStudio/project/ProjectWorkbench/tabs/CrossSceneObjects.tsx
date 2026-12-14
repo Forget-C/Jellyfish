@@ -96,6 +96,9 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
+  const [comparison, setComparison] = useState<{
+    rows: CrossSceneItem[]; checked: string[]; staged: string[]; comparing: boolean
+  }>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [member, setMember] = useState(focusId)
   const [conflicts, setConflicts] = useState<string[]>([])
@@ -201,16 +204,29 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const pending = filtered.filter(group => group.pending)
   const groups = pendingOnly ? pending : filtered
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
-  const identity = current?.confirmed ? current.members[0].story_id || id(current.members[0]) : undefined
+  const comparing = comparison?.comparing
+  const configuring = comparing ? [] : comparison?.staged ?? []
+  const groupMembers = current?.members ?? []
+  const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
+    !imageConflict(row) && !(id(row) in stories)
+  const comparable = !current?.confirmed && groupMembers.filter(row => eligible(row) &&
+    !groupMembers.some(other => other !== row && other.scene_id === row.scene_id))
+  const members = comparison ? items.filter(row => comparison.rows.some(original => id(original) === id(row)) &&
+    (comparing || configuring.includes(id(row)))) : groupMembers
+  const checked = members.filter(row => comparison?.checked.includes(id(row)))
+  const invalid = comparison && comparison.rows.some(original => !items.some(row =>
+    id(row) === id(original) && row.task_id === original.task_id && eligible(row)))
+  const identity = !comparing && current?.confirmed ? current.members[0].story_id || id(current.members[0]) : undefined
   const photo = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
     return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
   }
-  const illustrated = current?.members.some(photo)
+  const illustrated = members.some(photo)
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const additions = chosen.filter(item => !item.adopted)
   const hidden = additions.filter(item => !shown.has(item))
   const clear = (target?: string) => {
+    setComparison(undefined)
     setSearch('')
     setKind('')
     setScene('')
@@ -247,12 +263,31 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       setAssets({})
     }
     setSharing(false)
+    setComparison(undefined)
   }, [browsing, retained, retain])
   // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
   const edits = modified.filter(row => row.adopted)
   const adoptedChanges = edits.length > 0
   const submission = [...edits, ...additions]
   const disabled = blocked || expired || saving || review?.revision !== draft.revision
+  const decide = async (together: boolean) => {
+    if (!comparison || disabled || invalid || !checked.length) return
+    setSaving(true)
+    setError('')
+    try {
+      // 调整时只撤回上次由本次比对暂存、现在已取消的关系。
+      const updates = members.filter(row => checked.includes(row) || comparison.staged.includes(id(row)))
+      const { data } = await candidates.save(updates.map(row => [row, {
+        story_id: checked.includes(row) ? id(together ? checked[0] : row) : null,
+      }]))
+      if (data) {
+        clear(id(checked[0]))
+        setComparison({ ...comparison, staged: checked.map(id), comparing: false })
+        onUpdate(data)
+      }
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
   const label = additions.length
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
     : uiText(adoptedChanges ? "保存修改" : "确认采用")
@@ -298,7 +333,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     save: canStage && !blocked && !duplicate ? stage : undefined,
   })
   const save = async (rows: CrossSceneItem[], safe: boolean) => {
-    if (disabled || !review) return
+    if (disabled || comparing || !review) return
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
       return [id(item), { task_id: item.task_id, story_id: story(item),
@@ -341,6 +376,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         setAssets(remaining)
         select(current => current.filter(key => !decisions[key]))
         setShared(undefined)
+        setComparison(undefined)
         onUpdate(data)
       }
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -348,16 +384,16 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   }
   return <>
     {actions && createPortal(<>
-      {!browsing && !!modified.length &&
+      {!browsing && !comparing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Space.Compact>
-        <Button type="primary" disabled={disabled || !!duplicate || submission.some(unresolved) || !submission.length}
+        <Button type="primary" disabled={disabled || comparing || !!duplicate || submission.some(unresolved) || !submission.length}
           onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
         {adoptedChanges && !!additions.length && <StoryboardMenu menu={{ items: [
           { key: 'save', label: uiText("仅保存修改"), onClick: () => void save(edits, false) },
         ] }}>
           <Button type="primary" aria-label={uiText("保存选项")} icon={<DownOutlined />}
-            disabled={disabled || edits.some(unresolved)} />
+            disabled={disabled || comparing || edits.some(unresolved)} />
         </StoryboardMenu>}
       </Space.Compact>
     </>, actions)}
@@ -383,7 +419,25 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {uiText("筛选外 {{count}}", { count: hidden.length })}
       </Button>
       <Space size={8}>
-        {common && !blocked && <>
+        {!blocked && !comparison && comparable && comparable.length > 0 && current?.pending &&
+          <Button disabled={disabled} onClick={() => {
+            setSharing(false)
+            setComparison({ rows: comparable, checked: comparable.map(id), staged: [], comparing: true })
+          }}>{uiText("身份比对")}</Button>}
+        {comparison && comparing && <>
+          <Button disabled={saving} onClick={() => setComparison(undefined)}>{uiText("取消比对")}</Button>
+          <Button disabled={disabled || invalid || !checked.length}
+            onClick={() => void decide(false)}>{uiText("分别保留")}</Button>
+          <Button disabled={disabled || invalid || checked.length < 2}
+            onClick={() => void decide(true)}>{uiText("确认是同一对象")}</Button>
+        </>}
+        {comparison && !comparing && <>
+          <span>{uiText("配置参考")}</span>
+          <Button disabled={disabled || invalid} onClick={() => setComparison({ ...comparison, comparing: true })}>
+            {uiText("返回调整")}</Button>
+          <Button onClick={() => setComparison(undefined)}>{uiText("跳过参考")}</Button>
+        </>}
+        {common && !blocked && !comparison && <>
           <StoryboardMenu menu={{ items: [
             { key: 'link', label: uiText("关联为同一身份"), disabled: sameScene,
               onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) }) },
@@ -410,7 +464,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           return <Button type="text" key={group.key} aria-current={group === current}
-            onClick={() => setMember(id(group.members[0]))}>
+            disabled={saving} onClick={() => { setComparison(undefined); setMember(id(group.members[0])) }}>
             <Icon aria-hidden />
             <span>
               <strong title={group.name}>{group.name}</strong>
@@ -459,7 +513,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     </Space>}
     {!!items.length && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
-    {current?.members.map(item => {
+    {members.map(item => {
       const value = id(item)
       const old = previous(item)
       const reference = photo(item)
@@ -480,7 +534,11 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       })
       return <article key={value} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
-          {!item.adopted && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
+          {comparison && comparing ? <Checkbox disabled={locked || invalid}
+            aria-label={uiText("比对{{name}}", { name: name(item) })} checked={checked.includes(item)}
+            onChange={event => setComparison({ ...comparison, checked: event.target.checked
+              ? [...comparison.checked, value] : comparison.checked.filter(key => key !== value) })} />
+            : !item.adopted && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
             checked={selectedHere} onChange={event => toggle(event.target.checked)} />}
           <h3 title={heading}>{heading}</h3>
           {filtering && matches.has(item) && <Tag color="processing">{uiText("匹配筛选")}</Tag>}
@@ -512,8 +570,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             : item.adopted && selectedHere ? <Tag>{uiText("已选中")}</Tag>
               : <span title={reference?.name}>{reference?.name ?? uiText("纯文字")}</span>}
         </div>
-        {!blocked ? <footer>
-          <Select disabled={locked || (!item.adopted && !selectedHere)} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
+        {!comparing && !blocked ? <footer>
+          <Select disabled={locked || (!item.adopted && !selectedHere && !configuring.includes(value))} aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason_code !== 'image_changed' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || chosen.includes(row) || id(row) === story(item)) && row.scene_id !== item.scene_id &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
