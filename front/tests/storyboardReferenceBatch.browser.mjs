@@ -9,8 +9,10 @@ const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  let editor
+  page.on('request', req => { editor = req.headers()['x-storyboard-window'] || editor })
   const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data })
+    const response = await page.request.fetch(url, { method, data, headers: editor ? { 'X-Storyboard-Window': editor } : {} })
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data
   }
@@ -208,12 +210,48 @@ try {
   await button('全场对象管理').waitFor()
   assert.equal((await references())[3], null)
   await button('全场对象管理').click()
+  await button('清除筛选').click()
   await button('批量配置参考').click()
-  await panel.getByLabel('项目参考').waitFor()
+  const chooseCoat = async () => {
+    await panel.getByLabel('项目参考').click()
+    await page.getByText('大衣', { exact: true }).last().click()
+  }
+  const moveLast = async story_id => send(path + '/candidate-edits' + query, {
+    revision: (await read()).revision,
+    changes: { s4: { task_id: rows[4].task_id, items: { [rows[4].candidate.id]: { story_id } } } },
+  }, 'PUT')
+  await chooseCoat()
+  await moveLast(rows[4].candidate.id)
+  await button('应用到 5 场').click()
+  await panel.getByText(/请重新核对.*场景4/).waitFor({ timeout: 4500 })
+  assert.deepEqual(await references(), [null, null, null, null, null])
+  await button('应用到 4 场').waitFor()
+  await moveLast(story)
+  await button('应用到 4 场').click()
+  await panel.getByText(/请重新核对.*分组成员已变化/).waitFor()
+  await button('应用到 4 场').click()
+  await panel.waitFor({ state: 'hidden' })
+  assert.deepEqual(await references(), [null, null, null, 'coat', null])
+  await button('保存选项').click()
+  await menu('仅保存修改').click()
+  await button('确认采用（2）').waitFor()
+  assert.deepEqual(await references(), ['coat', 'coat', 'coat', 'coat', null])
+  await send(path + '/candidate-edits' + query, {
+    revision: (await read()).revision,
+    changes: { s3: { task_id: rows[3].task_id, items: { [rows[3].candidate.id]: { story_id: rows[3].candidate.id } } } },
+  }, 'PUT')
+  assert.equal((await references())[3], 'coat')
+  await configure('已有角色')
+  await panel.getByText('全部场次', { exact: true }).click()
+  const roleImages = studio + '/entities/character/object-browser-character/images'
+  const slot = (await send(roleImages)).items[0]
+  await send(roleImages + '/' + slot.id, { file_id: 'costume-image' }, 'PATCH')
+  await panel.getByRole('button', { name: /应用到/ }).click()
+  await panel.getByText(/请重新核对.*参考图已变化/).waitFor()
+  assert.deepEqual(await references(), ['coat', 'coat', 'coat', 'coat', null])
   await panel.getByRole('button', { name: /取.*消/ }).click()
   await panel.waitFor({ state: 'hidden' })
-  await button('清除筛选').click()
   await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: /小李/ }).click()
   assert.equal(await button('批量配置参考').count(), 0)
-  assert.deepEqual(preserved(await send(review)), preserved(final))
+  assert.equal((await send(review)).items.find(row => row.scene_id === 's3').story_id, rows[3].candidate.id)
 } finally { await cleanup() }

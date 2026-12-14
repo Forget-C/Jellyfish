@@ -1222,6 +1222,8 @@
   "全部参考状态": "All reference statuses",
   "应用到其他场次": "Apply to other scenes",
   "选用项目参考": "Select project reference",
+  "请重新核对批量参考": "Review the batch reference selection again",
+  "分组成员已变化": "Group membership has changed",
   "复用本组参考": "Reuse group reference",
   "清除参考": "Clear references",
   "无需修改": "Unchanged",
