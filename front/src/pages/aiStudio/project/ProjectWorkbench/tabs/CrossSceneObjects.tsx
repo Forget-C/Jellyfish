@@ -27,7 +27,7 @@ const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/
   .replace(/[A-Z]/g, value => value.toLowerCase())
 
 /** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
-function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
+function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
@@ -44,7 +44,7 @@ function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
       groups.set(key, group)
       labels.set(label, (labels.get(label) ?? 0) + 1)
     }
-    group.pending ||= !!row.reason_code || (confirmed
+    group.pending ||= pending(row) || (confirmed
       ? group.members.some(item => item.scene_id === row.scene_id)
       : group.members.length > 0)
     group.members.push(row)
@@ -141,12 +141,13 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     (item.reason_code === 'image_changed' && !(id(item) in assets))
   const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
     (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
-  const state = (item: CrossSceneItem) => item.adopted ? '已采用' : unresolved(item) || previous(item) ? '待核对' : '待采用'
+  const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
+  const state = (item: CrossSceneItem) => needsReview(item) ? '待核对' : item.adopted ? '已采用' : '待采用'
   const visible = items.filter(item => (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
     && (!status || status === state(item)) && compareName(item.candidate.name).includes(compareName(search)))
   const matches = new Set(visible)
   const filtering = !!(kind || scene || status || search.trim())
-  const filtered = objectGroups(items, draft).filter(group => group.members.some(row => matches.has(row)))
+  const filtered = objectGroups(items, draft, needsReview).filter(group => group.members.some(row => matches.has(row)))
   const pending = filtered.filter(group => group.pending)
   const groups = pendingOnly ? pending : filtered
   const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
