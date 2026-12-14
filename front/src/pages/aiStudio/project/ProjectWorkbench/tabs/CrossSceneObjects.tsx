@@ -510,6 +510,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     <strong>{group.name} · {uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}</strong>
     {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(row.adopted ? "已采用" : "待采用")}</div>)}
   </section>
+  const openDetail = (item: CrossSceneItem) => {
+    const show = () => {
+      setMember(id(item))
+      setDetail(item)
+      setSwitching(false)
+    }
+    if (detail) leave(show)
+    else show()
+  }
   const closeDetail = (target?: string) => {
     if (!detail) return
     const key = target ?? id(detail)
@@ -565,7 +574,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           <Button type="text" aria-current={group === current}
             disabled={saving} onClick={() => {
               setSwitching(false)
-              if (detail) return leave(() => closeDetail(id(group.members[0])))
+              if (detail) return leave(() => closeDetail(group === current ? undefined : id(group.members[0])))
               setSplitting(undefined)
               setLink(undefined)
               setComparison(undefined)
@@ -598,7 +607,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
               <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
-                onClick={() => locateMember(item, true)}>
+                aria-pressed={detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
                 <span>
                   <strong>{item.candidate.name}</strong>
                   <small>{uiText("第 {{index}} 场", { index })} · {uiText(item.read_only ? "重提中 · 只读" : !group.confirmed && group.pending ? "待核对" : state(item))}</small>
@@ -793,8 +802,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       {!mobile && navigation}
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
-    {detail ? <StoryboardObjectDetail target={{ item: { ...detail.candidate, asset_id: detail.asset_id,
-      image_file_id: detail.image_file_id, story_id: detail.story_id }, saved: false, review: detail, trigger: null }}
+    {detail ? <StoryboardObjectDetail key={id(detail)} groupHeading={{ name: current?.name ?? detail.candidate.name,
+        scene: sceneHeading(detail) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
+      image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
+        review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
       busy={saving || blocked} setBusy={setSaving} onDirty={() => {}} retain={browsing ? retain : undefined}
       locateConflict={row => leave(() => closeDetail(row.id))} back={() => closeDetail()}
@@ -944,10 +955,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               onError={() => setFailed(current => [...current, reference.main_image_file_id!])} />
           </button> : illustrated ?
             <span className="storyboard-member-placeholder" aria-label={uiText("暂无参考图")}><Icon /></span> : <Icon />}
-          <div>
+          <button type="button" className="storyboard-member-open" onClick={() => openDetail(item)}>
             <strong title={candidate.name}>{candidate.name}</strong>
-            <p title={description}>{description}</p>
-          </div>
+            <span title={description}>{description}</span>
+          </button>
         </div>
         <div className="storyboard-member-info">
           {candidate.span && candidate.excerpt && <Popover trigger="click" content={<MemberSource draft={draft} item={item} />}>
@@ -956,7 +967,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           <Button type="link" disabled={saving && staging !== 'pending'} onClick={() => leave(() => onScene(item.scene_id, value))}>{uiText("前往本场")}</Button>
           {item.read_only ? <Tag>{uiText("重提中 · 只读")}</Tag>
             : old ? <Button disabled={disabled || comparing}
-            onClick={() => leave(() => setDetail(item))}>{uiText("核对更新")}</Button> : sameName && !changed ? <Tag color="warning">{uiText("本场同名")}</Tag>
+            onClick={() => openDetail(item)}>{uiText("核对更新")}</Button> : sameName && !changed ? <Tag color="warning">{uiText("本场同名")}</Tag>
             : changed && projectAsset?.main_image_file_id && available.includes(item) ?
               <Button type="link" disabled={locked} onClick={() => {
                 setError('')

@@ -127,7 +127,7 @@ try {
     await page.getByRole('navigation', { name: '对象分组' }).waitFor()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
     assert.ok(await detail.getByRole('combobox', { name: /的故事身份$/ }).isDisabled())
-    await button('返回对象列表').click()
+    await detail.getByRole('heading').getByRole('button').click()
     await page.waitForFunction(id => document.activeElement.id === 'cross-object-' + id, original.id)
     if (value === '青色外套') return button('核对更新').click()
     await button('返回').click()
