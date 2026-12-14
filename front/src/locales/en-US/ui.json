@@ -1,5 +1,10 @@
 {
   "仅放弃此候选，保留其他成员和项目资源。": "Discard only this candidate. Keep other members and project resources.",
+  "搜索对象": "Search objects",
+  "重置筛选": "Reset filters",
+  "对象筛选与进度": "Object filters and progress",
+  "重置条件": "Reset filters",
+  "返回本场提取": "Return to scene to extract",
   "下一组": "Next group",
   "跳转至下一个待核对分组": "Go to the next group to review",
   "待核对对象正在重新提取，请稍后再试": "Objects for review are being re-extracted. Try again shortly.",
