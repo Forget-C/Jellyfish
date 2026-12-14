@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.dependencies import get_db
 from app.main import app
 from tests.services.test_task_mysql import isolated_database_url
+from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
 
 @pytest.mark.integration
@@ -374,7 +375,7 @@ async def test_storyboard_first_delivery(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch):
+async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch, image_storage):
     """候选暂存不提前采用，过期窗口、修订或批次均不能覆盖已确认内容。"""
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage
@@ -612,9 +613,15 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert rejected.status_code == 409
             assert sorted([accepted.status_code, staged.status_code]) == [200, 409]
             current = (await read())['revision']
+            submitted = current if staged.is_success else revision
             if staged.is_success:
-                (await partial(new, current)).raise_for_status()
-            else:
+                (await partial(new, submitted)).raise_for_status()
+            # 忽略成功回执，按原修订和原决定核实，不重复采用或撤权。
+            applied = await read()
+            replay = await partial(new, submitted)
+            assert replay.raise_for_status().json()['data'] == applied
+            assert applied['revision'] == submitted + 1
+            if not staged.is_success:
                 (await stage(new, current, batch, name='保留的编辑')).raise_for_status()
             result = await read()
             assert [obj['id'] for obj in result['contexts']['a']['objects']] == [second]
@@ -629,6 +636,46 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert remaining['selected'] is False and remaining['name'] == '保留的编辑'
             assert (await partial(new, revision)).status_code == 409
             assert (await stage(old, result['revision'], batch, name='旧窗口')).status_code == 409
+
+            # 在另一场候选的主图已替换时，不能先保存第一场的修改和采用。
+            role = uuid4().hex
+            (await client.post('entities/character', json={
+                'id': role, 'project_id': project, 'name': '小雨'})).raise_for_status()
+            images = f'entities/character/{role}/images'
+            files = []
+            for name in ['old.png', 'new.png']:
+                upload = await client.post('files/upload', files={'file': (name, name.encode(), 'image/png')},
+                                           data={'project_id': project, 'usage_kind': 'generation_upload'})
+                files.append(upload.raise_for_status().json()['data']['id'])
+            slot = await client.post(images, json={'file_id': files[0], 'view_angle': 'FRONT', 'is_primary': True})
+            image = images + '/' + str(slot.raise_for_status().json()['data']['id'])
+            target = next(row['candidate']['id'] for row in review['items']
+                          if row['scene_id'] == 'b' and row['candidate']['kind'] == 'character')
+            joint = {'revision': result['revision'], 'decisions': {
+                second: {'task_id': batch, 'story_id': second},
+                first: {'task_id': batch, 'story_id': first},
+                target: {'task_id': other_batch, 'story_id': target, 'asset_id': role, 'image_file_id': files[0]}}}
+
+            async def submit():
+                return await client.post(path + '/cross-scene-objects', params=query, headers=new, json=joint)
+
+            (await client.patch(image, json={'file_id': files[1]})).raise_for_status()
+            assert (await submit()).status_code == 409
+            assert await read() == result
+            joint['decisions'][target]['image_file_id'] = files[1]
+            replaced, concurrent = await asyncio.gather(client.patch(image, json={'file_id': files[0]}), submit())
+            replaced.raise_for_status()
+            assert concurrent.status_code in (200, 409)
+            if concurrent.status_code == 409:
+                assert await read() == result
+                joint['decisions'][target]['image_file_id'] = files[0]
+                (await submit()).raise_for_status()
+            committed = await read()
+            assert committed['revision'] == result['revision'] + 1
+            assert len(committed['contexts']['a']['objects']) == 2
+            assert len(committed['contexts']['b']['objects']) == 1
+            assert (await submit()).raise_for_status().json()['data'] == committed
+            assert await read() == committed
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

@@ -7,7 +7,7 @@ import { ObjectUpdateComparison, objectKinds } from '../../../directing/Storyboa
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -159,8 +159,15 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     setError('')
     try {
       if (!await confirmImpact(rows.map(item => item.scene_id))) return
-      const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+      const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions },
+      })
+      const { data } = await submit().catch(async cause => {
+        if (cause instanceof ApiError && cause.status < 500) throw cause
+        // 仅核实原提交，不把旧决定套到新的修订或提取批次。
+        const latest = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
+        if (latest.data?.revision !== review.revision + 1) throw cause
+        return submit()
       })
       if (data) {
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。

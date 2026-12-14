@@ -175,9 +175,14 @@ async def cross_scene_objects(db, project_id, chapter_id, draft_id):
 async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     """锁内核对所有候选，统一采用用户确认的跨场对象。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    # 原修订与全部决定共同标识请求，后续业务修订使回执过期。
+    receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
+    if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+        return await progress(db, row, project_id)
     draft = read_draft(row)
     review = await storyboard_identity.overview(db, project_id, draft)
     storyboard_identity.adopt(row, draft, review, body)
+    row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)
 

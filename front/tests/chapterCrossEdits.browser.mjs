@@ -166,10 +166,22 @@ try {
   release.resolve()
   assert.ok(disabled)
   await page.getByRole('button', { name: /刷\s*新/ }).waitFor()
+  const attempts = []
+  await page.route('**/cross-scene-objects?*', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    attempts.push(route.request().postDataJSON())
+    if (attempts.length > 1) return route.continue()
+    const committed = await route.fetch()
+    assert.ok(committed.ok())
+    await route.abort()
+  })
   await joint.click()
-  await page.getByText('已采用 3 · 未采用 0').waitFor()
+  await page.getByText('已采用 3 · 未采用 0').waitFor({ timeout: 6000 })
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[0], attempts[1])
   assert.ok(await button('确认采用').isDisabled())
   const both = await send(path + query)
+  assert.equal(both.revision, saved.revision + 1)
   assert.equal(both.contexts.group.objects.find(row => row.name === '小张').asset_id, 'costume-character')
   assert.equal(both.contexts.group.objects.find(row => row.name === '老李').asset_id, 'object-browser-character')
 } catch (error) {
