@@ -478,11 +478,14 @@
 .storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { min-width: 5em; text-align: end; }
 .storyboard-object-group > .storyboard-confirm-group {
   position: absolute;
-  inset-inline-end: 40px;
+  inset-inline-end: 4px;
   top: 16px;
   font-size: 12px;
   padding-inline: 4px;
   opacity: 0;
+}
+.storyboard-object-group:has(> .storyboard-move-trigger, > span > .storyboard-move-trigger) > .storyboard-confirm-group {
+  inset-inline-end: 40px;
 }
 .storyboard-object-group:has(> .storyboard-confirm-group):is(:hover, :focus-within) .storyboard-group-pending { visibility: hidden; }
 .storyboard-object-group:is(:hover, :focus-within) > .storyboard-confirm-group { opacity: 1; }

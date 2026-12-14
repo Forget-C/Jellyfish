@@ -2345,6 +2345,7 @@
   "已用作{{label}}": "Used for {{label}}",
   "范围已变化": "Scope changed",
   "重试确认": "Retry confirmation",
+  "去核对": "Review",
   "确认分组": "Confirm group",
   "确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。": "Confirm all {{count}} objects in this group as the same {{kind}}. Eligible objects will be preselected and take effect on adoption.",
   "已确认": "Confirmed",

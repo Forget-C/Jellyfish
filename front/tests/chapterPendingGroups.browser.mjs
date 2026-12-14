@@ -56,6 +56,8 @@ try {
   assert.equal(await all.count(), 0)
   const quick = button('确认分组')
   assert.equal(await quick.count(), 0)
+  await button('去核对').press('Enter', { timeout: 3000 })
+  assert.ok(!await checks.first().isChecked())
   await checks.first().check()
   await quick.focus({ timeout: 3000 })
   await page.getByText('确认本组 6 个对象属于同一人物，符合条件的对象将预选，正式采用后生效。').waitFor()
@@ -233,12 +235,40 @@ try {
   await other.getByRole('button', { name: '接管编辑' }).click()
   await button('接管编辑').waitFor()
   assert.equal(await nav.getByRole('button', { name: '确认分组', exact: true }).count(), 0)
+  await action('林2', '去核对').press('Enter')
+  assert.match(await nav.locator('[aria-current=true]').innerText(), /林2/)
+  assert.equal(await nav.getByRole('button', { name: '移动到分组' }).count(), 0)
+  assert.equal(await page.getByRole('checkbox', { disabled: false }).count(), 0)
   await other.getByText('待核对 8 组').waitFor()
   await other.locator('.storyboard-object-group').filter({ hasText: '林2' }).getByRole('button', { name: '确认分组' }).click()
   await other.getByText('待核对 7 组').waitFor()
   await button('核对未保存输入').click()
   await page.getByText(/未提交的称呼/).last().waitFor()
   assert.equal((await anotherReview()).revision, prior.revision + 2)
+  const third = crypto.randomUUID()
+  const shared = studio + '/chapters/review/storyboard-drafts/' + third
+  const initialized = await send(shared + query, { revision: 0, stage: 'configure',
+    scenes: [{ id: 'a', title: '共图', span: { start: 0, end: part.length } }],
+    source_version: createHash('sha256').update(part.repeat(2)).digest('hex') }, 'PUT')
+  await send(control, { group_members: names.slice(0, 2).map(name => ({
+    name, kind: 'character', excerpt: name + '。', asset_id: 'object-browser-character',
+  })) })
+  await send(shared + '/object-batch' + query, { revision: initialized.revision, request_id: crypto.randomUUID(),
+    targets: { a: null } })
+  const sharedReview = () => send(shared + '/cross-scene-objects' + query)
+  for (let i = 0; i < 80 && (await sharedReview()).items.length !== 2; i++) await delay(150)
+  const snapshot = await sharedReview()
+  assert.deepEqual(snapshot.items.map(row => row.reason_code), ['shared_image', 'shared_image'])
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=review&draft=' + third + '&step=configure')
+  await button('全场对象管理').click()
+  for (const name of ['林1', '林0']) {
+    await action(name, '去核对').click()
+    await page.getByRole('region', { name: '对象详情' }).getByRole('heading', { name: new RegExp(name) }).waitFor()
+    await button('分组操作').click()
+    await page.getByRole('menuitem', { name: '作为独立对象' }).waitFor()
+    await page.keyboard.press('Escape')
+  }
+  assert.deepEqual(await sharedReview(), snapshot)
   console.log(output)
 } finally {
   await cleanup()
