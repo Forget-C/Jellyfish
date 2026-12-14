@@ -173,12 +173,40 @@ try {
   release.resolve()
   assert.ok(disabled)
   await page.getByRole('button', { name: /刷\s*新/ }).waitFor()
+  // 选中项被筛选隐藏时，主图替换仍应定位到该成员，整批决定保留待修复。
+  const images = studio + '/entities/character/object-browser-character/images'
+  await send(images + '/' + (await send(images)).items[0].id, 'PATCH', { file_id: 'costume-image' })
+  const rejected = page.waitForResponse(response => response.url().includes('/cross-scene-objects?') &&
+    response.request().method() === 'POST')
   await joint.click()
-  await page.getByText('已采用 3 · 未采用 0').waitFor()
+  assert.equal((await rejected).status(), 409)
+  await li.and(page.locator(':focus')).waitFor({ timeout: 5000 })
+  assert.ok(await li.isChecked())
+  assert.ok(await joint.isDisabled())
+  const unchanged = await send(path + query)
+  assert.equal(unchanged.revision, saved.revision)
+  assert.deepEqual(unchanged.contexts, saved.contexts)
+  assert.deepEqual(unchanged.candidate_edits, staged)
+  await button('仅用文字').click()
+  assert.ok(await joint.isEnabled())
+  const attempts = []
+  await page.route('**/cross-scene-objects?*', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    attempts.push(route.request().postDataJSON())
+    if (attempts.length > 1) return route.continue()
+    const committed = await route.fetch()
+    assert.ok(committed.ok())
+    await route.abort()
+  })
+  await joint.click()
+  await page.getByText('已采用 3 · 未采用 0').waitFor({ timeout: 6000 })
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[0], attempts[1])
   assert.ok(await button('确认采用').isDisabled())
   const both = await send(path + query)
+  assert.equal(both.revision, saved.revision + 1)
   assert.equal(both.contexts.group.objects.find(row => row.name === '小张').asset_id, 'costume-character')
-  assert.equal(both.contexts.group.objects.find(row => row.name === '老李').asset_id, 'object-browser-character')
+  assert.equal(both.contexts.group.objects.find(row => row.name === '老李').asset_id, null)
 } catch (error) {
   console.error(await page.locator('body').innerText(), output)
   throw error

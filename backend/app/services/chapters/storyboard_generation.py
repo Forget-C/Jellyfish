@@ -18,7 +18,7 @@ from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
 from app.services.studio.file_usages import upsert_file_usage
-from app.models.studio import Chapter
+from app.models.studio import Chapter, Character, Prop, Scene
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
@@ -175,9 +175,20 @@ async def cross_scene_objects(db, project_id, chapter_id, draft_id):
 async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     """锁内核对所有候选，统一采用用户确认的跨场对象。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    # 原修订与全部决定共同标识请求，后续业务修订使回执过期。
+    receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
+    if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+        return await progress(db, row, project_id)
+    # 与主图替换和资源删除共用实体行锁，在读取参考快照前按固定顺序获取。
+    references = {choice.asset_id for choice in body.decisions.values() if choice.asset_id}
+    if references:
+        for model in (Character, Scene, Prop):
+            await db.execute(select(model.id).where(model.project_id == project_id, model.id.in_(references))
+                             .order_by(model.id).with_for_update())
     draft = read_draft(row)
     review = await storyboard_identity.overview(db, project_id, draft)
     storyboard_identity.adopt(row, draft, review, body)
+    row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)
 

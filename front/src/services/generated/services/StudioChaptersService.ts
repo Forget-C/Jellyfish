@@ -1307,7 +1307,7 @@ export class StudioChaptersService {
     }
     /**
      * Adopt Cross Scene Objects
-     * 只采用核对后的本批对象。
+     * 原子保存本批正式修改和采用决定。回执丢失时可按原修订和决定重试，后续修订会使回执失效。
      * @returns ApiResponse_DraftRead_ Successful Response
      * @throws ApiError
      */
