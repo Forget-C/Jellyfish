@@ -4,7 +4,7 @@ import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Modal, Radio, Input, Popconfirm, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -109,8 +109,9 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [scene, setScene] = useState('')
   const [pendingOnly, setPendingOnly] = useState(false)
   const [status, setStatus] = useState('')
-  const [sharing, setSharing] = useState(false)
-  const [shared, setShared] = useState<string>()
+  const [batch, setBatch] = useState<{
+    group: string; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
+  }>()
   const editing = useRef<CrossSceneItem[]>([])
   const [expired, setExpired] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -156,38 +157,35 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const chosen = items.filter(item => !item.read_only && !previous(item) && selected.includes(id(item)))
-  const changeReference = (keys: string[], value: string | null) => {
-    setAssets({ ...assets, ...Object.fromEntries(keys.map(key => [key, value])) })
-    setConflicts(current => current.filter(key => !keys.includes(key)))
-  }
   const reloadAssets = async () => {
     const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     return data?.assets ?? []
   }
-  // 单项参考不改变身份或采用选择。已采用对象保留本地修改，候选只暂存这一项。
-  const attach = async (item: CrossSceneItem, reference?: AssetSummary) => {
-    const key = id(item)
-    if (reference && (reference.kind !== item.candidate.kind || !reference.main_image_file_id)) return false
-    if (item.adopted) {
-      if (reference) setReview(current => current && { ...current,
-        assets: [...current.assets.filter(row => row.id !== reference.id), reference] })
-      changeReference([key], reference?.id ?? null)
-      return true
-    }
+  // 候选一次暂存成功后，才把已采用成员的本地修改交给正式保存。
+  const attach = async (rows: CrossSceneItem[], reference?: AssetSummary) => {
+    if (reference && (!reference.main_image_file_id || rows.some(row => row.candidate.kind !== reference.kind))) return false
+    const pendingRows = rows.filter(row => !row.adopted)
     setSaving(true)
     setError('')
     try {
-      const { data } = await candidates.save([[item, {
-        reference_changed: true, asset_id: reference?.id ?? null, image_file_id: reference?.main_image_file_id,
-      }]])
-      if (!data) return false
+      if (pendingRows.length) {
+        const { data } = await candidates.save(pendingRows.map(row => [row, {
+          reference_changed: true, asset_id: reference?.id ?? null, image_file_id: reference?.main_image_file_id,
+        }]))
+        if (!data) return false
+        onUpdate(data)
+      }
+      if (reference) setReview(current => current && { ...current,
+        assets: [...current.assets.filter(row => row.id !== reference.id), reference] })
       setAssets(current => {
         const next = { ...current }
-        delete next[key]
+        for (const row of rows) {
+          if (row.adopted) next[id(row)] = reference?.id ?? null
+          else delete next[id(row)]
+        }
         return next
       })
-      setConflicts(current => current.filter(value => value !== key))
-      onUpdate(data)
+      setConflicts(current => current.filter(value => !rows.some(row => id(row) === value)))
       return true
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
@@ -259,8 +257,17 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
   const duplicate = items.find(item => (item.adopted || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (other.adopted || additions.includes(other)) && story(other) === story(item)))
-  const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
-    .map(row => ({ value: row.id, label: row.name }))
+  const available = groupMembers.filter(row => !row.read_only && !previous(row) && story(row) === identity &&
+    !groupMembers.some(other => other !== row && row.scene_id === other.scene_id))
+  const reference = resource(batch?.reference)
+  const empty = available.filter(row => !asset(row))
+  const targetsForReference = !reference ? [] : available.filter(row =>
+    (batch?.scope === 'all' || (batch?.scope === 'empty' ? !asset(row) : batch?.checked.includes(id(row)))) &&
+    (asset(row) !== reference.id || imageConflict(row)))
+  const added = targetsForReference.filter(row => !asset(row)).length
+  useEffect(() => {
+    if (batch && batch.group !== current?.key) setBatch(undefined)
+  }, [batch, current?.key])
   const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
   const modified = items.filter(item => id(item) in stories && story(item) !== item.story_id ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || item.reason_code === 'image_changed'))
@@ -276,7 +283,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       setStories({})
       setAssets({})
     }
-    setSharing(false)
+    setBatch(undefined)
     setLink(undefined)
     setComparison(undefined)
   }, [browsing, retained, retain])
@@ -421,7 +428,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         setStories(remaining)
         setAssets(remaining)
         select(current => current.filter(key => !decisions[key]))
-        setShared(undefined)
         setComparison(undefined)
         onUpdate(data)
       }
@@ -440,16 +446,48 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       {!detail && !browsing && !comparing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
       <Space.Compact>
-        <Button type="primary" disabled={disabled || comparing || !!source || !!duplicate || submission.some(unresolved) || !submission.length}
+        <Button type="primary" disabled={disabled || !!batch || comparing || !!source || !!duplicate || submission.some(unresolved) || !submission.length}
           onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
         {adoptedChanges && !!additions.length && <StoryboardMenu menu={{ items: [
           { key: 'save', label: uiText("仅保存修改"), onClick: () => void save(edits, false) },
         ] }}>
           <Button type="primary" aria-label={uiText("保存选项")} icon={<DownOutlined />}
-            disabled={disabled || comparing || !!source || edits.some(unresolved)} />
+            disabled={disabled || !!batch || comparing || !!source || edits.some(unresolved)} />
         </StoryboardMenu>}
       </Space.Compact>
     </>, actions)}
+    {batch && current?.key === batch.group && <Modal open styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }} title={uiText("批量配置参考")}
+      okText={uiText("应用到 {{count}} 场", { count: targetsForReference.length })}
+      okButtonProps={{ disabled: disabled || !reference || !targetsForReference.length }}
+      confirmLoading={saving} onCancel={() => { if (!saving) setBatch(undefined) }}
+      onOk={async () => {
+        if (reference && await attach(targetsForReference, reference)) setBatch(undefined)
+      }}>
+      <Space direction="vertical" style={{ width: '100%' }}>
+        <Select aria-label={uiText("项目参考")} placeholder={uiText("项目参考")} style={{ width: '100%' }}
+          disabled={saving} value={batch.reference} onChange={value => setBatch({ ...batch, reference: value })}
+          options={review?.assets.filter(row => row.kind === current.kind && row.main_image_file_id)
+            .map(row => ({ value: row.id, label: row.name }))} />
+        <Radio.Group disabled={saving} value={batch.scope}
+          onChange={event => setBatch({ ...batch, scope: event.target.value })}>
+          {!!empty.length && empty.length < available.length && <Radio value="empty">{uiText("仅未配置参考的场次")}</Radio>}
+          <Radio value="all">{uiText("全部场次")}</Radio>
+          <Radio value="custom">{uiText("指定场次")}</Radio>
+        </Radio.Group>
+        {batch.scope === 'custom' && <Checkbox.Group disabled={saving} value={batch.checked}
+          options={available.map(row => ({ label: title(row), value: id(row) }))}
+          onChange={checked => setBatch({ ...batch, checked })} />}
+        <span>{uiText("新增 {{added}} · 替换 {{replaced}} · 暂不可处理 {{blocked}}", {
+          added, replaced: targetsForReference.length - added, blocked: groupMembers.length - available.length,
+        })}</span>
+        <details><summary>{uiText("场次明细")}</summary>
+          {groupMembers.filter(row => targetsForReference.includes(row) || !available.includes(row)).map(row =>
+            <div key={id(row)}><span>{title(row)}</span> · {uiText(!available.includes(row)
+              ? "暂不可处理" : asset(row) ? "替换" : "新增")}</div>)}
+        </details>
+        {error && <Alert type="error" message={error} />}
+      </Space>
+    </Modal>}
     {!detail && <><div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
         onChange={event => setSearch(event.target.value)} />
@@ -474,7 +512,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       <Space size={8}>
         {!blocked && !source && !comparison && comparable && comparable.length > 0 && current?.pending &&
           <Button disabled={disabled} onClick={() => {
-            setSharing(false)
             setComparison({ rows: comparable, checked: comparable.filter(row => !repeated(row)).map(id), staged: [], comparing: true })
           }}>{uiText("身份比对")}</Button>}
         {comparison && comparing && <>
@@ -490,7 +527,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             {uiText("返回调整")}</Button>
           <Button onClick={() => setComparison(undefined)}>{uiText("跳过参考")}</Button>
         </>}
-        {common && !blocked && !source && !comparison && <>
+        {common && !blocked && !source && !comparison &&
           <StoryboardMenu menu={{ items: [
             { key: 'link', label: uiText("关联为同一身份"), disabled: sameScene,
               onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), story(chosen[0])])) }) },
@@ -498,18 +535,13 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
               onClick: () => setStories({ ...stories, ...Object.fromEntries(chosen.map(item => [id(item), id(item)])) }) },
           ] }}>
             <Button disabled={blocked || expired || saving}>{uiText("身份操作")}</Button>
-          </StoryboardMenu>
-          <Popover trigger="click" open={sharing} onOpenChange={setSharing} content={<Space wrap>
-            <Select disabled={saving} aria-label={uiText("共享项目参考")} placeholder={uiText("共享项目参考")} value={shared}
-              style={{ width: 160 }} options={options(chosen[0])} onChange={setShared} />
-            <Button disabled={!shared || blocked || expired || saving} onClick={() => {
-              changeReference(chosen.map(id), shared!)
-              setSharing(false)
-            }}>{uiText("应用共享参考")}</Button>
-          </Space>}>
-            <Button disabled={blocked || expired || saving}>{uiText("共享参考")}</Button>
-          </Popover>
-        </>}
+          </StoryboardMenu>}
+        {identity && !blocked && !source && <Button disabled={disabled}
+          onClick={() => {
+            setError('')
+            setBatch({ group: current.key, checked: [],
+              scope: !empty.length ? 'custom' : empty.length === available.length ? 'all' : 'empty' })
+          }}>{uiText("批量配置参考")}</Button>}
       </Space>
     </div>
     </>}
@@ -631,7 +663,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         // 待核对项的临时选择只用于打开核对控件，不能覆盖草稿中的采用意愿。
         if (!item.adopted && !item.reason_code) candidates.select([item], () => checked)
         select(checked ? [...selected, value] : selected.filter(key => key !== value))
-        setShared(undefined)
       }
       const locked = saving || blocked || expired || item.read_only || !!old
       const description = candidate.description || (candidate.excerpt
@@ -693,10 +724,10 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
           {imageConflict(item) && <Button disabled={locked}
-            onClick={() => void attach(item)}>{uiText("仅用文字")}</Button>}
+            onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
           <ObjectResourceControls compact projectId={projectId} item={candidate} assets={review?.assets}
             assetId={asset(item)} expired={imageConflict(item)} disabled={locked}
-            reloadAssets={reloadAssets} onChoose={(_, reference) => attach(item, reference)} />
+            reloadAssets={reloadAssets} onChoose={(_, reference) => attach([item], reference)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
       </article>
     })}
