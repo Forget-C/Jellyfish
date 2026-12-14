@@ -187,6 +187,7 @@ try {
   assert.deepEqual((await send(review)).items, unmerged)
   await combine()
   await resplit()
+  await chooseMemberReference(page, '场景1 · 林医生', '换装参考')
   await selectObjectGroup(page, '男人')
   await chooseMemberReference(page, '场景3 · 小林', '已有角色')
   const selection = page.waitForResponse(response => response.url().includes('/candidate-edits'))
@@ -197,6 +198,26 @@ try {
   assert.equal(unrelated.image_file_id, 'object-browser-image')
   assert.ok(unrelated.selected && !unrelated.adopted)
   assert.deepEqual((await send(path + query)).story_names, initial.story_names)
+  const costume = studio + '/entities/character/costume-character/images'
+  const slot = costume + '/' + (await send(costume)).items[0].id
+  await send(slot, { file_id: 'object-browser-image' }, 'PATCH')
+  const prior = await send(path + query)
+  await button('保存选项').press('Enter')
+  await page.getByRole('menuitem', { name: '仅保存修改' }).press('Enter')
+  const affected = page.getByRole('article', { name: '场景1 · 林医生' })
+  await affected.getByRole('button', { name: '核对主图' }).waitFor({ timeout: 4000 })
+  assert.deepEqual(await send(path + query), prior)
+  assert.equal(await groups.filter({ hasText: '林主任' }).count(), 1)
+  await chooseMemberReference(page, '场景1 · 林医生', '已有角色')
+  await affected.getByRole('img', { name: '已有角色' }).waitFor()
+  let acknowledged
+  await page.route('**/cross-scene-objects?*', async route => {
+    if (route.request().method() !== 'POST' || acknowledged) return route.continue()
+    const saved = await route.fetch()
+    assert.ok(saved.ok(), await saved.text())
+    acknowledged = (await saved.json()).data
+    await route.abort('failed')
+  })
   await button('保存选项').press('Enter')
   await page.getByRole('menuitem', { name: '仅保存修改' }).press('Enter')
   await button('取消调整').waitFor({ state: 'hidden' })
@@ -207,6 +228,8 @@ try {
   assert.equal(await page.getByRole('article').count(), 2)
   const kept = moved[0].story_id
   const final = await send(path + query)
+  assert.equal(acknowledged.revision, prior.revision + 1)
+  assert.deepEqual(final, acknowledged)
   assert.equal(final.story_names[kept], '林大夫')
   assert.ok(!(story_id in final.story_names))
   const fresh = final.contexts.s0.objects[0].story_id
