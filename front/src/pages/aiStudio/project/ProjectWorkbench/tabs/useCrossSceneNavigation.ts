@@ -1,6 +1,6 @@
 import { Grid } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CrossSceneItem, CrossSceneOverview, DraftRead, StoryAdjustment } from '../../../../../services/generated'
+import type { CrossSceneItem, CrossSceneOverview, DraftRead } from '../../../../../services/generated'
 
 type Browse = {
   search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean; selectedOnly?: boolean
@@ -21,7 +21,7 @@ export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopt
 
 /** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
 export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
-  adjustment?: StoryAdjustment, stories: Record<string, string> = {}) {
+  names: Record<string, string> = {}, stories: Record<string, string> = {}) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
     confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
@@ -30,12 +30,10 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const { kind, id } = row.candidate
     const confirmed = row.adopted || linked.has(row.story_id) ||
       !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || !!updateSource(draft, row)
-    const moved = adjustment && (adjustment.member_ids.includes(id) || adjustment.target_id === row.story_id)
     const target = stories[id] ?? row.story_id ?? id
-    const name = moved ? adjustment?.name || row.candidate.name : (confirmed && draft.story_names?.[target]) || row.candidate.name
+    const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const story = moved ? adjustment?.target_id : target
-    const key = moved && !story ? 'split' : confirmed ? 'story:' + kind + ':' + story : 'name:' + label
+    const key = confirmed ? 'story:' + kind + ':' + target : 'name:' + label
     let group = groups.get(key)
     if (!group) {
       group = { key, kind, name, confirmed, members: [], pending: false, label }
@@ -55,7 +53,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
 
 type NavigationProps = {
   projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
-  focusId?: string; detail?: CrossSceneItem; adjustment?: StoryAdjustment; additions: CrossSceneItem[]
+  focusId?: string; detail?: CrossSceneItem; names: Record<string, string>; additions: CrossSceneItem[]
   stories: Record<string, string>
   needsReview: (item: CrossSceneItem) => boolean
   state: (item: CrossSceneItem) => string
@@ -64,7 +62,7 @@ type NavigationProps = {
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, adjustment, additions, stories, needsReview, state }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, names, additions, stories, needsReview, state }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
@@ -91,11 +89,11 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
   const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
+    && (!status || (status === '待核对' ? needsReview(item) : status === state(item))) && [item.candidate.name, names[stories[id(item)]] ?? draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
       .some(value => value && compareName(value).includes(compareName(search))))
   const matches = new Set(visible)
   const filtering = selectedOnly || !!(kind || scene || status || search.trim())
-  const allGroups = objectGroups(items, draft, needsReview, adjustment, stories)
+  const allGroups = objectGroups(items, draft, needsReview, names, stories)
   // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
   const filter = JSON.stringify([kind, scene, status, search, pendingOnly, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()

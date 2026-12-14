@@ -13,7 +13,7 @@ import { ObjectResourceControls, objectKinds } from '../../../directing/Storyboa
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type StoryAdjustment, type DraftRead } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -73,7 +73,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [link, setLink] = useState<{ source: CrossSceneItem; search: string; target?: string }>()
   const [comparison, setComparison] = useState<Record<string, boolean>>({})
   const [merge, setMerge] = useState<{ source: string; target?: string }>()
-  const [adjustment, setAdjustment] = useState<StoryAdjustment>()
+  const [names, setNames] = useState<Record<string, string>>({})
   const [splitting, setSplitting] = useState<string[]>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [failed, setFailed] = useState<string[]>([])
@@ -107,7 +107,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           setReplaced(true)
           setAssets(keep)
           setStories(keep)
-          setAdjustment(value => value?.member_ids.some(key => keys.has(key)) ? undefined : value)
+
         }
         setReview(data)
         if (!browsing) setAwaitingTakeover(false)
@@ -198,7 +198,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, pendingOnly, setPendingOnly,
     selectedOnly, setSelectedOnly, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
-  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, adjustment, additions, stories, needsReview, state })
+  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, detail, names, additions, stories, needsReview, state })
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
     !imageConflict(row) && !(id(row) in stories)
   const source = link && groupMembers.find(row => id(row) === id(link.source) &&
@@ -215,9 +215,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
   const checked = members.filter(row => eligible(row) && (comparison[comparisonKey(row)] ?? !repeated(row)))
   const repeatedScene = new Set(checked.map(row => row.scene_id)).size < checked.length
-  const adjusting = adjustment && groupMembers.some(row => adjustment.member_ids.includes(id(row)))
-  const identity = adjusting ? adjustment.target_id || 'split'
-    : !comparing && current?.confirmed ? story(current.members[0]) : undefined
+  const identity = !comparing && current?.confirmed ? story(current.members[0]) : undefined
   const validReference = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
     return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
@@ -337,12 +335,17 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setError(apiErrorMessage(cause))
     } finally { setSaving(false) }
   }
-  const adjusted = items.filter(row => adjustment?.member_ids.includes(id(row)))
-  const modified = items.filter(item => adjusted.includes(item) || id(item) in stories && story(item) !== item.story_id ||
+  const adjusted = items.filter(row => id(row) in stories && story(row) !== row.story_id)
+  const adjustment = adjusted.length > 0
+  const resetMembership = () => {
+    setStories({})
+    setNames({})
+  }
+  const modified = items.filter(item => adjusted.includes(item) ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
   const inputs = modified.map(item => ({ item, input: [
     name(item), item.candidate.description,
-    adjusted.includes(item) ? adjustment?.name : draft.story_names?.[story(item)] || items.find(row => id(row) === story(item))?.candidate.name,
+    names[story(item)] || draft.story_names?.[story(item)] || items.find(row => id(row) === story(item))?.candidate.name,
     resource(asset(item))?.name ?? uiText("纯文字"),
   ].filter(Boolean).join(' · ') }))
   useEffect(() => { editing.current = inputs }, [inputs])
@@ -353,8 +356,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setAwaitingTakeover(true)
     if (retained) {
       retain(retained)
-      setStories({})
-      setAdjustment(undefined)
+      resetMembership()
       setAssets({})
     }
     setNaming(undefined)
@@ -410,12 +412,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setMember(id(source))
     })
   }
-  const decide = async (together: boolean) => {
-    if (!comparing || disabled || !checked.length || (together && (repeatedScene || checked.length < 2))) return
-    await stage(checked, () => candidates.save(checked.map(row => [row, {
-      story_id: id(together ? checked[0] : row),
+  const decide = async (together: boolean, rows = checked) => {
+    if (disabled || !rows.length || (together && (repeatedScene || rows.length < 2))) return
+    await stage(rows, () => candidates.save(rows.map(row => [row, {
+      story_id: id(together ? rows[0] : row),
     }])), () => {
-      setMember(id(checked[0]))
+      setMember(id(rows[0]))
       setComparison({})
     })
   }
@@ -437,8 +439,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setNaming(undefined)
       return
     }
-    if (adjusting && adjustment) {
-      setAdjustment({ ...adjustment, name })
+    if (adjusted.some(row => story(row) === identity)) {
+      setNames(values => ({ ...values, [identity]: name }))
       setNaming(undefined)
       return
     }
@@ -463,7 +465,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
-    discard: () => { text.discard(); setStories({}); setAssets({}); setAdjustment(undefined); setFailedStage(undefined) },
+    discard: () => { text.discard(); resetMembership(); setAssets({}); setFailedStage(undefined) },
     save: () => save(edits, false),
     exitLabels: text.failed || failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
@@ -481,8 +483,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setError('')
     try {
       if (!await confirmImpact([...rows, ...adjusted.filter(row => row.adopted)].map(item => item.scene_id))) return false
+      // 连续合并、拆分和移动仅提交最终差异，不把途经的分组或未勾选候选纳入采用。
+      const group_changes = Object.fromEntries(adjusted.map(row => [id(row), { task_id: row.task_id, story_id: story(row) }]))
+      const group_names = Object.fromEntries(adjusted.map(story).filter(key => names[key]).map(key => [key, names[key]]))
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions, adjustment },
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions, group_changes, group_names },
       })
       const { data } = await submit().catch(async cause => {
         const rejected = cause instanceof ApiError && cause.status < 500
@@ -509,8 +514,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
         const remaining = <T,>(values: Record<string, T>) =>
           Object.fromEntries(Object.entries(values).filter(([key]) => !decisions[key]))
-        setAdjustment(undefined)
-        setStories(remaining)
+        resetMembership()
         setAssets(remaining)
         select(current => current.filter(key => !decisions[key]))
         setComparison({})
@@ -525,12 +529,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const combined = [...groupMembers, ...(destination?.members ?? [])]
   const conflict = destination && (current.kind !== destination.kind ? destination.members[0]
     : combined.find((item, i) => combined.slice(0, i).some(other => item.scene_id === other.scene_id)))
-  const unavailable = combined.find(row => row.read_only || previous(row) || id(row) in stories)
+  const unavailable = combined.find(row => row.read_only || previous(row))
   const adjust = async (rows: CrossSceneItem[], target?: typeof current, sourceGroup = current) => {
-    if (disabled || !sourceGroup?.confirmed || adjustment || !rows.length) return
+    if (disabled || !sourceGroup?.confirmed || !rows.length || rows.some(row => row.read_only || previous(row))) return
     const focus = target?.members[0] ?? rows[0]
     const change = { source_id: story(sourceGroup.members[0]), member_ids: rows.map(id), name: target?.name ?? focus.candidate.name,
-      target_id: target ? focus.story_id || id(focus) : undefined }
+      target_id: target ? story(focus) : undefined }
     const remaining = sourceGroup.members.find(row => !rows.includes(row))
     if (target ? conflict || unavailable : !remaining) return
     const locate = () => {
@@ -539,8 +543,17 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       setSplitting(undefined)
       if (!detail && sourceGroup === current) setMember(id(focus))
     }
-    if ((target ? combined : rows).some(row => row.adopted)) {
-      setAdjustment(change)
+    if ((target ? combined : rows).some(row => row.adopted || id(row) in stories)) {
+      const next = change.target_id ?? 'new:' + crypto.randomUUID()
+      setNames(values => ({ ...values, [next]: change.name }))
+      setStories(values => {
+        const changed = { ...values }
+        for (const row of rows) {
+          if (row.story_id === next) delete changed[id(row)]
+          else changed[id(row)] = next
+        }
+        return changed
+      })
       locate()
     } else {
       await stage(rows, () => StudioChaptersService.adoptCrossSceneObjects({
@@ -549,7 +562,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       }), locate)
     }
   }
-  const canAdjust = !blocked && !comparing && !adjustment && identity
+  const canAdjust = !blocked && !comparing && identity
   const canSplit = canAdjust && groupMembers.length > 1
   const compareGroup = (group: typeof current) => <section>
     <strong>{group.name} · {uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}</strong>
@@ -618,7 +631,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (mobile || blocked || previous(item) || item.read_only) return null
     return <CandidateMove item={item} group={group} groups={allGroups} icon={kindIcons[group.kind]}
       name={name} scenes={draft.scenes} disabled={saving || awaitingTakeover || !!failedStage || review?.revision !== draft.revision ||
-        !!adjustment || !!source || !!splitting}
+        !!source || !!splitting}
       separate={group.confirmed ? group.members.length > 1 ? () => void adjust([item], undefined, group) : undefined
         : () => void stage([item], () => candidates.save([[item, { story_id: id(item) }]]), () => setComparison({}))}
       locate={clear} move={target => {
@@ -654,6 +667,13 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           const open = expanded.includes(group.key)
+          const rows = group === current ? checked : group.members.filter(eligible)
+          const actions = group.confirmed ? [
+            { key: 'rename', label: uiText("修改故事身份名称") },
+            ...(allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)
+              ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
+            ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
+          ] : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
           return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
           {!mobile && group.members.length > 1 && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
@@ -682,6 +702,23 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
             </span>
           </Button>
+          {group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
+            items: actions,
+            onClick: ({ key }) => switchMember(() => {
+              const first = group.members[0]
+              closeDetail(id(first))
+              setMember(id(first))
+              setSwitching(false)
+              setLink(undefined)
+              setSplitting(key === 'split' ? [] : undefined)
+              if (key === 'merge') setMerge({ source: group.key })
+              if (key === 'rename') setNaming({ id: story(first)!, value: group.name })
+              if (key === 'separate') void decide(false, rows)
+            }),
+          }}>
+            <Button type="text" className="storyboard-move-trigger" disabled={disabled}
+              aria-label={group.name + ' · ' + uiText("分组操作")} icon={<MoreOutlined aria-hidden />} />
+          </StoryboardMenu>}
           {group.members.length === 1 && moveButton(group.members[0], group)}
           {!mobile && open && group.members.length > 1 && group.members.map(item => {
             const reference = resource(asset(item))
@@ -956,7 +993,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           onClick={() => void adjust(groupMembers.filter(row => splitting.includes(id(row))))}>{uiText("拆分为新组")}</Button>
         <Button onClick={() => setSplitting(undefined)}>{uiText("取消拆分")}</Button>
       </>}
-      {adjustment && <Button disabled={saving} onClick={() => setAdjustment(undefined)}>{uiText("取消调整")}</Button>}
+      {adjustment && <Button disabled={saving} onClick={resetMembership}>{uiText("取消调整")}</Button>}
     </Space>}
     {identity && !blocked && !source && !splitting && groupMembers.length > 1 &&
       (groupReferences.length ? <StoryboardMenu menu={{ items: [
@@ -999,7 +1036,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const heading = sceneHeading(item)
       return <article key={value} onFocusCapture={() => setMember(value)} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
-          {canSplit && splitting ? <Checkbox disabled={locked || value in stories}
+          {canSplit && splitting ? <Checkbox disabled={locked}
             aria-label={uiText("拆分{{name}}", { name: name(item) })} checked={splitting.includes(value)}
             onChange={event => setSplitting(event.target.checked ? [...splitting, value] : splitting.filter(key => key !== value))} />
             : comparing ? <Checkbox disabled={locked || !eligible(item)}
@@ -1015,7 +1052,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <Button type="text" icon={<LinkOutlined />} aria-label={uiText("关联已有对象")} title={uiText("关联已有对象")}
               disabled={disabled} onClick={() => setLink({ source: item, search: '' })} />}
           {!blocked && !old && <StoryboardMenu menu={{ items: [
-            canSplit && !splitting ? { key: 'move', label: uiText("移出此组"), disabled: value in stories,
+            canSplit && !splitting ? { key: 'move', label: uiText("移出此组"), disabled: locked,
               onClick: () => void adjust([item]) } : null,
             item.adopted ? { key: 'identity', label: uiText(selectedHere ? "退出身份操作" : "加入身份操作"),
               onClick: () => toggle(!selectedHere) } : null,

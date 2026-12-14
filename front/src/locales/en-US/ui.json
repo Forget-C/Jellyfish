@@ -5493,6 +5493,7 @@
   "同一场次不能重复采用同一故事身份": "An identity may only appear once in a scene",
   "请先核对{{name}}": "Review {{name}} first",
   "移出此组": "Remove from this group",
+  "分组操作": "Group actions",
   "选择拆分成员": "Select members to split",
   "拆分为新组": "Split into a new group",
   "拆分{{name}}": "Split {{name}}",

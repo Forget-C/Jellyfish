@@ -807,6 +807,25 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert final['contexts']['b'] == committed['contexts']['b']
             assert (await move(new, {first: moves[first]})).status_code == 409
             assert await read() == final
+
+            # 同一轮拆出两个不同类型的新分组并命名，不能混入旧窗口或同修订的其他命名。
+            async def regroup(window, label):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=window, json={
+                    'revision': final['revision'], 'decisions': {},
+                    'group_changes': {first: {'task_id': batch, 'story_id': 'new:actor'},
+                                      second: {'task_id': batch, 'story_id': 'new:prop'}},
+                    'group_names': {'new:actor': label, 'new:prop': label + '道具'}})
+
+            old_result, left, right = await asyncio.gather(regroup(old, '旧窗口'), regroup(new, '小雨'), regroup(new, '阿雨'))
+            assert old_result.status_code == 409
+            assert sorted([left.status_code, right.status_code]) == [200, 409]
+            latest = await read()
+            label = '小雨' if left.is_success else '阿雨'
+            targets = {obj['id']: obj['story_id'] for obj in latest['contexts']['a']['objects']}
+            assert latest['story_names'][targets[first]] == label
+            assert latest['story_names'][targets[second]] == label + '道具'
+            assert latest['contexts']['b'] == final['contexts']['b']
+            assert latest['candidate_edits'] == final['candidate_edits']
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

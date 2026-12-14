@@ -162,10 +162,25 @@ try {
     assert.deepEqual((await send(path + query)).story_names, initial.story_names)
   }
   await combine()
+  const resplit = async () => {
+    await button('林大夫 · 分组操作').click({ timeout: 3000 })
+    await page.getByRole('menuitem', { name: '选择拆分成员' }).click()
+    await page.getByLabel('拆分场景0 · 男人').check()
+    await page.getByLabel('拆分场景1 · 林医生').check()
+    await button('拆分为新组').click()
+    await button('修改故事身份名称').click()
+    const field = page.getByRole('textbox', { name: '故事身份名称' })
+    await field.fill('林主任')
+    await field.press('Enter')
+    await groups.filter({ hasText: '林主任' }).waitFor()
+    assert.deepEqual((await send(path + query)).story_names, initial.story_names)
+  }
+  await resplit()
   await button('取消调整').click()
   await page.reload()
   assert.deepEqual((await send(review)).items, unmerged)
   await combine()
+  await resplit()
   await selectObjectGroup(page, '男人')
   await chooseMemberReference(page, '场景3 · 小林', '已有角色')
   const selection = page.waitForResponse(response => response.url().includes('/candidate-edits'))
@@ -181,14 +196,20 @@ try {
   await button('取消调整').waitFor({ state: 'hidden' })
   await page.reload()
   await selectObjectGroup(page, '林大夫')
-  assert.equal(await page.getByRole('article').count(), 3)
+  assert.equal(await page.getByRole('article').count(), 1)
+  await selectObjectGroup(page, '林主任')
+  assert.equal(await page.getByRole('article').count(), 2)
   const kept = moved[0].story_id
   const final = await send(path + query)
   assert.equal(final.story_names[kept], '林大夫')
   assert.ok(!(story_id in final.story_names))
-  assert.deepEqual(final.contexts, initial.contexts)
-  assert.deepEqual((await send(review)).items, staged.map(row =>
-    row.story_id === story_id ? { ...row, story_id: kept } : row))
+  const fresh = final.contexts.s0.objects[0].story_id
+  assert.equal(final.story_names[fresh], '林主任')
+  assert.deepEqual(final.contexts.s0.objects, [{ ...initial.contexts.s0.objects[0], story_id: fresh }])
+  assert.deepEqual((await send(review)).items, staged.map(row => {
+    if (row.story_id !== story_id && row.story_id !== kept) return row
+    return { ...row, story_id: row.scene_id === 's2' ? kept : fresh }
+  }))
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error

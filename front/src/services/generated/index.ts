@@ -458,6 +458,7 @@ export type { MediaRange } from './models/MediaRange';
 export type { MediaReference } from './models/MediaReference';
 export type { MediaReferenceRead } from './models/MediaReferenceRead';
 export type { MediaTaskReceipt } from './models/MediaTaskReceipt';
+export type { MemberChange } from './models/MemberChange';
 export type { MissingPromptRequirement } from './models/MissingPromptRequirement';
 export type { ModelCapabilityProfile_Input } from './models/ModelCapabilityProfile_Input';
 export type { ModelCapabilityProfile_Output } from './models/ModelCapabilityProfile_Output';

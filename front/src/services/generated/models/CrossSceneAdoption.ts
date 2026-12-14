@@ -8,4 +8,6 @@ export type CrossSceneAdoption = {
     safe_only?: boolean;
     decisions: Record<string, any>;
     adjustment?: (StoryAdjustment | null);
+    group_changes?: Record<string, any>;
+    group_names?: Record<string, any>;
 };

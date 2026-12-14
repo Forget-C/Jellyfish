@@ -37,11 +37,18 @@ class StoryAdjustment(Contract):
     name: Text | None = Field(default=None, max_length=255)
 
 
+class MemberChange(Contract):
+    task_id: Identity | None
+    story_id: Identity
+
+
 class CrossSceneAdoption(Contract):
     revision: int
     safe_only: bool = False
     decisions: dict[Identity, CrossSceneDecision]
     adjustment: StoryAdjustment | None = None
+    group_changes: dict[Identity, MemberChange] = Field(default_factory=dict)
+    group_names: dict[Identity, Text] = Field(default_factory=dict)
 
 
 class CrossSceneItem(Contract):
@@ -219,16 +226,74 @@ def _adjust(row, draft, review, change, decisions):
     return affected
 
 
+def _apply_membership(row, draft, items, body, decisions):
+    """仅按原归属和最终归属核对同场冲突。新分组的临时标识只在这次请求内有效。"""
+    changes = body.group_changes
+    targets = {change.story_id for change in changes.values()}
+    if (body.adjustment or body.safe_only or not changes.keys() <= items.keys()
+            or not body.group_names.keys() <= targets):
+        raise HTTPException(409, '请重新核对身份成员')
+    existing = storyboard_candidates.story_ids(items.values())
+    fresh = {key: uuid4().hex for key in targets if key.startswith('new:')}
+    if not fresh.keys() <= body.group_names.keys():
+        raise HTTPException(422, '请填写新分组名称')
+    used = set()
+    kinds = {}
+    removed = set()
+    edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
+    affected = set()
+    for key, item in items.items():
+        change = changes.get(key)
+        kind = item.candidate.kind
+        story = item.story_id
+        if change:
+            target = change.story_id
+            if (item.read_only or change.task_id != item.task_id or not story
+                    or (target not in fresh and (kind, target) not in existing)):
+                raise HTTPException(409, '请重新核对身份成员')
+            if key in decisions:
+                if decisions[key].story_id != target:
+                    raise HTTPException(409, '请重新核对身份成员')
+                decisions[key] = decisions[key].model_copy(update={'story_id': fresh.get(target, target)})
+            removed.add(story)
+            story = fresh.get(target, target)
+            context = draft.contexts.get(item.scene_id)
+            member = next((obj for obj in context.objects if obj.id == key), None) if context else None
+            if member:
+                if (member.story_id or key) != story:
+                    member.story_id = story if story != key else None
+                    affected.add(item.scene_id)
+            else:
+                batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
+                batch['items'].setdefault(key, {})['story_id'] = story
+            item.story_id = story
+        if story:
+            slot = (item.scene_id, story)
+            if slot in used or kinds.setdefault(story, kind) != kind:
+                raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+            used.add(slot)
+    for key in removed - kinds.keys():
+        draft.story_names.pop(key, None)
+    for key, name in body.group_names.items():
+        if len(name.strip()) > 255:
+            raise HTTPException(422, '请核对分组名称')
+        draft.story_names[fresh.get(key, key)] = name.strip()
+    row.candidate_edits = edits
+    return affected
+
+
 def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
     decisions = dict(body.decisions)
-    if not decisions and not body.adjustment:
+    if not decisions and not body.adjustment and not body.group_changes:
         raise HTTPException(422, '请选择要保存的对象')
     items = {item.candidate.id: item for item in review.items}
     if row.revision != body.revision or not decisions.keys() <= items.keys():
         raise HTTPException(409, '对象已变化，请重新核对')
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     affected = _adjust(row, draft, review, body.adjustment, decisions) if body.adjustment else set()
+    if body.group_changes or body.group_names:
+        affected = _apply_membership(row, draft, items, body, decisions)
     identities = storyboard_candidates.story_ids(review.items)
     identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
     names = dict(draft.story_names)
