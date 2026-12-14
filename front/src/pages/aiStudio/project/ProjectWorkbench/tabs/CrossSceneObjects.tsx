@@ -866,7 +866,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           const image = compact && photo(only)
           const feedback = confirmations.find(entry => entry.state === 'failed'
             ? entry.groupKey === group.key : entry.key === comparisonKey(group.members[0]))
-          const quick = !mobile && !blocked && !browsing && canConfirm(group)
+          const quick = !blocked && !browsing && canConfirm(group)
           const confirmationFailed = feedback?.state === 'failed'
           const hint = uiText("确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。",
             { count: group.members.length, kind: uiText(objectKinds[group.kind]) })
@@ -909,13 +909,16 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
                 : group.pending && <small className="storyboard-group-pending">{confirmationFailed ? feedback.error === uiText("范围已变化") ? feedback.error : uiText("暂存失败") : uiText("待核对")}</small>}
             </span>
           </Button>
-          {quick && (!feedback || confirmationFailed) && <Tooltip title={confirmationFailed ? feedback.error + ' · ' + hint : hint} trigger={['hover', 'focus']}>
+          {!mobile && group.pending && (!feedback || confirmationFailed) && <Tooltip
+            title={!quick ? group.name : confirmationFailed ? feedback.error + ' · ' + hint : hint} trigger={['hover', 'focus']}>
             <Button type="link" size="small" className="storyboard-confirm-group"
-              disabled={!!failedStage || awaitingTakeover || (saving && !queued) || !!text.failed || !!text.invalid.length}
+              disabled={quick ? !!failedStage || awaitingTakeover || (saving && !queued) || !!text.failed || !!text.invalid.length
+                : saving || !!splitting}
               onClick={event => {
+                if (!quick) return openReviewGroup(group)
                 event.currentTarget.closest<HTMLElement>('.storyboard-object-group')?.focus({ preventScroll: true })
                 enqueue(group)
-              }}>{uiText(confirmationFailed ? "重试确认" : "确认分组")}</Button>
+              }}>{uiText(!quick ? "去核对" : confirmationFailed ? "重试确认" : "确认分组")}</Button>
           </Tooltip>}
           {!mobile && group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
             items: actions,
