@@ -55,7 +55,7 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
         if (stale) return
         setReview(data)
         select(data.items.filter(row => !row.read_only && !row.adopted &&
-          (row.selected ?? (!row.reason_code && row.story_id))).map(row => row.candidate.id))
+          !row.reason_code && row.story_id && row.selected !== false).map(row => row.candidate.id))
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
@@ -236,7 +236,8 @@ export function CrossSceneObjects({ blocked, browsing, retain, projectId, chapte
         <Checkbox id={'identity-' + value} disabled={saving || blocked || expired || item.read_only || !!old} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={chosen.includes(item)}
           onChange={event => {
             const checked = event.target.checked
-            if (!item.adopted) candidates.select([item], () => checked)
+            // 待核对项的临时选择只用于打开核对控件，不能覆盖草稿中的采用意愿。
+            if (!item.adopted && !item.reason_code) candidates.select([item], () => checked)
             select(checked ? [...selected, value] : selected.filter(key => key !== value))
             setShared(undefined)
           }} />
