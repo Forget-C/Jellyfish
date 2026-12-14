@@ -79,7 +79,7 @@ try {
   await chun.check()
   await chooseMemberReference(page, '场景0 · 小春', '已有角色')
   await chun.uncheck()
-  const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+  const search = page.getByRole('textbox', { name: '搜索对象' })
   await search.fill('阿玉')
   const other = await device()
   await other.goto(page.url())

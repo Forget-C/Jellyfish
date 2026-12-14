@@ -99,7 +99,7 @@ try {
     await page.getByLabel(label, { exact: true }).click()
     await page.getByText(option, { exact: true }).last().click()
   }
-  const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+  const search = page.getByRole('textbox', { name: '搜索对象' })
   await search.fill('小张')
   await choose('全部类型', '人物')
   await choose('所属场次', 'c组')
@@ -113,7 +113,7 @@ try {
   await choose('所属场次', 'a组')
   await page.getByText('待核对 1/1 组').waitFor({ timeout: 3500 })
   assert.equal(await page.getByRole('article').count(), 6)
-  await button('清除筛选').click()
+  await button('重置筛选').click()
   await page.getByText('待核对 1 组').waitFor()
   const count = n => page.getByText(n + ' 个对象待核对', { exact: true }).waitFor({ timeout: 3500 })
   await count(2)
@@ -210,7 +210,7 @@ try {
   await next.click()
   assert.match(await nav.locator('button[aria-current=true]').innerText(), /林1/)
   assert.equal(await nav.locator('button[aria-current]').count(), 2)
-  await button('清除筛选').click()
+  await button('重置筛选').click()
   await page.getByText('待核对 9 组').waitFor()
   // 真实服务器完成确认后丢失响应。客户端应重读已生效决定，不能重复提交。
   const anotherReview = () => send(another + '/cross-scene-objects' + query)
