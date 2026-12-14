@@ -1,3 +1,4 @@
+import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, DeleteOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
@@ -110,8 +111,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [placement, setPlacement] = useState<{ source: string; moved: string }>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [expanded, setExpanded] = useState<string[]>([])
-  const [preview, setPreview] = useState<CrossSceneItem>()
-  const previewTrigger = useRef<HTMLButtonElement>()
   const [failed, setFailed] = useState<string[]>([])
   const [member, setMember] = useState(focusId)
   const [conflicts, setConflicts] = useState<string[]>([])
@@ -251,8 +250,12 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     : !comparing && current?.confirmed ? current.members[0].story_id || id(current.members[0]) : undefined
   const photo = (item: CrossSceneItem) => {
     const reference = resource(asset(item))
-    return reference?.main_image_file_id && !imageConflict(item) ? reference : undefined
+    return reference?.main_image_file_id && !imageConflict(item) && !failed.includes(reference.main_image_file_id) ? reference : undefined
   }
+  const sceneHeading = (item: CrossSceneItem) => uiText("第 {{index}} 场 · {{title}}", {
+    index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
+  })
+  const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
   const illustrated = members.some(photo)
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const additions = chosen.filter(item => !item.adopted)
@@ -514,13 +517,15 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     setDetail(undefined)
     setMember(key)
   }
-  const locateMember = (item: CrossSceneItem) => {
+  const locateMember = (item: CrossSceneItem, navigate = false) => {
     const key = id(item)
     const locate = () => {
-      setLink(undefined)
-      setComparison(undefined)
-      if (detail) closeDetail(key)
-      else setMember(key)
+      if (navigate) {
+        setLink(undefined)
+        setComparison(undefined)
+        if (detail) closeDetail(key)
+        else setMember(key)
+      }
       requestAnimationFrame(() => {
         const card = document.getElementById('cross-object-' + key)
         card?.focus({ preventScroll: true })
@@ -532,12 +537,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     if (detail) leave(locate)
     else locate()
   }
-  const enlarged = preview && photo(preview)
   return <>
-    <Modal afterClose={() => previewTrigger.current?.focus()} open={!!enlarged} footer={null} title={preview && name(preview)} onCancel={() => setPreview(undefined)}>
-      {enlarged && <img style={{ width: '100%', maxHeight: '70dvh', objectFit: 'contain' }} alt={enlarged.name}
-        src={buildFileDownloadUrl(enlarged.main_image_file_id!)} />}
-    </Modal>
+    {gallery}
     {actions && createPortal(<>
       {!detail && !browsing && !comparing && !!modified.length &&
         <Button disabled={saving || blocked || !!duplicate || !canStage} onClick={() => void stage()}>{uiText("暂存修改")}</Button>}
@@ -694,18 +695,18 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             </span>
           </Button>
           {open && group.members.length > 1 && group.members.map(item => {
-            const reference = photo(item)
+            const reference = resource(asset(item))
             const file = reference?.main_image_file_id
             const broken = imageConflict(item) || !!file && failed.includes(file)
             const index = draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
-                onClick={event => { previewTrigger.current = event.currentTarget; setPreview(item) }}>
+                onClick={event => openPreview(group.members, item, event.currentTarget)}>
                 <img src={buildFileDownloadUrl(file)} alt={reference.name} width={32} height={32}
                   onError={() => setFailed(current => [...current, file])} />
               </button> : <span title={uiText(broken ? "图片加载失败" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
               <Button type="text" disabled={saving} title={title(item)} aria-label={uiText("定位{{name}}", { name: name(item) })}
-                onClick={() => locateMember(item)}>
+                onClick={() => locateMember(item, true)}>
                 <span>
                   <strong>{item.candidate.name}</strong>
                   <small>{uiText("第 {{index}} 场", { index })} · {uiText(!group.confirmed && group.pending ? "待核对" : state(item))}</small>
@@ -772,7 +773,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         <Button disabled={disabled || !link.target} onClick={() => link.target && void associate(link.target)}>{uiText("加入已有对象")}</Button>
       </Space>
     </section>}
-    {current && identity && <Space wrap>
+    {current && <div className="storyboard-summary-heading">
+    {!identity ? <strong title={current.name}>{current.name}</strong> : <Space wrap>
       {naming?.id === identity ? <>
         <Input autoFocus aria-label={uiText("故事身份名称")} value={naming.value} maxLength={255} disabled={disabled}
           onChange={event => setNaming({ id: identity, value: event.target.value })}
@@ -790,7 +792,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           </StoryboardMenu>
         </span>
       </> : <>
-        <strong>{current.name}</strong>
+        <strong title={current.name}>{current.name}</strong>
         {!browsing && <Button type="text" icon={<EditOutlined />} disabled={disabled} aria-label={uiText("修改故事身份名称")}
           onClick={() => setNaming({ id: identity, value: current.name })} />}
       </>}
@@ -805,6 +807,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       </>}
       {adjustment && <Button disabled={saving} onClick={() => setAdjustment(undefined)}>{uiText("取消调整")}</Button>}
     </Space>}
+    <StoryboardReferenceSummary members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
+    </div>}
     {!!items.length && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
     {members.map(item => {
@@ -823,9 +827,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       const locked = saving || blocked || expired || item.read_only || !!old
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
-      const heading = uiText("第 {{index}} 场 · {{title}}", {
-        index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
-      })
+      const heading = sceneHeading(item)
       return <article key={value} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
           {canSplit && splitting ? <Checkbox disabled={locked || value in stories}
@@ -860,8 +862,11 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
           </StoryboardMenu>}
         </header>
         <div className="storyboard-member-body">
-          {reference ? <Image width={100} height={100} alt={reference.name} style={{ objectFit: 'contain' }}
-            src={buildFileDownloadUrl(reference.main_image_file_id!)} /> : illustrated ?
+          {reference ? <button type="button" className="storyboard-gallery-trigger"
+            onClick={event => openPreview(members, item, event.currentTarget)}>
+            <img width={100} height={100} alt={reference.name} src={buildFileDownloadUrl(reference.main_image_file_id!)}
+              onError={() => setFailed(current => [...current, reference.main_image_file_id!])} />
+          </button> : illustrated ?
             <span className="storyboard-member-placeholder" aria-label={uiText("暂无参考图")}><Icon /></span> : <Icon />}
           <div>
             <strong title={candidate.name}>{candidate.name}</strong>
