@@ -57,12 +57,18 @@ type Props = {
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, browsing, retain, initialNotes, destination, readingDraft, onScene }: Props) {
   const uiText = useUiText()
   const chapterScene = useRef<string>()
-  const [fullSource, setFullSource] = useState(false)
+  const readingKey = 'storyboard-reading:' + draft.id
+  const [mode] = useState(() => {
+    try { return localStorage.getItem(readingKey) } catch { return null }
+  })
+  const [fullSource, setFullSource] = useState(mode === 'chapter')
   const [target, setTarget] = useState(progress ? undefined : destination.current)
-  const [reading, setReading] = useState(target ? /^(notes|edit-note|supplement)-/.test(target) : !!initialNotes)
+  const [reading, setReading] = useState(target ? /^(notes|edit-note|supplement)-/.test(target) : !focusId && (!!initialNotes || !!mode))
   useLayoutEffect(() => {
     if (!progress) readingDraft.current = reading ? draft.id : undefined
-  }, [progress, draft.id, reading, readingDraft])
+    if (progress || cross || focusId) return
+    try { localStorage.setItem(readingKey, reading ? fullSource ? 'chapter' : 'scene' : '') } catch { /* 本次浏览仍可切换。 */ }
+  }, [progress, draft.id, reading, readingDraft, readingKey, fullSource, cross, focusId])
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [submitting, setBusy] = useState(false)
@@ -87,7 +93,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const lastCard = useRef<CardPosition>()
   const addedCard = useRef<string>()
   const selected = draft.scenes.filter(scene => scene.selected !== false)
-  const [firstScene] = useState(selected[0]?.id)
+  const sceneKey = 'storyboard-scene:' + draft.id
+  const [firstScene] = useState(() => {
+    try {
+      const saved = localStorage.getItem(sceneKey)
+      if (saved && !target && !focusId && draft.scenes.some(row => row.id === saved)) return saved
+    } catch { /* 使用首个勾选场次。 */ }
+    return selected[0]?.id
+  })
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const returnToCard = useRef<HTMLElement | null>()
   useLayoutEffect(() => {
@@ -194,6 +207,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       discard_candidate_scenes: loss(ids).ids,
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
   }))
+  useLayoutEffect(() => {
+    if (progress || cross || !configured) return
+    try { localStorage.setItem(sceneKey, configured.id) } catch { /* 不影响切场。 */ }
+  }, [progress, cross, configured?.id, sceneKey])
   const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
   const basis = run ?? (current && draft.comparison_evidence?.[current.scene.id])
