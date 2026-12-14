@@ -81,6 +81,7 @@ def save(row, draft, review, body: CandidateSave):
                    for key, patch in batch.items.items() if key in items and patch.story_id == key)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     changed = False
+    reassigned = {}
     for scene, batch in body.changes.items():
         target = edits.setdefault(scene, {'task_id': batch.task_id, 'items': {}})['items']
         for key, patch in batch.items.items():
@@ -95,6 +96,8 @@ def save(row, draft, review, body: CandidateSave):
             kind = item.candidate.kind
             if patch.story_id and patch.story_id != key and (kind, patch.story_id) not in stories:
                 raise HTTPException(409, '请重新核对本场对象的故事身份')
+            if 'story_id' in patch.model_fields_set:
+                reassigned[key] = patch.story_id
             if patch.reference_changed and patch.asset_id and (
                     not patch.image_file_id or images.get((kind, patch.asset_id)) != patch.image_file_id):
                 raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')
@@ -106,6 +109,17 @@ def save(row, draft, review, body: CandidateSave):
                                asset_id=patch.asset_id if patch.reference_changed else None,
                                image_file_id=patch.image_file_id if patch.reference_changed else None)
             changed = True
+    # 用整批暂存后的身份核对同场冲突，允许同批次先移出再加入。
+    if reassigned:
+        occupied = {(item.scene_id, item.candidate.kind, item.story_id) for key, item in items.items()
+                    if key not in reassigned and item.story_id}
+        for key, story in reassigned.items():
+            if not story:
+                continue
+            slot = (items[key].scene_id, items[key].candidate.kind, story)
+            if slot in occupied:
+                raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+            occupied.add(slot)
     row.candidate_edits = edits
     if changed:
         # 首次确认按原文顺序取名，之后本场称呼变化不改写故事身份名称。

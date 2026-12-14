@@ -108,7 +108,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context = SceneContext(**previous.model_dump(include={'note', 'model_id', 'model_name', 'individual_model', 'batch_model'}))
         await adopt_objects(db, project_id, draft, edit, context)
     elif edit.scope == 'object':
-        if edit.object_action not in ('adopt', 'refresh', 'keep', 'add') or set(edit.choices) != {edit.object_id}:
+        if edit.object_action not in ('adopt', 'refresh', 'keep', 'add', 'discard') or set(edit.choices) != {edit.object_id}:
             raise HTTPException(422, '请只提交当前对象的参考选择')
         context = previous.model_copy(deep=True)
         await adopt_objects(db, project_id, draft, edit, context)

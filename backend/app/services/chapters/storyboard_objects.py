@@ -298,7 +298,12 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 or options.status in ('queued', 'running')):
             raise HTTPException(409, '请刷新并核对最新对象候选')
         if edit.object_action == 'discard':
-            record_adoption(context, options.candidate_task_id, [], {})
+            if edit.scope == 'object':
+                if edit.object_id in objects or not any(item.id == edit.object_id for item in options.candidates):
+                    raise HTTPException(409, '请刷新并核对最新对象候选')
+                record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
+            else:
+                record_adoption(context, options.candidate_task_id, [], {})
             return
         candidates = {item.id: item for item in options.candidates}
         record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
