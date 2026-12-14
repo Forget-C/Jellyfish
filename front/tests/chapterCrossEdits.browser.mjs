@@ -1,3 +1,4 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -30,6 +31,7 @@ try {
   await button('提取所选（1 场）').click()
   await page.getByRole('article', { name: '老李 · 待采用' }).waitFor()
   await button('全场对象管理').click()
+  await selectObjectGroup(page, '老李')
   const li = page.getByLabel('选择甲组 · 老李')
   const reference = page.getByLabel('甲组 · 老李的本场参考')
   await reference.click()
@@ -80,11 +82,13 @@ try {
   await li.uncheck()
   assert.ok((await deselected).ok())
   await page.reload()
+  await selectObjectGroup(page, '老李')
   await li.waitFor()
   assert.ok(!await li.isChecked())
   await li.check()
   await page.getByRole('article', { name: '甲组 · 老李' }).getByRole('img', { name: '已有角色' }).waitFor()
   assert.deepEqual((await send(path + query)).contexts.group.objects, state.contexts.group.objects)
+  await selectObjectGroup(page, '小张')
   await page.getByLabel('选择甲组 · 小张').check()
   await page.getByLabel('甲组 · 小张的本场参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()
@@ -100,11 +104,12 @@ try {
   page.on('request', request => {
     if (request.method() !== 'GET' && request.url().includes('/storyboard-drafts/') && !request.url().includes('/editor')) writes.push(request.url())
   })
-  assert.ok(await li.isDisabled())
   await search.fill('老李')
+  assert.ok(await li.isDisabled())
   assert.equal(await page.getByRole('article').count(), 1)
   await button('返回').click()
   await button('全场对象管理').click()
+  await selectObjectGroup(page, '老李')
   await li.waitFor()
   assert.ok(await li.isDisabled())
   await search.fill('小张')

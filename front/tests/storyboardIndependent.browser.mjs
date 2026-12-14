@@ -22,6 +22,80 @@ try {
   const chapters = studio + '/chapters'
   await send(chapters, { id: 'independent', project_id: 'canvas-project', index: 0, title: '身份', raw_text: text })
   const button = name => page.getByRole('button', { name, exact: true })
+  {
+    const id = crypto.randomUUID()
+    const path = chapters + '/grouping/storyboard-drafts/' + id
+    const query = '?project_id=canvas-project'
+    const parts = ['甲组。Ａｌｅｘ１。Alex2。林医生。', '乙组。alex1。医生。', '甲组。ALEX1。男医生。']
+    const text = parts.join('')
+    let end = 0
+    await send(chapters, { id: 'grouping', project_id: 'canvas-project', index: 1, title: '分组', raw_text: text })
+    const draft = await send(path + query, { revision: 0, stage: 'configure',
+      scenes: parts.map((part, i) => ({ id: 's' + i, title: '场景' + i,
+        span: { start: end, end: end += part.length } })),
+      source_version: createHash('sha256').update(text).digest('hex') }, 'PUT')
+    await send(path + '/object-batch' + query, { revision: draft.revision, request_id: crypto.randomUUID(),
+      targets: { s0: null, s1: null, s2: null } })
+    const review = path + '/cross-scene-objects' + query
+    let before
+    for (let i = 0; i < 80; i++) {
+      before = await send(review)
+      if (before.items.length === 7) break
+      await delay(150)
+    }
+    assert.equal(before.items.length, 7)
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + id + '&step=configure')
+    await button('全场对象管理').click()
+    const groups = page.getByRole('navigation', { name: '对象分组' })
+    await page.getByText('已采用 0 · 未采用 7').waitFor()
+    assert.equal(await groups.getByRole('button').count(), 5)
+    const first = groups.getByRole('button').first()
+    assert.match(await first.innerText(), /Ａｌｅｘ１/)
+    assert.match(await first.innerText(), /3 场/)
+    assert.match(await first.innerText(), /待核对/)
+    assert.equal(await first.getAttribute('aria-current'), 'true')
+    assert.equal(await groups.getByRole('img').count(), 0)
+    const frame = await groups.boundingBox()
+    assert.ok(frame.width >= 288 && frame.width <= 320)
+    const cards = page.getByRole('article')
+    assert.equal((await cards.first().boundingBox()).x - frame.x - frame.width, 16)
+    assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+      ['场景0 · Ａｌｅｘ１', '场景1 · alex1', '场景2 · ALEX1'])
+    await groups.getByRole('button', { name: /男医生/ }).click()
+    assert.equal(await cards.count(), 1)
+    await page.getByRole('article', { name: '场景2 · 男医生' }).waitFor()
+    assert.deepEqual(await send(review), before)
+    await button('关闭').click()
+    await groups.waitFor({ state: 'hidden' })
+
+    const manualId = crypto.randomUUID()
+    const manual = chapters + '/grouping/storyboard-drafts/' + manualId
+    let saved = await send(manual + query, { revision: 0, stage: 'configure', scenes: draft.scenes,
+      source_version: draft.source_version }, 'PUT')
+    for (const [scene, kind] of [['s0', 'prop'], ['s0', 'character'], ['s1', 'character'], ['s2', 'scene']]) {
+      const key = crypto.randomUUID()
+      const portrait = kind === 'character'
+      saved = await send(manual + '/context' + query, { revision: saved.revision, scene_id: scene, scope: 'object',
+        object_id: key, object_action: 'add', object_name: '阿青', object_kind: kind,
+        choices: { [key]: portrait ? 'object-browser-character' : null },
+        expected_images: portrait ? { [key]: 'object-browser-image' } : {} }, 'PUT')
+    }
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + manualId + '&step=configure')
+    await button('全场对象管理').click()
+    await page.getByText('已采用 4 · 未采用 0').waitFor()
+    assert.equal(await groups.getByRole('button').count(), 4)
+    assert.equal(await groups.getByRole('img').count(), 0)
+    const names = await groups.getByRole('button').allInnerTexts()
+    assert.match(names[0], /人物.*首见第 1 场/)
+    assert.match(names[1], /人物.*首见第 2 场/)
+    assert.match(names[2], /场所/)
+    assert.match(names[3], /道具/)
+    assert.ok(names.every(name => name.includes('已确认身份') && !name.includes('待核对')))
+    await groups.getByRole('button').nth(1).click()
+    await page.getByRole('article', { name: '场景1 · 阿青' }).waitFor()
+    assert.equal(await cards.count(), 1)
+    await button('关闭').click()
+  }
   for (const mode of ['本场选择', '本场详情', '全场', '放弃首场']) {
     const id = crypto.randomUUID()
     const path = chapters + '/independent/storyboard-drafts/' + id

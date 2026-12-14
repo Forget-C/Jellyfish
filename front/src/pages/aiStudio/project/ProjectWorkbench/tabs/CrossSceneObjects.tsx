@@ -1,3 +1,4 @@
+import { EnvironmentOutlined, InboxOutlined, UserOutlined } from '@ant-design/icons'
 import { createPortal } from 'react-dom'
 import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
@@ -20,6 +21,38 @@ type Props = {
   actions: HTMLDivElement | null; onUpdate: (draft: DraftRead) => void
 }
 
+const kindIcons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
+const kindOrder = Object.keys(kindIcons)
+const compareName = (name: string) => name.trim().replace(/　/g, ' ').replace(/[\uFF01-\uFFEF]+/g, value => value.normalize('NFKC'))
+  .replace(/[A-Z]/g, value => value.toLowerCase())
+
+/** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
+function objectGroups(items: CrossSceneItem[], draft: DraftRead) {
+  const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
+  const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
+    confirmed: boolean; members: CrossSceneItem[]; pending: boolean; label: string }>()
+  const labels = new Map<string, number>()
+  for (const row of items) {
+    const { kind, name, id } = row.candidate
+    const confirmed = row.adopted || linked.has(row.story_id) ||
+      !!draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id || row.reason_code === 'updated'
+    const label = kind + ':' + compareName(name)
+    const key = confirmed ? 'story:' + kind + ':' + (row.story_id || id) : 'name:' + label
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, kind, name, confirmed, members: [], pending: false, label }
+      groups.set(key, group)
+      labels.set(label, (labels.get(label) ?? 0) + 1)
+    }
+    group.members.push(row)
+    group.pending ||= !!row.reason_code || (!confirmed && group.members.length > 1)
+  }
+  return [...groups.values()].map(group => ({ ...group,
+    count: new Set(group.members.map(item => item.scene_id)).size,
+    first: labels.get(group.label)! > 1 ? draft.scenes.findIndex(scene => scene.id === group.members[0].scene_id) + 1 : 0,
+  })).sort((a, b) => Number(b.pending) - Number(a.pending) || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind))
+}
+
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
 export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
@@ -28,6 +61,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
   const [assets, setAssets] = useState<Record<string, string | null>>({})
+  const [member, setMember] = useState(focusId)
   const [search, setSearch] = useState('')
   const [kind, setKind] = useState('')
   const [scene, setScene] = useState('')
@@ -83,14 +117,21 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     ? !(id(item) in assets) : !(id(item) in stories))
   const state = (item: CrossSceneItem) => item.adopted ? '已采用' : unresolved(item) || previous(item) ? '待核对' : '待采用'
   const visible = items.filter(item => (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || status === state(item)) && item.candidate.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-  const hidden = chosen.filter(item => !visible.includes(item))
+    && (!status || status === state(item)) && compareName(item.candidate.name).includes(compareName(search)))
+  const matches = new Set(visible)
+  const groups = objectGroups(items, draft).filter(group => group.members.some(row => matches.has(row)))
+  const current = groups.find(group => group.members.some(item => id(item) === member)) ?? groups[0]
+  const shown = new Set(groups.flatMap(group => group.members))
+  const hidden = chosen.filter(item => !shown.has(item))
   const clear = (target?: string) => {
     setSearch('')
     setKind('')
     setScene('')
     setStatus('')
-    if (target) requestAnimationFrame(() => document.getElementById('identity-' + target)?.focus())
+    if (target) {
+      setMember(target)
+      requestAnimationFrame(() => document.getElementById('identity-' + target)?.focus())
+    }
   }
   const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
   const allSafe = ready.length === chosen.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
@@ -225,6 +266,26 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         </>}
       </Space>
     </div>
+    <div className="storyboard-progress">
+      <nav className="storyboard-groups" aria-label={uiText("对象分组")}>
+        {groups.map(group => {
+          const Icon = kindIcons[group.kind]
+          return <Button type="text" key={group.key} aria-current={group === current}
+            onClick={() => setMember(id(group.members[0]))}>
+            <Icon aria-hidden />
+            <span>
+              <strong title={group.name}>{group.name}</strong>
+              <small>{uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}
+                {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
+              </small>
+            </span>
+            <span>
+              {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
+              <small>{uiText(group.confirmed ? "已确认身份" : "名称分组")}</small>
+            </span>
+          </Button>
+        })}
+      </nav>
     <WorkspaceScrollPanel className="storyboard-cross-scene">
     {adoptedChanges && <Alert type="info" message={uiText("已采用对象有未提交修改，不能暂存。")} />}
     {expired && <Alert type="warning" message={uiText("对象批次已变化，请核对旧输入后返回。")} />}
@@ -236,7 +297,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
     {!!items.length && !visible.length && <Empty description={uiText("没有匹配的对象")} />}
-    {visible.sort((a, b) => Number(!!b.reason_code) - Number(!!a.reason_code) || Number(a.adopted) - Number(b.adopted)).map(item => {
+    {current?.members.map(item => {
       const value = id(item)
       const old = previous(item)
       const reference = resource(asset(item))
@@ -290,5 +351,6 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
       })}</div>
     </Modal>
     </WorkspaceScrollPanel>
+    </div>
   </>
 }

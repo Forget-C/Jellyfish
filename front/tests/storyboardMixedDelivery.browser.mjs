@@ -1,3 +1,4 @@
+import { selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -77,6 +78,7 @@ try {
   await page.getByLabel('场景0 · 阿玉的本场参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()
   const chun = page.getByLabel('选择场景0 · 小春')
+  await selectObjectGroup(page, '小春')
   await chun.check()
   await page.getByLabel('场景0 · 小春的本场参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()
@@ -96,6 +98,7 @@ try {
   await other.close()
   await page.reload()
   await search.fill('')
+  await selectObjectGroup(page, '小春')
   await page.getByRole('article', { name: '场景0 · 小春' }).getByRole('img', { name: '已有角色' }).waitFor()
   await button('返回').click()
   await button('查看场次 · 场景0').click()

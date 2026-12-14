@@ -1,4 +1,4 @@
-import { objectMenu, reviewReferences } from './storyboardObjectMenu.mjs'
+import { objectMenu, reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -1792,6 +1792,7 @@ try {
     await page.getByText('已选 0/3', { exact: true }).waitFor()
     await button('全场对象管理').click()
     await page.getByText('已采用 40 · 未采用 10', { exact: true }).waitFor()
+    await selectObjectGroup(page, '同名00')
     await page.getByLabel('选择乙组 · 同名00').check()
     await page.getByLabel('乙组 · 同名00的本场参考').waitFor()
     await button('返回').click()

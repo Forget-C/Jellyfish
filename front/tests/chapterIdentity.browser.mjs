@@ -1,4 +1,4 @@
-import { objectMenu, reviewReferences } from './storyboardObjectMenu.mjs'
+import { objectMenu, reviewReferences, selectObjectGroup } from './storyboardObjectMenu.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -389,6 +389,7 @@ try {
   const crossReview = groupPath + '/cross-scene-objects' + query
   const remaining = async () => (await request(crossReview)).items.filter(item => !item.adopted).map(item => item.candidate.name)
   assert.deepEqual(await remaining(), ['甲成员02', '甲成员03', '甲成员04'])
+  await selectObjectGroup(page, '甲成员02')
   await check('选择合影 · 甲成员02').check()
   await button('确认采用（1）').click()
   await button('确认采用').click()
@@ -408,6 +409,7 @@ try {
   assert.deepEqual(await remaining(), ['甲成员04'])
   await button('分镜配置').click()
   await button('全场对象管理').click()
+  await selectObjectGroup(page, '甲成员04')
   await check('选择合影 · 甲成员04').check()
   const beforeCancel = await readGroup()
   await button('确认采用（1）').click()
@@ -504,10 +506,12 @@ try {
   assert.ok(await button('确认采用（1）').isDisabled())
   await check('选择丁组 · 甲成员07').uncheck()
   const visitor = check('选择丁组 · 游客')
+  await selectObjectGroup(page, '游客')
   await visitor.check()
   assert.ok(await button('确认采用（1）').isDisabled())
   await button('返回').click()
   await button('全场对象管理').click()
+  await selectObjectGroup(page, '游客')
   await visitor.waitFor()
   assert.ok(!await visitor.isChecked())
   await button('返回').click()
