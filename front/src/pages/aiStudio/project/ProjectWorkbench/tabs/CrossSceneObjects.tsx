@@ -8,7 +8,7 @@ import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Badge, Modal, Tooltip, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -442,14 +442,29 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
-  const decide = async (together: boolean, rows = checked) => {
-    if (disabled || !rows.length || (together && (repeatedScene || rows.length < 2))) return
-    await stage(rows, () => candidates.save(rows.map(row => [row, {
+  const [confirmation, setConfirmation] = useState<{ key: string; saved: boolean }>()
+  useEffect(() => {
+    if (!confirmation?.saved) return
+    const timer = setTimeout(() => setConfirmation(undefined), 1500)
+    return () => clearTimeout(timer)
+  }, [confirmation])
+  const decide = async (together: boolean, rows = checked, quick = false) => {
+    if (disabled || !rows.length || !rows.every(eligible) ||
+      (together && (new Set(rows.map(row => row.scene_id)).size !== rows.length || rows.length < 2))) return
+    const key = comparisonKey(rows[0])
+    if (quick) setConfirmation({ key, saved: false })
+    const saved = await stage(rows, () => candidates.save(rows.map(row => [row, {
       story_id: id(together ? rows[0] : row),
     }])), () => {
-      setMember(id(rows[0]))
-      setComparison({})
+      if (!quick) setMember(id(rows[0]))
+      setComparison(current => {
+        const next = { ...current }
+        for (const row of rows) delete next[comparisonKey(row)]
+        return next
+      })
+      if (quick) setConfirmation({ key, saved: true })
     })
+    if (quick && !saved) setConfirmation(undefined)
   }
   const label = additions.length
     ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
@@ -809,6 +824,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)) : group.pending && rows.length ? [{ key: 'separate', label: uiText("分别保留") }] : []
           const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
           const image = compact && photo(only)
+          const feedback = confirmation?.key === comparisonKey(group.members[0]) ? confirmation : undefined
+          const quick = !mobile && !blocked && !browsing && !group.confirmed && group.pending && group.members.length > 1 &&
+            group.count === group.members.length && group.members.every(row => eligible(row) &&
+              comparison[comparisonKey(row)] !== false && !text.problem(row))
+          const hint = uiText("确认本组 {{count}} 个对象属于同一{{kind}}，符合条件的对象将预选，正式采用后生效。",
+            { count: group.members.length, kind: uiText(objectKinds[group.kind]) })
           return <div key={group.key} className="storyboard-object-group" data-active={group === current}>
           {!compact && <Button type="text" className="storyboard-group-toggle"
             aria-expanded={open} aria-label={uiText(open ? "收起成员" : "展开成员")}
@@ -845,9 +866,14 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
               {group.members.some(text.problem) && <small>{uiText("待修正")}</small>}
               {group.members.some(row => modified.includes(row) || failedStage?.keys.includes(id(row))) && <small>● {uiText("未保存修改")}</small>}
               {group === outside && <small>{uiText("筛选外")}</small>}
-              {group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
+              {feedback ? <small role="status">{feedback.saved ? '✓ ' + uiText("已确认") : uiText("正在暂存")}</small>
+                : group.pending && <small className="storyboard-group-pending">{uiText("待核对")}</small>}
             </span>
           </Button>
+          {quick && !feedback && <Tooltip title={hint} trigger={['hover', 'focus']}>
+            <Button type="link" size="small" className="storyboard-confirm-group" disabled={disabled}
+              onClick={() => void decide(true, group.members, true)}>{uiText("确认分组")}</Button>
+          </Tooltip>}
           {!mobile && group.members.length > 1 && !!actions.length && !blocked && <StoryboardMenu menu={{
             items: actions,
             onClick: ({ key }) => switchMember(() => {

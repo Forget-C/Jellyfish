@@ -470,6 +470,21 @@
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-groups strong { font-size: 13px; font-weight: 500; }
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
+.storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { min-width: 5em; text-align: end; }
+.storyboard-object-group > .storyboard-confirm-group {
+  position: absolute;
+  inset-inline-end: 40px;
+  top: 16px;
+  font-size: 12px;
+  padding-inline: 4px;
+  opacity: 0;
+}
+.storyboard-object-group:has(> .storyboard-confirm-group):is(:hover, :focus-within) .storyboard-group-pending { visibility: hidden; }
+.storyboard-object-group:is(:hover, :focus-within) > .storyboard-confirm-group { opacity: 1; }
+@media (hover: none) {
+  .storyboard-object-group:has(> .storyboard-confirm-group) .storyboard-group-pending { visibility: hidden; }
+  .storyboard-object-group > .storyboard-confirm-group { opacity: 1; }
+}
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
   .storyboard-object-group { padding-left: 0; }
