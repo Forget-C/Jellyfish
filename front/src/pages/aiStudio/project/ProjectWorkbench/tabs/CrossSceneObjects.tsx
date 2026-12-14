@@ -202,14 +202,15 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     return data?.assets ?? []
   }
-  const [failedStage, setFailedStage] = useState<{ retry: () => Promise<boolean>; keys: string[] }>()
+  const [failedStage, setFailedStage] = useState<{ retry: () => Promise<boolean>; keys: string[]; referenceMember?: string }>()
   const [staging, setStaging] = useState<'pending' | 'saved'>()
   useEffect(() => {
     if (staging !== 'saved') return
     const timer = setTimeout(() => setStaging(undefined), 2000)
     return () => clearTimeout(timer)
   }, [staging])
-  const stage = async (rows: CrossSceneItem[], write: () => Promise<{ data?: DraftRead | null }>, done?: () => void): Promise<boolean> => {
+  const stage = async (rows: CrossSceneItem[], write: () => Promise<{ data?: DraftRead | null }>,
+    done?: () => void, referenceMember?: string): Promise<boolean> => {
     setFailedStage(undefined)
     setSaving(true)
     setStaging('pending')
@@ -223,7 +224,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       return true
     } catch (cause) {
       setStaging(undefined)
-      setFailedStage({ retry: () => stage(rows, write, done), keys: rows.map(id) })
+      setFailedStage({ retry: () => stage(rows, write, done, referenceMember), keys: rows.map(id), referenceMember })
       setError(apiErrorMessage(cause))
       return false
     } finally { setSaving(false) }
@@ -247,7 +248,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     }
     if (pendingRows.length) return stage(rows, () => candidates.save(pendingRows.map(row => [row, {
       reference_changed: true, asset_id: reference?.id ?? null, image_file_id: reference?.main_image_file_id,
-    }])), apply)
+    }])), apply, rows.length === 1 ? id(rows[0]) : undefined)
     apply()
     return true
   }
@@ -1033,7 +1034,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       const sameName = !current?.confirmed && repeated(item)
       const selectedHere = chosen.includes(item)
       const toggle = (checked: boolean) => setAdoption([item], checked)
-      const locked = disabled || item.read_only || !!old
+      const readOnly = unavailableDraft || item.read_only || !!old
+      const locked = readOnly || !!failedStage
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
       const heading = sceneHeading(item)
@@ -1114,7 +1116,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           {changed && <Button disabled={locked}
             onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
           <ObjectResourceControls compact groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
-            assetId={asset(item)} expired={changed} disabled={locked}
+            assetId={asset(item)} expired={changed}
+            disabled={readOnly || (!!failedStage && failedStage.referenceMember !== value)}
             reloadAssets={reloadAssets} onChoose={(_, reference) => attach([item], reference)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
       </article>
