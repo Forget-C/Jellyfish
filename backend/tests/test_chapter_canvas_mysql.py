@@ -334,6 +334,13 @@ async def test_storyboard_first_delivery(monkeypatch):
                     assert pending['verifying_delivery']
                     pending = (await client.get(path, params=query)).json()['data']
                     assert pending['delivering'] and not pending['delivered']
+                    late = await client.post(path + '/cross-scene-objects', params=query, json={
+                        'revision': pending['revision'], 'decisions': {key: {
+                            'task_id': item['task_id'], 'story_id': key}}})
+                    assert late.status_code == 409
+                    locked = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    assert locked['revision'] == pending['revision']
+                    assert locked['contexts'] == pending['contexts']
                     assert (await stage(accepted['revision'], '交付后迟到')).status_code == 409
                     assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
                     assert (await client.post(target, params=query, json=accepted)).status_code == 409
