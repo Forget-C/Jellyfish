@@ -336,6 +336,10 @@ class ControlledModel:
             control['group_waiting'] = False
             if text == control.get('fail_object_text'):
                 raise RuntimeError('controlled object extraction failure')
+            if text == '甲组。小张进门。小张点头。小张离开。':
+                return SimpleNamespace(content=json.dumps({'objects': [
+                    {'kind': 'character', 'name': '小张', 'excerpt': excerpt, 'description': outfit}
+                    for excerpt, outfit in [('小张进门。', '红衣'), ('小张点头。', '蓝衣'), ('小张离开。', '黑衣')]]}))
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': control.get('group_description') or text[0] + '组服装'}

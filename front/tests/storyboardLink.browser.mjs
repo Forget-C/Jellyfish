@@ -33,7 +33,7 @@ try {
     const data = await send(url + '/context' + query, { revision: draft.revision, scene_id: 's0', scope: 'object',
       object_id: key, object_action: 'add', object_name: '林舟', object_kind: kind,
       choices: { [key]: null }, expected_images: {} }, 'PUT')
-    return { key, revision: data.revision }
+    return { key: data.contexts.s0.objects[0].id, revision: data.revision }
   }
   const foreign = await manual(chapters + '/link/storyboard-drafts/' + crypto.randomUUID(), 'character')
   const prop = await manual(path, 'prop')
