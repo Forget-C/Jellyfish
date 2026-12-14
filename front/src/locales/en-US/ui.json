@@ -1,4 +1,7 @@
 {
+  "第 {{index}} 场": "Scene {{index}}",
+  "展开成员": "Expand members",
+  "收起成员": "Collapse members",
   "核对更新": "Review update",
   "本场同名": "Same name in this scene",
   "本场已有{{name}}，不能重复关联": "{{name}} already belongs to this identity in this scene",

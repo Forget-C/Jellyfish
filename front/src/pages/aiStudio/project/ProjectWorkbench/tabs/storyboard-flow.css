@@ -418,7 +418,7 @@
 .storyboard-range-items .ant-btn-link { flex: none; padding-inline: 4px; }
 
 .storyboard-groups { overflow-y: auto; min-height: 0; }
-.storyboard-groups .ant-btn {
+.storyboard-groups .ant-btn[aria-current] {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
@@ -431,12 +431,39 @@
 }
 .storyboard-groups .ant-btn[aria-current=true] { background: var(--app-selected, #e4edfb); color: var(--app-accent, #245fc5); }
 .storyboard-groups .anticon { width: 36px; height: 36px; justify-content: center; font-size: 18px; }
-.storyboard-groups > .ant-btn > span { min-width: 0; }
+.storyboard-object-group { position: relative; padding-left: 28px; }
+.storyboard-groups .storyboard-group-toggle {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  width: 28px;
+  height: 36px;
+}
+.storyboard-groups .storyboard-group-toggle .anticon { width: 16px; font-size: 12px; }
+.storyboard-groups .ant-btn > span { min-width: 0; }
+.storyboard-group-child { display: flex; align-items: center; gap: 8px; height: 52px; padding-left: 16px; }
+.storyboard-group-child > :first-child {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background: var(--app-selected, #e4edfb);
+  border-radius: 4px;
+}
+.storyboard-group-child img { object-fit: contain; cursor: zoom-in; }
+.storyboard-group-child .anticon { width: 32px; height: 32px; }
+.storyboard-group-child .ant-btn { flex: 1; min-width: 0; height: 52px; padding: 0; text-align: start; justify-content: flex-start; }
+.storyboard-groups .storyboard-group-child strong { font-weight: 400; }
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
-.storyboard-groups strong { font-weight: 500; }
+.storyboard-groups strong { font-size: 13px; font-weight: 500; }
 .storyboard-groups small { font-size: 12px; color: var(--app-text-secondary); }
 .storyboard-groups .storyboard-group-pending { color: var(--app-warning, #995100); }
 @media (max-width: 767px) {
+  .storyboard-object-group { padding-left: 0; }
+  .storyboard-groups :is(.storyboard-group-toggle, .storyboard-group-child) { display: none; }
   .storyboard-groups { max-height: min(112px, 16dvh); }
 }
 .storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }

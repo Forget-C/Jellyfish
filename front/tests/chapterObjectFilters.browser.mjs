@@ -158,7 +158,7 @@ try {
   const submit = globalButton('确认采用（18）')
   await submit.waitFor()
   const top = (await submit.boundingBox()).y
-  const groups = cross.getByRole('navigation', { name: '对象分组' }).getByRole('button')
+  const groups = cross.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
   assert.equal(await groups.count(), 20)
   assert.equal(await cross.getByRole('article').count(), 1)
   await groups.last().scrollIntoViewIfNeeded()
