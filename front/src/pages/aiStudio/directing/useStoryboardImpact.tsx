@@ -12,14 +12,18 @@ export function useStoryboardImpact(draft: DraftRead) {
     const direct: string[] = []
     const dependent: string[] = []
     const retained: string[] = []
+    const revoked: string[] = []
+    const selected = new Set(draft.scenes.filter(scene => scene.selected).map(scene => scene.id))
     for (const scene of draft.scenes) {
-      const linked = scene.predecessor_id && affected.has(scene.predecessor_id)
+      const linked = scene.predecessor_id && affected.has(scene.predecessor_id) &&
+        (selected.has(scene.predecessor_id) || !scene.continuity_text)
       if (linked) affected.add(scene.id)
       const selectionLinked = scene.predecessor_id && toggled.has(scene.predecessor_id)
       if (selectionLinked) toggled.add(scene.id)
-      const revoke = toggled.has(scene.id) && draft.waiting_scene_ids?.includes(scene.id)
-      if (!draft.retained_scene_ids?.includes(scene.id) && !draft.waiting_scene_ids?.includes(scene.id)) continue
-      const group = changed.includes(scene.id) || (revoke && !selectionLinked) ? direct : linked || revoke ? dependent : retained
+      const revoke = draft.waiting_scene_ids?.includes(scene.id) && (affected.has(scene.id) || toggled.has(scene.id))
+      if (revoke) revoked.push(scene.title)
+      if (!draft.retained_scene_ids?.includes(scene.id) && !revoke) continue
+      const group = changed.includes(scene.id) || (revoke && !linked && !selectionLinked) ? direct : linked || revoke ? dependent : retained
       group.push(scene.title)
     }
     if (!direct.length && !dependent.length && !loss && !cleared.length) return true
@@ -32,8 +36,9 @@ export function useStoryboardImpact(draft: DraftRead) {
         {(!!direct.length || !!dependent.length) && <>
           <p>{uiText("直接影响")} · {direct.join('、') || uiText("无")}</p>
           <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>
+          {!!revoked.length && <p>{uiText("撤销等待授权")} · {revoked.join('、')}</p>}
           <p>{uiText("保留成果")} · {retained.join('、') || uiText("无")}</p>
-          <p>{uiText("变更场次的旧成果仅供对照，等待授权会撤销。确认后不会自动重跑。")}</p>
+          <p>{uiText("变更场次的旧成果仅供对照。确认后不会自动重跑。")}</p>
         </>}
       </>,
     }))
