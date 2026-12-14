@@ -758,7 +758,21 @@
 }
 .storyboard-reference-main small { font-size: 12px; }
 .storyboard-reference-description { font-size: 12px; line-height: 18px; display: -webkit-box; margin-block: 4px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.storyboard-object-detail { display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.storyboard-object-detail { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.storyboard-member-fields { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 540px) {
+  .storyboard-member-fields { grid-template-columns: minmax(0, 1fr) clamp(180px, 30%, 220px); }
+}
+.storyboard-member-text, .storyboard-member-reference { display: flex; flex-direction: column; min-width: 0; gap: 8px; }
+.storyboard-member-reference .storyboard-resource-actions { width: 144px; }
+.storyboard-member-reference .storyboard-resource-actions .ant-btn { padding-inline: 6px; }
+.storyboard-reference-empty { display: grid; min-height: 144px; place-items: center; background: var(--app-selected, #e4edfb); border-radius: 6px; }
+.storyboard-reference-reuse { display: flex; gap: 4px; }
+.storyboard-reference-reuse:has([aria-expanded=true]) { flex-direction: column; }
+.storyboard-reference-reuse .ant-btn { min-width: 0; height: 40px; padding: 2px 6px; }
+.storyboard-reference-reuse .ant-btn[aria-expanded] { flex: none; }
+.storyboard-reference-reuse .ant-btn span { overflow: hidden; text-overflow: ellipsis; }
+.storyboard-reference-reuse img { object-fit: contain; }
 .storyboard-object-detail > header {
   position: sticky;
   top: 0;

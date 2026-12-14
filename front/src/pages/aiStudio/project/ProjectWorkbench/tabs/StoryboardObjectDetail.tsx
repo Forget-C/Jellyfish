@@ -1,6 +1,6 @@
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Image, Input, Radio, Select, Space } from 'antd'
+import { Alert, Button, Image, Input, Modal, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -16,6 +16,7 @@ import type { ReferenceTarget } from './StoryboardReferences'
 type Props = {
   candidateText?: CandidateTextEditor
   groupHeading?: { name: string; scene: string; single?: boolean; actions?: React.ReactNode
+    references: { resource: AssetSummary; scenes: string[] }[]
     attach: (asset?: AssetSummary) => Promise<boolean> }
   target: ReferenceTarget
   projectId: string
@@ -178,6 +179,10 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
       description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
+  const [showAll, setShowAll] = useState(false)
+  const [preview, setPreview] = useState<string>()
+  const references = groupHeading?.references.filter(row => row.resource.id !== assetId) ?? []
+  const inspecting = references.find(row => row.resource.id === preview)
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")} onFocusCapture={event => {
     if (event.target.matches('input,textarea')) lastField.current = event.target
   }}>
@@ -199,6 +204,8 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
         onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
       </>}
     </header>
+    <div className="storyboard-member-fields">
+    <div className="storyboard-member-text">
     <Space wrap>
       {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
@@ -230,22 +237,45 @@ export function StoryboardObjectDetail({ candidateText, groupHeading, target, dr
           candidateText?.change({ name, description: event.target.value })
         }} />
     </label>
+    </div>
+    <section className="storyboard-member-reference" aria-label={uiText("项目参考")}>
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
     {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
     {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
-    {image && <Image width={100} height={100} style={{ objectFit: 'contain' }}
-      src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
+    {image ? <Image width="100%" height={144} style={{ objectFit: 'contain' }}
+      src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} /> :
+      <span className="storyboard-reference-empty">{uiText(objectKinds[kind])} · {uiText("暂无参考图")}</span>}
+    {asset && <strong>{asset.name}</strong>}
     {assets && <Space wrap>
-      <ObjectResourceControls projectId={projectId} item={adding ? { ...item, name, description } : item}
+      <ObjectResourceControls compact={!!groupHeading} expired={!!image && image !== item.image_file_id} projectId={projectId} item={adding ? { ...item, name, description } : item}
         assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
           if (groupHeading) return groupHeading.attach(resource)
           choose(id)
           if (adding && !name.trim() && resource) setName(resource.name)
         }} reloadAssets={reloadAssets} />
-      {assetId && <Button disabled={busy} onClick={() => groupHeading ? void groupHeading.attach() : choose(null)}>{uiText("移除关联")}</Button>}
+      {!groupHeading && assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
+    {!!references.length && <div className="storyboard-reference-reuse">
+      {(showAll ? references : references.slice(0, 1)).map(({ resource, scenes }) =>
+        <Button key={resource.id} onClick={() => setPreview(resource.id)} title={resource.name}>
+          <img width={32} height={32} alt="" src={buildFileDownloadUrl(resource.main_image_file_id!)} />
+          <span>{resource.name} · {uiText("{{count}} 场", { count: scenes.length })}</span>
+        </Button>)}
+      {references.length > 1 && <Button aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+        {showAll ? uiText("收起") : '+' + (references.length - 1)}
+      </Button>}
+    </div>}
+    {inspecting && groupHeading && <Modal open title={inspecting.resource.name} onCancel={() => setPreview(undefined)}
+      okText={uiText("选用")} okButtonProps={{ disabled: busy }}
+      onOk={async () => { if (await groupHeading.attach(inspecting.resource)) setPreview(undefined) }}>
+      <Image width="100%" height={320} style={{ objectFit: 'contain' }}
+        src={buildFileDownloadUrl(inspecting.resource.main_image_file_id!)} alt={inspecting.resource.name} />
+      {inspecting.scenes.map(title => <p key={title}>{title}</p>)}
+    </Modal>}
+    </section>
+    </div>
     <h4>{uiText("故事身份")}</h4>
     <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy || !!previous} value={identity}
       style={{ width: '100%' }} onChange={setIdentity} options={[

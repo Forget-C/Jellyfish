@@ -965,6 +965,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       className="storyboard-cross-scene">
     {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: singleActions,
+        references: current?.confirmed ? groupReferences.map(resource => ({ resource,
+          scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],
         attach: reference => attach([detail], reference) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
       image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
