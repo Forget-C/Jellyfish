@@ -464,7 +464,14 @@
 @media (max-width: 767px) {
   .storyboard-object-group { padding-left: 0; }
   .storyboard-groups :is(.storyboard-group-toggle, .storyboard-group-child) { display: none; }
-  .storyboard-groups { max-height: min(112px, 16dvh); }
+  .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
+  .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }
+  .storyboard-object-picker :is(.ant-input-affix-wrapper, .ant-select, .ant-btn, .ant-radio-button-wrapper) { min-height: 36px; }
+  .storyboard-object-picker .storyboard-groups { margin-top: 8px; }
+  .storyboard-progress:has(.storyboard-cross-scene) { grid-template-rows: minmax(0, 1fr); }
+  .storyboard-cross-stats .storyboard-switch { order: -1; width: 100%; justify-content: flex-start; }
+  .storyboard-switch > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .storyboard-cross-stats > .ant-space:empty { display: none; }
 }
 .storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }
 .storyboard-cross-filters {
@@ -491,6 +498,25 @@
 @media (max-width: 660px) {
   .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
 }
+.storyboard-summary-heading { display: flex; gap: 12px; align-items: center; min-height: 36px; margin-bottom: 8px; }
+.storyboard-summary-heading strong { display: block; max-width: min(28cqw, 200px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-summary { display: flex; align-items: center; flex: 1; min-width: 56px; }
+.storyboard-summary-list { display: grid; max-height: 40dvh; overflow-y: auto; gap: 4px; }
+.storyboard-summary-item { display: flex; align-items: center; width: 176px; min-width: 0; }
+.storyboard-summary-item > button:first-child, .storyboard-gallery-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+.storyboard-summary-item img, .storyboard-gallery-trigger img { object-fit: contain; }
+.storyboard-summary-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-gallery-caption { color: white; background: rgb(0 0 0 / 64%); padding: 4px 12px; border-radius: 6px; }
 .storyboard-member-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 @container (min-width: 600px) {
   .storyboard-member-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

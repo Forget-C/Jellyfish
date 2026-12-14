@@ -1,6 +1,6 @@
 import { LoadingOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons'
 import { StoryboardMenu } from './StoryboardSecondary'
-import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Select, Space, Tag } from 'antd'
+import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Modal, Select, Space, Tag } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
 import { StudioEntitiesService, type AssetSummary, type CrossSceneItem, type AdoptedObject } from '../../../services/generated'
@@ -193,7 +193,8 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
   </section>
 }
 
-export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+export function ObjectResourceControls({ projectId, item, assets, assetId, groupReferences, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+  groupReferences?: AssetSummary[]
   remove?: () => void
   compact?: boolean; expired?: boolean
   projectId: string
@@ -213,7 +214,8 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
     observer.observe(controls.current)
     return () => observer.disconnect()
   }, [])
-  const [picker, setPicker] = useState<'same' | 'all'>()
+  const [picker, setPicker] = useState<'same' | 'all' | 'group'>()
+  const alternatives = groupReferences?.filter(row => row.id !== assetId)
   const [editor, setEditor] = useState<{ assetId?: string; kind?: Candidate['kind']; name?: string; description?: string }>()
   const seed = useMemo(() => ({ name: item.name, description: item.description }), [item.name, item.description])
   const trigger = useRef<HTMLElement>()
@@ -242,7 +244,7 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
   }
   const open = (mode: 'same' | 'all') => {
     trigger.current = document.activeElement as HTMLElement
-    setPicker(mode)
+    setPicker(mode === 'all' && alternatives?.length ? 'group' : mode)
   }
   const attach = async (id: string) => {
     const fresh = await reloadAssets()
@@ -314,7 +316,19 @@ export function ObjectResourceControls({ projectId, item, assets, assetId, disab
       {asset && !asset.main_image_file_id && <Button disabled={disabled} onClick={prepare.onClick}>{prepare.label}</Button>}
     </Space>}
     {failure && <Alert type="error" message={failure} />}
-    {picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
+    {picker === 'group' ? <Modal open title={uiText("本组参考")} onCancel={close}
+      footer={<Button disabled={disabled} onClick={() => setPicker('all')}>{uiText("选用其他资源")}</Button>}>
+      <Space wrap style={{ maxHeight: '50dvh', overflowY: 'auto' }}>
+        {alternatives?.map(row => <Button key={row.id} disabled={disabled} title={row.name}
+          style={{ height: 64, maxWidth: '100%' }} onClick={async () => {
+            if (await onChoose(row.id, row) !== false) setUnpictured(undefined)
+            close()
+          }}>
+          <img width={48} height={48} alt="" src={buildFileDownloadUrl(row.main_image_file_id)} style={{ objectFit: 'contain' }} />
+          <span style={{ maxWidth: '40vw', overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.name}</span>
+        </Button>)}
+      </Space>
+    </Modal> : picker && <ObjectAssociationEditor open projectId={projectId} kind={item.kind}
       objectName={item.name} sameName={picker === 'same'} assetId={assetId} disabled={disabled}
       onSave={attach} onClose={close} />}
     {editor && <ResourceEditorDrawer open drawer kind={editor.kind ?? item.kind} assetId={editor.assetId} projectId={projectId}
