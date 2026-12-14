@@ -746,20 +746,20 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         })}
       </nav>
   return <>
-    {mobile && <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
-      onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
-      <div onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.stopPropagation()
-          setSwitching(false)
-        }
-      }}>
+    {mobile && <div style={{ display: 'contents' }} onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.stopPropagation()
+        setSwitching(false)
+      }
+    }}>
+      <Modal open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
+        onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
         {tabs}
         {navigation}
-      </div>
-      {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
-    </Modal>}
+        {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
+      </Modal>
+    </div>}
     {gallery}
     {actions && createPortal(<>
       {multiple && !browsing && !detail && <StoryboardMenu menu={{ items: [
@@ -881,9 +881,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       {!blocked && !comparing && !source && !splitting && !!groupReady.length &&
         <Button disabled={disabled || groupReady.every(row => additions.includes(row))}
           onClick={() => setAdoption(groupReady, true)}>{uiText("全选本组")}</Button>}
-      <Button type="link" disabled={!hidden.length} onClick={() => clear(id(hidden[0]))}>
+      {!!hidden.length && <Button type="link" onClick={() => clear(id(hidden[0]))}>
         {uiText("筛选外 {{count}}", { count: hidden.length })}
-      </Button>
+      </Button>}
       <Space size={8} wrap={mobile}>
         {!blocked && !source && !comparison && comparable && comparable.length > 0 && current?.pending &&
           <Button disabled={disabled} onClick={() => {

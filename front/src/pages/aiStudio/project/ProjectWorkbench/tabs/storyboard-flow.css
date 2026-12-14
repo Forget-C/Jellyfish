@@ -35,6 +35,9 @@
   .storyboard-steps:lang(en) > span { display: inline-flex; }
   .storyboard-steps:lang(en) { margin-right: auto; }
 }
+@container (max-width: 935px) {
+  #storyboard-config:has(.storyboard-cross-scene) .storyboard-step-menu:lang(en) .storyboard-step-title { display: none; }
+}
 @container (max-width: 479px) {
   .storyboard-step-menu:lang(en) .storyboard-step-title { display: none; }
 }
@@ -476,12 +479,17 @@
 .storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }
 .storyboard-cross-filters {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) repeat(3, minmax(110px, 180px)) auto;
+  grid-template-columns: minmax(120px, 1fr) repeat(3, minmax(96px, 180px)) max-content;
   gap: 8px;
   padding: 0 16px 8px;
 }
 .storyboard-cross-filters > * { min-width: 0; }
-@media (max-width: 760px) {
+@media (min-width: 768px) and (pointer: fine) {
+  #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select),
+  #storyboard-config .storyboard-cross-stats .ant-radio-button-wrapper { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
+  #storyboard-config :is(.storyboard-cross-filters, .storyboard-cross-stats) .ant-btn { padding-inline: 8px; }
+}
+@media (max-width: 767px) {
   .storyboard-cross-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .storyboard-cross-filters > :first-child { grid-column: 1 / -1; }
 }
@@ -501,7 +509,8 @@
 .storyboard-summary-heading { display: flex; gap: 12px; align-items: center; min-height: 36px; margin-bottom: 8px; }
 .storyboard-summary-heading strong { display: block; max-width: min(28cqw, 200px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-summary { display: flex; align-items: center; flex: 1; min-width: 56px; }
-.storyboard-summary-list { display: grid; max-height: 40dvh; overflow-y: auto; gap: 4px; }
+.storyboard-summary-list { display: grid; grid-template-columns: minmax(0, 1fr); max-width: min(440px, 75vw); max-height: 40dvh; overflow-y: auto; gap: 4px; }
+.storyboard-summary-list > .ant-btn > span { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-summary-item { display: flex; align-items: center; width: 176px; min-width: 0; }
 .storyboard-summary-item > button:first-child, .storyboard-gallery-trigger {
   display: flex;
@@ -515,7 +524,8 @@
   cursor: zoom-in;
 }
 .storyboard-summary-item img, .storyboard-gallery-trigger img { object-fit: contain; }
-.storyboard-summary-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-summary-item > span { flex: none; }
+.storyboard-summary-item button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-gallery-caption { color: white; background: rgb(0 0 0 / 64%); padding: 4px 12px; border-radius: 6px; }
 .storyboard-member-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 @container (min-width: 600px) {
@@ -596,12 +606,18 @@
 #storyboard-config .storyboard-member-grid .ant-btn-icon-only { width: var(--action-height); }
 @media (max-width: 767px), (pointer: coarse) {
   .storyboard-member-grid > article { --action-height: 36px; }
+  #storyboard-config :is(.storyboard-cross-stats, .storyboard-summary-heading) button,
+  .storyboard-summary-list button { min-height: 36px; min-width: 36px; }
   #storyboard-config :is(.storyboard-cross-stats, .storyboard-cross-filters) .ant-btn { height: 36px; }
   .storyboard-member-grid .ant-checkbox-wrapper { width: 36px; height: 36px; justify-content: center; align-items: center; }
 }
 
 @media (min-width: 768px) {
   .storyboard-sidebar > .storyboard-range { flex: 1; }
+}
+@media (min-width: 768px) and (pointer: coarse) {
+  .storyboard-object-group { padding-left: 36px; }
+  .storyboard-group-child > :first-child, .storyboard-groups .storyboard-group-toggle { width: 36px; height: 36px; }
 }
 .storyboard-progress > .app-workspace-scroll:not([hidden]):has(.storyboard-scene-tools),
 .storyboard-scene-overview:has(.storyboard-scene-tools),
