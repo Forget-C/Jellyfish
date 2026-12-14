@@ -87,6 +87,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const text = useCandidateText(candidates.save, data => { onUpdate(data); setStaging('saved') }, blocked || saving, setError)
+  const discardText = text.discard
   const [refresh, retry] = useState(0)
   const draftId = draft.id
   const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses])
@@ -106,6 +108,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             Object.fromEntries(Object.entries(values).filter(([key]) => !keys.has(key)))
           retain(stale.map(row => row.input).join('\n'))
           setReplaced(true)
+          discardText(keys)
           setFormal(keep)
           setAssets(keep)
           setStories(keep)
@@ -121,7 +124,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing, retain])
+  }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing, retain, discardText])
   const [detailDirty, setDetailDirty] = useState(false)
   const [opened, setDetail] = useState<CrossSceneItem>()
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
@@ -139,7 +142,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const [failedStage, setFailedStage] = useState<{ retry: () => Promise<boolean>; keys: string[]; referenceMember?: string }>()
   const [staging, setStaging] = useState<'pending' | 'saved'>()
-  const text = useCandidateText(candidates.save, data => { onUpdate(data); setStaging('saved') }, blocked || saving, setError)
   useEffect(() => {
     if (staging !== 'saved') return
     const timer = setTimeout(() => setStaging(undefined), 2000)
@@ -352,6 +354,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     names[story(item)] || draft.story_names?.[story(item)] || items.find(row => id(row) === story(item))?.candidate.name,
     resource(asset(item))?.name ?? uiText("纯文字"),
   ].filter(Boolean).join(' · ') }))
+  for (const { row, text: value } of text.unsaved) {
+    inputs.push({ item: row, input: [title(row), value.name, value.description].join(' · ') })
+  }
   useEffect(() => { editing.current = inputs }, [inputs])
   const unsavedName = naming && naming.value.trim() !== current?.name ? naming.value : undefined
   const retained = browsing && [...inputs.map(row => row.input), unsavedName].filter(Boolean).join('\n')
@@ -964,7 +969,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       {!mobile && navigation}
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
-    {detail ? <StoryboardObjectDetail key={id(detail) + ':' + detail.adopted} groupHeading={{ name: current?.name ?? detail.candidate.name,
+    {detail ? <StoryboardObjectDetail key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id)} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: singleActions,
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
           scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],

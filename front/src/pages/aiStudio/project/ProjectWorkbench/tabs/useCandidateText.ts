@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CrossSceneItem, DraftRead } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
@@ -74,5 +74,7 @@ export function useCandidateText(save: ReturnType<typeof useCandidateEdits>['sav
     const item = pending[key(row)]
     return item && !valid(item)
   }
-  return { busy, failed, invalid, problem, editor, flush, retry, discard: () => setPending({}) }
+  const discard = useCallback((keys?: Set<string>) => setPending(current => keys
+    ? Object.fromEntries(Object.entries(current).filter(([, item]) => !keys.has(item.row.candidate.id))) : {}), [])
+  return { busy, failed, invalid, problem, editor, flush, retry, discard, unsaved }
 }
