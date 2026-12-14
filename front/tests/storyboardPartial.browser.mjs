@@ -32,11 +32,12 @@ try {
   const review = path + '/cross-scene-objects' + query
   for (let i = 0; i < 80 && (await send(review)).items.length < 6; i++) await delay(150)
   const before = await send(review)
-  const [first, , second] = before.items
+  const [first, , second, third] = before.items
   await send(path + '/candidate-edits' + query, { revision: before.revision,
-    changes: Object.fromEntries([first, second].map(row => [row.scene_id, { task_id: row.task_id,
-      items: { [row.candidate.id]: { reference_changed: true, asset_id: 'object-browser-character',
-        image_file_id: 'object-browser-image', selected: false } } }])) }, 'PUT')
+    changes: Object.fromEntries([first, second, third].map(row => [row.scene_id, { task_id: row.task_id,
+      items: { [row.candidate.id]: { reference_changed: true, ...(row === third
+        ? { asset_id: 'costume-character', image_file_id: 'costume-image' }
+        : { asset_id: 'object-browser-character', image_file_id: 'object-browser-image', selected: false }) } } }])) }, 'PUT')
   const open = async () => {
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=partial&draft=' + id + '&step=configure')
     await button('全场对象管理').click()
@@ -84,6 +85,7 @@ try {
   assert.equal((await parents.first().locator('strong').boundingBox()).x, x)
   const linked = await rows()
   assert.ok(linked.slice(0, 2).every(row => row.selected === false && row.image_file_id === 'object-browser-image'))
+  assert.deepEqual(linked.slice(1, 4).map(row => row.asset_id), ['object-browser-character', 'costume-character', null])
   assert.ok(linked[1].story_id && linked.slice(1, 4).every(row => row.story_id === linked[1].story_id))
   assert.ok([linked[0], linked[4]].every(row => row.reason_code === 'identity_unconfirmed'))
   await button('身份比对').click()

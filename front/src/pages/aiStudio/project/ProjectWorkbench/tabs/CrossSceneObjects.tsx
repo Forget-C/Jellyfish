@@ -256,7 +256,8 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
     index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
   })
   const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
-  const illustrated = members.some(photo)
+  const groupReferences = [...new Set(members.map(photo).filter((row): row is AssetSummary => !!row))]
+  const illustrated = groupReferences.length > 0
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const additions = chosen.filter(item => !item.adopted)
   const hidden = additions.filter(item => !shown.has(item))
@@ -894,7 +895,7 @@ export function CrossSceneObjects({ focusId, blocked, browsing, retain, projectI
             onChange={next => setStories({ ...stories, [value]: next })} />}
           {imageConflict(item) && <Button disabled={locked}
             onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
-          <ObjectResourceControls compact projectId={projectId} item={candidate} assets={review?.assets}
+          <ObjectResourceControls compact groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
             assetId={asset(item)} expired={imageConflict(item)} disabled={locked}
             reloadAssets={reloadAssets} onChoose={(_, reference) => attach([item], reference)} />
         </footer> : <footer>{items.find(row => id(row) === story(item))?.candidate.name ?? uiText("独立身份")}</footer>}
