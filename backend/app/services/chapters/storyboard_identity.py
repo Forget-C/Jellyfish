@@ -108,8 +108,11 @@ async def overview(db, project_id, draft):
             item.reason_code = 'updated'
             continue
         hint = obj.suggested_story_id
+        prior = tasks[item.task_id].input_snapshot.get('prior_object_names', {}).get(f'{obj.kind}:{obj.name}')
         if files[item.image_file_id] > 1:
             item.reason_code = 'shared_image'
+        elif prior and obj.id not in prior:
+            item.reason_code = 'identity_unconfirmed'
         elif hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
             item.story_id = hint
         elif names[key] > 1 or confirmed[key] or hint:
