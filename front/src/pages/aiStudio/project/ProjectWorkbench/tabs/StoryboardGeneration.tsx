@@ -48,7 +48,7 @@ type Props = {
   detailBack: React.MutableRefObject<(() => void) | undefined>
   onUpdate: (value: DraftRead, started?: boolean) => void
   cross?: boolean
-  onCross: (scene: string) => void
+  onCross: (scene: string, member?: string) => void
   focusId?: string
   onContext: (id: string, objectId?: string, triggerId?: string) => void
   actions: HTMLDivElement | null
@@ -83,6 +83,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
       ? [{ scene: run.scene_id, number: i + 1 }] : []
   }) ?? []) ?? []
+  for (const run of draft.runs ?? []) {
+    if (opinions[run.task_id]?.text.trim()) unsavedShots.push({ scene: run.scene_id, number: 0 })
+  }
   for (const [scene, numbers] of Object.entries(draft.unselected_edits ?? {})) {
     for (const number of numbers.length ? numbers : [0]) unsavedShots.push({ scene, number })
   }
@@ -630,11 +633,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         else if (unsavedShots[0]) onScene(unsavedShots[0].scene, !!draft.unselected_edits?.[unsavedShots[0].scene])
       }}>
       {hasObjects && <p>{uiText("创建画布会放弃下列修改。选择场次或对象可返回处理。")}</p>}
-      {discard?.objects.map(row => <div key={row.scene_id + ':' + row.candidate.id}>
-        <Button type="link" onClick={() => { setDiscard(undefined); onContext(row.scene_id, row.candidate.id) }}>
-          {draft.scenes.find(scene => scene.id === row.scene_id)?.title} · {row.candidate.name}
-        </Button>
-      </div>)}
+      {discard?.objects.map(row => {
+        const edit = draft.candidate_edits?.[row.scene_id]?.items[row.candidate.id]
+        const fields = [edit?.story_id && uiText("故事身份"), edit?.reference_changed && uiText("参考图"),
+          edit?.name != null && uiText("本场名称"), edit?.description != null && uiText("描述")]
+        return <div key={row.scene_id + ':' + row.candidate.id}>
+          <Button type="link" onClick={() => { setDiscard(undefined); onCross(row.scene_id, row.candidate.id) }}>
+            {draft.scenes.find(scene => scene.id === row.scene_id)?.title} · {edit?.name ?? row.candidate.name}
+          </Button>
+          <small>{fields.filter(Boolean).join(' · ')}</small>
+        </div>
+      })}
       {!!Object.keys(draft.unselected_edits ?? {}).length && <p>{uiText("未勾选场次仍有修改，重新勾选后可继续处理。")}</p>}
       {unsavedShots.map(item => <div key={item.scene + ':' + item.number}>
         <Button type="link" onClick={() => { setDiscard(undefined); onScene(item.scene, !!draft.unselected_edits?.[item.scene]) }}>
