@@ -1,6 +1,6 @@
 import { objectGroups, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
-import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, ArrowRightOutlined, ReloadOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
 import { StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
@@ -24,6 +24,7 @@ type Props = {
   blocked: boolean; browsing: boolean; retain: (input: string) => void
   projectId: string; chapterId: string; draft: DraftRead
   focusId?: string
+  onReturn: () => void
   onScene: (scene: string, member: string) => void
   actions: HTMLDivElement | null; onUpdate: (draft: DraftRead) => void
 }
@@ -61,7 +62,7 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
 }
 
 /** 候选身份与参考自动暂存，已采用对象的修改在明确保存后生效。 */
-export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
+export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
@@ -246,7 +247,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     focusTarget.current = undefined
   })
   const clear = (target?: string) => {
-    setComparison({})
     if (selectedOnly && target) returnToObjects()
     setSearch('')
     setKind('')
@@ -745,7 +745,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     (group !== current || !!detail && !single))
   const nextButton = <Tooltip title={pending.length && !navigable.length
     ? uiText("待核对对象正在重新提取，请稍后再试") : uiText("跳转至下一个待核对分组")}>
-    <Button disabled={!next || !!splitting || saving} onClick={() => next && openReviewGroup(next)}>{uiText("下一组")}</Button>
+    <Button disabled={!next || !!splitting || saving} onClick={() => next && openReviewGroup(next)}>{uiText("下一组")}<ArrowRightOutlined aria-hidden /></Button>
   </Tooltip>
   const selecting = !!batch || comparing || !!splitting
   const changeFilter = (set: (value: string) => void) => (value: string) => {
@@ -753,7 +753,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     set(value)
   }
   const filters = <div className="storyboard-cross-filters">
-      <Input allowClear aria-label={uiText("搜索跨场对象")} placeholder={uiText("搜索跨场对象")} value={search}
+      <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
         onChange={event => changeFilter(setSearch)(event.target.value)} />
       <Select aria-label={uiText("全部类型")} value={kind} onChange={changeFilter(setKind)}
         options={Object.entries({ '': '全部类型', ...objectKinds }).map(([value, label]) => ({ value, label: uiText(label) }))} />
@@ -761,7 +761,10 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
-      <Button disabled={!filtering} onClick={() => clear()}>{uiText("清除筛选")}</Button>
+      <Tooltip title={uiText("重置筛选")}>
+        <Button type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
+          disabled={!(kind || scene || status || search)} onClick={() => clear()} />
+      </Tooltip>
     </div>
   const moveButton = (item: CrossSceneItem, group: Group) => {
     if (blocked || item.read_only) return null
@@ -1078,18 +1081,16 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         {error && <Alert type="error" message={error} />}
       </Space>
     </Modal>}
-    {!mobile && filters}
-    <div className="storyboard-cross-stats">
-      <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      <span style={{ color: pending.length ? 'var(--app-warning, #995100)' : 'var(--app-text-secondary)' }}>
-        {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
-      </span>
-      {mobile && switcher}
-      {nextButton}
-      {status === '待核对' && !pending.length && review && <>
-        <span role="status">{uiText("没有待核对的对象")}</span>
-        <Button onClick={() => clear()}>{uiText("恢复全部")}</Button>
-      </>}
+    <div role="toolbar" aria-label={uiText("对象筛选与进度")} className="storyboard-cross-toolbar">
+      {!mobile && filters}
+      <div className="storyboard-cross-stats">
+        <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
+        <span className="storyboard-cross-count" data-pending={pending.length > 0}>
+          {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
+        </span>
+        {mobile && switcher}
+        {nextButton}
+      </div>
     </div>
     <div className="storyboard-progress">
       {!mobile && navigation}
@@ -1127,7 +1128,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       }} /> : <>
     {replaced && <Alert type="warning" closable message={uiText("已显示最新提取结果，请核对未保存输入。")} />}
     {!review && !error && <Spin />}
-    {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")} />}
+    {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")}>
+      <Button onClick={onReturn}>{uiText("返回本场提取")}</Button>
+    </Empty>}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: name(duplicate) })}
       action={<Button onClick={() => clear(id(duplicate))}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
@@ -1199,7 +1202,12 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
         onClick={() => void decide(true)}>{uiText("确认为同一对象")}</Button>
     </Space>}
     </div>}
-    {!!items.length && status !== '待核对' && !groups.length && <Empty description={uiText(selectedOnly && !additions.length ? "暂无已选对象" : "没有匹配的对象")} />}
+    {!!items.length && !groups.length && (selectedOnly && !additions.length
+      ? <Empty description={uiText("暂无已选对象")} />
+      : <Empty description={uiText(status === '待核对' ? "没有待核对的对象" : "没有匹配的对象")}>
+        {search ? <Button onClick={() => setSearch('')}>{uiText("清除搜索")}</Button>
+          : <Button onClick={() => clear()}>{uiText("重置条件")}</Button>}
+      </Empty>)}
     <div className="storyboard-member-grid" role="region" aria-label={uiText("场次成员")}>
     {members.map(item => {
       const value = id(item)

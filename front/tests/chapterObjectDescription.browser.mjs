@@ -135,7 +135,7 @@ try {
     await page.getByText('待核对 1 组', { exact: true }).waitFor()
     if (value === '蓝色外套') {
       await updating.getByText('参考图已变化').waitFor()
-      const search = page.getByRole('textbox', { name: '搜索跨场对象' })
+      const search = page.getByRole('textbox', { name: '搜索对象' })
       await search.fill('小张')
       await page.getByText('待核对 1/1 组', { exact: true }).waitFor()
       const next = button('下一组')

@@ -215,7 +215,7 @@ try {
   await button('全场对象管理').waitFor()
   assert.equal((await references())[3], null)
   await button('全场对象管理').click()
-  await button('清除筛选').click()
+  await button('重置筛选').click()
   await button('批量配置参考').click()
   const chooseCoat = async () => {
     await panel.getByLabel('项目参考').click()

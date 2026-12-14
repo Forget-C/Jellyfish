@@ -510,34 +510,48 @@
   .storyboard-cross-stats > .ant-space:empty { display: none; }
 }
 .storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }
+.storyboard-cross-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  gap: 16px;
+  font-size: 13px;
+}
 .storyboard-cross-filters {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) repeat(3, minmax(96px, 180px)) max-content;
+  grid-template-columns: minmax(160px, 240px) minmax(100px, 120px) minmax(120px, 160px) minmax(100px, 120px) 28px;
   gap: 8px;
-  padding: 0 16px 8px;
+  min-width: 0;
 }
 .storyboard-cross-filters > * { min-width: 0; }
+.storyboard-cross-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.storyboard-cross-count {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--app-border, #e4e8ef);
+  color: var(--app-text-secondary);
+}
+.storyboard-cross-count[data-pending=true] { color: var(--app-warning, #995100); }
 @media (min-width: 768px) and (pointer: fine) {
   #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select) { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
-  #storyboard-config :is(.storyboard-cross-filters, .storyboard-cross-stats) .ant-btn { padding-inline: 8px; }
+  #storyboard-config .storyboard-cross-toolbar .ant-btn { padding-inline: 8px; }
+  #storyboard-config .storyboard-cross-filters .ant-btn-icon-only { width: 28px; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .storyboard-cross-filters { grid-template-columns: minmax(160px, 240px) minmax(100px, 120px) minmax(120px, 160px) minmax(100px, 120px) 36px; }
+  .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select, .ant-btn-icon-only) { min-height: 36px; }
 }
 @media (max-width: 767px) {
   .storyboard-cross-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .storyboard-cross-filters > :first-child { grid-column: 1 / -1; }
-}
-.storyboard-cross-stats {
-  display: flex;
-  min-height: 36px;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 16px 8px;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.storyboard-cross-stats > .ant-space { margin-left: auto; min-height: 32px; }
-@media (max-width: 660px) {
-  .storyboard-cross-stats > .ant-space { width: 100%; justify-content: flex-end; }
+  .storyboard-cross-stats { width: 100%; flex-wrap: wrap; }
 }
 .storyboard-summary-heading, .storyboard-object-detail > header {
   position: sticky;
