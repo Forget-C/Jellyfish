@@ -76,6 +76,9 @@ def save(row, draft, review, body: CandidateSave):
     edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
     items = {item.candidate.id: item for item in review.items}
     stories = story_ids(review.items)
+    # 返回比对并排除最早成员时，新身份和它的关联成员在同一批次确认。
+    stories.update((items[key].candidate.kind, key) for batch in body.changes.values()
+                   for key, patch in batch.items.items() if key in items and patch.story_id == key)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
     changed = False
     for scene, batch in body.changes.items():

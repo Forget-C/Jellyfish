@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-partial-', port: 4871, apiPort: 8871,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const button = name => page.getByRole('button', { name, exact: true })
+  const id = crypto.randomUUID()
+  const chapters = studio + '/chapters'
+  const path = chapters + '/partial/storyboard-drafts/' + id
+  const query = '?project_id=canvas-project'
+  const parts = ['甲组。小张。小李。', '乙组。小张。', ...Array(3).fill('甲组。小张。')]
+  const text = parts.join('')
+  let end = 0
+  await send(chapters, { id: 'partial', project_id: 'canvas-project', index: 0, title: '部分确认', raw_text: text })
+  const draft = await send(path + query, { revision: 0, stage: 'configure',
+    scenes: parts.map((part, i) => ({ id: 's' + i, title: '场景' + i,
+      span: { start: end, end: end += part.length } })),
+    source_version: createHash('sha256').update(text).digest('hex') }, 'PUT')
+  await send(path + '/object-batch' + query, { revision: draft.revision, request_id: crypto.randomUUID(),
+    targets: Object.fromEntries(draft.scenes.map(scene => [scene.id, null])) })
+  const review = path + '/cross-scene-objects' + query
+  for (let i = 0; i < 80 && (await send(review)).items.length < 6; i++) await delay(150)
+  const before = await send(review)
+  const [first, , second] = before.items
+  await send(path + '/candidate-edits' + query, { revision: before.revision,
+    changes: Object.fromEntries([first, second].map(row => [row.scene_id, { task_id: row.task_id,
+      items: { [row.candidate.id]: { reference_changed: true, asset_id: 'object-browser-character',
+        image_file_id: 'object-browser-image', selected: false } } }])) }, 'PUT')
+  const open = async () => {
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=partial&draft=' + id + '&step=configure')
+    await button('全场对象管理').click()
+    await page.getByText('已采用 0 · 未采用 6').waitFor()
+  }
+  await open()
+  await button('身份比对').click({ timeout: 4000 })
+  const checks = page.getByRole('checkbox', { name: /^比对场景/ })
+  assert.equal(await checks.count(), 5)
+  assert.ok(await button('确认采用（1）').isDisabled())
+  await button('取消比对').click()
+  assert.ok(await button('确认采用（1）').isEnabled())
+  await button('身份比对').click()
+  await button('确认是同一对象').click()
+  await button('返回调整').click()
+  await checks.nth(0).uncheck()
+  await checks.nth(4).uncheck()
+  await button('确认是同一对象').click()
+  await button('跳过参考').click({ timeout: 5000 })
+  await button('确认采用（3）').waitFor()
+  await open()
+  const rows = async () => (await send(review)).items.filter(row => row.candidate.name === '小张')
+  const linked = await rows()
+  assert.ok(linked.slice(0, 2).every(row => row.selected === false && row.image_file_id === 'object-browser-image'))
+  assert.ok(linked[1].story_id && linked.slice(1, 4).every(row => row.story_id === linked[1].story_id))
+  assert.ok([linked[0], linked[4]].every(row => row.reason_code === 'identity_unconfirmed'))
+  await button('身份比对').click()
+  assert.equal(await checks.count(), 2)
+  await button('分别保留').click()
+  await button('跳过参考').click({ timeout: 5000 })
+  await open()
+  await page.getByText('待核对 0', { exact: true }).waitFor()
+  assert.equal(new Set((await rows()).map(row => row.story_id)).size, 3)
+} finally {
+  await cleanup()
+}
