@@ -1,5 +1,3 @@
-import { MoreOutlined } from '@ant-design/icons'
-import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Button, Image, Popover } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { type AssetSummary, type CrossSceneItem } from '../../../../../services/generated'
@@ -39,8 +37,7 @@ export function useReferencePreview(photo: Photo, heading: Heading) {
   return { openPreview, gallery }
 }
 
-export function StoryboardReferenceSummary({ members, photo, heading, locate, preview, onApply }: {
-  onApply?: (asset: AssetSummary) => void
+export function StoryboardReferenceSummary({ members, photo, heading, locate, preview }: {
   members: CrossSceneItem[]; photo: Photo; heading: Heading; locate: (item: CrossSceneItem) => void
   preview: ReturnType<typeof useReferencePreview>['openPreview']
 }) {
@@ -84,14 +81,6 @@ export function StoryboardReferenceSummary({ members, photo, heading, locate, pr
         </div>}>
         <Button type="link" size="small">{uiText("{{count}} 场", { count: scenes.size })}</Button>
       </Popover>
-      {onApply && <StoryboardMenu menu={{ items: [
-        { key: 'apply', label: uiText("应用到其他场次"), onClick: () => {
-          setExpanded(false)
-          onApply(asset)
-        } },
-      ] }}>
-        <Button type="text" size="small" icon={<MoreOutlined />} aria-label={uiText("{{name}}的更多操作", { name: asset.name })} />
-      </StoryboardMenu>}
     </div>
   })
   return <div role="region" ref={bar} aria-label={uiText("本组参考")} className="storyboard-summary">

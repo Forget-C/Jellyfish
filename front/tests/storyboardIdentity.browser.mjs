@@ -154,6 +154,7 @@ try {
   await button('保存修改').click()
   await groups.getByRole('button', { name: /青衣.*2 场.*已确认身份/ }).click()
   await button('批量配置参考').click()
+  await page.getByRole('menuitem', { name: '选用项目参考' }).click()
   const batch = page.getByRole('dialog', { name: '批量配置参考' })
   await batch.getByLabel('项目参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()

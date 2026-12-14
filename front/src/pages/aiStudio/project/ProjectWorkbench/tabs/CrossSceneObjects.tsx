@@ -274,8 +274,13 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const sameScene = new Set(chosen.map(row => row.scene_id)).size < chosen.length
   const duplicate = items.find(item => (item.adopted || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (other.adopted || additions.includes(other)) && story(other) === story(item)))
-  const available = groupMembers.filter(row => !row.read_only && !previous(row) && story(row) === identity &&
-    !groupMembers.some(other => other !== row && row.scene_id === other.scene_id))
+  const unavailableReason = (row: CrossSceneItem) => {
+    if (row.read_only) return uiText("重提中 · 只读")
+    if (previous(row)) return uiText("核对更新")
+    if (story(row) !== identity) return uiText("待核对")
+    if (groupMembers.some(other => other !== row && row.scene_id === other.scene_id)) return uiText("本场已有成员")
+  }
+  const available = groupMembers.filter(row => !unavailableReason(row))
   const repairing = batch?.mode === 'repair'
   const clearing = batch?.mode === 'clear'
   const reference = batch?.mode === 'reuse' ? groupReferences.find(row => row.id === batch.reference) : resource(batch?.reference)
@@ -293,6 +298,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     (batch?.scope === 'all' || (batch?.scope === 'empty' ? !asset(row) : batch?.checked.includes(id(row)))) &&
     (clearing || reference?.main_image_file_id && (asset(row) !== reference.id || imageConflict(row))))
   const added = targetsForReference.filter(row => !asset(row)).length
+  const unchanged = reference ? available.filter(row => validReference(row)?.id === reference.id) : []
   useEffect(() => {
     if (batch && batch.group !== current?.key) setBatch(undefined)
   }, [batch, current?.key])
@@ -331,6 +337,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
   const unavailableDraft = !!detail || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
+  const configureReferences = <Button disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
+    {uiText("批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
+  </Button>
   const discard = async (item: CrossSceneItem) => {
     if (disabled || item.read_only || previous(item) || modified.includes(item)) return
     const key = id(item)
@@ -698,7 +707,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     {batch && current?.key === batch.group && <Modal open styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       title={uiText(repairing ? "核对主图" : clearing ? "批量清除参考" : batch.mode === 'reuse' ? "应用到其他场次" : "批量配置参考")}
       okText={repairing ? uiText("更新本组参考图") : uiText(clearing ? "清除 {{count}} 场参考" : "应用到 {{count}} 场", { count: targetsForReference.length })}
-      okButtonProps={{ disabled: unavailableDraft || !targetsForReference.length, loading: saving && { delay: 200 } }}
+      okButtonProps={{ danger: clearing, disabled: unavailableDraft || !targetsForReference.length, loading: saving && { delay: 200 } }}
       onCancel={() => { if (!saving) setBatch(undefined) }}
       onOk={async () => {
         if (targetsForReference.length && await attach(targetsForReference, reference)) setBatch(undefined)
@@ -736,13 +745,13 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           options={applicable.map(row => ({ label: title(row), value: id(row) }))}
           onChange={checked => setBatch({ ...batch, checked })} />}
         {clearing || repairing ? targetsForReference.map(row => <div key={id(row)}>{sceneHeading(row)}</div>) : <>
-          <span>{uiText("新增 {{added}} · 替换 {{replaced}} · 暂不可处理 {{blocked}}", {
-            added, replaced: targetsForReference.length - added, blocked: groupMembers.length - available.length,
+          <span>{uiText("新增 {{added}} · 替换 {{replaced}} · 暂不可处理 {{blocked}} · 无需修改 {{same}}", {
+            added, same: unchanged.length, replaced: targetsForReference.length - added, blocked: groupMembers.length - available.length,
           })}</span>
           <details><summary>{uiText("场次明细")}</summary>
-            {groupMembers.filter(row => targetsForReference.includes(row) || !available.includes(row)).map(row =>
-              <div key={id(row)}><span>{title(row)}</span> · {uiText(!available.includes(row)
-                ? "暂不可处理" : asset(row) ? "替换" : "新增")}</div>)}
+            {groupMembers.filter(row => targetsForReference.includes(row) || unchanged.includes(row) || !available.includes(row)).map(row =>
+              <div key={id(row)}><span>{title(row)}</span> · {unavailableReason(row) ??
+                uiText(unchanged.includes(row) ? "无需修改" : asset(row) ? "替换" : "新增")}</div>)}
           </details>
         </>}
         {error && <Alert type="error" message={error} />}
@@ -799,17 +808,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
           ] }}>
             <Button disabled={blocked || saving}>{uiText("身份操作")}</Button>
           </StoryboardMenu>}
-        {identity && !blocked && !source && <>
-          <Button disabled={disabled} onClick={() => openBatch()}>{uiText("批量配置参考")}</Button>
-          {!!configured.length && <StoryboardMenu menu={{ items: [
-            { key: 'clear', label: uiText("批量清除参考"), onClick: () => {
-              setError('')
-              setBatch({ group: current.key, mode: 'clear', scope: 'custom', checked: [] })
-            } },
-          ] }}>
-            <Button disabled={disabled} icon={<MoreOutlined />} aria-label={uiText("更多参考操作")} />
-          </StoryboardMenu>}
-        </>}
       </Space>
     </div>
     </>}
@@ -907,7 +905,17 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       </>}
       {adjustment && <Button disabled={saving} onClick={() => setAdjustment(undefined)}>{uiText("取消调整")}</Button>}
     </Space>}
-    <StoryboardReferenceSummary onApply={canSplit && !source && !disabled ? openBatch : undefined}
+    {identity && !blocked && !source && !splitting && groupMembers.length > 1 &&
+      (groupReferences.length ? <StoryboardMenu menu={{ items: [
+        { key: 'choose', label: uiText("选用项目参考"), onClick: () => openBatch() },
+        { key: 'reuse', label: uiText("复用本组参考"),
+          children: groupReferences.map(asset => ({ key: asset.id, label: asset.name, onClick: () => openBatch(asset) })) },
+        { key: 'clear', danger: true, label: uiText("清除参考"), onClick: () => {
+          setError('')
+          setBatch({ group: current.key, mode: 'clear', scope: 'custom', checked: [] })
+        } },
+      ] }}>{configureReferences}</StoryboardMenu> : configureReferences)}
+    <StoryboardReferenceSummary
       members={members} photo={photo} heading={sceneHeading} locate={locateMember} preview={openPreview} />
     </div>}
     {!!items.length && !pendingOnly && !groups.length && <Empty description={uiText("没有匹配的对象")} />}
@@ -946,8 +954,6 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
             <Button type="text" icon={<LinkOutlined />} aria-label={uiText("关联已有对象")} title={uiText("关联已有对象")}
               disabled={disabled} onClick={() => setLink({ source: item, search: '' })} />}
           {!comparison && !blocked && !old && <StoryboardMenu menu={{ items: [
-            canSplit && !source && reference ? { key: 'apply', label: uiText("应用到其他场次"), disabled,
-              onClick: () => openBatch(reference) } : null,
             canSplit && !splitting ? { key: 'move', label: uiText("移出此组"), disabled: value in stories,
               onClick: () => void adjust([item]) } : null,
             item.adopted ? { key: 'identity', label: uiText(selectedHere ? "退出身份操作" : "加入身份操作"),
