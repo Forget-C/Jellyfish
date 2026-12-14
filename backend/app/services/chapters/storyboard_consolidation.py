@@ -75,11 +75,11 @@ def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
                 count += 1
                 title = f'{name[:244]}（{count}）'
             names.add((description.type, title))
-            titles[key] = title
+            titles[key] = (name, title)
             reference.name = title
             kept.append(item)
             continue
-        reference.name = titles[shared.description_card_id]
+        reference.name = cards[shared.reference_card_id].name
         identities[item.object_id] = shared.object_id
         redirects[key] = shared.description_card_id
         if reference is not target:
@@ -95,8 +95,8 @@ def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
     # 仅将一致的正文作为共享描述。不同的状态（包括首场）按原文和镜头范围保留。
     for key, entries in descriptions.items():
         shared = cards[key]
-        title = titles[key]
-        if title != shared.name or len({(card.name, card.text) for _, card in entries}) > 1:
+        name, title = titles[key]
+        if name != shared.name or len({(card.name, card.text) for _, card in entries}) > 1:
             for scene, description in entries:
                 _local_description(document, scene, description, shared.object_id)
             shared.text = title
