@@ -35,7 +35,7 @@ type Props = {
   initialNotes?: boolean
   destination: { current: string | undefined }
   readingDraft: React.MutableRefObject<string | undefined>
-  onScene: (id: string, configure?: boolean, control?: string) => void
+  onScene: (id: string, configure?: boolean, control?: string, member?: string) => void
   autosave: SaveDraftScenes
   blocked: boolean
   projectId: string
@@ -566,7 +566,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </>}
     </div>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
-    <CrossSceneObjects focusId={focusId} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+    <CrossSceneObjects focusId={focusId} onScene={(scene, member) => onScene(scene, true, undefined, member)} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       actions={actions} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">

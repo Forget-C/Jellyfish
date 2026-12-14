@@ -125,10 +125,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     navigate(chapterCanvasLocation(projectId, chapter.id, draft.canvas_id), { replace: true })
   }, [draft, projectId, chapter.id, navigate, draftId, deliveredMismatch])
   const context = draft?.scenes.find(scene => scene.id === contextId)
-  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string, cross = false) => {
+  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string, cross = false, member?: string) => {
     const next = new URLSearchParams(params)
     for (const key of ['mode', 'task', 'question']) next.delete(key)
-    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail, cross: cross ? '1' : undefined })) {
+    for (const [key, value] of Object.entries({ draft: id, step, scene, member, context: detail, cross: cross ? '1' : undefined })) {
       if (value) next.set(key, value)
       else next.delete(key)
     }
@@ -207,8 +207,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       openDraft(draftId, repairing ? 'progress' : step, undefined, true, contextId)
     }
     const openCross = (scene: string, target?: string) => {
-      object.current = target
-      openDraft(draftId, 'configure', undefined, false, scene, true)
+      object.current = target ?? (scene === view?.scene ? params.get('member') ?? undefined : undefined)
+      openDraft(draftId, 'configure', undefined, false, scene, true, object.current)
     }
     const closeCross = () => {
       object.current = undefined
@@ -287,9 +287,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               }} />
             : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={draft.id + step + (step === 'configure' ? sceneReview.current : '')} browsing={editor.browsing} retain={retain} sceneId={contextId ?? view.scene}
               readingDraft={readingDraft} initialNotes={readingDraft.current === draft.id} destination={destination}
-              onScene={(id, configure, control) => {
+              onScene={(id, configure, control, member) => {
+                if (member) object.current = member
                 if (control && step !== 'configure') destination.current = control
-                openDraft(draftId, configure ? 'configure' : step, undefined, true, id)
+                openDraft(draftId, configure ? 'configure' : step, undefined, true, id, false, member)
               }} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
               referencePanel={context && <StoryboardReferenceEditor key={"references-" + context.id} onDirty={setReferencesDirty}
                 readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
@@ -297,7 +298,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />}
               referencesDirty={referencesDirty} detailBack={detailBack} progress={step === 'progress'} actions={editor.verifying ? null : actions}
               cross={view.cross} onCross={openCross}
-              focusId={object.current} onContext={(id, objectId, triggerId) => leave(() => {
+              focusId={params.get('member') ?? object.current} onContext={(id, objectId, triggerId) => leave(() => {
                 restore.current = triggerId
                 object.current = objectId
                 if (triggerId === 'update-reference-' + id) openDraft(draftId, 'configure', id, false, id)
