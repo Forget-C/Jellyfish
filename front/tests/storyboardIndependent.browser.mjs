@@ -49,12 +49,28 @@ try {
     const unconfirmed = await page.request.patch(path + '/story-names/' + before.items[0].candidate.id + query,
       { data: { revision: before.revision, name: '禁止命名' } })
     assert.equal(unconfirmed.status(), 409)
+    const opened = page.waitForRequest(request => request.url().includes('/editor?'))
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=grouping&draft=' + id + '&step=configure')
     const entry = button('全场对象管理')
     await entry.getByText('1', { exact: true }).waitFor({ timeout: 5000 })
+    const headers = { 'X-Storyboard-Window': (await opened).headers()['x-storyboard-window'] }
+    const ambiguous = before.items.filter(row => ['Ａｌｅｘ１', 'alex1', 'ALEX1'].includes(row.candidate.name))
+    assert.deepEqual(ambiguous.map(row => row.reason_code), Array(3).fill('identity_unconfirmed'))
+    const candidate = ambiguous[0]
+    const unsafe = await page.request.post(review, { headers, data: { revision: before.revision, safe_only: true,
+      decisions: { [candidate.candidate.id]: { task_id: candidate.task_id, story_id: candidate.candidate.id } } } })
+    assert.equal(unsafe.status(), 409)
+    const local = await page.request.put(path + '/context' + query, { headers, data: { revision: before.revision,
+      scene_id: 's0', scope: 'references', object_action: 'adopt', object_task: candidate.task_id,
+      choices: { [candidate.candidate.id]: null } } })
+    assert.equal(local.status(), 409)
+    const variant = page.getByLabel('选择Ａｌｅｘ１')
+    await variant.waitFor()
+    assert.ok(!await variant.isChecked())
     await entry.click()
     const groups = page.getByRole('navigation', { name: '对象分组' })
     await page.getByText('已采用 0 · 未采用 7').waitFor()
+    assert.ok(await button('确认采用（4）').isEnabled())
     assert.equal(await groups.locator('button[aria-current]').count(), 5)
     await page.getByText('待核对 1', { exact: true }).click()
     assert.equal(await groups.locator('button[aria-current]').count(), 1)
@@ -96,7 +112,7 @@ try {
     const baseline = await geometry()
     assert.equal((await source.boundingBox()).height, 24)
     assert.equal((await button('清除筛选').boundingBox()).height, 28)
-    assert.equal((await button('确认采用（7）').boundingBox()).height, 32)
+    assert.equal((await button('确认采用（4）').boundingBox()).height, 32)
     await source.click()
     assert.equal(await page.getByRole('region', { name: '对象依据原文' }).textContent(), parts[0])
     await source.click()

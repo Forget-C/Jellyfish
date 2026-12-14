@@ -100,6 +100,13 @@ try {
     const row = overview.items.find(item => item.candidate.id === original.id)
     assert.equal(row.reason_code, 'updated')
     const headers = { 'X-Storyboard-Window': windowId }
+    const staged = await page.request.put(path + '/candidate-edits' + query, { headers, data: {
+      revision: overview.revision, changes: { b: { task_id: row.task_id, items: {
+        [original.id]: { story_id: original.id, description: '不能提前脱离身份' },
+      } } },
+    } })
+    assert.equal(staged.status(), 409)
+    assert.deepEqual(await send(cross), overview)
     const bulk = await page.request.post(cross, { headers, data: { revision: overview.revision,
       decisions: { [original.id]: { task_id: row.task_id, story_id: row.story_id } } } })
     assert.equal(bulk.status(), 409)
@@ -119,6 +126,7 @@ try {
     await button('核对更新').click({ timeout: 4000 })
     await page.getByRole('navigation', { name: '对象分组' }).waitFor()
     await page.getByText('当前描述 · 暗红外套', { exact: true }).waitFor()
+    assert.ok(await detail.getByRole('combobox', { name: /的故事身份$/ }).isDisabled())
     await button('返回对象列表').click()
     await page.waitForFunction(id => document.activeElement.id === 'cross-object-' + id, original.id)
     if (value === '青色外套') return button('核对更新').click()
