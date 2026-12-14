@@ -3,7 +3,7 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, LinkOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { StoryboardObjectDetail } from './StoryboardObjectDetail'
+import { StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -67,7 +67,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
   const [selected, select] = useState<string[]>([])
-  const [formal, setFormal] = useState<Record<string, { name: string; description: string }>>({})
+  const [formal, setFormal] = useState<Record<string, MemberText>>({})
   const [stories, setStories] = useState<Record<string, string>>({})
   // 保留用户选用时的主图，刷新项目资源后仍需按原图核对和提交。
   const [assets, setAssets] = useState<Record<string, AssetSummary | null>>({})
@@ -191,7 +191,8 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   const imageConflict = (item: CrossSceneItem) => !!asset(item) &&
     (!expectedImage(item) || expectedImage(item) !== resource(asset(item))?.main_image_file_id)
   const unresolved = (item: CrossSceneItem) => imageConflict(item) ||
-    (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories))
+    (item.reason_code && item.reason_code !== 'image_changed' && !(id(item) in stories) &&
+      !(previous(item) && formal[id(item)]))
   const needsReview = (item: CrossSceneItem) => !!(unresolved(item) || previous(item))
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
   const additions = chosen.filter(item => !item.adopted && !unresolved(item))
@@ -345,6 +346,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setStories({})
     setNames({})
   }
+  const incomplete = items.find(item => {
+    const old = previous(item)
+    const value = formal[id(item)]
+    return old && value && (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key])
+  })
   const invalidName = items.find(item => formal[id(item)] && !formal[id(item)].name.trim())
   const modified = items.filter(item => id(item) in formal || adjusted.includes(item) ||
     id(item) in assets && (asset(item) !== (item.asset_id ?? null) || expectedImage(item) !== (item.image_file_id ?? undefined)))
@@ -374,11 +380,11 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     setComparison({})
   }, [browsing, retained, retain, failedStage])
   // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
-  const edits = modified.filter(row => row.adopted && (!adjusted.includes(row) || id(row) in assets || id(row) in formal))
+  const edits = modified.filter(row => inUse(row) && (!adjusted.includes(row) || id(row) in assets || id(row) in formal))
   const adoptedChanges = !!adjustment || edits.length > 0
   const submission = [...edits, ...additions]
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
-  const unavailableDraft = detailDirty || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
+  const unavailableDraft = detailDirty || !!incomplete || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
   const configureReferences = <Button disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
     {uiText("批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
@@ -474,7 +480,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
   }
   const leave = useWorkspaceDraft({
     name: uiText("全场对象管理"), busy: saving || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
-    saveBlockedReason: invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
+    saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
     retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
@@ -490,16 +496,24 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     if (disabled || !review || (!rows.length && !adjustment)) return false
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
-      return [id(item), { ...formal[id(item)], task_id: item.task_id, story_id: story(item),
+      const fields = formal[id(item)]
+      return [id(item), { name: fields?.name, description: fields?.description, review_update: !!previous(item) && !!fields,
+        task_id: item.task_id, story_id: story(item),
         asset_id: reference, image_file_id: expectedImage(item) }]
     }))
     setSaving(true)
     setError('')
     try {
-      if (!await confirmImpact([...rows, ...adjusted.filter(row => row.adopted)].map(item => item.scene_id))) return false
       // 连续合并、拆分和移动仅提交最终差异，不把途经的分组或未勾选候选纳入采用。
       const group_changes = Object.fromEntries(adjusted.map(row => [id(row), { task_id: row.task_id, story_id: story(row) }]))
       const group_names = Object.fromEntries(adjusted.map(story).filter(key => names[key]).map(key => [key, names[key]]))
+      const changed = rows.filter(row => {
+        const old = previous(row)
+        const value = formal[id(row)]
+        return !old || !value || value.name.trim() !== old.name || value.description.trim() !== old.description ||
+          story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
+      })
+      if (!await confirmImpact([...changed, ...adjusted.filter(row => row.adopted)].map(item => item.scene_id))) return false
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions, group_changes, group_names },
       })
@@ -823,7 +837,7 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
     </div>}
     {gallery}
     {actions && createPortal(<>
-      {(!!text.invalid.length || invalidName) && !browsing && <Button onClick={() => openDetail(invalidName ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
+      {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
       {multiple && !browsing && <StoryboardMenu menu={{ items: [
         { key: 'all', label: uiText("全选可采用对象"), disabled: !ready.length, onClick: () => setAdoption(ready, true) },
         { key: 'none', label: uiText("取消全部选择"), disabled: !additions.length, onClick: () => setAdoption(additions, false) },
@@ -971,6 +985,9 @@ export function CrossSceneObjects({ focusId, onScene, blocked, browsing, retain,
       image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
+      updateEditor={previous(detail) ? {
+        value: formal[id(detail)], change: value => setFormal(current => ({ ...current, [id(detail)]: value })),
+      } : undefined}
       candidateText={detail.adopted ? {
         initial: formal[id(detail)], busy: false,
         change: value => setFormal(current => {
