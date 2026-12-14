@@ -16,7 +16,7 @@ export async function selectObjectGroup(page, name, firstScene) {
 export async function chooseMemberReference(page, member, name) {
   const card = page.getByRole('article', { name: member, exact: true })
   await card.or(page.getByRole('region', { name: '对象详情' }))
-    .getByRole('button', { name: /^(重新)?选用(资源)?$/ }).click()
+    .getByRole('button', { name: /^(重新)?选用(资源|参考)?$/ }).click()
   const picker = page.getByRole('dialog', { name: '选用项目资源' })
   const quick = page.getByRole('dialog', { name: '本组参考' })
   await quick.or(picker).waitFor()

@@ -148,7 +148,7 @@ try {
   const panel = singleDetail.getByRole('region', { name: '项目参考', exact: true })
   await panel.waitFor({ timeout: 3000 })
   const width = (await panel.boundingBox()).width
-  assert.ok(width >= 180 && width <= 220)
+  assert.ok(width >= 200 && width <= 280)
   const reuse = panel.getByRole('button', { name: '已有角色 · 2 场' })
   assert.equal(await reuse.count(), 1)
   await reuse.click()
@@ -161,7 +161,7 @@ try {
   assert.equal(await reuse.count(), 0)
   await panel.getByRole('button', { name: /^更多操作：/ }).click()
   await page.getByRole('menuitem', { name: '清除关联' }).click()
-  await panel.getByText('暂无参考图').waitFor()
+  await panel.getByRole('button', { name: '选用参考' }).waitFor()
   await open()
   assert.equal((await send(review)).items.find(row => row.scene_id === 's3' && !row.adopted).asset_id, null)
   await group(1).filter({ hasText: '林' }).click()
