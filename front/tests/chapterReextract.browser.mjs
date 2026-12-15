@@ -98,7 +98,7 @@ try {
     await action('跳过对象参考').waitFor()
     await aligned()
     await action('重试提取').click()
-    await panel.getByText('待采用 2').waitFor()
+    await panel.getByText('待确认 2').waitFor()
     const toast = page.getByText('独立提取 · 对象提取完成', { exact: true })
     assert.equal(await toast.count(), 1)
     await aligned()
@@ -220,7 +220,7 @@ try {
   await adopt.click()
   await generate.waitFor()
   assert.equal((await request(path + query)).contexts.group.objects[0].image_file_id, 'costume-image')
-  const scope = page.getByText('本次生成仅使用已采用对象', { exact: true })
+  const scope = page.getByText('本次生成仅使用已确认对象', { exact: true })
   assert.equal(await scope.count(), 0)
   const first = await request(objects)
   const [old] = first.candidates
