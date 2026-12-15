@@ -5786,5 +5786,9 @@
   "查看对象": "View object",
   "{{before}} 组 → {{after}} 组": "{{before}} groups → {{after}} groups",
   "智能判断": "AI judgment",
-  "人工决定": "Manual decision"
+  "人工决定": "Manual decision",
+  "全场对象": "All objects",
+  "开始整理": "Start organizing",
+  "整理操作": "Organization actions",
+  "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged."
 }

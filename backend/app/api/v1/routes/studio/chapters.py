@@ -454,6 +454,13 @@ async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id:
         db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization', operation_id='organize_storyboard_objects')
+async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_generation.OrganizationRequest, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """只整理当前成员，不触发场次提取。 """
+    return success_response(await storyboard_generation.organize(db, project_id, chapter_id, draft_id, body))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
              operation_id='retry_storyboard_object_organization')
 async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
