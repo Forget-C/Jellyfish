@@ -85,6 +85,10 @@
 - [故事身份独立于具体场次对象和采用顺序（已实施）](adr/0042-storyboard-identity-ownership.md)
 - [对象确认后直接作为本场分镜设计依据（已确认，待实施）](adr/0043-storyboard-object-confirmation.md)
 - [同一故事身份按形象分别交付对象卡（已确认，待实施）](adr/0044-storyboard-object-appearances.md)
+- [场次与非叙事说明共同覆盖章节原文（已确认，待实施）](adr/0045-storyboard-source-coverage.md)
+- [智能整理按剧情证据判断故事身份（已确认，待实施）](adr/0046-storyboard-semantic-grouping.md)
+- [拍摄解释按来源决定何时生效（已确认，待实施）](adr/0047-storyboard-shooting-note-sources.md)
+- [重新整理已有对象时分别保护确认与归属决定（已确认，待实施）](adr/0048-storyboard-regrouping.md)
 
 ## 开发与维护指南
 
