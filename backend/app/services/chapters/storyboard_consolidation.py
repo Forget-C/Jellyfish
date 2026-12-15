@@ -57,6 +57,19 @@ def _describe(document, entries, shared, title, appearance):
     shared.text = appearance or title
 
 
+def _display_name(names, kind, story, appearance):
+    suffix = f'-{appearance}' if appearance else ''
+    number = ''
+    count = 1
+    while True:
+        title = story[:255 - len(suffix) - len(number)] + suffix + number
+        if (kind, title) not in names:
+            names.add((kind, title))
+            return title
+        count += 1
+        number = f'（{count}）'
+
+
 def consolidate(document: CanvasDocument, tasks, draft):
     """先确定共享描述，按场次保留不同参考，再一起改写边与引用。"""
     index = document.storyboard
@@ -67,8 +80,7 @@ def consolidate(document: CanvasDocument, tasks, draft):
     canonical, identities, redirects = {}, {}, {}
     references, descriptions = {}, {}
     kept = []
-    names = set()
-    titles = {}
+    siblings = {}
     for item in index.objects:
         key = item.description_card_id
         description = cards[key]
@@ -83,6 +95,8 @@ def consolidate(document: CanvasDocument, tasks, draft):
         story = member.get('story_id') or member['id']
         appearance = member.get('appearance_id') or 'default'
         shared = canonical.setdefault((description.type, story, appearance), item)
+        # 单场组装为避免重名添加的序号不属于创作者填写的本场称呼。
+        description.name = member['name']
         shared.scene_names[scene.scene_id] = description.name
         descriptions.setdefault(shared.description_card_id, []).append((scene, description))
         purpose = (shared.object_id, reference.type, reference.angle, file.file_id if file else None)
@@ -93,16 +107,9 @@ def consolidate(document: CanvasDocument, tasks, draft):
             name = draft.story_names.get(story, description.name)
             shared.story_id, shared.story_name = story, name
             shared.appearance_id, shared.appearance_name = appearance, profile.get('name')
-            title, count = name, 1
-            while (description.type, title) in names:
-                count += 1
-                title = f'{name[:244]}（{count}）'
-            names.add((description.type, title))
-            titles[key] = (title, profile.get('description', ''))
-            reference.name = title
+            siblings.setdefault((description.type, story), []).append(key)
             kept.append(item)
             continue
-        reference.name = cards[shared.reference_card_id].name
         identities[item.object_id] = shared.object_id
         redirects[key] = shared.description_card_id
         if reference is not target:
@@ -115,8 +122,14 @@ def consolidate(document: CanvasDocument, tasks, draft):
             for shot in index.shots:
                 if shot.shot_id in scene.shot_ids and item.object_id in shot.object_ids:
                     shot.reference_overrides[shared.object_id] = target.id
-    for key, entries in descriptions.items():
-        _describe(document, entries, cards[key], *titles[key])
+    names = set()
+    for item in kept:
+        key = item.description_card_id
+        card = cards[key]
+        suffix = item.appearance_name if len(siblings[card.type, item.story_id]) > 1 else None
+        title = _display_name(names, card.type, item.story_name, suffix)
+        profile = draft.appearances.get(item.story_id, {}).get(item.appearance_id, {})
+        _describe(document, descriptions[key], card, title, profile.get('description', ''))
     index.objects = kept
     for source, target in redirects.items():
         previous = index.origins.pop(source)
@@ -126,6 +139,10 @@ def consolidate(document: CanvasDocument, tasks, draft):
         document.display_titles.pop(f'card:{source}', None)
     document.cards = [card for card in document.cards if card.id not in redirects]
     document.edges = [edge for edge in document.edges if edge.target_card not in redirects]
+    # 画布按编组成员顺序展开。只把同身份的描述卡移到第一张旁边，其他成员保持原序。
+    neighbors = {key: keys if key == keys[0] else [] for keys in siblings.values() for key in keys}
     for group in document.groups:
-        group.card_ids = [key for key in group.card_ids if key not in redirects]
+        group.card_ids = [member for key in group.card_ids if key not in redirects for member in neighbors.get(key, [key])]
     _rebind(document, redirects, identities)
+    for reference in references.values():
+        reference.name = cards[reference.name_binding.card_id].name

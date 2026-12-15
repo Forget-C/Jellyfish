@@ -23,7 +23,7 @@ try {
   const scenes = parts.map((part, index) => ({ id: 's' + index, title: '场景' + index, selected: index === 1,
     span: { start: end, end: end += part.length } }))
   await send(studio + '/chapters', { id: 'single', project_id: 'canvas-project', index: 0, title: '医院', raw_text: raw })
-  const setup = async (title, range) => {
+  const setup = async (title, range, partial = false) => {
     const path = drafts + crypto.randomUUID()
     let draft = await send(path + query, { name: title, revision: 0, stage: 'configure', scenes: range,
       source_version: createHash('sha256').update(raw).digest('hex') }, 'PUT')
@@ -35,6 +35,8 @@ try {
         object_description: ['黑风衣', '白大褂', '灰毛衣'][i], object_span: { start: 3, end: 3 + name.length },
         choices: { [key]: i === 1 ? 'costume-character' : 'object-browser-character' },
         expected_images: { [key]: i === 1 ? 'costume-image' : 'object-browser-image' },
+        ...(partial && (i === 2 ? { appearance_id: draft.contexts.s0.objects[0].appearance_id }
+          : { appearance_name: i ? '老年' : '少年' })),
         story_ids: story ? { [key]: story } : {} }, 'PUT')
       story ??= draft.contexts.s0.objects[0].id
     }
@@ -84,7 +86,7 @@ try {
   // 同场同称呼的另一人已采用但未出镜，独立身份可与主角重名并使用同一主图。
   for (const partial of [false, true]) {
     const range = scenes.map(scene => ({ ...scene, selected: true }))
-    const { path, story, draft } = await setup(partial ? '部分交付' : '全部交付', range)
+    const { path, story, draft } = await setup(partial ? '部分交付' : '全部交付', range, partial)
     const key = crypto.randomUUID()
     const added = await send(path + '/context' + query, { revision: draft.revision, scene_id: 's0', scope: 'object',
       object_id: key, object_action: 'add', object_name: actors[0], object_kind: 'character', object_description: '暗处的旁观者',
@@ -128,6 +130,12 @@ try {
     assert.equal(objects.length, 2)
     assert.deepEqual(objects.map(row => card(row.description_card_id).name), ['林舟', '林舟（2）'])
     const [shared, extra] = objects
+    if (partial) {
+      assert.equal(shared.appearance_name, '少年')
+      assert.equal(shared.story_name, '林舟')
+      assert.equal(extra.story_name, '林舟')
+      assert.equal(extra.scene_names.s0, actors[0])
+    }
     assert.equal(card(extra.reference_card_id).image_binding.file_id, 'object-browser-image')
     const local = Object.entries(origins).find(([, row]) => row.semantic_key === 'scene-object:s0:' + extra.object_id)
     assert.equal(document.display_titles['card:' + local[0]], '场景0 · 戴眼镜的男人')
