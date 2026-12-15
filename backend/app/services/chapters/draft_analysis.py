@@ -1,5 +1,6 @@
 """智能划分任务按分镜草稿修订隔离，候选只在用户确认后成为本次划分。"""
 
+import re
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from app.models.task import Task
 from app.services.chapters.storyboard_context import DraftShootingNote
 from app.services.chapters.storyboard_note_extraction import extracted_notes
 from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, save_division
+from app.services.directing.division_coverage import STRUCTURE_LINE
 from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.one_shot_tasks import submit_one_shot_task
 
@@ -84,6 +86,72 @@ def _invalid_links(suggestions):
     return invalid
 
 
+def _cover_structure(raw, task_id, notes):
+    """完整结构行作为制作说明，不把带有动作或对白的标题一并排除。"""
+    for match in STRUCTURE_LINE.finditer(raw):
+        start, end = match.span()
+        existing = next((item for item in notes if item.span.start < end and start < item.span.end), None)
+        if existing:
+            if not existing.manual and start <= existing.span.start and existing.span.end <= end:
+                existing.category = 'production'
+        else:
+            notes.append(SourceNote(id=f'{task_id}:layout:{start}', span=SourceSpan(start=start, end=end),
+                                    category='production', manual=False))
+
+
+def _has_narrative(raw, start, end, notes):
+    """只看说明并集之外的非空白文字。"""
+    for note in notes:
+        if note.span.start >= end:
+            break
+        if raw[start:note.span.start].strip():
+            return True
+        start = max(start, note.span.end)
+    return bool(raw[start:end].strip())
+
+
+_SCENE = re.compile(r'^[ \t]*(?:第([零〇一二三四五六七八九十百两\d]+)场|场(?:次)?[：: ]*(\d+)|([0-9]+-\d+)(?![-\d]))', re.MULTILINE)
+_SHOT = re.compile(r'\s*(?:第?[\d一二三四五六七八九十]+镜|镜(?:头)?[：: ]*\d+|\d+-\d+-\d+)')
+
+
+def _check_boundaries(raw, result, notes, current):
+    """只合并有镜号或夹注依据的连续片段，保留人工边界并重映射模型的局部编号。"""
+    merged = []
+    numbers = {}
+    cursor = 0
+    previous = 0
+    last_number = None
+    for index, scene in enumerate(result.scenes, 1):
+        start = raw.index(scene.excerpt, cursor)
+        end = start + len(scene.excerpt)
+        headings = _SCENE.findall(scene.excerpt)
+        inline = any(cursor <= note.span.start and note.span.end <= start
+                     and note.category in ('continuity', 'shooting') for note in notes)
+        protected = (previous, cursor) in current or (start, end) in current
+        continuation = merged and not headings and (inline or _SHOT.match(scene.excerpt))
+        if (continuation and not protected
+                and not _has_narrative(raw, cursor, start, notes)
+                and _has_narrative(raw, previous, cursor, notes)):
+            merged[-1].excerpt = raw[previous:end]
+            merged[-1].needs_review |= scene.needs_review
+        else:
+            if headings:
+                number = ''.join(headings[0])
+                scene.needs_review |= len(headings) > 1 or number == last_number or (
+                    number.isdecimal() and last_number is not None and last_number.isdecimal() and int(number) < int(last_number))
+                last_number = ''.join(headings[-1])
+            merged.append(scene)
+            previous = start
+        numbers[index] = len(merged)
+        cursor = end
+    for item in merged:
+        item.predecessor_number = numbers.get(item.predecessor_number, item.predecessor_number)
+    for note in result.shooting_notes:
+        if note.scene_numbers != 'chapter':
+            note.scene_numbers = [numbers.get(n, n) for n in note.scene_numbers]
+    return merged
+
+
 async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> DivisionAnalysis | None:
     """按 Worker 核验摘录时相同的顺序定位，重复文本从上一场之后查找。"""
     draft = await load_draft(db, project_id, chapter_id, draft_id)
@@ -116,7 +184,11 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                                         span=SourceSpan(start=start, end=cursor),
                                         category=note.category, manual=False, needs_review=note.needs_review))
         cursor = 0
-        suggestions = result.scenes
+        sources = notes.copy()
+        notes.extend(note for note in prior.values() if note.manual)
+        _cover_structure(draft.raw_text, task.id, notes)
+        notes.sort(key=lambda note: note.span.start)
+        suggestions = _check_boundaries(draft.raw_text, result, notes, current)
         invalid = _invalid_links(suggestions)
         retained = set()
         for index, scene in enumerate(suggestions):
@@ -149,14 +221,11 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.predecessor_id = predecessor
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
-        explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, notes, candidates)
+        explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, sources, candidates)
         purposes = {item.id: scene.purpose for item, scene in zip(candidates, suggestions, strict=True)
                     if len(scene.purpose) <= 500 and not scene.needs_review}
-        # 模型编号只在本次响应内有效，解析出处后再合入遗漏的人工标记。
-        notes.extend(note for note in prior.values() if note.manual)
-        notes.sort(key=lambda note: note.span.start)
-        removed = {scene.id for scene in candidates if any(
-            note.manual and note.span.start <= scene.span.start and scene.span.end <= note.span.end for note in notes)}
+        removed = {scene.id for scene in candidates if not _has_narrative(
+            draft.raw_text, scene.span.start, scene.span.end, notes)}
         if removed:
             candidates = [scene for scene in candidates if scene.id not in removed]
             for scene in candidates:

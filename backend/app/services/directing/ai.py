@@ -23,6 +23,7 @@ from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
+from app.services.directing.division_coverage import restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates, storyboard_extraction
 from app.services.directing.workspace import WorkspaceService
@@ -279,15 +280,7 @@ def generate_directing_result(kind: str, llm, args: dict):
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
             raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
-        if not result.scenes and ('division_baseline' not in args or not result.source_notes):
-            raise ValueError('请返回有效的场次或说明')
-        for entries in (result.scenes, result.source_notes):
-            cursor = 0
-            for entry in entries:
-                start = args["script_text"].find(entry.excerpt, cursor)
-                if start < 0:
-                    raise ValueError("划场摘录不是按顺序出现的原文，请重新分析或手动划场")
-                cursor = start + len(entry.excerpt)
+        restore_division_excerpts(args, result)
     if kind == "directing_review":
         if result.occurrences != ReviewPacket.model_validate(args["packet"]).occurrences or result.roles != args["packet"]["roles"]:
             raise ValueError("模型改变了送审清单")

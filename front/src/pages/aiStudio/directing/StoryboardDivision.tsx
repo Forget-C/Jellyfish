@@ -157,8 +157,10 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const ranges = [...scenes, ...notes].map(item => item.span).sort((a, b) => a.start - b.start)
   for (const range of [...ranges, { start: chars.length, end: chars.length }]) {
     if (range.start > cursor) {
-      const text = chars.slice(cursor, range.start).join('').trim()
-      if (text) gaps.push({ start: cursor, end: range.start, text })
+      let end = range.start
+      while (cursor < end && !chars[cursor].trim()) cursor++
+      while (cursor < end && !chars[end - 1].trim()) end--
+      if (cursor < end) gaps.push({ start: cursor, end, text: chars.slice(cursor, end).join('') })
     }
     cursor = Math.max(cursor, range.end)
   }
