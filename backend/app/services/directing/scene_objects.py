@@ -140,6 +140,44 @@ def match_reextraction(result, prior):
             assignments[old['id']] = assignment
 
 
+def extraction_scope(result, text):
+    """核对问题对应的候选和原文，禁止借漏项替换已有对象。"""
+    selected, spans = set(), []
+    for issue in result.issues:
+        if bool(issue.indices) == (issue.kind == 'missing'):
+            raise ValueError('漏项不应引用已有对象，其他问题须指明候选')
+        span = source_span(text, issue.excerpt)
+        spans.append(span)
+        for index in issue.indices:
+            if not 0 <= index < len(result.objects):
+                raise ValueError('问题引用的候选不存在')
+            original = source_span(text, result.objects[index].excerpt)
+            if original[0] >= span[1] or original[1] <= span[0]:
+                raise ValueError('问题出处与候选无关')
+            selected.add(index)
+    return selected, spans
+
+
+def repair_extraction(result, args, scope, correct):
+    """只替换问题覆盖的候选，保留其他对象的出处和形象。"""
+    selected, spans = scope
+    patch = correct({**args, 'repair_objects': [dict(result.objects[i].model_dump(), index=i) for i in sorted(selected)],
+                     'repair_issues': [issue.model_dump() for issue in result.issues]})
+    covered = set()
+    for row in patch.objects:
+        start, end = source_span(args['script_text'], row.excerpt)
+        matches = {i for i, (a, b) in enumerate(spans) if a <= start and end <= b}
+        if not matches:
+            raise ValueError('修正结果超出本场问题出处')
+        covered.update(matches)
+    if any(issue.kind != 'split' and i not in covered for i, issue in enumerate(result.issues)):
+        raise ValueError('未完成对象修正，不能以删除代替补漏、别称合并或分类调整')
+    kept = [row for index, row in enumerate(result.objects) if index not in selected]
+    repaired = SceneObjectExtraction(objects=kept + patch.objects)
+    storyboard_extraction(repaired, args)
+    return repaired
+
+
 def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
     members, assignments, groups, occupied = {}, {}, {}, {}

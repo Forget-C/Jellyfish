@@ -145,7 +145,11 @@ class ControlledModel:
             script = args.get('script_text', '').strip()
             if 'existing_assets' in args:
                 control.setdefault('note_objects', []).append(args)
-                return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][script]}))
+                source = control['organization_sources'][script]
+                if isinstance(source, dict):
+                    output = {'objects': source['repair']} if 'repair_objects' in args else {k: source[k] for k in ('objects', 'issues')}
+                    return SimpleNamespace(content=json.dumps(output))
+                return SimpleNamespace(content=json.dumps({'objects': source}))
             if 'mode' in args and script and 'storyboard_draft' not in args and 'organization_inputs' not in args:
                 import re
                 control.setdefault('group_designs', []).append(args)
