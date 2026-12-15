@@ -1,4 +1,8 @@
 {
+  "待匹配": "Awaiting match",
+  "待匹配 {{count}}": "Awaiting match {{count}}",
+  "放弃匹配": "Discard result",
+  "请先匹配已有形象或新建形象": "Match an existing appearance or create one first",
   "正文冲突": "Conflicting passage",
   "有归属建议": "Has grouping suggestions",
   "保持独立": "Keep separate",

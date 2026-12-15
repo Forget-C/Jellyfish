@@ -894,7 +894,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 onUpdate={onUpdate} setBusy={setBusy}
                 skip={progress ? undefined : () => void clearReferences(scene, 'skip')}
                 adopt={progress ? undefined : (rows, batch) => adopt(scene, rows, batch)}
-                edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
+                edit={target => progress ? onContext(scene.id, target.item.id)
+                  : target.review?.match_ids?.length ? onCross(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : removeObject}
                 tools={(compactObjects, candidateTask) => <>
                   {!progress && organization}

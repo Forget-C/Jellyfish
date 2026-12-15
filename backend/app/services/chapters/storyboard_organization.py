@@ -30,7 +30,7 @@ async def members(db, task, *, lock=False, positions=None):
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
         if scene in batch and not fresh:
             continue
-        if item.read_only or (not item.adopted and obj.id in confirmed):
+        if item.match_ids or item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
         if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():

@@ -144,7 +144,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
-  const range = confirmationRange(items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim()), confirmationScope)
+  const range = confirmationRange(items.filter(item => !item.match_ids?.length && !inUse(item) && !item.read_only && item.candidate.name.trim()), confirmationScope)
   const confirmable = range.valid
   const additions = confirmable.filter(item => selected.includes(id(item)))
   const reloadAssets = async () => {
@@ -287,6 +287,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const allSafe = ready.length === additions.length && ready.every(item => additions.includes(item) &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(inUse).length
+  const waiting = items.filter(item => item.match_ids?.length).length
+  const matchOptions = items.filter(item => detail?.match_ids?.includes(id(item)))
+  const [newLook, setNewLook] = useState({ key: '', value: '' })
+  const newLabel = detail && newLook.key === id(detail) ? newLook.value : ''
   const duplicate = items.find(item => (inUse(item) || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (inUse(other) || additions.includes(other)) && story(other) === story(item) && appearance(other) === appearance(item)))
   const unavailableReason = (row: CrossSceneItem) => {
@@ -863,7 +867,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <Select aria-label={uiText("所属场次")} value={scene} onChange={changeFilter(setScene)}
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("确认状态")} value={status} onChange={changeFilter(setStatus)}
-        options={['', '已确认', '待确认', '有归属建议'].map(value => ({ value, label: uiText(value || "确认状态") }))} />
+        options={['', '已确认', '待确认', '待匹配', '有归属建议'].map(value => ({ value, label: uiText(value || "确认状态") }))} />
       <Select aria-label={uiText("参考图片状态")} value={image} onChange={changeFilter(setImage)}
         options={['', '未绑定', '已绑定', '参考失效'].map(value => ({ value, label: uiText(value || "全部图片状态") }))} />
       <Select aria-label={uiText("更新状态")} value={update} onChange={changeFilter(setUpdate)}
@@ -940,7 +944,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   )
   const complete = !!items.length && adopted === items.length
   const progress = !review ? uiText("加载中") : !items.length ? uiText("暂无对象")
-    : uiText("已确认 {{used}}/{{total}}", { used: adopted, total: items.length })
+    : uiText("已确认 {{used}}/{{total}}", { used: adopted, total: items.length - waiting }) + (waiting ? " · " + uiText("待匹配 {{count}}", { count: waiting }) : "")
   const matching = confirmable.filter(row => matches.has(row))
   const canStart = !disabled && !browsing && !batch && !splitting && !naming && !merge && !queued && !!confirmable.length
   const marked = matching.filter(row => additions.includes(row)).length
@@ -1055,7 +1059,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           const summary = <>{uiText(objectKinds[group.kind])} · {compact && !group.first
             ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
             : uiText("{{count}} 场", { count: group.count })}
-            {' · '}<span>{uiText("已确认 {{used}}/{{total}}", { used: confirmedCount, total: group.members.length })}</span>
+            {' · '}<span>{only?.match_ids?.length ? uiText("待匹配") : uiText("已确认 {{used}}/{{total}}", { used: confirmedCount, total: group.members.length })}</span>
             {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
           </>
           const feedback = confirmations.find(entry => entry.state === 'failed'
@@ -1108,7 +1112,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
                 used: rows.filter(row => additions.includes(row)).length, total: rows.length,
               })}</small> : feedback && !confirmationFailed ? <small role="status">{feedback.state === 'saved' ? '✓ ' + uiText("已确认") : uiText("正在确认")}</small>
                 : <small className="storyboard-group-pending">{confirmationFailed ? feedback.error === uiText("范围已变化") ? feedback.error : uiText("确认失败")
-                  : confirmedCount === group.members.length ? uiText("全部完成")
+                  : only?.match_ids?.length ? uiText("待匹配") : confirmedCount === group.members.length ? uiText("全部完成")
                   : rows.length ? uiText("待确认 {{count}} 个", { count: group.members.length - confirmedCount }) : readOnly ? uiText("重提中 · 只读") : uiText("待修正")}</small>}
             </span>
           </Button>
@@ -1351,7 +1355,32 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       select(additions.map(id))
       setConfirmationScope(range.snapshot())
     }} />}
-    {detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
+    {detail && matchOptions.length ? <section role="group" aria-label={uiText("待匹配")}>
+      <Space wrap>
+        <Button onClick={() => closeDetail()}>{uiText("返回")}</Button>
+        <strong>{detail.candidate.name} · {sceneHeading(detail)}</strong>
+        <Tag>{uiText("待匹配")}</Tag>
+      </Space>
+      <p>{detail.candidate.excerpt}</p>
+      <p>{detail.candidate.description}</p>
+      <Space wrap>
+        {matchOptions.map(row => <Button key={id(row)} disabled={disabled || confirming || detail.read_only || !row.adopted}
+          onClick={() => void chooseIdentity(detail, story(row), appearance(row))}>
+          {appearanceName(row)} · {row.candidate.description}
+        </Button>)}
+      </Space>
+      <div><Space wrap>
+        <Input aria-label={uiText("形象名称")} value={newLabel} disabled={disabled || confirming || detail.read_only}
+          onChange={event => setNewLook({ key: id(detail), value: event.target.value })} />
+        <Button disabled={disabled || confirming || detail.read_only || !newLabel.trim()}
+          onClick={() => void stage([detail], () => candidates.save([[detail, {
+            story_id: story(matchOptions[0]), appearance_name: newLabel.trim(),
+          }]]))}>{uiText("新建形象")}</Button>
+        <Button danger disabled={disabled || confirming || detail.read_only} onClick={() => void discard(detail)}>
+          {uiText("放弃匹配")}
+        </Button>
+      </Space></div>
+    </section> : detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
         suggestions: !!suggestions.length && <section role="group" aria-label={uiText("归属建议")}>
           <Space wrap>
             <strong>{uiText("归属建议")}</strong>

@@ -348,6 +348,8 @@ def pending_candidates(task, context):
         assignments = task.result.get('assignments', {})
         return [item for item in candidates if content.get(item.id) != (
             item.name, item.description, assignments.get(item.id, {}).get('appearance', 'default'))]
+    for item in candidates:
+        item.id = context.matched_objects.get(item.id, item.id)
     if context.pending_object_ids is None:
         saved = {item.id for item in context.objects}
         return [item for item in candidates if item.id not in saved]
@@ -371,6 +373,8 @@ def carry_candidate_edits(draft, scene_id, task, candidates):
 def record_adoption(context, task_id, candidates, choices):
     """只结清已确认的候选，重提时同一身份也可能仍待核对。"""
     remaining = [item.id for item in candidates if item.id not in choices]
+    context.matched_objects = {key: value for key, value in context.matched_objects.items()
+                               if context.partial_object_task == task_id and value in remaining}
     context.partial_object_task = task_id if remaining else None
     context.pending_object_ids = remaining or None
     if not remaining:
@@ -444,6 +448,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.reviewed_task = previous.reviewed_task
         context.partial_object_task = previous.partial_object_task
         context.pending_object_ids = previous.pending_object_ids
+        context.matched_objects = previous.matched_objects
     if edit.object_action == 'saved':
         validate_assets(options.assets, context.objects)
         return
@@ -489,6 +494,9 @@ async def adopt_objects(db, project_id, draft, edit, context):
     batch = draft.candidate_edits.get(edit.scene_id)
     staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
     for identity, asset_id in edit.choices.items():
+        if (edit.object_action == 'adopt' and identity in candidates and identity not in staged
+                and identity not in assignments and storyboard_candidates.match_options(context, candidates[identity])):
+            raise HTTPException(409, '请先匹配已有形象或新建形象')
         if edit.object_action == 'adopt' and identity in objects:
             raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
         if identity not in candidates:

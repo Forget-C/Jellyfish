@@ -85,6 +85,7 @@ class SceneContext(Contract):
     skipped_objects: bool = False
     reviewed_task: str | None = None
     partial_object_task: str | None = None
+    matched_objects: dict[Identity, Identity] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_object_ids: list[Identity] | None = None
 
 

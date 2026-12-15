@@ -15,7 +15,7 @@ import { CardListPagination } from '../../../../../components/layout/CardListPag
 import { sceneBatchControls, type SceneBatch, defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize as reviewPageSize, readFilters } from '../../../directing/StoryboardObjectCards'
 
 const statusLabels = {
-  image_changed: '参考图失效', updated: '有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
+  match_required: '待匹配', image_changed: '参考图失效', updated: '有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
 }
 
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
@@ -124,6 +124,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, taskStatus, expired, refresh])
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
+  const waiting = review?.filter(row => row.match_ids?.length).length ?? 0
   const updates = candidates.filter(row => adopted.some(previous => previous.id === row.id)).length
   const mixed = adopted.length > 0 && candidates.length > 0
   const index = temporary ? adopted.findIndex(item => item.id === temporary) : -1
@@ -217,7 +218,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   }, [objects, disabled])
   const section = useRef<HTMLElement>(null)
   const { controls, checkbox, endBatch } = sceneBatchControls({
-    uiText, section, batch, setBatch, view, setView, review, adopted, objects, rows, pageSize,
+    uiText, section, batch, setBatch, view, setView, review: review?.filter(row => !row.match_ids?.length), adopted, objects, rows, pageSize,
     disabled: disabled || extracting, confirm: items => adopt!(items, true),
   })
   useEffect(() => {
@@ -314,7 +315,8 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
           {adopted[index]?.name ?? uiText("对象已不存在")}
         </strong>
       </> : mixed ? <Tabs activeKey={tab} tabBarGutter={12} items={[
-        { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length - updates}
+        { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length - updates - waiting}
+          {waiting > 0 && <> · {uiText("待匹配 {{count}}", { count: waiting })}</>}
           {updates > 0 && <> · {uiText("有更新")} {updates}</>}</span></Tooltip> },
         { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已确认对象")}><span>{uiText("已确认")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
@@ -372,7 +374,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
             const story = (!saved && candidate?.story_id) || item.story_id || item.id
             const look = (!saved && candidate?.appearance_id) || item.appearance_id || 'default'
             const profile = draft.appearances?.[story]?.[look]?.description
-            const status = saved ? uiText("已确认") : uiText("待确认")
+            const status = saved ? uiText("已确认") : uiText(candidate?.match_ids?.length ? "待匹配" : "待确认")
             const open = (trigger: HTMLElement) => edit({ item, saved, trigger, previewOnly: !!batch,
               review: saved ? undefined : candidate })
             return <article key={item.id} aria-current={temporary === item.id || undefined} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
@@ -384,7 +386,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                 localStorage.setItem(browseKey + ':control', lastCard.current.control)
               } catch { /* 仍可继续浏览。 */ }
             }}>
-              {!saved && candidate && checkbox(candidate)}
+              {!saved && candidate && !candidate.match_ids?.length && checkbox(candidate)}
               <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
               <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={!browsing && disabled}
                 aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
@@ -398,7 +400,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
               <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="text"
                 aria-label={uiText(browsing || batch ? "查看" : "编辑")} icon={browsing || batch ? <EyeOutlined /> : <EditOutlined />}
                 disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
-              {adopt && !browsing && <div className="storyboard-card-assets" style={batch ? { visibility: 'hidden' } : undefined}>
+              {adopt && !browsing && !candidate?.match_ids?.length && <div className="storyboard-card-assets" style={batch ? { visibility: 'hidden' } : undefined}>
                 {!saved && candidate && !adopted.some(row => row.id === item.id) &&
                   <Button size="small" type="link" aria-label={uiText("确认")}
                     title={!item.name.trim() ? uiText("请填写本场名称") : undefined}
