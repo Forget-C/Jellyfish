@@ -287,6 +287,8 @@ class ControlledModel:
             if any(obj['name'] == '江工' for obj in args['organization_members']):
                 rows = [obj for obj in args['organization_members'] if obj['name'] != '工程师']
                 chains = [rows] if len(rows) == 5 else [rows[:2], rows[2:]]
+                if control.get('report_mode') == 'overlap':
+                    chains = [rows[:3], rows[2:]]
                 return SimpleNamespace(content=json.dumps({'groups': [
                     {'members': [obj['id'] for obj in chain], 'formal_name': '江远' if len(chain) == 5 else None,
                      'evidence': '拎箱到一号线后取出仪表并转到二号线调试',

@@ -112,26 +112,28 @@ try {
   assert.equal(identities(after.slice(0, 5)), 1)
   assert.equal(identities(after), 2)
   assert.equal((await request(retry + query)).story_names[after[0].story_id], '江远')
-  for (const count of [1, 2]) {
+  for (const mode of ['unique', 'suggest', 'overlap']) {
     retry = studio + '/chapters/retry/storyboard-drafts/' + crypto.randomUUID()
     await create()
     await request(controls, { fail_object_text: parts[2] })
     const rows = await extract(initialTargets)
     const story = rows[0].story_id
-    const chosen = [rows[0], rows[2]].slice(0, count)
+    const chosen = mode === 'unique' ? [rows[0]] : [rows[0], rows[2]]
     const cross = retry + '/cross-scene-objects' + query
     const saved = await request(cross, { revision: (await request(cross)).revision,
       decisions: Object.fromEntries(chosen.map(row => [row.candidate.id, { story_id: row.story_id, task_id: row.task_id }])) })
     await request(retry + '/story-names/' + story + query, { revision: saved.revision, name: '江主任' }, 'PATCH')
-    await request(controls, { fail_object_text: '' })
+    await request(controls, { fail_object_text: '', report_mode: mode })
     const updated = await extract({ s2: (await request(retry + query)).object_task_ids.s2 })
     assert.equal((await request(retry + query)).story_names[story], '江主任')
     assert.ok(!updated[2].adopted && !updated[2].image_file_id)
-    if (count === 1) assert.equal(updated[2].story_id, story)
+    if (mode === 'unique') assert.equal(updated[2].story_id, story)
     else {
       assert.equal(updated[3].story_id, rows[2].story_id)
       assert.equal(updated[2].story_id, updated[2].candidate.id)
-      assert.ok((await request(cross)).report.entries.some(entry => entry.reason === 'suggestion'))
+      const report = (await request(cross)).report
+      if (mode === 'suggest') assert.ok(report.entries.some(entry => entry.reason === 'suggestion'))
+      else assert.equal(report.entries.find(entry => entry.id === updated[2].candidate.id).reason, 'ambiguous')
     }
   }
 } finally {

@@ -333,14 +333,20 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     automatic = dict((row.organization_state or {}).get('automatic_names', {}))
+    # 同一成员同时出现在不同身份方案时，不能因模型的输出顺序提前占用它。
+    proposed = defaultdict(set)
+    for group in groups:
+        membership = frozenset(group.members)
+        for key in membership:
+            proposed[key].add(membership)
     for group in groups:
         keys = set(group.members)
         for key in keys - assignments.keys():
             evidence[key] = group.evidence[:500]
-            reasons[key] = 'invalid'
+            reasons[key] = 'ambiguous' if len(proposed[key]) > 1 else 'invalid'
         if len(keys) != len(group.members):
             continue
-        valid = [item for key, item in original.items() if key in keys and key in positions and key not in assignments
+        valid = [item for key, item in original.items() if key in keys and len(proposed[key]) == 1 and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
         decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
         if decision == 'independent':
