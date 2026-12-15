@@ -1022,7 +1022,7 @@ class HarnessProvider(BaseChatModel):
                 else:
                     message = AIMessage(content='已保留当前设计。')
             elif any(any(marker in issue.get('requirements', '') for marker in (
-                    '补漏对象名称必须来自原文', '设计 shot:front:design:action')) for issue in inputs.get('issues', [])):
+                    '补漏对象名称必须来自原文', '镜头参与对象必须明确存在', '设计 shot:front:design:action')) for issue in inputs.get('issues', [])):
                 message = AIMessage(content='已保留草案。')
             elif not any(message.type == 'tool' for message in messages) and any(
                     '设计 scene:design:shared-blocking' in issue.get('requirements', '') for issue in inputs.get('issues', [])):

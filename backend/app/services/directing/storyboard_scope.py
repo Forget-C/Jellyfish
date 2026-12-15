@@ -44,12 +44,22 @@ def source_span(text: str, excerpt: str) -> tuple[int, int]:
     return start, end
 
 
-def shot_spans(shots, args):
+def shot_spans(shots, args, *, report=None):
     """重复摘录先核对本镜引用的已定位证据，再以相邻已定位镜头约束可选区间。"""
     text = args['script_text']
     evidence = {row['id']: row for row in args['objects'] if row.get('span')}
     spans = {}
-    for shot in shots:
+    def locate(index, shot, left, right):
+        try:
+            start, end = source_span(text[left:right], shot.excerpt)
+            spans[shot.id] = left + start, left + end
+        except ValueError as error:
+            if report is None:
+                raise
+            report(('shots', index, 'excerpt'), error)
+            spans[shot.id] = None
+
+    for i, shot in enumerate(shots):
         anchors = set()
         for key in shot.object_ids:
             if (row := evidence.get(key)) and row['excerpt'] == shot.excerpt:
@@ -60,14 +70,14 @@ def shot_spans(shots, args):
         if len(anchors) == 1:
             spans[shot.id] = anchors.pop()
         elif args.get('allow_shot_reorder') or text.count(shot.excerpt) < 2:
-            spans[shot.id] = source_span(text, shot.excerpt)
+            locate(i, shot, 0, len(text))
     left = 0
     for i, shot in enumerate(shots):
         if shot.id not in spans:
-            right = next((spans[row.id][0] for row in shots[i + 1:] if row.id in spans), len(text))
-            start, end = source_span(text[left:right], shot.excerpt)
-            spans[shot.id] = left + start, left + end
-        left = spans[shot.id][1]
+            right = next((spans[row.id][0] for row in shots[i + 1:] if spans.get(row.id)), len(text))
+            locate(i, shot, left, right)
+        if spans[shot.id]:
+            left = spans[shot.id][1]
     return spans
 
 

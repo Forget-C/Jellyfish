@@ -28,7 +28,7 @@ from app.services.directing.storyboard_replan import StoryboardChangeProposal, a
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
-from app.services.directing.storyboard_structure import retained_structure, validate_structure_repair
+from app.services.directing.storyboard_structure import retain_malformed_draft, retained_structure, validate_structure_repair
 from app.services.directing.storyboard_tool_results import StoryboardReadReference, present_storyboard_result, read_storyboard_fragment
 from app.services.generation_canvas.assistant_skills import load_skill, skill_catalog
 
@@ -140,11 +140,14 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
         except DirectingOutputError as error:
             if not error.diagnostics:
                 raise
-            error.storyboard_structure = retained_structure(error.diagnostics.output, error.diagnostics.issues)
             cause = error.__cause__
-            if structure or 'format_feedback' in inputs or not isinstance(cause, ValidationError):
+            if not isinstance(cause, ValidationError):
+                error.storyboard_structure = retained_structure(error.diagnostics.output, error.diagnostics.issues)
                 raise
             errors = ValidationError.errors(cause, include_input=False, include_context=False, include_url=False)
+            error.storyboard_structure = retain_malformed_draft(error.diagnostics.output, errors)
+            if structure or 'format_feedback' in inputs or error.storyboard_structure.get('draft'):
+                raise
             if isinstance(harness.budget, ChapterBudget):
                 harness.budget.correct()
             inputs['format_feedback'] = {'issues': errors[:8], 'response': error.diagnostics.output}
