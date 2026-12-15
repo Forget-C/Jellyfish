@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract, Identity, Text
-from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.directing.workspace import SourceNoteCategory, SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
@@ -77,7 +77,7 @@ class SourceNote(Contract):
 
     id: Identity
     span: SourceSpan
-    category: Literal['production', 'background', 'shooting', 'continuity', 'cross_episode', 'pending', 'other'] = 'other'
+    category: SourceNoteCategory = 'other'
     manual: bool = True
     needs_review: bool = False
 

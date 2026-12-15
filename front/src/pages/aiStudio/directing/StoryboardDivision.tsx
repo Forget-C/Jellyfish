@@ -118,7 +118,10 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           timer = setTimeout(poll, 1000)
           return
         }
-        if (data.status === 'succeeded') setScenes(data.candidates)
+        if (data.status === 'succeeded') {
+          setScenes(data.candidates)
+          setNotes(data.source_notes)
+        }
       } catch (cause) {
         if (active) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
       }
@@ -200,7 +203,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (!initial.scenes.some(old => sameSpan(scene.span, old.span))) changed.add(scene.id)
   }
   const dirty = (changed.size > 0 && scenes !== analysis?.candidates)
-    || JSON.stringify(notes) !== JSON.stringify(initial.source_notes ?? [])
+    || (notes !== analysis?.source_notes && JSON.stringify(notes) !== JSON.stringify(initial.source_notes ?? []))
   useEffect(() => {
     onEditing(saving || checking || !!analysis || dirty || !!span || !!edit)
     return () => onEditing(false)
@@ -460,7 +463,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                 <button type="button" className="storyboard-scene-link" aria-pressed={focus === scene.id}
                   aria-label={uiText("定位场次 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(scene.span, scene.id)}>
                   <b title={scene.title}>{scene.title}</b>
-                  <small>{uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
+                  <small>{analysis?.uncertain_scene_ids.includes(scene.id) && uiText("待核对") + ' · '}
+                    {uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
                   <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
                 </button>
               )}

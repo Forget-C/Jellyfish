@@ -238,12 +238,13 @@ def generate_directing_result(kind: str, llm, args: dict):
                     raise ValueError('修改建议必须指向不同的已有解释')
                 updates.add(issue.note_id)
     if kind == "directing_divide":
-        cursor = 0
-        for scene in result.scenes:
-            start = args["script_text"].find(scene.excerpt, cursor)
-            if start < 0:
-                raise ValueError("划场摘录不是按顺序出现的原文，请重新分析或手动划场")
-            cursor = start + len(scene.excerpt)
+        for entries in (result.scenes, result.source_notes):
+            cursor = 0
+            for entry in entries:
+                start = args["script_text"].find(entry.excerpt, cursor)
+                if start < 0:
+                    raise ValueError("划场摘录不是按顺序出现的原文，请重新分析或手动划场")
+                cursor = start + len(entry.excerpt)
     if kind == "directing_review":
         if result.occurrences != ReviewPacket.model_validate(args["packet"]).occurrences or result.roles != args["packet"]["roles"]:
             raise ValueError("模型改变了送审清单")

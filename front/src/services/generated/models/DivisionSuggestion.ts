@@ -11,4 +11,5 @@ export type DivisionSuggestion = {
     purpose: string;
     predecessor_number?: (number | null);
     continuity_reason?: (string | null);
+    needs_review?: boolean;
 };
