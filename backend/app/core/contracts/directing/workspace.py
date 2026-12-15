@@ -127,11 +127,21 @@ class DivisionNoteSuggestion(Contract):
     needs_review: bool = False
 
 
+class DivisionExplanation(Contract):
+    """按本次返回的说明和场次顺序编号，来源与应用范围分别给出。"""
+
+    text: Text = Field(max_length=10000)
+    source_numbers: list[int] = Field(min_length=1)
+    scene_numbers: Literal['chapter'] | list[int]
+    kind: Literal['explicit', 'suggestion', 'pending', 'conflict']
+
+
 class DivisionResult(Contract):
     """AI 划场只是建议，用户确认前不建立正式场次。"""
 
     scenes: list[DivisionSuggestion] = Field(min_length=1)
     source_notes: list[DivisionNoteSuggestion] = Field(default_factory=list)
+    shooting_notes: list[DivisionExplanation] = Field(default_factory=list, max_length=100)
 
 
 class DivisionTaskRequest(Contract):

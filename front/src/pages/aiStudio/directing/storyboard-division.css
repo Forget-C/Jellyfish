@@ -281,3 +281,6 @@
 .management-workspace .management-object-kind { margin-block-start: 0; }
 .management-workspace .management-scene-notices:not(:empty) { margin-bottom: 12px; }
 .management-workspace .management-scene-notices .ant-alert { margin-top: 0; }
+
+.storyboard-explanation-preview { padding: 4px 8px; overflow-wrap: anywhere; font-size: 13px; }
+.storyboard-explanation-preview small { color: var(--app-muted, #536174); }

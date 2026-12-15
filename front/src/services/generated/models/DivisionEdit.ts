@@ -14,6 +14,10 @@ export type DivisionEdit = {
     scenes: Array<DraftScene>;
     source_notes?: Array<SourceNote>;
     stage: 'division' | 'configure';
+    /**
+     * 明确确认的本次智能划分任务，放弃时不传。
+     */
+    confirmed_analysis_id?: (string | null);
     merge_model_sources?: Record<string, string>;
     discard_candidate_scenes?: Array<string>;
 };

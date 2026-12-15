@@ -10,6 +10,8 @@ from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput, SourceSpan
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.services.chapters.storyboard_context import DraftShootingNote
+from app.services.chapters.storyboard_note_extraction import extracted_notes
 from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, save_division
 from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.one_shot_tasks import submit_one_shot_task
@@ -23,6 +25,7 @@ class DivisionAnalysis(Contract):
     candidates: list[DraftScene]
     review_scene_ids: list[str]
     source_notes: list[SourceNote]
+    shooting_notes: list[DraftShootingNote]
     uncertain_scene_ids: list[str]
 
 
@@ -44,6 +47,10 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    '跨集说明、待定事项、其他说明分别归入 source_notes 的 production、background、shooting、'
                                    'continuity、cross_episode、pending、other。章末场记回顾不单独成场。'
                                    '两类摘录分别按原文顺序逐字返回，共同完整覆盖全章。'
+                                   '在 shooting_notes 中提炼拍摄相关说明，制作版本等无关信息只保留原文。'
+                                   'source_numbers 是对应 source_notes 的序号列表，scene_numbers 是适用场次序号列表或 chapter，'
+                                   '均从 1 开始。无冲突的明示要求或事实为 explicit，text 须逐字摘自对应说明。'
+                                   '新增拍法和推断是 suggestion，待定问题是 pending，与正文冲突是 conflict，不能作为明示事实。'
                                    '仅在原文明示动作延续、时间连续或结束状态依赖时，'
                                    '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
                                    '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))
@@ -85,6 +92,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
     review = []
     uncertain = []
     notes = []
+    explanations = []
     if task.status == 'succeeded':
         current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
@@ -128,5 +136,6 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.predecessor_id = predecessor
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
+        explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, notes, candidates)
     return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
-                            source_notes=notes, uncertain_scene_ids=uncertain)
+                            source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)

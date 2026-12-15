@@ -383,6 +383,7 @@ export type { DivisionAnalysisDetail } from './models/DivisionAnalysisDetail';
 export type { DivisionBaseline } from './models/DivisionBaseline';
 export type { DivisionDraft } from './models/DivisionDraft';
 export type { DivisionEdit } from './models/DivisionEdit';
+export type { DivisionExplanation } from './models/DivisionExplanation';
 export type { DivisionHistoryEntry } from './models/DivisionHistoryEntry';
 export type { DivisionHistoryPage } from './models/DivisionHistoryPage';
 export type { DivisionImpact } from './models/DivisionImpact';
