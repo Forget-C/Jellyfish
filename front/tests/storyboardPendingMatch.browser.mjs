@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const output = process.env.JELLYFISH_BROWSER_OUTPUT
 for (const action of ['protect', 'match', 'new', 'discard']) {
@@ -19,13 +19,7 @@ async function verify(action) {
     const id = crypto.randomUUID()
     const path = studio + '/chapters/matching/storyboard-drafts/' + id
     const query = '?project_id=' + project
-    let windowId
-    page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-    const send = async (url, data, method = data ? 'POST' : 'GET') => {
-      const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-      assert.ok(response.ok(), await response.text())
-      return (await response.json()).data
-    }
+    const { send } = storyboardRequests(page)
     const texts = ['甲组。林渡看见镜中少年和老年的自己。林渡挥手。' + (action === 'protect' ? '镜框落地。' : '')]
     const raw = texts.join('')
     await send(studio + '/chapters', { id: 'matching', project_id: project, title: '归属', index: 0, raw_text: raw })

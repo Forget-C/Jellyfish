@@ -2025,6 +2025,8 @@ async def test_partial_organization_undo(monkeypatch):
             draft = await change('b', deleted, 'remove_object')
             plan = (await overview())['undo']
             assert plan and (plan['count'], plan['skipped']) == (15, 3)
+            assert {item['name'] for item in plan['items'] if item['reason']} == {'b第00号', 'b第01号', 'b第02号'}
+            assert all(item['scene'] == 'b' for item in plan['items'])
             body = {'id': plan['id'], 'revision': draft['revision'], 'expected_impact': {}}
             new = {'X-Storyboard-Window': str(uuid4())}
             take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}

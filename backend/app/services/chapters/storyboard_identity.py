@@ -124,7 +124,14 @@ class OrganizationReport(Contract):
     entries: list[OrganizationEntry]
 
 
+class OrganizationUndoItem(Contract):
+    scene: str
+    name: str
+    reason: str | None
+
+
 class OrganizationUndo(Contract):
+    items: list[OrganizationUndoItem]
     reasons: dict[str, int] = Field(default_factory=dict)
     id: str
     count: int

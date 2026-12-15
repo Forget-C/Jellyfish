@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import { browserOutput, chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const fixture = await browserOutput('jellyfish-sample-legacy-') + '/sample.mp4'
 const { output, api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -17,14 +17,7 @@ try {
   render(output + '/media/costume.png', 'blue')
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), String(response.status()))
-    const body = await response.json()
-    return url === controls ? body : body.data
-  }
+  const { send, track } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
   const chapters = studio + '/chapters'
   const query = '?project_id=canvas-project'
@@ -134,7 +127,7 @@ try {
   const state = await send(path + '/context' + query, { revision: applied.revision, scene_id: selected[0].scene_id,
     object_id: key, choices: { [key]: 'object-browser-character' }, expected_images: { [key]: 'object-browser-image' }, scope: 'object', object_action: 'refresh', object_description: '保留这项人工调整' }, 'PUT')
   const other = await device()
-  other.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
+  track(other)
   await other.goto(page.url())
   const press = name => other.getByRole('button', { name, exact: true }).click({ timeout: 15000 })
   await press('接管编辑')

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const output = process.env.JELLYFISH_BROWSER_OUTPUT
 for (const [size, total] of [[5, 50], [20, 200], [60, 800], [100, 1500]]) {
@@ -19,15 +19,9 @@ async function verify(size, total) {
   try {
     const page = await device({ viewport: { width: 1600, height: 1000 } })
     page.setDefaultTimeout(60000)
-    let windowId
-    page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
+    const { send } = storyboardRequests(page)
     const path = studio + '/chapters/scale/storyboard-drafts/' + crypto.randomUUID()
     const query = '?project_id=canvas-project'
-    const send = async (url, data, method = data ? 'POST' : 'GET') => {
-      const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-      assert.ok(response.ok(), (await response.text()).slice(0, 500))
-      return (await response.json()).data
-    }
     const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
     const control = async data => assert.ok((await page.request.post(api + '/test/runtime-controls', { data, maxRetries: 1 })).ok())
     const sources = {}

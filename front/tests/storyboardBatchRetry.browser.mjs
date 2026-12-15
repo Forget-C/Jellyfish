@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-batch-retry-', port: 4840, apiPort: 8840, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_INPUT_TOKENS: '4200' },
@@ -11,13 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/batch-retry/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send } = storyboardRequests(page)
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const texts = ['甲组。', '乙组。'].map(prefix => prefix + '左眉有疤的旅客。左眉有疤的壁画厅。手持金色奖杯。')
   const setup = await page.request.post(api + '/test/runtime-controls', { data: { report_mode: 'pairs', fail_props: true,

@@ -82,6 +82,7 @@ type NavigationProps = {
   appearanceName: (item: CrossSceneItem) => string | undefined
 }
 
+const emptyMembers: CrossSceneItem[] = []
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
@@ -203,8 +204,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     }
     if (growing.length && !organized) setExpanded(open => [...new Set([...open, ...growing])])
     order.current = { filter, ranks, active: current && id(current.members[0]) }
-  })
-  const groupMembers = current?.members ?? []
+  }, [draft.revision, review?.revision, placement, filter, allGroups, draft.organization_tasks, follow, openedId, detail, organized, current])
+  const groupMembers = current?.members ?? emptyMembers
   // 批量和临时查看筛选外成员各保留一层浏览位置。
   const snapshot = () => ({ ...anchor.current, order: order.current, listTop: listTop.current, panelTop: panel.current?.scrollTop ?? 0 })
   const original = useRef<ReturnType<typeof snapshot>>()
@@ -293,7 +294,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
     if (confirming) return
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
-  })
+  }, [review?.revision, draft.revision, groupMembers, active, missing, organized, focusId, detail, browseKey, saved,
+    switching, current, member, selectedOnly, search, kind, scene, status, image, update, expanded, groups, confirming])
   const restoreMember = (key: string) => {
     initialFocus.current = key
     setMember(key)

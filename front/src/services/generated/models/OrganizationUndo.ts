@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { OrganizationUndoItem } from './OrganizationUndoItem';
 export type OrganizationUndo = {
+    items: Array<OrganizationUndoItem>;
     reasons?: Record<string, number>;
     id: string;
     count: number;

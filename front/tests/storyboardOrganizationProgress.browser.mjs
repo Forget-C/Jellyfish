@@ -45,7 +45,7 @@ try {
   await organizing.waitFor()
   const search = page.getByRole('textbox', { name: '搜索对象' })
   const summary = page.getByRole('status', { name: '对象与分组' })
-  await summary.waitFor({ timeout: 4000 })
+  await summary.filter({ hasText: '对象 27 · 分组 27' }).waitFor({ timeout: 4000 })
   assert.equal(await summary.innerText(), '对象 27 · 分组 27')
   await search.fill('林渡')
   assert.equal(await summary.innerText(), '匹配 · 对象 2/27 · 分组 2/27')

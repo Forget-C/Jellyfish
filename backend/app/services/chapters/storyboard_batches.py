@@ -60,8 +60,6 @@ def requests(items, context, max_tokens, omitted):
                 omitted.update(row['id'] for row in rows)
             elif len(rows) > 1:
                 yield data
-            else:
-                omitted.add(rows[0]['id'])
 
 
 def combine(groups):

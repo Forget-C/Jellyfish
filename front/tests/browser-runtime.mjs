@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -6,6 +7,23 @@ import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
+
+// 跟随浏览器当前的编辑窗口，接管后用新窗口核对同一草稿。
+export function storyboardRequests(page, controls) {
+  let windowId
+  const track = tab => tab.on('request', request => {
+    windowId = request.headers()['x-storyboard-window'] || windowId
+  })
+  track(page)
+  const headers = () => windowId ? { 'X-Storyboard-Window': windowId } : {}
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data, headers: headers() })
+    if (!response.ok()) assert.fail(response.status() + ' ' + (await response.text()).slice(0, 500))
+    const body = await response.json()
+    return url === controls ? body : body.data
+  }
+  return { send, headers, track }
+}
 
 /** 统一入口分配证据目录；直接运行单文件时保留原有临时目录。 */
 export async function browserOutput(prefix) {

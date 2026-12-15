@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-options-', port: 4825, apiPort: 8825, env: { CANVAS_TEST_CONTEXT: '1' },
@@ -11,13 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/options/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send } = storyboardRequests(page)
   const texts = ['甲组。工程师穿新制服。', '乙组。工程师在仓库。', '甲组。工程师出门。', '乙组。工程师回头。']
   const raw = texts.join('')
   await send(studio + '/chapters', { id: 'options', project_id: project, title: '归属', index: 0, raw_text: raw })

@@ -18,12 +18,14 @@ try {
   }
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const texts = Array.from({ length: 9 }, (_, i) =>
-    '甲组。地点' + i + '。' + (i === 3 ? '雨声。'.repeat(2200) : '') +
+    '甲组。' + (i === 1 ? '雨伞。' : i === 3 ? '长伞。' : '') + '地点' + i + '。' + (i === 3 ? '雨声。'.repeat(2200) : '') +
     (i % 4 === 0 ? '左眉有疤的旅客' + i + '。' : '') + '门口保安' + i + '。')
   const actor = (name, excerpt) => ({ kind: 'character', name, excerpt, description: name })
   const setup = await page.request.post(api + '/test/runtime-controls', { data: { report_mode: 'pairs',
     organization_sources: Object.fromEntries(texts.map((text, i) => [text, [
       ...(i % 4 ? [] : [actor('旅客' + i, '左眉有疤的旅客' + i + '。')]),
+      ...(i === 1 ? [{ ...actor('雨伞', '雨伞。'), kind: 'prop' }] : []),
+      ...(i === 3 ? [{ ...actor('长伞', '长伞。'), kind: 'prop' }] : []),
       actor('保安', '门口保安' + i + '。'),
     ]])) } })
   assert.ok(setup.ok())
@@ -48,7 +50,9 @@ try {
   const report = page.getByRole('region', { name: '最近整理报告' })
   const { organization_calls } = await calls()
   assert.ok(organization_calls.length > 1)
-  const { items } = await send(path + '/cross-scene-objects' + query)
+  const { items, report: result } = await send(path + '/cross-scene-objects' + query)
+  assert.equal(result.entries.find(row => row.name === '雨伞').reason, 'unrelated')
+  assert.equal(result.entries.find(row => row.name === '长伞').reason, 'capacity')
   const travelers = items.filter(row => row.candidate.name.startsWith('旅客'))
   assert.equal(travelers.length, 3)
   assert.ok(travelers.every(item => item.story_id && item.story_id === travelers[0].story_id))

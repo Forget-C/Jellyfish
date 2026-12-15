@@ -1453,9 +1453,19 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           reference: uiText("参考图已失效"), source: uiText("删除或换批") }
         const summary = [uiText("可恢复 {{count}} 项，跳过 {{skipped}} 项", { count: plan.count, skipped: plan.skipped }),
           ...Object.entries(plan.reasons ?? {}).map(([code, count]) => reasons[code] + ' ' + count)].join(' · ')
-        if (!plan.count) { Modal.info({ zIndex: 2200, title: uiText("撤销上次整理"), content: summary }); return }
+        const details = <div className="app-workspace-scroll" style={{ maxHeight: '35vh', overflowWrap: 'anywhere' }}>
+          {plan.items.map((item, index) => {
+            const position = draft.scenes.findIndex(scene => scene.id === item.scene)
+            const scene = position >= 0 && uiText("第 {{index}} 场 · {{title}}", {
+              index: position + 1, title: draft.scenes[position].title,
+            })
+            return <div key={index}>{[item.reason ? uiText("跳过") : uiText("可恢复"), scene, item.name,
+              item.reason && reasons[item.reason]].filter(Boolean).join(' · ')}</div>
+          })}
+        </div>
+        if (!plan.count) { Modal.info({ zIndex: 2200, title: uiText("撤销上次整理"), content: <>{summary}{details}</> }); return }
         if (!await confirmImpact(plan.scenes, undefined, summary, undefined,
-          { title: uiText("撤销上次整理"), okText: uiText("确认撤销") })) return
+          { title: uiText("撤销上次整理"), okText: uiText("确认撤销"), details })) return
         setSaving(true)
         try {
           const { data } = await StudioChaptersService.undoStoryboardOrganization({

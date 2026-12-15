@@ -64,7 +64,10 @@ async def resolve(db, project_id, row, body):
     context.manual_memberships = sorted(set(context.manual_memberships) | keys)
     row.contexts = {**(row.contexts or {}), entry.scene: context.model_dump(mode='json')}
     if body.action != 'independent':
-        storyboard_undo.remember(row, before, uuid4().hex, {}, mode='duplicate', sources={entry.scene: keep.task_id})
+        pair_info = dict(scene=entry.scene, name=f'{keep.candidate.name} / {extra.candidate.name}',
+                         story=keep.story_id or body.primary, merged=True)
+        storyboard_undo.remember(row, before, uuid4().hex, {body.primary: pair_info},
+                                 mode='duplicate', sources={entry.scene: keep.task_id})
     row.record_action()
     row.revision += 1
     await db.flush()

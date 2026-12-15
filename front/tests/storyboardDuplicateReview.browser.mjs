@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-dup-review-', port: 4836, apiPort: 8836, env: { CANVAS_TEST_CONTEXT: '1' },
@@ -11,13 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/dup-review/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send, headers } = storyboardRequests(page)
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const actor = (excerpt, description = '左眉有疤') => ({ kind: 'character', name: '林渡', excerpt, description })
   const sources = {
@@ -90,7 +84,7 @@ try {
   assert.equal(after.objects[0].description, '左眉有疤，蓝衣')
   assert.deepEqual(after.merged_sources[after.objects[0].id], ['林渡继续提箱。'])
   const stale = await page.request.post(path + '/resolve-duplicate' + query, {
-    headers: { 'X-Storyboard-Window': windowId }, data: { ...body, description: '旧决定' },
+    headers: headers(), data: { ...body, description: '旧决定' },
   })
   assert.equal(stale.status(), 409)
   assert.deepEqual((await send(path + query)).contexts.a, after)

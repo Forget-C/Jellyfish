@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from app.core.contracts.directing.common import Contract, Identity
 from app.services.chapters.storyboard_appearances import validate_appearances
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
-from app.services.chapters.storyboard_identity import OrganizationUndo, overview
+from app.services.chapters.storyboard_identity import OrganizationUndo, OrganizationUndoItem, overview
 from app.services.chapters.storyboards import read_draft
 
 
@@ -72,32 +72,43 @@ def _member_conflict(row, undo, key, saved, item, images):
     return None
 
 
+def _scene_conflict(row, changes, scene, task, review, images):
+    if not any(item.scene_id == scene and item.task_id == task and not item.read_only for item in review.items):
+        return 'source'
+    for field in ('contexts', 'candidate_edits'):
+        patch = changes.get(field, {}).get(scene)
+        if patch and (getattr(row, field) or {}).get(scene) != patch[1]:
+            return 'modified'
+    before, _ = changes.get('contexts', {}).get(scene, (None, None))
+    if any(_invalid_reference(obj, images) for obj in (before or {}).get('objects', [])):
+        return 'reference'
+    return None
+
+
 def _conflicts(row, undo, review):
     changes = undo['changes']
     images = {asset.id: asset.main_image_file_id for asset in review.assets}
     current = {item.candidate.id: item for item in review.items}
     blocked = {}
     members = undo['members']
-    if undo['mode'] != 'suggestions':
-        for field, batch in changes.items():
-            if any((getattr(row, field) or {}).get(key) != value for key, (_, value) in batch.items()):
-                return dict.fromkeys(members or ['operation'], 'modified')
-        for scene, task in undo['sources'].items():
-            if not any(item.scene_id == scene and item.task_id == task and not item.read_only for item in review.items):
-                return dict.fromkeys(members or ['operation'], 'source')
-        for before, _ in changes.get('contexts', {}).values():
-            if any(_invalid_reference(obj, images) for obj in (before or {}).get('objects', [])):
-                return dict.fromkeys(members or ['operation'], 'reference')
     for key, saved in members.items():
-        reason = _member_conflict(row, undo, key, saved, current.get(key), images)
+        if not saved.get('merged'):
+            reason = _member_conflict(row, undo, key, saved, current.get(key), images)
+            if reason:
+                blocked[key] = reason
+    for field in ('story_names', 'appearances'):
+        for story, (_, saved) in changes.get(field, {}).items():
+            if (getattr(row, field) or {}).get(story) != saved:
+                affected = [key for key, item in members.items() if story in (item.get('source'), item['story'])]
+                if affected or undo['mode'] != 'automatic' or not members:
+                    blocked.update(dict.fromkeys(affected or members or ['operation'], 'modified'))
+    for scene, task in undo['sources'].items():
+        affected = [key for key, item in members.items() if item.get('merged') and item['scene'] == scene]
+        reason = _scene_conflict(row, changes, scene, task, review, images)
         if reason:
-            blocked[key] = reason
-    if undo['mode'] == 'suggestions':
-        for field in ('story_names', 'appearances'):
-            for story, (_, saved) in changes.get(field, {}).items():
-                if (getattr(row, field) or {}).get(story) != saved:
-                    blocked.update((key, 'modified') for key, member in members.items()
-                                   if story in (member['source'], member['story']))
+            blocked.update(dict.fromkeys(affected or members or ['operation'], reason))
+    if not members:
+        return blocked
     # 同一来源或目标的调整一起恢复，不留下部分合并的身份。
     while blocked:
         linked = {members[key][field] for key in blocked for field in ('story', 'source') if members[key].get(field)}
@@ -125,7 +136,16 @@ def preview(row, review, blocked=None):
         scenes.update(scene for scene, (before, after) in undo['changes'].get('contexts', {}).items()
                       if (before or {}).get('objects') != (after or {}).get('objects'))
     token = sha256(str((undo['id'], sorted(blocked.items()))).encode()).hexdigest()
-    return OrganizationUndo(id=token, count=count, skipped=len(blocked), scenes=sorted(scenes), reasons=dict(Counter(blocked.values())))
+    current = {item.candidate.id: item for item in review.items}
+    items = []
+    for key, saved in members.items():
+        member = current.get(key)
+        scene = saved.get('scene') or (member.scene_id if member else '')
+        before = undo['changes'].get('contexts', {}).get(scene, (None, None))[0]
+        original = _saved(before, key) or {}
+        name = saved.get('name') or original.get('name') or (member.candidate.name if member else key)
+        items.append(OrganizationUndoItem(scene=scene, name=name, reason=blocked.get(key)))
+    return OrganizationUndo(items=items, id=token, count=count, skipped=len(blocked), scenes=sorted(scenes), reasons=dict(Counter(blocked.values())))
 
 
 def _restore_members(row, undo, blocked):
@@ -151,6 +171,19 @@ def _restore_members(row, undo, blocked):
             for field, batch in changes.items() if field != 'contexts'}
 
 
+def _automatic_changes(row, undo, blocked):
+    protected = [undo['members'][key] for key in blocked]
+    stories = {item.get(field) for item in protected for field in ('story', 'source')}
+    scenes = {item['scene'] for item in protected if item.get('merged')}
+    changes = {}
+    for field, batch in undo['changes'].items():
+        excluded = scenes if field in ('contexts', 'candidate_edits') else stories
+        current = getattr(row, field) or {}
+        changes[field] = {key: pair for key, pair in batch.items()
+                          if key not in excluded and current.get(key) == pair[1]}
+    return changes
+
+
 async def restore(db, project, row, body):
     """撤销一次操作，保留跳过成员的当前内容。 """
     draft = read_draft(row)
@@ -165,13 +198,12 @@ async def restore(db, project, row, body):
     changes = undo['changes']
     if undo['mode'] == 'suggestions':
         changes = _restore_members(row, undo, blocked)
-    elif undo['members']:
+    elif undo['mode'] == 'automatic' and undo['members']:
         restored = undo['members'].keys() - blocked.keys()
-        state['excluded'] = {**state.get('excluded', {}), undo['id']: sorted(restored)}
-        if blocked:
-            protected = {undo['members'][key]['story'] for key in blocked}
-            changes = {field: {key: pair for key, pair in batch.items() if key not in protected}
-                       for field, batch in changes.items()}
+        assignments = sorted(key for key in restored if not undo['members'][key].get('merged'))
+        if assignments:
+            state['excluded'] = {**state.get('excluded', {}), undo['id']: assignments}
+        changes = _automatic_changes(row, undo, blocked)
     for field, batch in changes.items():
         current = dict(getattr(row, field) or {})
         for key, (value, _) in batch.items():

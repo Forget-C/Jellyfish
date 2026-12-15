@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-reorganize-', port: 4831, apiPort: 8831, env: { CANVAS_TEST_CONTEXT: '1' },
@@ -11,13 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/reorganize/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send } = storyboardRequests(page)
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const names = ['林医生', '林渡', '林渡']
   const sources = Object.fromEntries(names.map((name, index) => {

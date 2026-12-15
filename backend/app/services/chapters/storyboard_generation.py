@@ -345,7 +345,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     if body.report_id:
         from app.services.chapters.storyboard_organization import check_suggestions
         before = storyboard_undo.capture(row)
-        members = {item.candidate.id: dict(scene=item.scene_id, task=item.task_id, source=item.story_id,
+        members = {item.candidate.id: dict(scene=item.scene_id, name=item.candidate.name, task=item.task_id, source=item.story_id,
                                            story=body.group_changes[item.candidate.id].story_id)
                    for item in review.items if item.candidate.id in body.group_changes}
         await check_suggestions(db, row, draft, review, body)

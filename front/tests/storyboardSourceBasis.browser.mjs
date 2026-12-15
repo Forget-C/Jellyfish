@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-source-basis-', port: 5507, apiPort: 9507, env: { CANVAS_TEST_CONTEXT: '1' },
@@ -15,13 +15,7 @@ try {
   const text = '甲组。阿玉。乙组。阿玉。'
   const source_version = createHash('sha256').update(text).digest('hex')
   const note = { id: 'hero', policy_version: 2, source_version, start: 3, end: 5, excerpt: '阿玉', text: '此处指姐姐' }
-  let windowId
-  page.on('request', request => { windowId = request.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send } = storyboardRequests(page)
   const read = () => send(draft + query)
   const observed = async (key, count) => {
     for (let i = 0; i < 150; i++) {

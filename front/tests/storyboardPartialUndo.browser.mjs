@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-partial-undo-', port: 4838, apiPort: 8838, env: { CANVAS_TEST_CONTEXT: '1' },
@@ -11,13 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/partial-undo/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), await response.text())
-    return (await response.json()).data
-  }
+  const { send } = storyboardRequests(page)
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const parts = Array.from({ length: 18 }, (_, index) => '第' + String(index).padStart(2, '0') + '号旅客拿起旅行箱。')
   const source = parts.join('')
@@ -54,6 +48,10 @@ try {
   await button('最近整理报告').click()
   await button('撤销上次整理').click()
   await page.getByText(/可恢复 15 项，跳过 3 项/).waitFor()
+  for (const text of ['跳过 · 第 2 场 · b · b第00号 · 后续已修改', '跳过 · 第 2 场 · b · b第02号 · 删除或换批',
+    '可恢复 · 第 2 场 · b · b第03号']) {
+    await page.getByText(text, { exact: true }).waitFor({ timeout: 3000 })
+  }
   await button('确认撤销').click()
   await button('撤销上次整理').waitFor({ state: 'hidden' })
   const restored = (await send(path + query)).contexts.b.objects

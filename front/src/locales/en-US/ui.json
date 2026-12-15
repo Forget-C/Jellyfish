@@ -308,6 +308,8 @@
   "提取中": "Extracting",
   "更新对象": "Refresh objects",
   "沿用已保存参考": "Use saved references",
+  "跳过": "Skip",
+  "可恢复": "Can restore",
   "已跳过": "Skipped",
   "无对象": "No objects",
   "跳过本场对象参考": "Skip references for this scene",

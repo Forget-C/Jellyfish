@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import { browserOutput, chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const fixture = await browserOutput('jellyfish-sample-fresh-') + '/sample.mp4'
 const { output, api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -17,14 +17,7 @@ try {
   render(output + '/media/costume.png', 'blue')
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
-  let windowId
-  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
-  const send = async (url, data, method = data ? 'POST' : 'GET') => {
-    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
-    assert.ok(response.ok(), String(response.status()))
-    const body = await response.json()
-    return url === controls ? body : body.data
-  }
+  const { send } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
   const chapters = studio + '/chapters'
   const query = '?project_id=canvas-project'

@@ -310,9 +310,12 @@ async def deliver(db, task, original, groups, result, context):
     if targets:
         changed_scenes = {initial[key][1] for key in initial.keys() - positions.keys()}
         sources = {item.scene_id: item.task_id for item in reviewed if item.scene_id in changed_scenes}
-        affected_members = {item.candidate.id: {**assignments[item.candidate.id], 'name': item.candidate.name,
+        affected_members = {item.candidate.id: {**assignments[item.candidate.id], 'name': item.candidate.name, 'scene': item.scene_id,
                                      'source': initial[item.candidate.id][0], 'asset': item.asset_id, 'image': item.image_file_id}
                    for item in reviewed if item.candidate.id in assignments}
+        for key in initial.keys() - positions.keys():
+            item = original[key]
+            affected_members[key] = dict(scene=item['scene'], name=item['name'], story=initial[key][0], merged=True)
         storyboard_undo.remember(row, snapshot, task.id, affected_members, sources=sources)
     entries = []
     omitted = set(result.get('omitted', []))
