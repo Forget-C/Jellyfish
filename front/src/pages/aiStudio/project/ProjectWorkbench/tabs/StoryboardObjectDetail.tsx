@@ -205,12 +205,13 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
   const dirty = memberChanged || (!shared && profileChanged)
-  const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
+  const imageChanged = !!assets && (image ?? null) !== (item.image_file_id ?? null)
+  const affected = [...(profileChanged ? profileScenes : []), ...(!auto && (memberChanged || imageChanged) ? [scene.id] : [])]
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, profile, description, asset?.name ?? assetId,
       identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
   }, [retain, dirty, scene.title, kind, name, profile, description, asset, assetId, identity, span, raw, uiText])
-  const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
+  const changed = dirty || imageChanged
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
   useEffect(() => {

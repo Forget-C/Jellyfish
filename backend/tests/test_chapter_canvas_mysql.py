@@ -700,6 +700,19 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert result['candidate_edits']['b']['items'][own].get('description') == (
                 '戴着帽子' if single.is_success else None)
 
+            if single.is_success:
+                shared['revision'] = result['revision']
+                response = await client.post(path + '/cross-scene-objects', params=query, headers=old, json=shared)
+                assert response.raise_for_status().json()['data']['appearances'][first]['default']['description'] == '深色短发'
+            replay = await client.post(path + '/cross-scene-objects', params=query, headers=old, json=shared)
+            assert replay.raise_for_status().json()['data']['revision'] == shared['revision'] + 1
+            shared['shared_descriptions'][0]['description'] = '迟到的修改'
+            stale = await client.post(path + '/cross-scene-objects', params=query, headers=old, json=shared)
+            assert stale.status_code == 409
+            current = await read()
+            assert current['appearances'][first]['default']['description'] == '深色短发'
+            assert current['candidate_edits'] == result['candidate_edits']
+
             # 连续确认期间接管，迟到的旧窗口和回执重试均不能覆盖另一个分组的决定。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()

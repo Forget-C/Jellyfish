@@ -391,7 +391,9 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     for edit in body.shared_descriptions:
         member = items.get(edit.member_id)
         identity = (edit.story_id, edit.appearance_id)
-        if (not member or member.read_only or member.task_id != edit.task_id or identity in shared
+        if not member or member.read_only or member.task_id != edit.task_id:
+            raise HTTPException(409, '请重新核对共享形象及使用场次')
+        if (identity in shared
                 or (member.story_id or edit.member_id, member.appearance_id) != identity
                 or body.expected_impact is None):
             raise HTTPException(409, '请重新核对共享形象及使用场次')
