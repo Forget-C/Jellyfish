@@ -74,9 +74,24 @@ def _matching_source(current, old):
     return overlap * 5 >= short * 4 and overlap * 2 >= long
 
 
+def _semantic_match(current, prior, assignment, link):
+    """新旧摘录须分别有可核验证据，禁止仅靠名称或形象顺序沿用旧 ID。"""
+    if not link or not link.continuity or not link.previous_quote or not link.current_quote:
+        return []
+    if link.current_quote.strip() == current['name'] or link.current_quote not in current['excerpt']:
+        return []
+    look = assignment.get('appearance', 'default')
+    matches = [old for old in prior if old['kind'] == current['kind']
+               and (not current['suggested_story_id'] or current['suggested_story_id'] == old['story'])
+               and (old['appearance'] == look or assignment.get('name') and assignment['name'] == old.get('label'))
+               and link.previous_quote.strip() != old['name'] and link.previous_quote in old.get('excerpt', '')]
+    return matches if len(matches) == 1 and matches[0]['id'] == link.previous_id else []
+
+
 def match_reextraction(result, prior):
     """保留稳定 ID，再只沿用新旧双向唯一的同场成员，避免多个摘录抢占同一身份。"""
     assignments = result['assignments']
+    links = result.pop('reextraction_links', {})
     members = result['objects']
     stable = {item['id'] for item in members} & {old['id'] for old in prior}
     choices = {}
@@ -94,6 +109,8 @@ def match_reextraction(result, prior):
                 labelled = [old for old in matches if old.get('label') == assignment['name']]
                 if labelled:
                     matches = labelled
+        if not matches:
+            matches = _semantic_match(item, prior, assignment, links.get(item['id']))
         if not any(old['id'] in stable for old in matches):
             choices[item['id']] = matches
     counts = Counter(old['id'] for matches in choices.values() for old in matches)
@@ -113,6 +130,7 @@ def match_reextraction(result, prior):
 def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
     members, assignments, groups, occupied = {}, {}, {}, {}
+    links = {}
     for row in result.objects:
         candidate = object_candidates(SceneObjectExtraction(objects=[row]), args)[0]
         group = (row.kind, row.local_group or candidate.id)
@@ -149,9 +167,11 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
             raise ValueError('同类型同形象对象必须使用可独立定位的原文出处')
         occupied[slot] = (row.local_group, row.name if not row.local_group else None), candidate.id
         members[candidate.id] = candidate.model_dump(mode='json')
+        if row.previous_id:
+            links[candidate.id] = row
         if row.local_group or appearance != 'default':
             assignments[candidate.id] = {'story': story, 'appearance': appearance, 'name': known.get(appearance, name)}
-    return {'objects': list(members.values()), 'assignments': assignments}
+    return {'objects': list(members.values()), 'assignments': assignments, 'reextraction_links': links}
 
 
 class SceneObjectService(SceneCanvasService):

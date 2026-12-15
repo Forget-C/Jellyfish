@@ -556,6 +556,8 @@ class TaskWorker:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
             agent_input = task.input_snapshot.get('agent_input', {})
+            if task.input_snapshot.get('prior_members'):
+                agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
             if clue_id := task.input_snapshot.get('clue_task'):
                 context = await db.get(Task, clue_id)
                 if context and context.status == 'succeeded':

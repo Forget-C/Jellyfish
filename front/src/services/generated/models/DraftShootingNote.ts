@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ShootingScope } from './ShootingScope';
+import type { SourceSpan } from './SourceSpan';
 /**
  * 全章、选段或指定场次共享的解释，逐场排除优先。
  */
@@ -24,6 +25,10 @@ export type DraftShootingNote = {
      * 初次提炼内容，用于识别经人工改写后的同源条目。
      */
     extracted_text?: (string | null);
+    /**
+     * 与说明冲突的本章正文位置。
+     */
+    conflict_span?: (SourceSpan | null);
     /**
      * 可追溯的原文明示要求。
      */

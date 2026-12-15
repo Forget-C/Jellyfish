@@ -115,6 +115,15 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
+            prior = args.get('prior_members', [])
+            hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
+            match = {'previous_id': hand['id'], 'previous_quote': '从屏幕探出',
+                     'current_quote': '随即拉拽林渡', 'continuity': 'action'} if hand else {}
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': '怪手', 'excerpt': '那只手随即拉拽林渡。', 'description': '拉拽林渡', **match},
+                {'kind': 'character', 'name': '保安', 'excerpt': '远处保安惊叫。'},
+            ]}))
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
             clues = []
@@ -181,6 +190,24 @@ class ControlledModel:
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
                 'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
+        if (args.get('script_text', '').startswith('带走终端。') and 'division_baseline' in args
+                or args.get('selected_notes', [{}])[0].get('excerpt') == '终端留在工位。'):
+            result = {'shooting_notes': [
+                {'text': '终端留在工位', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'conflict',
+                 'conflict_excerpt': '带走终端'},
+                {'text': '末镜黑屏', 'source_numbers': [2], 'scene_numbers': 'chapter', 'kind': 'handoff'},
+                {'text': '下集阿旧出场', 'source_numbers': [2], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+                {'text': '桌布待定', 'source_numbers': [3], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+            ]}
+            if 'division_baseline' in args:
+                result.update(scenes=[{'title': title, 'excerpt': text, 'purpose': '工位操作'}
+                                      for title, text in [('离开', '带走终端。'), ('结束', '关机。')]],
+                              source_notes=[{'excerpt': text, 'category': category} for category, text in [
+                                  ('continuity', '终端留在工位。'), ('cross_episode', '末镜黑屏。下集阿旧出场。'),
+                                  ('pending', '桌布待定。')]])
+            else:
+                assert '带走终端' in str(args['scene_evidence'])
+            return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         if 'selected_notes' in args:
             calls = control.setdefault('note_extractions', [])
             calls.append(args)
