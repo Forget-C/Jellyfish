@@ -108,6 +108,12 @@ def match_reextraction(result, prior):
     members = result['objects']
     stable = {item['id'] for item in members} & {old['id'] for old in prior}
     choices = {}
+    # 仅同名同段新旧各一人时允许将形象变化提交核对，共用出处的多形象仍须分别匹配。
+    def source_key(row):
+        return row['kind'], row['name'], row['excerpt']
+
+    old_sources = Counter(map(source_key, prior))
+    new_sources = Counter(map(source_key, members))
     for item in members:
         if item['id'] in stable:
             continue
@@ -122,6 +128,8 @@ def match_reextraction(result, prior):
             matches = [old for old in prior if _matching_source(source, old)
                        and (old['appearance'] == appearance
                             or assignment.get('name') and old.get('label') == assignment['name'])]
+            if not matches and old_sources[source_key(source)] == new_sources[source_key(source)] == 1:
+                matches = [old for old in prior if source_key(old) == source_key(source) and _matching_source(source, old)]
             if not matches:
                 matches = _semantic_match(source, prior, assignment, link)
             for old in matches:
