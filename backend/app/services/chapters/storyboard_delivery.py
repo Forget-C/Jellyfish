@@ -143,6 +143,7 @@ def append_notes(document, draft, tasks):
                                                                 applicability=by_note[note['id']])
             by_note[note['id']].shot_ids.extend(
                 shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
+                and (not note.get('last_shot_only') or shot.shot_id == scene.shot_ids[-1])
                 and any(source.start < end and start < source.end for source in index.origins[shot.card_id].sources))
 
 

@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.explanations import explanation_digest, scene_explanations
+from app.services.chapters.explanations import explanation_digest, object_notes, scene_explanations
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
@@ -83,8 +83,7 @@ async def chapter_clue_task(db, project_id, draft):
     inputs = ChapterClueInput(
         chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
                          'text': draft.raw_text[item.span.start:item.span.end]} for item in draft.scenes],
-        source_notes=[{'category': item.category, 'text': draft.raw_text[item.span.start:item.span.end]}
-                      for item in draft.source_notes],
+        source_notes=[{'scene_id': scene.id, 'text': text} for scene in draft.scenes for text in object_notes(draft, scene)],
         source_explanations=draft.current_explanations)
     key = sha256(inputs.model_dump_json().encode()).hexdigest()
     receipt = await submit_one_shot_task(
@@ -107,6 +106,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     inputs = SceneObjectExtractionInput(
         sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
+        object_notes=object_notes(draft, scene),
         source_explanations=explanations, explanation_version=explanation_digest(explanations),
         preparation_revision=draft.revision,
         known_appearances={story: {key: profile.get('name', '') for key, profile in draft.appearances[story].items()}

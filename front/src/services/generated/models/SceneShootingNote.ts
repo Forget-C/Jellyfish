@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { ShootingScope } from './ShootingScope';
 /**
- * 草稿的指定场次范围，受理后仅记录当前命中的场次。
+ * 受理时固定的用途标记，不接受草稿直接传入。
  */
 export type SceneShootingNote = {
     id: string;
@@ -15,4 +15,6 @@ export type SceneShootingNote = {
     choice?: 'adopt' | 'delegate' | 'skip' | 'review';
     source?: 'user' | 'check';
     scene_ids?: (Array<string> | null);
+    continuity_fact?: boolean;
+    last_shot_only?: boolean;
 };

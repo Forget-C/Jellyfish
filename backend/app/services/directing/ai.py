@@ -96,7 +96,7 @@ def generate_directing_result(kind: str, llm, args: dict):
         'directing_chapter_clues': (
             '在既定场次内概括有助于识别关键对象的跨场线索：主要称谓和身份、空间、道具变化、关键事件和连续性。'
             '结合说明识别后场交互道具在前场的首次出现，如后场被举起的椅子。逐条列出涉及场次的 scene_id 与本场逐字摘录。'
-            '不要划分场次、编造出场或提前揭示后续情节，不确定时省略。没有跨场线索返回空 clues。'
+            'source_notes 只解释对应 scene_id，不能作为出场摘录。不要划分场次、编造出场或提前揭示后续情节，不确定时省略。没有跨场线索返回空 clues。'
         ),
         'directing_object_organize': (
             '综合 scene_context 中的全章剧情、动作延续、时空关系和适用解释，结合各场原文、别称和已有身份判断。'
@@ -129,7 +129,7 @@ def generate_directing_result(kind: str, llm, args: dict):
     }[kind]
     if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is not None:
         instruction += (
-            "按独立叙事、交互、视觉连续性、构图和参考图价值提取对象。chapter_clues 只用于理解本场。"
+            "按独立叙事、交互、视觉连续性、构图和参考图价值提取对象。chapter_clues 和 object_notes 只用于理解本场身份、动作、道具和空间，不可替代正文出场证据。"
             "保留后场关键道具在本场首次出现的出处，但不得从其他场次或说明引入本场未出现的对象、状态或未来情节。"
             "重提时 prior_members 仅供比较本场旧成员。新旧摘录不重叠但动作、别称或空间关系明确指向同一身份和形象时，"
             "填写 previous_id 与 continuity，previous_quote 和 current_quote 分别逐字摘录两个出处中能证明连续性的内容。"

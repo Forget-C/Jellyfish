@@ -99,6 +99,7 @@ class ControlledModel:
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         control['model_invocations'] = control.get('model_invocations', 0) + 1
         if response := video_prompt_response(messages):
+            control.setdefault('note_prompts', []).append(json.loads(messages[1].content))
             unit = json.loads(messages[1].content)['prompt_unit']
             intent = unit.get('shot_intent', {})
             if intent.get('narrative_role', {}).get('text') == '固定机位':
@@ -473,6 +474,7 @@ class ControlledModel:
                     {'kind': 'character', 'name': '小张', 'excerpt': excerpt, 'description': outfit}
                     for excerpt, outfit in [('小张进门。', '红衣'), ('小张点头。', '蓝衣'), ('小张离开。', '黑衣')]]}))
             if text in control.get('organization_sources', {}):
+                control.setdefault('note_objects', []).append(args)
                 return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][text]}))
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
