@@ -291,6 +291,10 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
             {!editing && <p>{note.text}</p>}
             {current.scope && <button type="button" aria-label={uiText("定位原文") + ' · ' + note.text}
               onClick={() => locate(current.scope!)}>{sourceSlice(draft.raw_text, current.scope)}</button>}
+            {current.conflict_span && <button type="button" disabled={selecting}
+              onClick={event => visit(current.conflict_span!, event.currentTarget)}>
+              {uiText("正文冲突")} · {sourceSlice(draft.raw_text, current.conflict_span)}
+            </button>}
             {sources.map((item, index) => current.source_note_ids?.includes(item.id) && <button type="button" key={item.id}
               aria-label={uiText("定位说明 {{n}} 原文", { n: index + 1 })} disabled={selecting}
               onClick={event => visit(item.span, event.currentTarget)}>

@@ -9,5 +9,6 @@ export type DivisionExplanation = {
     text: string;
     source_numbers: Array<number>;
     scene_numbers: (string | Array<number>);
-    kind: 'explicit' | 'suggestion' | 'pending' | 'conflict';
+    kind: 'explicit' | 'suggestion' | 'pending' | 'conflict' | 'handoff' | 'future';
+    conflict_excerpt?: string;
 };

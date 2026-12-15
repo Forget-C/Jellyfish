@@ -9,6 +9,7 @@ export function storyboardImpact(draft: DraftRead, changed: string[], toggled = 
   const dependent: string[] = []
   const retained: string[] = []
   const revoked: string[] = []
+  let running = false
   const selected = new Set(draft.scenes.filter(scene => scene.selected).map(scene => scene.id))
   for (const scene of draft.scenes) {
     const linked = scene.predecessor_id && affected.has(scene.predecessor_id) &&
@@ -20,9 +21,10 @@ export function storyboardImpact(draft: DraftRead, changed: string[], toggled = 
     if (revoke) revoked.push(scene.title)
     if (!draft.retained_scene_ids?.includes(scene.id) && !revoke) continue
     const group = changed.includes(scene.id) || (revoke && !linked && !selectionLinked) ? direct : linked || revoke ? dependent : retained
+    if (group !== retained && draft.runs?.some(run => run.scene_id === scene.id && ['running', 'queued'].includes(run.status))) running = true
     group.push(scene.title)
   }
-  return { direct, dependent, retained, revoked, requiresReview: !!(direct.length || dependent.length) }
+  return { direct, dependent, retained, revoked, running, requiresReview: !!(direct.length || dependent.length) }
 }
 
 export function useStoryboardImpact(draft: DraftRead) {
@@ -31,7 +33,7 @@ export function useStoryboardImpact(draft: DraftRead) {
     labels?: { title: string; okText: string; details?: React.ReactNode }) => {
     const cleared = draft.scenes.filter(scene => scene.continuity_text && proposed &&
       !proposed.some(item => item.id === scene.id && item.predecessor_id === scene.predecessor_id))
-    const { direct, dependent, retained, revoked, requiresReview } = storyboardImpact(draft, changed, toggled)
+    const { direct, dependent, retained, revoked, running, requiresReview } = storyboardImpact(draft, changed, toggled)
     if (!requiresReview && !loss && !cleared.length) return true
     return new Promise<boolean>(resolve => Modal.confirm({
       zIndex: 2200, title: labels?.title ?? uiText("核对改稿影响"), okText: labels?.okText ?? uiText("确认改稿"), cancelText: uiText("取消"),
@@ -45,6 +47,7 @@ export function useStoryboardImpact(draft: DraftRead) {
           <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>
           {!!revoked.length && <p>{uiText("撤销等待授权")} · {revoked.join('、')}</p>}
           <p>{uiText("保留成果")} · {retained.join('、') || uiText("无")}</p>
+          {running && <p>{uiText("进行中的任务仍按原依据执行，结果仅留作历史，不会启动后场。")}</p>}
           <p>{uiText("变更场次的旧成果仅供对照。确认后不会自动重跑。")}</p>
         </>}
       </>,
