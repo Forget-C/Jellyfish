@@ -752,11 +752,6 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         previous = await db.get(Task, body.retry_task_id)
         if not previous or previous.status not in ('failed', 'cancelled'):
             raise HTTPException(409, '只能重试失败或已取消的场次')
-        if previous.input_snapshot.get('chapter_revision_from'):
-            # 重试定向任务沿用用户核对过的范围，不能意外重做整个场次。
-            retry_revision = {key: value for key, value in previous.input_snapshot.items()
-                              if key in ('chapter_revision_from', 'chapter_candidate', 'chapter_change', 'chapter_fallback', 'chapter_recheck',
-                                         'chapter_reordered', 'chapter_descriptions', 'review_exact_plan')}
         previous_link = previous.input_snapshot['run_args'].get('continuity')
         if previous_link and previous_link.get('task_id'):
             link = SceneContinuity.model_validate(previous_link)
@@ -793,25 +788,31 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             basis = link
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
-            if body.retry_task_id and (previous.error_code in ('chapter_budget_exhausted', 'chapter_model_changed')
-                                       or previous.input_snapshot.get('chapter_backfill')):
+            if body.retry_task_id:
                 # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
                 task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
                 task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
                                        'budget_extension': previous.error_code == 'chapter_budget_exhausted'}
                 task.result = {key: value for key, value in (previous.result or {}).items()
                                if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
+                if not (task.result.get('storyboard_structure') or {}).get('draft'):
+                    task.result.pop('storyboard_structure', None)
                 if (task.result.get('repair_details') or {}).get('status') == 'attempted':
                     # 局部动作未核验前保存的是原稿，明确追加后只重开这次未完成的处理。
                     task.result['review'] = task.result.pop('review_repair')['report']
                     task.result.pop('repair_details')
                 if document := task.result.get('document'):
                     task.result['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
-                task.storyboard_interaction = {key: value for key, value in (previous.storyboard_interaction or {}).items()
-                                               if key in ('answers', 'resume')}
+                state = previous.storyboard_interaction or {}
+                task.storyboard_interaction = {key: value for key, value in state.items() if key in ('answers', 'resume', 'repair')}
+                if not task.input_snapshot['budget_extension']:
+                    # 重试沿用已用额度，阶段回执留在原任务，避免方案统计重复结算。
+                    usage = {key: value for key, value in state.get('budget_usage', {}).items() if key != 'stages'}
+                    used = state.get('used_seconds', 0)
+                    task.storyboard_interaction.update(budget_usage=usage, used_seconds=used, previous_task_seconds=used)
             else:
                 task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision, model_basis=model_basis)
-            storyboard_corrections.carry(row, task, retry_revision)
+            storyboard_corrections.carry(row, task, task.input_snapshot)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         previous = row.waiting_by_scene
@@ -1135,7 +1136,8 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     task = await db.get(Task, body.task_id)
     if task and task.target_id == row.id and body.action == 'restore':
         return await restore_candidate(db, row, task, project_id)
-    if not task or task.status != 'succeeded' or task.target_id != draft.id:
+    if not task or task.target_id != draft.id or not (
+            task.status == 'succeeded' or body.action == 'scene' and task.status in ('failed', 'cancelled')):
         raise HTTPException(409, '该场候选尚未就绪')
     await storyboard_objects.load_object_statuses(db, project_id, draft)
     if reason := storyboard_objects.object_blocker(draft, scene.id):

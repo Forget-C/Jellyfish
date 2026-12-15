@@ -53,10 +53,27 @@ try {
   }
   assert.deepEqual(await failure(), report)
   assert.equal(await button('创建画布').count(), 0)
+  const designs = (await send(controls)).group_designs.length
+  const original = (await read()).runs[0].task_id
+  const acceptance = page.waitForResponse(response => response.url().includes('/generate?'))
+  await button('继续修复').click()
+  const request = (await acceptance).request().postDataJSON()
+  for (let i = 0; i < 80; i++) {
+    const run = (await read()).runs[0]
+    if (run.task_id !== original && run.history.failure) break
+    await page.waitForTimeout(200)
+  }
+  const resumed = (await read()).runs[0]
+  assert.notEqual(resumed.task_id, original)
+  assert.equal(resumed.history.failure.issues.length, 4)
+  assert.equal((await send(path + '/generate' + query, request)).runs[0].task_id, resumed.task_id)
+  assert.equal((await send(controls)).group_designs.length, designs)
   const retry = async shots => {
     const previous = (await read()).runs[0].task_id
     await send(controls, { group_shots: { [raw]: shots } })
-    await button('重试本场').click()
+    await button('重新生成本场').click()
+    assert.equal((await read()).runs[0].task_id, previous)
+    await button('确认重做本场').click()
     for (let i = 0; i < 80; i++) {
       const run = (await read()).runs[0]
       if (run.task_id !== previous && run.history.failure) return run.history.failure
@@ -82,5 +99,22 @@ try {
   assert.equal(unreadable.draft_retained, false)
   assert.match(unreadable.diagnostics.join(' '), /shots.0.id/)
   assert.equal(await button('创建画布').count(), 0)
-  assert.deepEqual((await send(controls)).media_calls, [])
+  const before = await send(controls)
+  await send(controls, { storyboard_review_fail_on: before.storyboard_review_calls + 1,
+    group_shots: { [raw]: [{ id: 'only', excerpt: raw, estimated_seconds: 5 }] } })
+  await button('重试本场').click()
+  for (let i = 0; i < 80 && (await send(controls)).storyboard_review_calls === before.storyboard_review_calls; i++) {
+    await page.waitForTimeout(200)
+  }
+  await button('重试本场').waitFor()
+  const failed = await read()
+  assert.equal(failed.runs[0].history.failure.draft_retained, true)
+  const attempts = await send(controls)
+  await page.reload()
+  await button('重试本场').click()
+  await button('创建画布').waitFor()
+  const completed = await send(controls)
+  assert.equal(completed.group_designs.length, attempts.group_designs.length)
+  assert.equal(completed.storyboard_review_calls, attempts.storyboard_review_calls + 1)
+  assert.deepEqual(completed.media_calls, [])
 } finally { await cleanup() }
