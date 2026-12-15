@@ -185,7 +185,8 @@ class ControlledModel:
             ]}))
         if args.get('script_text') in ('甲组。开机。', '乙组。关机。') and 'existing_assets' in args:
             control.setdefault('clue_inputs', []).append(args)
-            return SimpleNamespace(content='{"objects":[]}')
+            return SimpleNamespace(content=json.dumps({'objects': [
+                dict(kind='prop', name='终端', excerpt=args['script_text'], description='工位终端')]}))
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
             if control.get('fail_clues'):
@@ -279,6 +280,15 @@ class ControlledModel:
                 return AIMessage(content='{"groups":[]}')
             if control.get('budget_usage'):
                 return AIMessage(content='{"groups":[]}', usage_metadata=control['budget_usage'])
+            if control.get('report_mode') == 'single-group':
+                keys = [item['id'] for item in args['organization_members'] if item['name'] in ('北客', '东客')]
+                return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '交接包裹'}]}))
+            if control.get('report_mode') == 'coverage':
+                rows = args['organization_members']
+                return SimpleNamespace(content=json.dumps({'groups': [], 'decisions': [
+                    dict(member=rows[0]['id'], outcome='independent', evidence='北客只在此场出现'),
+                    dict(member=rows[1]['id'], outcome='ambiguity', evidence='银章也可能是制服配饰'),
+                ]}))
             if control.get('report_mode') == 'empty':
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':

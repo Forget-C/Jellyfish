@@ -78,6 +78,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const compactOrganization = !Grid.useBreakpoint().xl
   const [reviewPair, setReviewPair] = useState<OrganizationEntry>()
   const reportTrigger = useRef<HTMLButtonElement>(null)
+  const [reportMember, setReportMember] = useState<string>()
   const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
@@ -862,6 +863,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     const key = target ?? id(detail)
     setDetailDirty(false)
     setDetail(undefined)
+    setReportMember(undefined)
     restoreMember(key)
   }
   const locateMember = (item: CrossSceneItem) => {
@@ -1304,6 +1306,9 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <p>{uiText("已确认对象和人工调整的归属保持不变。")}</p>
     </Modal>}
     {actions && createPortal(<>
+      {detail && reportMember === id(detail) && !reportOpen && <Button disabled={detailDirty} onClick={() => showReport(true)}>
+        {uiText("返回整理报告")}
+      </Button>}
       {!!items.length && !confirming && !adoptedChanges && (compactOrganization ? <StoryboardMenu menu={{ items: [
         { key: 'run', label: organizeLabel, disabled: toolsBlocked || disabled || organizing || !targets.length,
           onClick: openOrganization },
@@ -1499,7 +1504,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       }}
       inspect={key => {
         const row = items.find(item => id(item) === key)
-        if (row) { showReport(false); openDetail(row) }
+        if (row) { setReportMember(id(row)); showReport(false); openDetail(row) }
       }} />}
     <WorkspaceScrollPanel style={reportOpen && review?.report ? { display: 'none' } : undefined} ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
