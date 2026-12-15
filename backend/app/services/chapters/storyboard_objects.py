@@ -13,6 +13,7 @@ from app.core.contracts.directing.scene_objects import OrganizationInput, SceneO
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
+from app.services.chapters.explanations import explanation_digest, scene_explanations
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
@@ -81,10 +82,12 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     if assets is None:
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
     known = {obj.story_id or obj.id: obj for context in draft.contexts.values() for obj in context.objects}
+    explanations = scene_explanations(draft, scene)
     inputs = SceneObjectExtractionInput(
         sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
-        source_explanations=[], explanation_version=sha256(b'[]').hexdigest(), preparation_revision=draft.revision,
+        source_explanations=explanations, explanation_version=explanation_digest(explanations),
+        preparation_revision=draft.revision,
         known_appearances={story: {key: profile.get('name', '') for key, profile in draft.appearances[story].items()}
                            for story in list(known)[:120] if story in draft.appearances},
         confirmed_stories=[{'id': key, 'kind': obj.kind, 'name': obj.name, 'description': obj.description[:800]}

@@ -240,6 +240,8 @@
   "未勾选场次仍有修改，重新勾选后可继续处理。": "Some unselected scenes still have edits. Select those scenes again to continue editing.",
   "更新「{{scene}}」的对象参考": "Update references for “{{scene}}”",
   "项目参考已失效，请更新对象参考": "Project reference changed. Update the object reference.",
+  "原文解释有更新": "Notes updated",
+  "当前方案仍沿用原版解释": "This draft still uses the previous source explanations.",
   "章节原文已更新，当前仍沿用原版本": "Chapter text has changed. This draft still uses the earlier version.",
   "改用最新原文": "Use latest chapter text",
   "确认切换并重新划分": "Switch and divide again",

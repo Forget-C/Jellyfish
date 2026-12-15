@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import storyboard_context, storyboard_identity, storyboard_objects, storyboards
-from app.services.chapters.explanations import explanation_basis, source_version
+from app.services.chapters.explanations import scene_explanations, storyboard_explanations
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft, revision_created_at
@@ -324,20 +324,6 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
             draft.blocked_scenes[scene.id] = next(iter(reasons.values()))
 
 
-def _current_explanations(chapter, draft):
-    """按草稿版本定位整章有效解释，供任务受理和核对差异共用。"""
-    explanations = []
-    if source_version(chapter.raw_text) == draft.source_version:
-        for item in explanation_basis(chapter)['items']:
-            if item.get('kind') == 'normal':
-                continue
-            if item.get('excerpt') and item.get('start') is None:
-                start = draft.raw_text.index(item['excerpt'])
-                item = {**item, 'start': start, 'end': start + len(item['excerpt'])}
-            explanations.append(item)
-    return explanations
-
-
 def _task_evidence(task_id, snapshot):
     args = snapshot['run_args']
     return dict(task_id=task_id, scene_id=snapshot['scene_id'], context=snapshot.get('scene_context'),
@@ -375,6 +361,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     draft = read_draft(row)
     if draft.delivered:
         return draft
+    chapter = await db.get(Chapter, row.chapter_id)
+    if chapter.raw_text == draft.raw_text:
+        draft.explanations_updated = storyboard_explanations(chapter) != (row.source_explanations or [])
     await check_scene_inputs(db, project_id, draft, row.task_ids or {})
     runs = []
     suspended = storyboards.missing_continuity(row.scenes)
@@ -442,10 +431,6 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             for task_id, snapshot in await db.execute(select(Task.id, Task.input_snapshot).where(Task.id.in_(stale.values()))):
                 evidence = storyboards.SceneTaskEvidence(**_task_evidence(task_id, snapshot))
                 draft.comparison_evidence[evidence.scene_id] = evidence
-    if runs or draft.comparison_evidence:
-        chapter = await db.get(Chapter, row.chapter_id)
-        draft.current_explanations = [storyboards.SourceExplanation.model_validate(item)
-                                      for item in _current_explanations(chapter, draft)]
     draft.runs = runs
     if row.temporary_edits:
         saved = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
@@ -495,9 +480,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     provider = await db.get(Provider, model.provider_id)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     context = draft.contexts.get(scene.id, SceneContext())
-    chapter = await db.get(Chapter, canvas.document.fixed_source.chapter_id)
-    explanations = [item for item in _current_explanations(chapter, draft)
-                    if item.get('start') is None or (item['start'] < scene.span.end and scene.span.start < item['end'])]
+    explanations = scene_explanations(draft, scene)
     args = {
         'scene_number': draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None,
         'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],

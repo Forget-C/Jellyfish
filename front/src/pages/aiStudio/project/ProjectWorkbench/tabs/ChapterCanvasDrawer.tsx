@@ -260,6 +260,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             copyable={{ text: retained, tooltips: [uiText("复制未保存输入"), uiText("正文已复制")] }}>{retained}</Typography.Paragraph>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}
+          {draft?.explanations_updated && <Popover trigger="click" content={uiText("当前方案仍沿用原版解释")}>
+            <Button type="link">{uiText("原文解释有更新")}</Button>
+          </Popover>}
           {editor.takeover}
         </span>
       </>}
