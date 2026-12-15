@@ -222,7 +222,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   })
   useEffect(() => {
     if (batch && (browsing || !pending || extracting)) endBatch()
-  }, [browsing, pending, extracting])
+  })
   useLayoutEffect(() => {
     const panel = section.current!
     const measure = () => {

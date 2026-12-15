@@ -291,8 +291,10 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             batch={batch} setBatch={setBatch} disabled={saving || readOnly || (!editingSaved && dirty)}
             confirm={rows => save(undefined, false, rows)}
-            onChange={(nextChoices, nextStories) => {
-              if (!editingSaved) void stage(candidateChoices(review, nextStories, nextChoices, references.assets ?? []))
+            onChange={(nextChoices, nextStories, resource) => {
+              // 新导入的资源可能尚未进入本次渲染的列表，优先使用刚核对的主图。
+              const assets = references.assets ?? []
+              if (!editingSaved) void stage(candidateChoices(review, nextStories, nextChoices, resource ? [resource, ...assets] : assets))
               setChoices(nextChoices)
               setStoryIds(nextStories)
               setAction(editingSaved ? 'refresh' : 'adopt')

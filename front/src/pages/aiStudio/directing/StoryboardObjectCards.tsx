@@ -25,7 +25,7 @@ type Props = {
   identities: { kind: string; label: string; value: string }[]
   storyIds: Record<string, string>
   choices: Record<string, string | null>
-  onChange: (choices: Props['choices'], storyIds: Props['storyIds']) => void
+  onChange: (choices: Props['choices'], storyIds: Props['storyIds'], resource?: AssetSummary) => void
   batch?: SceneBatch
   setBatch: (batch?: SceneBatch) => void
   disabled: boolean
@@ -256,7 +256,7 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
               options={identities.filter(option => option.kind === item.kind)}
               onChange={value => onChange(choices, { ...storyIds, [item.id]: value ?? item.id })} />}
           <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={choices[item.id]}
-            disabled={disabled || !!batch || !!previous} onChoose={id => onChange({ ...choices, [item.id]: id }, storyIds)} reloadAssets={reloadAssets} />
+            disabled={disabled || !!batch || !!previous} onChoose={(id, resource) => onChange({ ...choices, [item.id]: id }, storyIds, resource)} reloadAssets={reloadAssets} />
         </Space>
       </Card>
     })}
