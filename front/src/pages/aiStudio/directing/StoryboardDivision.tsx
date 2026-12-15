@@ -230,6 +230,12 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     return models.size > 1 ? [{ scene, sources }] : []
   })
   const merges = mergeChoices ? conflicts(scenes) : []
+  const lostNotes = (values: DraftRead['scenes'], sources: SourceNote[]) => {
+    const kept = new Set(initial.scenes.filter(old => values.some(item => sameSpan(item.span, old.span))).map(scene => scene.id))
+    return (initial.shooting_notes ?? []).filter(note =>
+      [...(note.scene_ids ?? []), ...(note.excluded ?? [])].some(id => !kept.has(id))
+      || note.source_note_ids?.some(id => !sources.some(item => item.id === id)))
+  }
   const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>, sourceNotes = notes, discardAnalysis = false) => {
     if (stage === 'configure' && !choices && conflicts(values).length) {
       setMergeChoices({})
@@ -237,7 +243,12 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     }
     setMergeChoices(undefined)
     const accepting = candidate && !discardAnalysis ? analysis : undefined
-    const affected = initial.scenes.filter(old => accepting?.shooting_notes.some(note =>
+    const lost = lostNotes(values, sourceNotes)
+    const affected = initial.scenes.filter(old => lost.some(note =>
+      (note.choice === 'adopt' || note.choice === 'delegate') && !note.excluded?.includes(old.id)
+      && (!note.scene_ids || note.scene_ids.includes(old.id))
+      && (!note.scope || (note.scope.start < old.span.end && note.scope.end > old.span.start)))
+      || accepting?.shooting_notes.some(note =>
       note.choice === 'adopt' && note.source_note_ids?.every(id => sourceNotes.some(item => item.id === id))
       && (!note.scene_ids || note.scene_ids.includes(old.id))) || !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
@@ -310,9 +321,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       }
     }
     for (const scene of proposal) if (!initial.scenes.some(old => kept.has(old.id) && sameSpan(scene.span, old.span))) review.add(scene.title)
+    const lost = lostNotes(proposal, notes)
     const { message } = lostCandidates(proposal)
     return <div className="storyboard-impact">
       {message && <p>{message}</p>}
+      {!!lost.length && <p>{uiText("解释范围需核对")} · {lost.map(note => note.text).join('、')}</p>}
       {!!removed.length && <p>{uiText("移除场次")} · {removed.join('、')}</p>}
       {!!changedRanges.length && <p>{uiText("范围变化")} · {changedRanges.join('、')}</p>}
       <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
