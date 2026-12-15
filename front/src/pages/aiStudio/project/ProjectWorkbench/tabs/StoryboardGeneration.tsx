@@ -425,7 +425,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const context = draft.contexts?.[scene.id]
     const review = draft.object_review_states?.[scene.id]
     if (context?.objects?.length || context?.skipped_objects || review === 'reviewed' || review === 'empty') return
-    if (review === 'pending') return '请采用对象或跳过'
+    if (review === 'pending') return '请确认对象或跳过'
     const status = draft.object_task_statuses?.[scene.id]
     if (status === 'failed') return '对象提取失败'
     if (status === 'cancelled') return '对象提取已取消'

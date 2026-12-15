@@ -179,7 +179,7 @@ try {
     await range.getByText('已跳过', { exact: true }).waitFor()
     await button('批量提取对象').click()
     await button('提取所选（2 场）').click()
-    await range.getByText('待采用', { exact: true }).nth(1).waitFor()
+    await range.getByText('待确认', { exact: true }).nth(1).waitFor()
     assert.deepEqual(Object.keys((await read()).object_task_ids).sort(), ['a', 'b'])
     await button('查看场次 · 甲组').click()
     await commit(() => button('确认采用').click())
