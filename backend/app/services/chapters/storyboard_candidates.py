@@ -94,7 +94,12 @@ def match_existing(row, context, items, item, patch, target):
         return False
     existing = next((items[key] for key in item.match_ids if items[key].story_id == patch.story_id
                      and items[key].appearance_id == patch.appearance_id), None)
-    if not existing or not existing.adopted or patch.model_fields_set - {'story_id', 'appearance_id'}:
+    if not existing or patch.model_fields_set - {'story_id', 'appearance_id'}:
+        raise HTTPException(409, '请重新核对所属分组和形象')
+    # 其他场次的选项只指定形象，不能替换为对方的成员 ID 或复用图片。
+    if existing.scene_id != item.scene_id:
+        return False
+    if not existing.adopted:
         raise HTTPException(409, '请重新核对所属分组和形象')
     if context.partial_object_task != item.task_id:
         context.matched_objects = {}
@@ -167,7 +172,7 @@ def save(row, draft, review, body: CandidateSave):
     # 用整批暂存后的身份核对同场冲突，允许同批次先移出再加入。
     if reassigned:
         occupied = {(item.scene_id, item.candidate.kind, item.story_id, item.appearance_id) for key, item in items.items()
-                    if key not in reassigned and item.story_id}
+                    if key not in reassigned and item.story_id and not item.match_ids}
         for key, story in reassigned.items():
             if not story:
                 continue

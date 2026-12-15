@@ -1522,7 +1522,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <p>{detail.candidate.excerpt}</p>
       <p>{detail.candidate.description}</p>
       <Space wrap>
-        {matchOptions.map(row => <Button key={id(row)} disabled={disabled || confirming || detail.read_only || !row.adopted}
+        {matchOptions.map(row => <Button key={id(row)} disabled={disabled || confirming || detail.read_only || (!row.adopted && row.scene_id === detail.scene_id)}
           style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'start' }}
           onClick={() => void chooseIdentity(detail, story(row), appearance(row))}>
           {multipleStories && row.candidate.excerpt && row.candidate.excerpt + ' · '}

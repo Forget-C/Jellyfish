@@ -170,27 +170,33 @@ def group_plan(group, entries, positions, manual):
     return story, name, entries
 
 
-def _place_group(entries, story, profiles, positions):
+def _place_group(entries, story, profiles, positions, pending):
     """以完整分组核对可沿用的形象，并在解析同名形象后检查同场重复。"""
     fresh = {item['id'] for item in entries if item['fresh']}
     used = {(scene, look) for key, (owner, scene, look) in positions.items() if owner == story and key not in fresh}
     existing = {look for _, look in used}
     planned = {}
-    for item in entries:
+    # 先解析本轮明确的形象，避免无形象信息的成员因出现顺序早而被当成默认形象。
+    for item in sorted(entries, key=lambda member: member['appearance'] == 'default'):
         if not item['fresh']:
             continue
         key = item['appearance']
         if key == 'default' and len(existing) == 1:
             key = next(iter(existing))
-        elif key == 'default' and len(existing) > 1 and 'default' not in existing:
-            return None
+        elif key == 'default' and len(existing) > 1:
+            pending.add(item['id'])
         elif item['label']:
             matches = [k for k, profile in profiles.items() if profile.get('name') == item['label']]
             if len(matches) > 1 and key not in matches:
-                return None
+                pending.add(item['id'])
             if len(matches) == 1:
                 key = matches[0]
-            profiles.setdefault(key, {'name': item['label']})
+            if item['id'] not in pending:
+                profiles.setdefault(key, {'name': item['label']})
+                existing.add(key)
+        if item['id'] in pending:
+            planned[item['id']] = (story, item['scene'], 'default')
+            continue
         slot = item['scene'], key
         if slot in used:
             return None
@@ -388,7 +394,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 continue
             story, name, entries = plan
             profiles = dict(appearances.get(story, {}))
-            planned = _place_group(entries, story, profiles, positions)
+            pending = set()
+            planned = _place_group(entries, story, profiles, positions, pending)
             if not planned:
                 reasons.update((item['id'], 'conflict') for item in entries)
                 continue
@@ -412,6 +419,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 if targets and initial[item['id']] == positions[item['id']] and local == item['description']:
                     continue
                 assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
+                if item['id'] in pending:
+                    assignments[item['id']]['match_required'] = True
     if initial.keys() != positions.keys():
         row.contexts = {scene: value.model_dump(mode='json') for scene, value in dict(draft.contexts).items()}
     if assignments or initial.keys() != positions.keys() or names != draft.story_names:
@@ -451,6 +460,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'expired'
         elif item['protected'] or current.get(key) != item or (item['unknown'] and key not in suggestions):
             reason = 'protected'
+        elif assignments.get(key, {}).get('match_required'):
+            reason = 'ambiguous'
         elif initial[key] != positions[key]:
             reason = 'changed'
         if key in duplicates:

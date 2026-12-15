@@ -178,6 +178,7 @@ async def overview(db, project_id, draft):
     confirmed = defaultdict(set)
     prior = defaultdict(set)
     updates = set()
+    pending = set()
     items = []
     for scene in draft.scenes:
         context = draft.contexts.get(scene.id, SceneContext())
@@ -220,9 +221,15 @@ async def overview(db, project_id, draft):
                 item.match_ids = storyboard_candidates.match_options(context, candidate)
                 if item.match_ids:
                     item.reason_code = 'match_required'
+                    stories = {saved[key].story_id or key for key in item.match_ids}
+                    if len(stories) == 1:
+                        item.story_id = stories.pop()
+                    item.asset_id = item.image_file_id = None
             if assigned:
                 item.story_id = assigned['story']
                 item.appearance_id = assigned['appearance']
+                if assigned.get('match_required'):
+                    pending.add(candidate.id)
             if old and not adopted:
                 # 新旧描述须分开呈现。正式成员身份在核对完成前保持不变。
                 item.extracted_appearance_id = (old.appearance_id if candidate.id in context.matched_objects.values()
@@ -234,6 +241,18 @@ async def overview(db, project_id, draft):
                     item.extracted_appearance_id = item.appearance_id
                 storyboard_candidates.apply_text(item.candidate, batch.items.get(candidate.id))
             items.append(item)
+    # 身份已定但形象未定，按当前成员列出每种可选形象，不将其他场次图片带入本场。
+    for item in items:
+        if item.candidate.id in pending:
+            options = {}
+            for peer in items:
+                if peer.story_id != item.story_id or peer.candidate.id in pending:
+                    continue
+                if peer.scene_id == item.scene_id or peer.appearance_id not in options:
+                    options[peer.appearance_id] = peer.candidate.id
+            item.match_ids = list(options.values())
+            item.asset_id = item.image_file_id = None
+            item.reason_code = 'match_required'
     keys = [(item.candidate.kind, _name_key(item.candidate.name)) for item in items]
     names = Counter(keys)
     local_names = Counter((item.scene_id, *key) for item, key in zip(items, keys))
@@ -360,7 +379,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
         story = item.story_id
         if change:
             target = change.story_id
-            if (item.read_only or change.task_id != item.task_id
+            if (item.match_ids or item.read_only or change.task_id != item.task_id
                     or (target not in fresh and (kind, target) not in existing)):
                 raise HTTPException(409, '请重新核对身份成员')
             context = draft.contexts.get(item.scene_id)
@@ -406,7 +425,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
                     candidate.update(reference_changed=True, asset_id=change.asset_id,
                                      image_file_id=change.image_file_id if change.asset_id else None)
             item.story_id = story
-        if story:
+        if story and not item.match_ids:
             slot = (item.scene_id, story, item.appearance_id)
             if kinds.setdefault(story, kind) != kind:
                 raise HTTPException(409, '不同类型的对象不能合并')

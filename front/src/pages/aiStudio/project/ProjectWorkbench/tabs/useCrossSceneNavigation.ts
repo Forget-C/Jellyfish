@@ -55,10 +55,11 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead,
     const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const key = storyGroupKey(kind, target)
+    // 身份已知的待匹配项仍需独立进入选择页，不占用已有组的确认进度。
+    const key = row.match_ids?.length ? 'match:' + id : storyGroupKey(kind, target)
     let group = groups.get(key)
     if (!group) {
-      group = { key, kind, name, confirmed, members: [], pending: false, label }
+      group = { key, kind, name, confirmed: confirmed && !row.match_ids?.length, members: [], pending: false, label }
       groups.set(key, group)
       labels.set(label, (labels.get(label) ?? 0) + 1)
     }

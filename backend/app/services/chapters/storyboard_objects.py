@@ -121,6 +121,13 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     if assets is None:
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
     known = {obj.story_id or obj.id: obj for context in draft.contexts.values() for obj in context.objects}
+    looks = {story: {key: profile.get('name', '') for key, profile in draft.appearances.get(story, {}).items()}
+             for story in list(known)[:120]}
+    # 默认形象可以没有共享描述，仍应参与已知身份内的消歧。
+    for context in draft.contexts.values():
+        for obj in context.objects:
+            if (story := obj.story_id or obj.id) in looks:
+                looks[story].setdefault(obj.appearance_id, '')
     explanations = object_explanations(draft, scene)
     if not (narrative := scene_narrative(draft, scene)).strip():
         raise HTTPException(422, '场次只有说明，请先核对正文范围')
@@ -133,8 +140,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         object_notes=object_notes(draft, scene),
         source_explanations=explanations, explanation_version=explanation_digest(explanations),
         preparation_revision=draft.revision,
-        known_appearances={story: {key: profile.get('name', '') for key, profile in draft.appearances[story].items()}
-                           for story in list(known)[:120] if story in draft.appearances},
+        known_appearances=looks,
         confirmed_stories=[{'id': key, 'kind': obj.kind, 'name': obj.name, 'description': obj.description[:800]}
                            for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
@@ -566,9 +572,10 @@ async def adopt_objects(db, project_id, draft, edit, context):
     batch = draft.candidate_edits.get(edit.scene_id)
     staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
     for identity, asset_id in edit.choices.items():
-        if (edit.object_action == 'adopt' and identity in candidates and identity not in staged
-                and identity not in assignments and storyboard_candidates.match_options(context, candidates[identity])):
-            raise HTTPException(409, '请先匹配已有形象或新建形象')
+        if edit.object_action == 'adopt' and identity in candidates and identity not in staged:
+            if (assignments.get(identity, {}).get('match_required')
+                    or identity not in assignments and storyboard_candidates.match_options(context, candidates[identity])):
+                raise HTTPException(409, '请先匹配已有形象或新建形象')
         if edit.object_action == 'adopt' and identity in objects:
             raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
         if identity not in candidates:

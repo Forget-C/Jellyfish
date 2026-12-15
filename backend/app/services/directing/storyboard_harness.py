@@ -244,12 +244,18 @@ class StoryboardDecision:
                 state = await agent.ainvoke({'messages': [HumanMessage(content=json.dumps(evidence, ensure_ascii=False))]},
                     {'configurable': {'thread_id': self.task.id}, 'recursion_limit': 18})
         except BudgetExceeded as error:
+            if self.task.target_type == 'storyboard_draft':
+                raise
             self.reason = f'{error}，已保留草案与复查结果。'
             return None
-        except GraphRecursionError:
+        except GraphRecursionError as error:
+            if self.task.target_type == 'storyboard_draft':
+                raise BudgetExceeded('分镜修正达到工具调用轮次上限') from error
             self.reason = '分镜修正达到工具调用轮次上限，已保留草案与复查结果。'
             return None
-        except TimeoutError:
+        except TimeoutError as error:
+            if self.task.target_type == 'storyboard_draft':
+                raise BudgetExceeded('任务执行时间已达上限') from error
             self.reason = '本次分镜处理预算已用尽，已保留草案与复查结果。'
             return None
         except (DirectingOutputError, UnsupportedModelInput, APIStatusError, APITimeoutError) as error:
