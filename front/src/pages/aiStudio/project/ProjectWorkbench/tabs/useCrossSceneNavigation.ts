@@ -1,5 +1,5 @@
 import { Grid } from 'antd'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CrossSceneItem, CrossSceneOverview, DraftRead } from '../../../../../services/generated'
 
 type Browse = {
@@ -89,12 +89,19 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [image, setImage] = useState(saved.image ?? '')
   const [update, setUpdate] = useState(saved.update ?? '')
   const initialFocus = useRef(focusId ?? saved.member)
-  const list = useRef<HTMLElement>(null)
+  const list = useRef<HTMLElement | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   const anchor = useRef(saved)
   const restored = useRef(false)
+  const listTop = useRef(0)
+  // 窄屏弹窗的导航节点在打开后才挂载，按实际节点恢复批量中的临时位置。
+  const attachList = useCallback((node: HTMLElement | null) => {
+    list.current = node
+    if (node) node.scrollTop = listTop.current
+  }, [])
   const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
+    if (area === ':list') listTop.current = top
     if (!restored.current || selectedOnly || confirming) return
     if (area === ':panel' && anchor.current.detail) area = ':detail'
     if (area === ':panel') overviewTop.current = top
@@ -164,7 +171,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   })
   const groupMembers = current?.members ?? []
   // 批量和临时查看筛选外成员各保留一层浏览位置。
-  const snapshot = () => ({ ...anchor.current, order: order.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 })
+  const snapshot = () => ({ ...anchor.current, order: order.current, listTop: listTop.current, panelTop: panel.current?.scrollTop ?? 0 })
   const original = useRef<ReturnType<typeof snapshot>>()
   const previousView = useRef<ReturnType<typeof snapshot>>()
   const rememberBrowse = () => { original.current = snapshot() }
@@ -210,7 +217,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     const showingDetail = !!target && (groupMembers.length === 1 || detail === target)
     if (first && !focusId) {
       try {
-        if (list.current) list.current.scrollTop = Number(localStorage.getItem(browseKey + ':list')) || 0
+        listTop.current = Number(localStorage.getItem(browseKey + ':list')) || 0
+        if (list.current) list.current.scrollTop = listTop.current
         overviewTop.current = Number(localStorage.getItem(browseKey + ':panel')) || 0
         if (panel.current) panel.current.scrollTop = showingDetail
           ? saved.member === key && saved.task === target?.task_id ? Number(localStorage.getItem(browseKey + ':detail')) || 0 : 0
@@ -239,7 +247,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     if (key && index < 0 && member) setMember(key)
     if (selectedOnly) return
     if (previousView.current) {
-      if (list.current) list.current.scrollTop = previousView.current.listTop
+      listTop.current = previousView.current.listTop
+      if (list.current) list.current.scrollTop = listTop.current
       if (panel.current) panel.current.scrollTop = previousView.current.panelTop
       previousView.current = undefined
     }
@@ -258,6 +267,6 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,
-    mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
+    mobile, switching, setSwitching, switchButton, list, attachList, panel, rememberTop,
   }
 }

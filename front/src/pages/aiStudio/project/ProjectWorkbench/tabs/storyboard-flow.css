@@ -420,6 +420,7 @@
 .storyboard-range-items small { color: var(--app-text-secondary); font-size: 12px; white-space: nowrap; }
 .storyboard-range-items .ant-btn-link { flex: none; padding-inline: 4px; }
 
+.storyboard-object-picker .storyboard-groups { margin-top: 8px; max-height: 42dvh; }
 .storyboard-groups { overflow-y: auto; min-height: 0; }
 .storyboard-groups .ant-btn[aria-current] {
   display: grid;
@@ -514,7 +515,8 @@
   .storyboard-object-picker .ant-modal-body { max-height: 72dvh; overflow-y: auto; }
   .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }
   .storyboard-object-picker :is(.ant-input-affix-wrapper, .ant-select, .ant-btn, .ant-radio-button-wrapper) { min-height: 36px; }
-  .storyboard-object-picker .storyboard-groups { margin-top: 8px; }
+  .storyboard-object-picker .storyboard-cross-stats { flex-wrap: wrap; }
+  .storyboard-object-picker .storyboard-cross-stats .ant-checkbox-wrapper { min-height: 36px; align-items: center; }
   .storyboard-progress:has(.storyboard-cross-scene) { grid-template-rows: 36px minmax(0, 1fr); }
   .storyboard-cross-stats .storyboard-switch { flex: 1; min-width: 36px; justify-content: flex-start; }
   .storyboard-switch > span:last-child { overflow: hidden; text-overflow: ellipsis; }
