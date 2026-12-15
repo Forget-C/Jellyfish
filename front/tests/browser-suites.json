@@ -51,6 +51,7 @@
     "storyboard-member-reference": { "file": "storyboardMemberReference.browser.mjs", "ports": [5099, 9099], "timeoutMs": 90000 },
     "storyboard-reference-repair": { "file": "storyboardReferenceRepair.browser.mjs", "ports": [4876, 8876], "timeoutMs": 90000 },
     "storyboard-reference-batch": { "file": "storyboardReferenceBatch.browser.mjs", "ports": [4874, 8874], "timeoutMs": 90000 },
+    "storyboard-group-confirmation": { "file": "storyboardGroupConfirmation.browser.mjs", "ports": [5116, 9116], "timeoutMs": 90000 },
     "storyboard-single-confirmation": { "file": "storyboardSingleConfirmation.browser.mjs", "ports": [5091, 9091], "timeoutMs": 90000 },
     "storyboard-partial": { "file": "storyboardPartial.browser.mjs", "ports": [4871, 8871], "timeoutMs": 90000 },
     "storyboard-split": { "file": "storyboardSplit.browser.mjs", "ports": [4989, 8989], "timeoutMs": 90000 },

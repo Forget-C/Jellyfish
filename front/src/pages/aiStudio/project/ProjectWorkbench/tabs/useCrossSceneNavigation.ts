@@ -21,7 +21,7 @@ export const compareName = (name: string) => name.trim().replace(/　/g, ' ').re
 export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopted ? undefined :
   draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
 
-/** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
+/** 普通安全候选会以自己的 ID 作为默认值，同名不能作为归并身份的依据。 */
 export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
   names: Record<string, string> = {}, stories: Record<string, string> = {}) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
@@ -36,7 +36,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const key = confirmed ? storyGroupKey(kind, target) : 'name:' + label
+    const key = storyGroupKey(kind, target)
     let group = groups.get(key)
     if (!group) {
       group = { key, kind, name, confirmed, members: [], pending: false, label }

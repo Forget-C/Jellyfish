@@ -367,7 +367,10 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                     objects[obj.id] = old.model_copy(update={
                         'name': choice.name.strip(), 'description': choice.description.strip()})
                     continue
-            if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
+            keeping_reference = (not entry.adopted and not updating and not choice.reference_changed
+                                 and (choice.asset_id, choice.image_file_id) == (entry.asset_id, entry.image_file_id))
+            if choice.asset_id and not keeping_reference and (
+                    not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
             # 核对只处理文字，原有选段和对象身份不从重提结果覆盖。
             source = objects[obj.id] if updating else obj
