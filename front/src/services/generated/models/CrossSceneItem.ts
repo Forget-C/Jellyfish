@@ -8,6 +8,7 @@ export type CrossSceneItem = {
     scene_id: string;
     task_id: (string | null);
     candidate: (SceneObjectCandidate | AdoptedObject);
+    extracted_candidate?: (SceneObjectCandidate | null);
     appearance_id?: string;
     adopted: boolean;
     selected?: (boolean | null);

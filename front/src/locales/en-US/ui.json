@@ -2129,7 +2129,7 @@
   "确认放弃": "Confirm discard",
   "确认提取": "Confirm extraction",
   "有未采用修改，请核对将清除的场次": "Review the scenes whose unapplied changes will be cleared",
-  "提取成功后将清除 {{count}} 场的未采用修改 · {{scenes}}": "Successful extraction will clear unapplied changes in {{count}} scenes · {{scenes}}",
+  "能匹配的对象会保留手动修改。无法匹配时可能丢失 {{count}} 场的候选修改 · {{scenes}}": "Matched objects keep your edits. Unmatched candidates may lose edits in {{count}} scenes · {{scenes}}",
   "将清除 {{count}} 场的未采用修改 · {{scenes}}": "Unapplied changes will be cleared in {{count}} scenes · {{scenes}}",
   "暂存候选修改": "Save candidate changes",
   "有未采用修改": "Unapplied changes",

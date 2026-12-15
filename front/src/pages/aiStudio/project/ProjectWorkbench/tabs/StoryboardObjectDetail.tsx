@@ -369,6 +369,11 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
+    {review?.extracted_candidate && !previous && <>
+      {review.extracted_candidate.name !== name && <p>{uiText("新名称")} · {review.extracted_candidate.name}</p>}
+      {review.extracted_candidate.description !== description &&
+        <p>{uiText("新描述")} · {review.extracted_candidate.description}</p>}
+    </>}
     {previous && updateEditor ? <UpdateFields current={previous} incoming={item} editor={updateEditor} busy={busy} /> : <>
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>

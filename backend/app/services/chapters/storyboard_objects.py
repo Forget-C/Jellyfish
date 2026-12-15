@@ -96,7 +96,8 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     previous = await last_extraction(db, project_id, draft, scene)
     fallback = candidate_task_id(previous, draft.contexts.get(scene_id))
     batch = draft.candidate_edits.get(scene_id)
-    stories = {identity: item.story_id for identity, item in batch.items.items() if item.story_id} if batch else {}
+    carried = {key: edit.model_dump(mode='json', exclude={'selected'}) for key, edit in batch.items.items()
+               if edit.changed()} if batch else {}
     prior = {}
     if fallback:
         source = previous if fallback == previous.id else await db.get(Task, fallback)
@@ -106,7 +107,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
         snapshot_metadata={'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
-                           'confirmed_object_stories': stories, 'prior_object_names': prior,
+                           'prior_candidate_edits': carried, 'prior_object_names': prior,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
 
@@ -200,7 +201,7 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             if not candidates:
                 draft.object_review_states[key] = 'reviewed'
             elif draft.object_review_states.get(key) == 'pending':
-                carry_identities(draft, key, task, candidates)
+                carry_candidate_edits(draft, key, task, candidates)
     pending = {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
     storyboard_candidates.restore(draft, pending)
     if pending:
@@ -263,16 +264,16 @@ def pending_candidates(task, context):
     return [item for item in candidates if item.id in context.pending_object_ids]
 
 
-def carry_identities(draft, scene_id, task, candidates):
-    """同一范围、类型和原文位置生成相同成员 ID。换批只延续受理时仍有效的身份。"""
+def carry_candidate_edits(draft, scene_id, task, candidates):
+    """只继承受理时已核对的修改。成员 ID 绑定草稿、场次、版本、选段、类型和形象。"""
     batch = draft.candidate_edits.get(scene_id)
     if not batch or batch.task_id == task.id:
         return
-    stories = task.input_snapshot.get('confirmed_object_stories', {})
+    changes = task.input_snapshot.get('prior_candidate_edits', {})
     context = draft.contexts.get(scene_id)
     adopted = {item.id for item in context.objects} if context else set()
-    items = {item.id: storyboard_candidates.CandidateEdit(story_id=stories[item.id])
-             for item in candidates if item.id in stories and item.id not in adopted}
+    items = {item.id: storyboard_candidates.CandidateEdit.model_validate(changes[item.id])
+             for item in candidates if item.id in changes and item.id not in adopted}
     if items:
         draft.candidate_edits[scene_id] = storyboard_candidates.CandidateBatch(task_id=task.id, items=items)
 
@@ -316,7 +317,7 @@ async def object_options(db, project_id, draft, scene_id):
             for candidate in options.candidates:
                 if candidate.id in options._organized:
                     candidate.description = options._organized[candidate.id]['description']
-            carry_identities(draft, scene_id, source, options.candidates)
+            carry_candidate_edits(draft, scene_id, source, options.candidates)
             batch = draft.candidate_edits.get(scene_id)
             if batch and batch.task_id == options.candidate_task_id:
                 for candidate in options.candidates:

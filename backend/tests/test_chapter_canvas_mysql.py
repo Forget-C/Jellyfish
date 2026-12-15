@@ -542,7 +542,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert replay['status'] == 'cancelled' and replay['task_id'] == running
             assert cancelled['candidate_edits'] == restored['candidate_edits']
             assert cancelled['name'] == '保留这份修订'
-            (await stage(new, cancelled['revision'], task, name='雨儿新装', story_id=key)).raise_for_status()
+            (await stage(new, cancelled['revision'], task, name='雨儿新装', story_id=key, appearance_name='雨天', reference_changed=True)).raise_for_status()
             assert (await client.post(path + '/objects', headers=new,
                                       params={**params, 'request_id': str(uuid4())})).status_code == 409
             restored = await read()
@@ -561,7 +561,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert failed['object_task_statuses']['a'] == 'failed'
             assert failed['candidate_edits'] == restored['candidate_edits']
             fail.clear()
-            # 自动暂存与重提同修订交错。换批后只继承可辨认成员的身份，旧输入不得跨批。
+            # 自动暂存与重提同修订交错。唯一匹配时保留人工值，过期请求不能覆盖它。
             accepted, editing = await asyncio.gather(
                 client.post(path + '/objects', headers=new, params={**retry, 'request_id': str(uuid4())}),
                 stage(new, restored['revision'], task, description='旧输入'))
@@ -580,7 +580,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             carried = (await read())['candidate_edits']['a']
             assert carried['task_id'] == latest
             assert carried['items'][key]['story_id'] == key
-            assert carried['items'][key]['name'] is None and carried['items'][key]['description'] is None
+            assert carried['items'][key]['name'] == '雨儿新装'
+            assert carried['items'][key]['description'] == ('旧输入' if editing.is_success else None)
+            assert carried['items'][key]['reference_changed']
+            assert carried['items'][key]['appearance_id'] == restored['candidate_edits']['a']['items'][key]['appearance_id']
+            assert not carried['items'][key]['selected']
             (await stage(new, restored['revision'], latest, name='雨儿', description='红衣')).raise_for_status()
             revision = (await read())['revision']
             adopt = {'revision': revision, 'scope': 'object', 'scene_id': 'a', 'object_id': key,

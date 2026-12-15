@@ -55,7 +55,8 @@ try {
   const loss = /清除 1 场的未采用修改 · 甲组/
   const verify = async (name, expected) => {
     await dialog(name).waitFor()
-    if (expected) await dialog(name).getByText(loss).waitFor()
+    if (expected) await dialog(name).getByText(['更新对象', '批量提取对象'].includes(name)
+      ? /无法匹配.*1 场.*甲组/ : loss).waitFor()
     else assert.equal(await dialog(name).getByText(/未采用修改/).count(), 0)
   }
   for (const draft of [plain, edited]) {
@@ -127,10 +128,12 @@ try {
   await verify('更新对象', true)
   await dialog('更新对象').getByRole('button', { name: '确认提取' }).click()
   const replaced = await edited.until(d => d.object_task_statuses.a === 'succeeded')
-  assert.deepEqual(replaced.candidate_edits, {})
-  await page.getByRole('checkbox', { name: '选择小张' }).waitFor()
+  assert.equal(replaced.candidate_edits.a.task_id, replaced.object_task_ids.a)
+  assert.equal(Object.values(replaced.candidate_edits.a.items)[0].description, '手改衣着')
+  await page.reload()
+  await page.getByText('手改衣着', { exact: true }).waitFor()
   await button('批量提取对象').click()
-  await verify('批量提取对象', false)
+  await verify('批量提取对象', true)
   await cancel('批量提取对象')
   assert.deepEqual((await plain.read()).candidate_edits, plain.saved.candidate_edits)
   console.log('Candidate protection passed')
