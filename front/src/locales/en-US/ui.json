@@ -1,4 +1,6 @@
 {
+  "全章线索分析未完成 · 重试": "Chapter analysis incomplete · Retry",
+  "分析章节线索": "Analyzing chapter clues",
   "已确认对象": "Confirmed objects",
   "草稿读取失败": "Unable to read draft",
   "候选修改": "Candidate edits",
@@ -5812,5 +5814,6 @@
   "对象范围已变化，请重新核对": "Objects have changed. Review the scope again.",
   "应用建议（{{count}}）": "Apply suggestions ({{count}})",
   "归入{{name}}": "Assign to {{name}}",
-  "请重新核对整理建议": "Review the organization suggestions again."
+  "请重新核对整理建议": "Review the organization suggestions again.",
+  "已整合": "Consolidated"
 }

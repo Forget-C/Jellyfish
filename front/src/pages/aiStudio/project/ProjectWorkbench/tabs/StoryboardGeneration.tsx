@@ -169,6 +169,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     return () => request.cancel()
   }, [configured.id, draft])
   const extractions = Object.values(draft.object_task_statuses ?? {}).filter(status => ['running', 'queued'].includes(status)).length
+  const [clueTask, clueStatus] = Object.entries(draft.clue_tasks ?? {})[0] ?? []
   const organizations = Object.entries(draft.organization_tasks ?? {})
   const organizing = organizations.some(([, status]) => status === 'running')
   const failedOrganization = organizations.find(([, status]) => status === 'failed')?.[0]
@@ -177,7 +178,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   useEffect(() => {
     const previous = lastExtraction.current
     lastExtraction.current = draft
-    if (previous.id !== draft.id || extractions || organizing || failedOrganization) {
+    if (previous.id !== draft.id || clueStatus || extractions || organizing || failedOrganization) {
       setCompletion('')
       return
     }
@@ -188,13 +189,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const finished = draft.scenes.filter(({ id }) => draft.object_task_statuses?.[id] === 'succeeded' &&
       (previous.object_task_ids?.[id] !== draft.object_task_ids?.[id] || previous.object_task_statuses?.[id] !== 'succeeded'))
     if (finished.length) setCompletion((finished.length === 1 ? finished[0].title + ' · ' : '') + uiText("对象提取完成"))
-  }, [draft, extractions, organizing, failedOrganization, uiText])
+  }, [draft, clueStatus, extractions, organizing, failedOrganization, uiText])
   useEffect(() => {
     if (!completion) return
     const timer = setTimeout(() => setCompletion(''), 3000)
     return () => clearTimeout(timer)
   }, [completion])
-  const running = organizing || extractions > 0
+  const running = clueStatus === 'running' || organizing || extractions > 0
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy || referencePanel) return
@@ -600,6 +601,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </>}
     </div>
   const organization = <>
+    {clueStatus === 'failed' && <Button size="small" disabled={busy || browsing}
+      onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
+        ...location, taskId: clueTask,
+      }))}>{uiText("全章线索分析未完成 · 重试")}</Button>}
+    {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
     {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
     {organizing && <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>}
     {completion && <small role="status">{completion}</small>}

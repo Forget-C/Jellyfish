@@ -17,7 +17,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, disa
     !storyboardImpact(draft, suggested.filter(item => item.anchor === anchor).map(item => item.scene)).requiresReview)
   const pending = suggested.filter(item => selected(item.anchor!))
   const labels: Record<string, string> = {
-    protected: uiText("人工保护"), invalid: uiText("来源失效"), expired: uiText("已过期"),
+    merged: uiText("已整合"), protected: uiText("人工保护"), invalid: uiText("来源失效"), expired: uiText("已过期"),
     ambiguous: uiText("待匹配"), conflict: uiText("归属冲突"), unrelated: uiText("无可靠关联"),
     existing: uiText("关系完整"), changed: uiText("自动调整"), suggestion: uiText("建议"),
   }
@@ -26,7 +26,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, disa
   const options = [['all', uiText("全部")], ['changed', uiText("本次变化")], ['suggestion', uiText("建议")],
     ['ambiguous', uiText("待匹配")], ['skipped', uiText("未能应用")]]
   const rows = report.entries.filter(item => filter === 'all' || item.reason === filter ||
-    (filter === 'skipped' && (item.stale || !['existing', 'changed'].includes(item.reason))))
+    (filter === 'skipped' && (item.stale || !['existing', 'changed', 'merged'].includes(item.reason))))
   return <section className="app-workspace-scroll storyboard-cross-scene" aria-label={uiText("最近整理报告")}
     style={{ overflowWrap: 'anywhere', paddingBlock: 16 }}>
     <Space wrap><strong>{uiText("最近整理报告")}</strong><Button onClick={close}>{uiText("返回对象")}</Button></Space>
@@ -42,7 +42,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, disa
     </Button>}
     {rows.map(item => <article key={item.id} style={{ paddingBlock: 12, borderBottom: '1px solid var(--ant-color-border-secondary)' }}>
       <Space wrap><strong>{item.name} · {scenes.get(item.scene)}</strong><span>{labels[item.reason]}</span>
-        {item.stale ? <span>{uiText("已过期")}</span> : <Button type="link" onClick={() => inspect(item.id)}>{uiText("查看对象")}</Button>}
+        {item.stale ? <span>{uiText("已过期")}</span> : item.reason !== 'merged' && <Button type="link" onClick={() => inspect(item.id)}>{uiText("查看对象")}</Button>}
       </Space>
       {item.anchor && item.target && <div><Checkbox disabled={disabled || unsafe.has(item.anchor)} checked={selected(item.anchor)}
         onChange={event => setChoices({ ...choices, [item.anchor!]: event.target.checked })}>

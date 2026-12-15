@@ -130,6 +130,8 @@ class ControlledModel:
             return SimpleNamespace(content='{"objects":[]}')
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
+            if control.get('fail_clues'):
+                raise RuntimeError('controlled analysis failure')
             clues = []
             if args['chapter_scenes'][0]['text'] == '台边摆着一把旧椅子。':
                 clues = [{'summary': '后场举椅，需要保留旧椅子', 'evidence': [
@@ -150,6 +152,23 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'duplicates':
+                rows = args['organization_members']
+                groups = []
+                for scene in ('a', 'c'):
+                    pair = [item for item in rows if item['scene'] == scene]
+                    if len(pair) != 2:
+                        continue
+                    first, second = pair
+                    selected = [first, second]
+                    links = [dict(left=first['id'], right=second['id'], basis='duplicate',
+                                  left_quote=first['excerpt'], right_quote=second['excerpt'])]
+                    if scene == 'a' and (other := next((item for item in rows if item['scene'] == 'b'), None)):
+                        selected.append(other)
+                        links.append(dict(left=first['id'], right=other['id'], basis='action',
+                                          left_quote=first['excerpt'], right_quote=other['excerpt']))
+                    groups.append(dict(members=[item['id'] for item in selected], evidence='动作延续', links=links))
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'pairs':
                 groups = []
                 for evidence in ('左眉有疤', '手持金色奖杯'):
@@ -800,7 +819,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
