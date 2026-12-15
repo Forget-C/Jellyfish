@@ -44,7 +44,17 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
             if 'storyboard_draft' in json.loads(messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
             calls.append(str(messages))
-            output = {'shots': [{'id': 'bad', 'excerpt': '不存在的原文'}]} if len(calls) not in (2, 3, 6) else result
+            output = result
+            if len(calls) == 1:
+                output = {'shots': [{'id': 'bad', 'excerpt': '不存在的原文'}]}
+            elif len(calls) == 4:
+                output = {'shots': [{'id': 'ambiguous', 'excerpt': '小雨'}]}
+            elif len(calls) == 5:
+                output = {'shots': [{'id': 'outside', 'excerpt': '小雨关灯。',
+                                     'visible_result': {'state': 'fact', 'text': '推门', 'excerpt': '推门'}}]}
+            elif len(calls) == 6:
+                output = {'shots': [{'id': 'door', 'excerpt': '小雨推门。'}, {'id': 'actor', 'excerpt': '小雨'},
+                                    {'id': 'light', 'excerpt': '关灯。'}]}
             return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
@@ -199,6 +209,10 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         assert recovered['status'] == 'succeeded' and recovered['pending_application']
         assert recovered['candidate_available'] and recovered['candidate']['base_revision'] == 0
         pending_models = [card for card in recovered['candidate']['document']['cards'] if card['type'].startswith('model.')]
+        assert len(calls) == 6
+        recovered_index = recovered['candidate']['document']['storyboard']
+        actor = recovered_index['shots'][1]['card_id']
+        assert recovered_index['origins'][actor]['sources'][0]['start'] == 6
         assert not pending_models
         assert (await client.get(rejected_path)).json()['data'] == after_failure
         tasks = (await client.get('/api/v1/film/tasks', params={**canvas_params('/api/v1/film/tasks'), **({'project_id': 'p1'})})).json()['data']['items']
@@ -384,7 +398,7 @@ async def test_default_complete_storyboard_keeps_proposals_distinct_from_source_
 @pytest.mark.asyncio
 async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_source(tmp_path, monkeypatch):
     """Adoption uses the explicitly re-confirmed range and retains old cited evidence."""
-    old, new = '小雨握住门把推门。', '前缀。小雨关门。'
+    old, new = '小雨握住门把，刷门卡推门。', '前缀。小雨关门。'
 
     class ControlledModel:
         def __init__(self, **_kwargs):
@@ -401,7 +415,8 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
                 'id': 'light', 'topic': 'lighting',
                 'fields': {'light_direction': {'state': 'fact', 'text': verb, 'excerpt': excerpt}}}]}]}
             if excerpt == old:
-                output['missed_objects'] = [{'id': 'handle', 'name': '门把', 'kind': 'prop', 'excerpt': old}]
+                output['missed_objects'] = [{'id': 'handle', 'name': '门把', 'kind': 'prop', 'excerpt': old},
+                                            {'id': 'key', 'name': '门卡', 'kind': 'prop', 'excerpt': old}]
             return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
@@ -444,6 +459,7 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
         fixed_id = old_document['fixed_source']['card_id']
         design = next(card for card in old_document['cards'] if card['type'] == 'direction.shot')
         design['visible_result'].update(text='手工布光', authorship='user')
+        assert {card['name'] for card in old_document['cards'] if card['type'] == 'content.prop'} == {'门把', '门卡'}
         prop = next(card for card in old_document['cards'] if card['type'] == 'content.prop')
         prop_source = {'canvas_id': canvas_id, 'card_id': prop['id'], 'port_id': 'text', 'position': 0}
         old_document['cards'] += [{'id': 'manual-note', 'type': 'content.text', 'text': '人工新增'},

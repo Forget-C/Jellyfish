@@ -84,8 +84,8 @@ class StoryboardHarness:
 def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     """Draft against frozen evidence and verify every model-supplied reference."""
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
-                   '补漏对象 name 必须逐字出现在其 excerpt 内。不同同类对象分别截取能标识自己的短摘录，不能共用一段出处。'
-                   '所有摘录必须能在原文中唯一定位，'
+                   '补漏对象 name 必须逐字出现在其 excerpt 内。不同对象或形象可共用出处，已有对象优先引用其 ID。'
+                   '镜头摘录须能在原文中唯一定位，重复台词请带上相邻动作，'
                    '每镜只引用本镜头范围内的摘录。保留标点。fact.text 必须是其 excerpt 的连续原文。'
                    '拍摄要求在 shooting_notes，作为镜头切点、视点和秒数的依据；创作安排在完整模式用 proposal。'
                    '镜头已能在 beat 和 visible_result 中写清的动作、拍法与声音只写一次。除非原文、创作者要求或制作依赖需要单独采用，无需单列设计。'

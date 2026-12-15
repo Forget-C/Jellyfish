@@ -89,8 +89,8 @@ class StoryboardChangeProposal(BaseModel):
                 ''.join(excerpts) != shots[0]['excerpt'] or any(not text.strip() for text in excerpts)):
             raise ValueError('拆镜须按顺序覆盖所选镜头的完整原文')
         if self.kind == 'merge':
-            start = source.find(shots[0]['excerpt'])
-            end = source.find(shots[-1]['excerpt']) + len(shots[-1]['excerpt'])
+            start = source_span(source, shots[0]['excerpt'])[0]
+            end = source_span(source, shots[-1]['excerpt'])[1]
             if len(shots) < 2 or excerpts != [source[start:end]]:
                 raise ValueError('合镜须采用所选相邻镜头的完整原文区间')
         if self.kind == 'reorder' and (len(shots) < 2 or self.shot_ids == [shot['id'] for shot in shots]):

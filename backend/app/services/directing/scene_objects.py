@@ -22,6 +22,7 @@ from app.services.directing.scene_canvas import SCENE_TASK_ORDER, SceneCanvasSer
 from app.services.directing.store import RevisionConflict
 from app.services.llm.resolver import get_model_by_category
 from app.schemas.task import TaskCreatedRead
+from app.services.directing.storyboard_scope import source_span
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
 
@@ -34,28 +35,40 @@ def _source_digest(text: str, version: str, start: int | None) -> str:
     return sha256(f'{version}:{start}:{text}'.encode()).hexdigest()
 
 
-def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCandidate]:
-    """用冻结文本核对唯一摘录与资产建议，生成与名称无关的稳定身份。"""
+def _candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCandidate]:
+    """用冻结文本核对唯一摘录与资产建议，区分共用出处的对象。"""
     text = args['script_text']
     valid_assets = {(item['kind'], item['id']) for item in args['existing_assets']}
     known = {(item['kind'], item['id']) for item in args.get('confirmed_stories', [])}
-    objects, ids = [], set()
+    objects, identities, keys = [], {}, []
     for row in result.objects:
-        start = text.find(row.excerpt)
-        end = start + len(row.excerpt)
-        if start < 0 or text.find(row.excerpt, start + 1) >= 0:
-            raise ValueError('对象出处必须是本场原文中可唯一定位的完整摘录')
+        try:
+            start, end = source_span(text, row.excerpt)
+        except ValueError as error:
+            raise ValueError('对象出处必须是本场原文中可唯一定位的完整摘录') from error
         if row.story_id and (row.kind, row.story_id) not in known:
             raise ValueError('对象身份必须来自已确认的故事对象')
         if row.asset_id and (row.kind, row.asset_id) not in valid_assets:
             raise ValueError('对象建议关联了不存在或类型不符的项目资产')
         identity = sha256(f"{args['sequence_id']}:{args['source_digest']}:{row.kind}:{start}:{end}".encode()).hexdigest()
-        if identity in ids:
-            raise ValueError('同类型对象必须使用可独立定位的原文出处')
-        ids.add(identity)
+        key = ('story', row.story_id) if row.story_id else ('group', row.local_group) if row.local_group else ('name', row.name)
+        keys.append(key)
+        identities.setdefault(identity, set()).add(key)
         objects.append(SceneObjectCandidate(id=identity, kind=row.kind, name=row.name, description=row.description,
-            excerpt=row.excerpt, span=SourceSpan(start=start, end=end), suggested_asset_id=row.asset_id,
+            excerpt=text[start:end], span=SourceSpan(start=start, end=end), suggested_asset_id=row.asset_id,
             suggested_story_id=row.story_id))
+    # 单一出处保持旧 ID，避免重提改名丢失已选参考；并列对象不能靠返回顺序区分。
+    for candidate, key in zip(objects, keys, strict=True):
+        if len(identities[candidate.id]) > 1:
+            candidate.id = sha256(f'{candidate.id}:{key}'.encode()).hexdigest()
+    return objects
+
+
+def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCandidate]:
+    """独立场次不支持把同一对象重复写入准备清单。"""
+    objects = _candidates(result, args)
+    if len({item.id for item in objects}) != len(objects):
+        raise ValueError('同一对象不可重复提取')
     return objects
 
 
@@ -131,8 +144,7 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
     members, assignments, groups, occupied = {}, {}, {}, {}
     links = {}
-    for row in result.objects:
-        candidate = object_candidates(SceneObjectExtraction(objects=[row]), args)[0]
+    for row, candidate in zip(result.objects, _candidates(result, args), strict=True):
         group = (row.kind, row.local_group or candidate.id)
         story = row.story_id or groups.setdefault(group, candidate.id)
         known = (args.get('known_appearances') or {}).get(story, {})

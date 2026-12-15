@@ -21,9 +21,9 @@ try {
   const path = chapters + '/planning/storyboard-drafts/' + crypto.randomUUID()
   const query = '?project_id=canvas-project'
   const read = () => send(path + query)
-  const gaze = '甲组。老年的林渡站在镜前。'
+  const gaze = '甲组。老年的林渡站在镜前。走吧！'
   const reflection = '镜中却映出少年时期的自己。'
-  const together = '两人同时抬手。'
+  const together = '两人同时抬手。走吧！'
   const parts = [gaze + reflection + together]
   const raw = parts.join('')
   const llm = api + '/api/v1/llm/model-settings'
@@ -58,7 +58,8 @@ try {
     { id: 'reflection', excerpt: reflection, object_ids: [old.id] }]
   await send(controls, { storyboard_release: 100, storyboard_recheck_release: true, group_shots: { [raw]: [
     { id: 'mirror', excerpt: gaze + reflection, object_ids: [old.id], estimated_seconds: 10, occurrences },
-    { id: 'hands', excerpt: together, object_ids: [young.id], estimated_seconds: 5 },
+    { id: 'hands', excerpt: together, object_ids: [young.id], estimated_seconds: 5,
+      narrative_role: { state: 'fact', text: '走吧!', excerpt: '走吧!' } },
   ] }, group_production: [{ id: 'mirror', segments: occurrences.map(({ id, excerpt }, index) => ({
     id, excerpt, seconds: 5, ratio: '16:9', mode: 'subject_reference',
     ...(index ? { start_state: boundary, cut_reason: '镜中映出少年' } : { end_state: boundary }),
@@ -137,6 +138,8 @@ try {
   const { document } = await send(studio + '/generation-canvases/' + after.canvas_id + query)
   const card = key => document.cards.find(row => row.id === key)
   assert.deepEqual(document.storyboard.shots.map(shot => shot.object_ids), [[young.id], [young.id]])
+  const dialogue = document.storyboard.origins[document.storyboard.shots[1].card_id].sources.find(row => row.field_id === 'narrative_role')
+  assert.deepEqual([dialogue.start, dialogue.end, dialogue.excerpt], [raw.lastIndexOf('走吧！'), raw.length, '走吧！'])
   for (const shot of document.storyboard.shots) {
     assert.ok(!shot.object_ids.includes(offscreen.id))
     for (const segment of shot.segments) {

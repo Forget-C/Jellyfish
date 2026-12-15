@@ -23,7 +23,8 @@ try {
   }
   const read = () => send(path + query)
   const excerpt = '老年的林渡站在镜子前，镜中却映出少年时期的自己'
-  const first = '甲组。' + excerpt
+  const props = '手表，\n 实体键条。'
+  const first = '甲组。' + excerpt + props
   const second = '乙组。少年林渡回头。少年林渡微笑。实验室和怀表由完好变为受损。'
   const text = first + second
   await send(api + '/test/runtime-controls', { group_members: ['老年', '少年', '少年'].map(appearance_name => ({
@@ -127,6 +128,27 @@ try {
   await page.reload()
   assert.deepEqual((await read()).contexts.a.objects,
     members.map(row => row.id === young.id ? { ...row, description: '镜里白衣' } : row))
+  const extractProps = async names => {
+    await send(api + '/test/runtime-controls', { group_members: names.map(name => ({ kind: 'prop', name, excerpt: '手表,实体键条。' })) })
+    const prior = await read()
+    await send(path + '/object-batch' + query, { revision: prior.revision,
+      request_id: crypto.randomUUID(), targets: { a: prior.object_task_ids.a } })
+    for (let i = 0; i < 100; i++) {
+      const status = (await read()).object_task_statuses.a
+      if (status === 'failed') assert.fail((await send(path + '/objects' + query + '&scene_id=a')).error)
+      if (status === 'succeeded') break
+      await delay(150)
+    }
+    const rows = (await send(cross)).items.filter(row => row.scene_id === 'a' && row.candidate.kind === 'prop')
+    assert.equal(new Set(rows.map(row => row.candidate.id)).size, 2)
+    for (const { candidate } of rows) {
+      assert.equal(candidate.excerpt, props)
+      assert.deepEqual(candidate.span, { start: first.indexOf(props), end: first.length })
+    }
+    return Object.fromEntries(rows.map(({ candidate }) => [candidate.name, candidate.id]))
+  }
+  const ids = await extractProps(['手表', '实体键条'])
+  assert.deepEqual(await extractProps(['实体键条', '手表']), ids)
 } finally {
   await cleanup()
 }

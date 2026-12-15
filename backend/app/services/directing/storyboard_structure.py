@@ -189,9 +189,9 @@ def validate_structure_repair(original: dict, updated: dict, issues: list[str], 
     """Limit association edits to faulty designs and their actual subject gaps."""
     normalized = deepcopy(original)
     invalid_objects = set()
-    sources = {(item['kind'], item['excerpt']) for item in prepared}
+    sources = {(item['kind'], item['name'], item['excerpt']) for item in prepared}
     for index, item in enumerate(original.get('missed_objects', [])):
-        if (item['kind'], item['excerpt']) in sources and index < len(updated.get('missed_objects', [])):
+        if (item['kind'], item['name'], item['excerpt']) in sources and index < len(updated.get('missed_objects', [])):
             invalid_objects.add(index)
             for key in ('kind', 'name', 'excerpt'):
                 normalized['missed_objects'][index][key] = updated['missed_objects'][index][key]
