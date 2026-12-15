@@ -1,0 +1,8 @@
+{{ with site.Data.placements.ad }}
+  {{ if and .title .url }}
+  <section class="sea-placement" aria-label="广告">
+    <h2>广告</h2>
+    <a href="{{ .url | relURL }}">{{ with .image }}<img src="{{ . | relURL }}" alt="" loading="lazy">{{ end }}{{ .title }}</a>
+  </section>
+  {{ end }}
+{{ end }}

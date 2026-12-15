@@ -30,7 +30,7 @@
 
 面向 AI 短剧创作的制作工作台。从章节原文划分场次，准备视觉参考，再到分镜画布生成候选画面。界面支持中文和英文，默认中文。
 
-[快速启动](#快速启动) · [本地开发](development/guides/local-development.md)
+[快速启动](#快速启动) · [本地开发](development/guides/local-development.md) · [❤️ 赞助](#赞助-jellyfish)
 
 ## Jellyfish 是什么？
 
@@ -48,6 +48,21 @@ Jellyfish 帮短剧创作者把剧本变成分镜。先把章节划成场次，�
 4. **画布助手**　用自己的话描述想改的镜头，审阅助手的修改提案后再应用。
 5. **图生视频**　在同一会话里生成静帧，再用它作为视频的首帧。
 6. **MCP 接入**　从外部 MCP 客户端读取、编辑和运行自由画布，取回生成结果。
+
+## 商业赞助
+
+<table>
+  <tr>
+    <td width="32%" align="center" valign="middle">
+      <a href="https://go.apimart.ai/gh-jellyfish">
+        <img src="img/apimart.png" alt="APIMart" width="300" />
+      </a>
+    </td>
+    <td valign="middle">
+      <strong>感谢 APIMart 赞助了本项目！</strong>APIMart 是专注 AI 图片/视频生成的低价 API 平台，GPT-Image-2 低至 $0.0085/张，1 美元可出图 115+ 张。Nano Banana 2 低至 $0.012/张，1 美元可出图 80+ 张，出图快且长期稳定。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过此<a href="https://go.apimart.ai/gh-jellyfish">注册链接</a>注册即可开用。
+    </td>
+  </tr>
+</table>
 
 ## 核心功能
 
@@ -100,15 +115,22 @@ docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.y
 
 [部署指南](../site/content/docs/getting-started/docker.md) · [画布 MCP](../site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布) · [OpenAPI 客户端](development/guides/openapi.md)
 
-## 参与开发与商务合作
+## 赞助 Jellyfish
 
-Jellyfish 正在持续完善从剧本到分镜、再到视频的短剧创作流程。我们欢迎开发者参与建设，也欢迎有意赞助项目或投放广告的伙伴与我们联系。
+### 成为企业赞助商
+
+欢迎企业提供资金、算力、模型调用额度或测试资源，支持 Jellyfish 的开发与维护。请[联系我们](mailto:jellyfishai@163.com)，简要说明希望支持的方向和方式。
+
+### 个人赞助
+
+如果 Jellyfish 对你的创作有帮助，欢迎[来信了解个人赞助方式](mailto:jellyfishai@163.com)，支持项目持续开发。
+
+## 参与开发与广告合作
 
 - **开发者**：欢迎参与前后端开发、改进分镜画布、接入生成模型，或完善测试和文档。来信时可以聊聊你想解决的问题，或附上相关作品。
-- **赞助商**：如果你希望支持 Jellyfish 的持续开发与维护，欢迎提供资金、算力、模型调用额度或测试资源。请简要说明你希望支持的方向和方式。
 - **广告商**：如果你的产品或服务面向短剧创作者、影视团队或 AI 工具开发者，欢迎洽谈广告合作。请附上产品介绍、目标受众和期望的合作形式。
 
-有意参与，请发邮件至 [jellyfishai@163.com](mailto:jellyfishai@163.com)。建议在邮件主题中注明「开发参与」「项目赞助」或「广告合作」，方便我们回复。
+有意参与，请发邮件至 [jellyfishai@163.com](mailto:jellyfishai@163.com)。建议在邮件主题中注明「开发参与」或「广告合作」，方便我们回复。
 
 ## Star History
 

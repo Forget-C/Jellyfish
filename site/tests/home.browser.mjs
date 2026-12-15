@@ -14,6 +14,19 @@ try {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(baseURL, { waitUntil: 'networkidle' })
     assert.deepEqual(errors, [], 'Homepage scripts must initialize without errors')
+    const sponsors = page.locator('#shot-process + .sea-sponsors:has(+ .sea-more)')
+    const logo = sponsors.getByRole('link', { name: 'APIMart' })
+    const registration = sponsors.getByRole('link', { name: '注册链接' })
+    for (const link of [logo, registration]) {
+      assert.equal(await link.getAttribute('href'), 'https://go.apimart.ai/gh-jellyfish')
+    }
+    const image = logo.locator('img')
+    await image.scrollIntoViewIfNeeded()
+    await image.evaluate(el => el.decode())
+    const brand = await image.boundingBox()
+    const intro = await sponsors.locator('h3').first().boundingBox()
+    assert.ok(width <= 700 ? brand.y + brand.height <= intro.y : brand.x + brand.width <= intro.x)
+    await page.evaluate(() => scrollTo(0, 0))
     const sidebar = page.locator('.hextra-sidebar-container')
     const menu = page.locator('.hextra-hamburger-menu')
     if (width < 768) {

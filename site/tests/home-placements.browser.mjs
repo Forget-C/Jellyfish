@@ -29,20 +29,20 @@ try {
       await page.route(base, route => route.fulfill({ contentType: 'text/html', body: html }))
       await page.goto(base)
       const home = page.locator('main')
-      const sponsor = home.getByRole('region', { name: '项目赞助' })
+      const sponsor = home.getByRole('region', { name: '商业赞助' })
       assert.equal(await sponsor.count(), Number(Boolean(placements.sponsors || placements.contact)))
       assert.equal(await home.getByRole('region', { name: '广告', exact: true }).count(), Number(Boolean(placements.ad)))
       if (placements.sponsors) {
         await sponsor.scrollIntoViewIfNeeded()
         await sponsor.locator('img').evaluate(el => el.decode())
-        assert.ok(await sponsor.getByText('独立创作者').isVisible())
+        assert.ok(await sponsor.getByRole('listitem').nth(1).getByText('独立创作者').isVisible())
       }
-      const target = placements.sponsors ? '演示赞助方' : placements.contact ? '联系赞助' : placements.ad ? '演示广告' : ''
-      assert.equal(await home.getByRole('link', { name: '联系赞助' }).count(), Number(Boolean(placements.contact && !placements.sponsors)))
+      const target = placements.sponsors ? '演示赞助方' : placements.contact ? '成为赞助商' : placements.ad ? '演示广告' : ''
+      assert.equal(await home.getByRole('link', { name: '成为赞助商' }).count(), Number(Boolean(placements.contact)))
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       if (target) {
         await home.getByRole('link', { name: target, exact: true }).click()
-        assert.equal(new URL(page.url()).pathname, new URL(target === '联系赞助' ? 'docs/' : 'product/', base).pathname)
+        assert.equal(new URL(page.url()).pathname, new URL(target === '成为赞助商' ? 'docs/' : 'product/', base).pathname)
       } else {
         assert.ok(await home.locator('.sea-more + footer').count())
       }

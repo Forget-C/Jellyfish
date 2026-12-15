@@ -30,7 +30,7 @@
 
 A production workspace for AI short dramas. Divide a chapter into scenes, prepare visual references and generate candidate frames on a storyboard canvas. The interface supports Chinese (default) and English.
 
-[Quick start](#quick-start) · [Local development](docs/development/guides/local-development.md)
+[Quick start](#quick-start) · [Local development](docs/development/guides/local-development.md) · [❤️ Sponsor](#sponsorship)
 
 ## What is Jellyfish?
 
@@ -48,6 +48,21 @@ Jellyfish helps short-drama creators turn a script into shots. Split a chapter i
 4. **Canvas assistant.** Describe a change to a shot in your own words and review the proposed edit before applying it.
 5. **Image-to-video chat.** Generate a still and use it as the first frame of a video in the same conversation.
 6. **MCP integration.** Read, edit and run a free canvas from an external MCP client and retrieve the results.
+
+## Sponsor
+
+<table>
+  <tr>
+    <td width="32%" align="center" valign="middle">
+      <a href="https://go.apimart.ai/gh-jellyfish">
+        <img src="docs/img/apimart.png" alt="APIMart" width="300" />
+      </a>
+    </td>
+    <td valign="middle">
+      <strong>Thanks to APIMart for sponsoring this project!</strong> APIMart is a low-cost API platform for AI image and video generation. GPT-Image-2 starts at $0.0085 per image, or 115+ images per dollar. Nano Banana 2 starts at $0.012 per image, or 80+ images per dollar, with fast generation and long-term stability. One async API covers both image and video: submit a task, get an ID, and fetch results via callback. Batch tens of thousands of images without timeouts, and switch models without changing code. Pay as you go, with no monthly fee — <a href="https://go.apimart.ai/gh-jellyfish">sign up through this registration link</a> to get started.
+    </td>
+  </tr>
+</table>
 
 ## Core Features
 
@@ -100,15 +115,22 @@ Open [Jellyfish](http://localhost:7788), go to **Projects** and [create your fir
 
 [Deployment guide](site/content/docs/getting-started/docker.md) · [Canvas MCP](site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布) · [OpenAPI client](docs/development/guides/openapi.md)
 
-## Contribute, sponsor or advertise
+## Sponsorship
 
-We’re improving the way short dramas are made with Jellyfish, from script to storyboard to video. We welcome developers who want to contribute, sponsors who can support the project and advertisers who want to reach its community.
+### Become a corporate sponsor
+
+Your company can support Jellyfish with funding, compute, model API credits or testing resources. [Email us](mailto:jellyfishai@163.com) to tell us how you’d like to help.
+
+### Individual sponsorship
+
+If Jellyfish has helped you make a short drama, you can [get in touch](mailto:jellyfishai@163.com) to ask how to support ongoing development.
+
+## Contribute or advertise
 
 - **Developers** can contribute to the frontend or backend, improve the storyboard canvas, integrate generative models, or help with tests and documentation. Tell us about a problem you’d like to solve, or share a link to relevant work.
-- **Sponsors** can support ongoing development and maintenance through funding, compute, model API credits or testing resources. Let us know what you’d like to support and how.
 - **Advertisers** with products or services for short-drama creators, film and television teams or AI tool developers are welcome to get in touch. Please introduce your product, describe your audience and tell us what kind of advertising you have in mind.
 
-Email us at [jellyfishai@163.com](mailto:jellyfishai@163.com). To help us respond, please include “Development”, “Sponsorship” or “Advertising” in the subject line.
+Email us at [jellyfishai@163.com](mailto:jellyfishai@163.com). To help us respond, please include “Development” or “Advertising” in the subject line.
 
 ## Star History
 
