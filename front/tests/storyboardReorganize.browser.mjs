@@ -51,6 +51,13 @@ try {
   const key = first.candidate.id
   const saved = await send(path + '/cross-scene-objects' + query, { revision: original.revision,
     decisions: { [key]: { story_id: key, task_id: first.task_id } } })
+  const [, b, c] = original.items
+  await send(path + '/candidate-edits' + query, { revision: saved.revision, changes: {
+    b: { task_id: b.task_id, items: { [b.candidate.id]: { description: '左眉有疤，穿灰衣' } } },
+    c: { task_id: c.task_id, items: { [c.candidate.id]: {
+      reference_changed: true, asset_id: 'costume-character', image_file_id: 'costume-image',
+    } } },
+  } }, 'PUT')
   await controls({ report_mode: '', hold_organization: true })
   await page.reload()
   await button('全场对象管理').click()
@@ -97,11 +104,13 @@ try {
   await page.setViewportSize({ width: 1340, height: 840 })
   await page.reload()
   await button('最近整理报告').click()
-  await page.getByText(/3 组 → 1 组/).waitFor()
   const latest = await overview()
   assert.equal(latest.report.entries.length, 2)
   assert.equal(latest.items.filter(item => item.adopted).length, 1)
+  assert.equal(latest.items[1].candidate.description, '左眉有疤，穿灰衣')
+  assert.equal(latest.items[2].image_file_id, 'costume-image')
   assert.ok(latest.items.every(item => item.story_id === key))
+  await page.getByText(/3 组 → 1 组/).waitFor()
   assert.deepEqual((await send(path + query)).contexts, saved.contexts)
   assert.deepEqual(latest.items.map(item => item.task_id), original.items.map(item => item.task_id))
   assert.equal((await calls()).organization_calls.length, 2)
@@ -141,6 +150,32 @@ try {
   const renamed = await send(path + '/story-names/' + key + query, { revision: restored.revision, name: '林主任' }, 'PATCH')
   assert.equal(renamed.story_names[key], '林主任')
   assert.equal((await calls()).model_invocations, invocations)
+
+  // 共享描述绑定具体形象，其他成员改名、选图后仍可按原文加入已确认身份。
+  const prepared = await send(path + '/candidate-edits' + query, { revision: renamed.revision, changes: {
+    c: { task_id: c.task_id, items: { [c.candidate.id]: { name: '林渡医生' } } },
+  } }, 'PUT')
+  const shared = await send(path + '/cross-scene-objects' + query, {
+    revision: prepared.revision, expected_impact: prepared.object_impact, decisions: {},
+    shared_descriptions: [{ member_id: b.candidate.id, story_id: b.candidate.id, task_id: b.task_id,
+      appearance_id: 'default', description: '人工指定的青年外观' }],
+  })
+  await controls({ report_mode: 'pairs' })
+  const reorganize = async revision => {
+    const before = (await overview()).report.id
+    await send(req.url(), { revision, scope: 'all', request_id: crypto.randomUUID(),
+      members: Object.fromEntries(original.items.map(item => [item.candidate.id, item.task_id])) })
+    await until(async () => (await overview()).report.id !== before)
+    await other.reload()
+    return overview()
+  }
+  const scoped = await reorganize(shared.revision)
+  assert.equal(scoped.items[1].story_id || b.candidate.id, b.candidate.id)
+  assert.equal((await send(path + query)).appearances[b.candidate.id].default.description, '人工指定的青年外观')
+  assert.equal(scoped.items[2].candidate.name, '林渡医生')
+  assert.equal(scoped.items[2].story_id, key)
+  assert.equal(scoped.items[2].image_file_id, 'costume-image')
+  assert.deepEqual(scoped.items.map(item => item.adopted), [true, false, false])
 } finally {
   await cleanup()
 }

@@ -25,9 +25,14 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
-    confirmed = {obj.id for context in dict(draft.contexts).values() for obj in context.objects}
+    contexts = dict(draft.contexts)
+    confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
+    # 人工移入的目标即使没有自身的编辑记录，也不能再被自动移走或整合删除。
+    destinations = {edit.story_id for edits in staged.values() for edit in edits.items.values() if edit.story_id}
+    destinations.update(obj.story_id or obj.id for context in contexts.values()
+                        for obj in context.objects if obj.id in context.manual_memberships)
     result = {}
     for item in review.items:
         obj = item.candidate
@@ -43,15 +48,16 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         if item.match_ids or item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
-        protected = bool(scene in draft.contexts and obj.id in draft.contexts[scene].manual_memberships)
-        if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
-            if not targets:
-                continue
-            fresh = False
-            protected = True
+        edit = edits.items.get(obj.id) if edits and not item.adopted else None
         profile = appearances.get(story, {}).get(item.appearance_id, {})
+        # 本场文字和参考随成员保留，只有明确的归属和形象决定限制跨场移动。
+        protected = bool(scene in contexts and obj.id in contexts[scene].manual_memberships
+                         or edit and (edit.story_id or edit.appearance_id)
+                         or not item.adopted and (story in destinations or 'description' in profile))
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
-                              adopted=item.adopted, protected=protected, requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
+                              unknown=not item.task_id and not getattr(obj, 'manual_scene_id', None),
+                              edited=bool(edit and edit.changed()), adopted=item.adopted, protected=protected,
+                              requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
     return row, result
@@ -205,7 +211,7 @@ def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
         scene = keep['scene']
         if scene in draft.contexts and sorted([key, extra]) in draft.contexts[scene].independent_pairs:
             continue
-        if other['adopted'] or keep['protected'] or other['protected']:
+        if other['adopted'] or other['edited'] or any(item['protected'] or item['unknown'] for item in (keep, other)):
             duplicates[extra] = key
             reasons[extra] = 'conflict'
             continue
@@ -270,6 +276,9 @@ async def deliver(db, task, original, groups, result, context):
         for entries in _supported_parts(group, [item for item in valid if not item['protected']]):
             if targets and _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
+            # 无法追溯来源时仅允许上面的人工合并建议，不以该成员为自动归组依据。
+            if any(item['unknown'] for item in entries):
+                continue
             plan = group_plan(group, entries)
             if not plan:
                 reasons.update((item['id'], 'ambiguous') for item in entries)
@@ -286,7 +295,7 @@ async def deliver(db, task, original, groups, result, context):
             if story not in outside:
                 names.setdefault(story, name)
             shared = group.description.strip()
-            if not all(item['fresh'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
+            if not all(item['fresh'] and not item['edited'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
                 shared = ''
             if shared and story not in outside and 'default' not in profiles:
                 profiles['default'] = {'description': shared}
@@ -330,7 +339,7 @@ async def deliver(db, task, original, groups, result, context):
             reason = 'merged' if key in initial else 'invalid'
         elif scene not in unchanged:
             reason = 'expired'
-        elif item['protected'] or current.get(key) != item:
+        elif item['protected'] or current.get(key) != item or (item['unknown'] and key not in suggestions):
             reason = 'protected'
         elif initial[key] != positions[key]:
             reason = 'changed'

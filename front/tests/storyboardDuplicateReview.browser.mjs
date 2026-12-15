@@ -53,6 +53,14 @@ try {
       { story_id: item.candidate.id, task_id: item.task_id,
         asset_id: index ? 'costume-character' : 'object-browser-character',
         image_file_id: index ? 'costume-image' : 'object-browser-image' }])) })
+  // 手动把另一场的成员移入第二个候选，自动整合不能删掉这次选择的目标。
+  const moved = original.items[2]
+  const target = original.items[4].candidate.id
+  const staged = await send(path + '/candidate-edits' + query, { revision: saved.revision, changes: {
+    b: { task_id: moved.task_id, items: { [moved.candidate.id]: { story_id: target, appearance_id: 'default' } } },
+  } }, 'PUT')
+  await send(path + '/cross-scene-objects' + query, { revision: staged.revision,
+    decisions: { [moved.candidate.id]: { task_id: moved.task_id, story_id: target } } })
   await controls({ report_mode: 'duplicates' })
   await page.reload()
   await button('全场对象管理').click()
@@ -60,16 +68,19 @@ try {
   await button('开始整理').click()
   await until(async () => (await overview()).report?.id !== original.report.id)
   await page.reload()
+  const reread = await overview()
+  assert.ok(reread.items.some(item => item.candidate.id === target))
+  assert.equal(reread.items.find(item => item.candidate.id === moved.candidate.id).story_id, target)
   await button('最近整理报告').click()
   const report = page.getByRole('region', { name: '最近整理报告' })
-  await report.getByRole('button', { name: '核对重复对象' }).click({ timeout: 3500 })
+  await report.getByRole('button', { name: '核对重复对象' }).first().click({ timeout: 3500 })
   const dialog = page.getByRole('dialog', { name: '核对重复对象' })
   await dialog.getByText('身穿蓝衣', { exact: true }).first().waitFor()
   const ref = dialog.getByRole('radio', { name: '使用第 2 张参考图' })
   await ref.check()
   await dialog.getByRole('button', { name: /取.*消/ }).click()
   assert.deepEqual((await send(path + query)).contexts.a.objects, saved.contexts.a.objects)
-  await report.getByRole('button', { name: '核对重复对象' }).click()
+  await report.getByRole('button', { name: '核对重复对象' }).first().click()
   await ref.check()
   await dialog.getByRole('textbox', { name: '整合后描述' }).fill('左眉有疤，蓝衣')
   const request = page.waitForRequest(req => req.url().includes('/resolve-duplicate'))
