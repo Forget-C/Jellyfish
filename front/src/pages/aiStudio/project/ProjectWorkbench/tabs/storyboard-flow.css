@@ -507,35 +507,48 @@
   .storyboard-object-picker .storyboard-cross-filters { padding-inline: 0; }
   .storyboard-object-picker :is(.ant-input-affix-wrapper, .ant-select, .ant-btn, .ant-radio-button-wrapper) { min-height: 36px; }
   .storyboard-object-picker .storyboard-groups { margin-top: 8px; }
-  .storyboard-progress:has(.storyboard-cross-scene) { grid-template-rows: minmax(0, 1fr); }
+  .storyboard-progress:has(.storyboard-cross-scene) { grid-template-rows: 36px minmax(0, 1fr); }
   .storyboard-cross-stats .storyboard-switch { flex: 1; min-width: 36px; justify-content: flex-start; }
   .storyboard-switch > span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .storyboard-object-picker .storyboard-cross-filters { margin-bottom: 8px; }
 }
-.storyboard-cross-scene { padding: 0 0 16px; overflow-wrap: anywhere; container-type: inline-size; }
-.storyboard-cross-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 16px;
-  gap: 16px;
-  font-size: 13px;
+.storyboard-cross-scene {
+  padding: 0 0 16px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+  background: var(--app-surface, #fff);
+  border-radius: 12px;
 }
+.storyboard-cross-scene:not(:has(.storyboard-object-detail)) { padding-inline: 16px; }
+.storyboard-cross-sidebar {
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr) 52px;
+  min-height: 0;
+  min-width: 0;
+}
+.storyboard-cross-sidebar .storyboard-cross-stats { justify-content: space-between; font-size: 13px; }
 .storyboard-cross-filters {
   display: grid;
-  --search-min: 160px;
-  --kind-min: 100px;
-  --scene-min: 120px;
-  --status-min: 100px;
-  --reset-size: 28px;
-  grid-template-columns: minmax(var(--search-min), 240px) minmax(var(--kind-min), 120px)
-    minmax(var(--scene-min), 160px) minmax(var(--status-min), 120px) var(--reset-size);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 .storyboard-cross-filters > * { min-width: 0; }
-.storyboard-cross-filters[data-compact=true] { grid-template-columns: minmax(80px, 240px) auto auto; }
+.storyboard-confirm-progress { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.storyboard-confirm-progress .ant-btn { width: 148px; display: grid; place-items: center; }
+.storyboard-confirm-progress:lang(en) .ant-btn { width: 166px; }
+.storyboard-confirm-progress .ant-btn > span { grid-area: 1 / 1; }
+.storyboard-confirm-progress small, .storyboard-confirm-progress .ant-btn > span + span { display: none; }
+.storyboard-confirm-progress .ant-btn:is(:hover, :focus):not(:disabled) > span:first-child { display: none; }
+.storyboard-confirm-progress .ant-btn:is(:hover, :focus):not(:disabled) > span + span { display: inline; }
+@media (hover: none), (pointer: coarse) {
+  .storyboard-confirm-progress .ant-btn:not(:disabled) { width: 116px; }
+  .storyboard-confirm-progress:lang(en) .ant-btn:not(:disabled) { width: 132px; }
+  .storyboard-confirm-progress small { white-space: nowrap; }
+  .storyboard-confirm-progress .ant-btn:not(:disabled) > span:first-child { display: none; }
+  .storyboard-confirm-progress small, .storyboard-confirm-progress .ant-btn > span + span { display: inline; }
+}
 .storyboard-cross-options { display: grid; grid-template-columns: 224px; gap: 8px; }
 .storyboard-cross-options .ant-select { min-width: 0; }
 .storyboard-cross-stats {
@@ -546,24 +559,16 @@
   font-weight: 500;
 }
 .storyboard-cross-count {
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--app-border, #e4e8ef);
   color: var(--app-text-secondary);
 }
 .storyboard-cross-count[data-pending=true] { color: var(--app-warning, #995100); }
 @media (min-width: 768px) and (pointer: fine) {
   #storyboard-config .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select) { height: 28px; min-height: 28px; font-size: 13px; line-height: 26px; }
-  #storyboard-config .storyboard-cross-toolbar .ant-btn { padding-inline: 8px; }
-  #storyboard-config .storyboard-cross-filters .ant-btn-icon-only { width: var(--reset-size); }
 }
 @media (max-width: 767px), (pointer: coarse) {
-  .storyboard-cross-filters { --reset-size: 36px; }
   .storyboard-cross-options .ant-select, .storyboard-cross-filters :is(.ant-input-affix-wrapper, .ant-select, .ant-btn-icon-only) { min-height: 36px; min-width: 36px; }
 }
 @media (max-width: 767px) {
-  .storyboard-cross-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .storyboard-cross-filters > :first-child { grid-column: 1 / -1; }
-  .storyboard-cross-toolbar { padding: 4px 0; }
   .storyboard-cross-stats { width: 100%; min-width: 0; gap: 6px; }
   .storyboard-cross-count { border: none; padding: 0; font-size: 12px; }
   #storyboard-config .storyboard-cross-stats .ant-btn { padding-inline: 6px; gap: 4px; }

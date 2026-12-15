@@ -201,6 +201,15 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     try {
       const { data } = await candidates.save(updates)
       if (data) {
+        // 回执和编辑基线同时生效，避免列表重读期间离开仍提示未保存。
+        const accepted = new Map(updates)
+        setReview(rows => rows.map(row => {
+          const patch = accepted.get(row)
+          if (!patch) return row
+          return { ...row, story_id: patch.story_id ?? row.story_id,
+            ...(patch.reference_changed ? { asset_id: patch.asset_id, image_file_id: patch.image_file_id,
+              reason_code: row.reason_code === 'image_changed' ? null : row.reason_code } : {}) }
+        }))
         setReload(value => value + 1)
         onStaged(data)
       }
