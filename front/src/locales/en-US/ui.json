@@ -3721,7 +3721,7 @@
   "提取中 {{count}} 场": "Extracting {{count}} scene(s)",
   "整理完成": "Organization complete",
   "正在整理对象": "Organizing objects",
-  "重新整理": "Retry organization",
+  "重新整理": "Regroup",
   "正在提取对象": "Extracting objects",
   "正在查看 v{{number}}（只读） · 当前{{value2}}，当前草稿已保留。": "Viewing v{{number}} (read-only) · Current{{value2}}. Your draft was retained.",
   "正在校验并组装画布": "Validating and assembling canvas",
@@ -5795,7 +5795,7 @@
   "修改章节原文不会更新本章已有的 {{count}} 张画布。": "Editing this chapter will not update its existing canvases ({{count}}).",
   "原文已保存，已有画布保留创建时的原文。": "Chapter saved. Existing canvases keep the source text they were created with.",
   "查看本章画布": "View chapter canvases",
-  "最近整理报告": "Latest organization report",
+  "最近整理报告": "Latest report",
   "本次变化": "Changes",
   "未能应用": "Not applied",
   "待匹配": "Needs matching",
@@ -5843,5 +5843,7 @@
   "后续已修改": "Edited since organization",
   "关联项冲突": "Dependent change conflict",
   "参考图已失效": "Reference no longer available",
-  "删除或换批": "Deleted or replaced"
+  "删除或换批": "Deleted or replaced",
+  "沿用已确认的所属分组": "Keep the confirmed group",
+  "确定": "OK"
 }
