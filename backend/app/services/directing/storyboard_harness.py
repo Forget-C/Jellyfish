@@ -144,7 +144,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
             if not isinstance(cause, ValidationError):
                 error.storyboard_structure = retained_structure(error.diagnostics.output, error.diagnostics.issues)
                 raise
-            errors = cause.errors(include_input=False, include_context=False, include_url=False)
+            errors = ValidationError.errors(cause, include_input=False, include_context=False, include_url=False)
             error.storyboard_structure = retain_malformed_draft(error.diagnostics.output, errors)
             if structure or 'format_feedback' in inputs or error.storyboard_structure.get('draft'):
                 raise
