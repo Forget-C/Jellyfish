@@ -17,7 +17,7 @@ from app.models.task import Task, TaskEvent, TaskOutput
 from app.services.task_sources import resolve_task_sources
 from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
 from app.models.studio_prompts_files_timeline import FileItem
-from app.schemas.task import RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
+from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
 
 # 列表不加载大输入、文本结果、供应商响应或错误正文。
@@ -239,7 +239,22 @@ class TaskQueries:
         results = await self.results([task_id])
         if task_id not in results:
             raise HTTPException(status_code=404, detail="Task not found")
-        return results[task_id]
+        result = results[task_id]
+        if result.usage:
+            # 每个任务一份累计回执，包含内部批次与子步骤，恢复或重开不会新增记录。
+            plan_id = Task.storyboard_interaction['usage_plan'].as_string()
+            scope = select(Task.project_id, plan_id.label('plan')).where(Task.id == task_id).subquery()
+            receipts = await self.db.scalars(select(Task.storyboard_interaction['receipt']).where(
+                Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
+            totals = {}
+            for receipt in receipts:
+                totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']
+                for stage in receipt['stages'].values():
+                    for key, value in stage.items():
+                        if key != 'elapsed_ms' and value is not None:
+                            totals[key] = totals.get(key, 0) + value
+            result.usage.plan = StageUsage(**totals)
+        return result
 
     async def results(self, task_ids: list[str]) -> dict[str, TaskResultRead]:
         """批量投影消息关联任务，查询次数不随消息数增加。"""
@@ -250,6 +265,7 @@ class TaskQueries:
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
+            Task.storyboard_interaction["receipt"].label("usage"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
@@ -299,7 +315,7 @@ def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> Tas
     return TaskResultRead(
         **status_view(task).model_dump(), result=task.result, partial_result=partial, outputs=outputs,
         operation_key=task.kind if task.agent_output_version is not None else None,
-        output_version=task.agent_output_version, metadata=task.public_metadata,
+        usage=task.usage, output_version=task.agent_output_version, metadata=task.public_metadata,
         presentation=task.presentation if task.presentation is not None else default_task_presentation(task.kind),
         generation_delivery=delivery, error=task.error_message or "", error_code=task.error_code,
     )

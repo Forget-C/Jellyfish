@@ -1,13 +1,28 @@
 """章节智能任务的额度由 Worker 分配，模型仅能读取剩余量。"""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from time import monotonic
 
 from langchain.agents.middleware import wrap_model_call
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.directing.errors import DirectingOutputError
+
+
+# Worker 的终态、暂停和中断均在同一异步上下文提交。
+active_budget = ContextVar('chapter_budget', default=None)
+
+
+def save_usage(task):
+    """在持锁的任务事务中用累计值覆盖旧回执，避免恢复后重复累加。"""
+    budget = active_budget.get()
+    if budget and budget.task_id == task.id and budget.usage.get('stages'):
+        task.storyboard_interaction = {**(task.storyboard_interaction or {}), 'budget_usage': budget.usage,
+            'usage_plan': budget.plan_id, 'receipt': {'provider': budget.provider, 'model': budget.model,
+                        'elapsed_ms': round(budget.used_seconds * 1000), 'stages': budget.usage['stages']}}
 
 
 TOOL_LIMIT = 16
@@ -40,12 +55,25 @@ class ChapterBudget(ExecutionBudget):
         if task.kind not in LIMITS or not (task.target_type or '').startswith('storyboard_'):
             return None
         kind = 'local_repair' if task.input_snapshot.get('chapter_candidate') else task.kind
-        return cls(kind, worker_seconds, task.storyboard_interaction or {})
+        budget = cls(kind, worker_seconds, task.storyboard_interaction or {})
+        budget.task_id = task.id
+        snapshot = task.input_snapshot
+        budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
+        if task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
+            budget.base_stage = 'retry'
+        elif snapshot.get('chapter_revision_from') or (task.storyboard_interaction or {}).get('resume'):
+            budget.base_stage = 'additional'
+        return budget
 
     def __init__(self, kind, worker_seconds, state):
         self.requests, seconds = LIMITS[kind]
         super().__init__(min(worker_seconds, seconds), used_seconds=state.get('used_seconds', 0))
         self.by_issue = kind == 'directing_storyboard'
+        self.task_id = self.provider = self.model = ''
+        self.plan_id = None
+        self.base_stage = 'initial'
+        self.correction = None
+        self.stage = {}
         self.local = None
         self.progress = ''
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
@@ -65,8 +93,8 @@ class ChapterBudget(ExecutionBudget):
         async def account(request, handler):
             system = self.model_system_message(request.system_message)
             tools = [convert_to_openai_tool(tool) for tool in request.tools]
-            estimate, options = self.start_request([system, *request.messages], tools)
-            response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
+            with self.request([system, *request.messages], tools) as (estimate, options):
+                response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
             self.finish_request(next(item for item in response.result if isinstance(item, AIMessage)), estimate)
             return response
         return account
@@ -91,11 +119,12 @@ class ChapterBudget(ExecutionBudget):
         if self.usage['tools'] >= TOOL_LIMIT:
             raise BudgetExceeded('任务工具次数已达上限')
         self.usage['tools'] += 1
+        self.stage['tools'] = self.stage.get('tools', 0) + 1
 
     @asynccontextmanager
     async def repair(self, scope):
         """同一问题只尝试一次，修复和复查不得超出两层预算。"""
-        self.correct()
+        self.correct('semantic')
         self.usage['scopes'].append(scope)
         self.local = ChapterBudget('local_repair', self.remaining_seconds, {})
         try:
@@ -104,11 +133,12 @@ class ChapterBudget(ExecutionBudget):
         finally:
             self.local = None
 
-    def correct(self):
+    def correct(self, stage='structure'):
         """分镜由问题范围控制，其他任务所有批次共用修正轮次。"""
         if not self.by_issue and self.usage['corrections'] >= CORRECTION_LIMIT:
             raise BudgetExceeded('任务自主修正轮次已达上限')
         self.usage['corrections'] += 1
+        self.correction = stage
 
     def start_request(self, messages, tools=()):
         """每次调用前扣减，包括格式纠错。"""
@@ -124,15 +154,51 @@ class ChapterBudget(ExecutionBudget):
             raise BudgetExceeded('任务输出 Token 额度已用尽')
         if self.local:
             self.local.start_request(messages, tools)
+        stage = self.base_stage
+        if self.local:
+            stage = 'semantic'
+        elif isinstance(messages[-1], ToolMessage):
+            stage = 'tool'
+        self.stage = self.usage.setdefault('stages', {}).setdefault(self.correction or stage, {
+            'requests': 0, 'estimated_input': 0, 'estimated_output': 0, 'input_tokens': 0,
+            'output_tokens': 0, 'elapsed_ms': 0, 'unavailable': 0})
+        if self.correction:
+            self.stage['corrections'] = self.stage.get('corrections', 0) + 1
+            self.correction = None
+        self.stage['requests'] += 1
+        self.stage['unavailable'] += 1
         self.usage['requests'] += 1
         self.usage['input'] += estimate
         return estimate, {self.output_key: min(remaining, self.output_cap)}
 
+    @contextmanager
+    def request(self, messages, tools=()):
+        """即使供应商中断或未返回消息，也保留本次请求的耗时。"""
+        request = self.start_request(messages, tools)
+        started = monotonic()
+        try:
+            yield request
+        finally:
+            self.stage['elapsed_ms'] += round((monotonic() - started) * 1000)
+
     def finish_request(self, response, estimate):
         """流式接口未返回用量时沿用预留和输出估算。"""
         usage = getattr(response, 'usage_metadata', None) or {}
-        self.usage['input'] += (usage.get('input_tokens') or estimate) - estimate
-        self.usage['output'] += usage.get('output_tokens') or len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
+        self.stage['unavailable'] -= 1
+        self.usage['input'] -= estimate
+        for side in ('input', 'output'):
+            key = side + '_tokens'
+            count = usage.get(key)
+            if count is None:
+                key = 'estimated_' + side
+                count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
+            self.stage[key] += count
+            self.usage[side] += count
+        cached = (usage.get('input_token_details') or {}).get('cache_read')
+        if cached is not None:
+            self.stage['cached_tokens'] = self.stage.get('cached_tokens', 0) + cached
+        if self.local:
+            self.local.finish_request(response, estimate)
         self.check()
 
 
@@ -149,7 +215,7 @@ class BudgetedModel:
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        estimate, options = self.budget.start_request(request)
-        response = self.model.invoke(request, **options)
+        with self.budget.request(request) as (estimate, options):
+            response = self.model.invoke(request, **options)
         self.budget.finish_request(response, estimate)
         return response

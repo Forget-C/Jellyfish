@@ -134,6 +134,9 @@ try {
   const revised = (await read()).runs[0]
   assert.match((await send(controls)).budget_calls[0], /模型请求 0\/8.*执行时间 .*\/180 秒.*工具 0\/16.*自主修正 0\/2/)
   assert.notEqual(revised.task_id, original.task_id)
+  const { usage } = await send(api + '/api/v1/film/tasks/' + revised.task_id + '/result')
+  assert.ok(usage.stages.additional.requests > 0)
+  assert.ok(usage.plan.requests > usage.stages.additional.requests)
   assert.deepEqual(revised.shot_participation[0], run.shot_participation[0])
   await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
   await page.reload()

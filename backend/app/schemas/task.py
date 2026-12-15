@@ -108,10 +108,36 @@ class TaskPartialResultRead(BaseModel):
     text: str
 
 
+class StageUsage(BaseModel):
+    """按来源拆开实收、估算及未收到回执的请求。"""
+
+    requests: int = 0
+    tools: int = 0
+    corrections: int = 0
+    elapsed_ms: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    estimated_input: int = 0
+    estimated_output: int = 0
+    cached_tokens: int | None = None
+    unavailable: int = 0
+
+
+class TaskUsage(BaseModel):
+    """章节任务执行回执。"""
+
+    provider: str
+    model: str
+    elapsed_ms: int
+    stages: dict[str, StageUsage]
+    plan: StageUsage | None = None
+
+
 class TaskResultRead(TaskStatusRead):
     """业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。"""
 
     result: dict | None = None
+    usage: TaskUsage | None = None
     partial_result: TaskPartialResultRead | None = None
     operation_key: str | None = None
     output_version: int | None = None

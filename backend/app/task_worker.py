@@ -44,7 +44,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.task_budget import BudgetedModel, ChapterBudget
+from app.services.directing.task_budget import BudgetedModel, ChapterBudget, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -330,6 +330,7 @@ class TaskWorker:
 
     async def _execute(self, task_id: str) -> None:
         """本地执行一次；图片同步结果收取，远端 ID 持久化后释放提交名额。"""
+        token = None
         try:
             async with asyncio.timeout(self.limits.execution_seconds):
                 task = await self._load(task_id)
@@ -340,6 +341,7 @@ class TaskWorker:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self.sessions, task)
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
+                        token = active_budget.set(budget)
                         async with budget.timeout():
                             await self._text(task, budget)
                     else:
@@ -419,6 +421,9 @@ class TaskWorker:
         except Exception as error:
             if not await self._preserve_unknown_submission(task_id):
                 await self._fail(task_id, "submission_failed", self._error_message(error))
+        finally:
+            if token is not None:
+                active_budget.reset(token)
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
         async with self.sessions.begin() as db:
@@ -602,6 +607,7 @@ class TaskWorker:
             ), operation="chat").features
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
             if budget:
+                budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)
             if budget and not interactive:
                 llm = BudgetedModel(llm, budget)

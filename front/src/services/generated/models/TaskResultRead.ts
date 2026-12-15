@@ -7,6 +7,7 @@ import type { TaskOutputRead } from './TaskOutputRead';
 import type { TaskPartialResultRead } from './TaskPartialResultRead';
 import type { TaskResultPresentation } from './TaskResultPresentation';
 import type { TaskStatus } from './TaskStatus';
+import type { TaskUsage } from './TaskUsage';
 /**
  * 业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。
  */
@@ -24,6 +25,7 @@ export type TaskResultRead = {
     retry_of_task_id?: (string | null);
     supported_events?: Array<string>;
     result?: (Record<string, any> | null);
+    usage?: (TaskUsage | null);
     partial_result?: (TaskPartialResultRead | null);
     operation_key?: (string | null);
     output_version?: (number | null);

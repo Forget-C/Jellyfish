@@ -21,6 +21,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
+from app.services.directing.task_budget import save_usage
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
@@ -395,6 +396,7 @@ class TaskService:
         if row.cancel_requested_at is not None:
             await self.finish(task_id, cancelled=True)
             return False
+        save_usage(row)
         row.stage = AWAITING_STORYBOARD_ANSWER
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
@@ -556,6 +558,7 @@ class TaskService:
             if deliver is not None:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
+        save_usage(row)
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -610,7 +613,8 @@ class TaskService:
         claim_start = state.get('claim_start_used_seconds')
         # A checkpoint already includes the active claim through its measured save time.
         recovered = max(saved, (saved if claim_start is None else claim_start) + elapsed)
-        row.storyboard_interaction = {**state, 'used_seconds': recovered, 'claim_start_used_seconds': None}
+        save_usage(row)
+        row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': recovered, 'claim_start_used_seconds': None}
         self._close_storyboard_tools(row)
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None

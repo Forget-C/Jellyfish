@@ -1,6 +1,6 @@
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
-import { FilmService, type TaskDisplayField, type TaskDisplaySection, type TaskResultRead } from '../../../services/generated'
+import { FilmService, type TaskDisplayField, type TaskDisplaySection, type StageUsage, type TaskUsage, type TaskResultRead } from '../../../services/generated'
 import { uiText, useUiText } from '../../../uiText'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
 
@@ -74,6 +74,31 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
   </section>
 }
 
+const stageLabels: Record<string, string> = {
+  initial: '首次生成', tool: '工具循环', structure: '结构纠错', semantic: '语义修正', retry: '失败重试', additional: '用户追加',
+}
+
+function usageSummary(stage: StageUsage) {
+  const tokens = (reported = 0, estimated = 0) => estimated ? `${reported} + ${uiText('估算')} ${estimated}` : reported
+  return <span>
+    {uiText('请求')} {stage.requests} · {uiText('工具')} {stage.tools} · {uiText('修正')} {stage.corrections} · {stage.elapsed_ms} ms
+    <br />Token · {uiText('输入')} {tokens(stage.input_tokens, stage.estimated_input)} · {uiText('输出')} {tokens(stage.output_tokens, stage.estimated_output)}
+    {' · '}{uiText('缓存')} {stage.cached_tokens ?? uiText('不可得')}
+    {stage.unavailable ? ` · ${uiText('用量不可得')} × ${stage.unavailable}` : null}
+  </span>
+}
+
+function UsageReceipt({ usage }: { usage: TaskUsage }) {
+  const stages = Object.entries(usage.stages)
+  return <section className="my-4">
+    <Typography.Title level={5}>{uiText('任务用量')} · {usage.provider} / {usage.model} · {usage.elapsed_ms} ms</Typography.Title>
+    <Descriptions size="small" column={1} items={[
+      ...stages.map(([key, stage]) => ({ key, label: uiText(stageLabels[key] ?? key), children: usageSummary(stage) })),
+      ...(usage.plan ? [{ key: 'plan', label: uiText('方案累计'), children: usageSummary(usage.plan) }] : []),
+    ]} />
+  </section>
+}
+
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
 export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const uiText = useUiText()
@@ -101,8 +126,9 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
         <Typography.Paragraph className="whitespace-pre-wrap">{result.partial_result.text}</Typography.Paragraph>
       </section> : null}
+      {result.usage ? <UsageReceipt usage={result.usage} /> : null}
       {sections}
-      {!sections.length && !result.partial_result ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
+      {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
     </div> : null}
   </Modal>
 }
