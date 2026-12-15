@@ -10,4 +10,9 @@ export type CanvasStoryboardObject = {
     description_card_id: string;
     reference_card_id: string;
     origin?: 'prepared' | 'missed';
+    story_id?: (string | null);
+    story_name?: (string | null);
+    appearance_id?: (string | null);
+    appearance_name?: (string | null);
+    scene_names?: Record<string, string>;
 };

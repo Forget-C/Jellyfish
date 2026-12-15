@@ -305,7 +305,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     document = assemble_scenes(draft, candidates, links)
     append_notes(document, draft, tasks)
     document.name = draft.name
-    consolidate(document, tasks, draft.story_names)
+    consolidate(document, tasks, draft)
     record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
