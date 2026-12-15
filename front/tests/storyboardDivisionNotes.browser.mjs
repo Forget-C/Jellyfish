@@ -59,6 +59,8 @@ try {
   }
   await button('生成本场分镜').click()
   assert.deepEqual(await calls(1), [['终端全程留在工位']])
+  const { group_designs } = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.equal(group_designs[0].shooting_notes[0].continuity_fact, true)
   await button('分镜配置').click()
   await button('查看场次 · 关机').click()
   const list = page.getByRole('region', { name: '解释列表' })

@@ -47,11 +47,23 @@ def writing_inputs(document, card, args, notes):
         unit['model_card_ids'] = [card.id]
         if 'reference_uses' in unit:
             unit['reference_uses'] = [use for use in unit['reference_uses'] if use['model_card_id'] == card.id]
-    excerpt = next((origin.excerpt for origin in document.storyboard.origins[card.id].sources), '') if (
-        unit and card.id in document.storyboard.origins) else ''
+    origin = document.storyboard.origins.get(card.id) if unit else None
+    source = origin.sources[0] if origin and origin.sources else None
+    excerpt = source.excerpt if source else ''
+    offset = 0 if document.fixed_source and document.fixed_source.whole_chapter else args.get('source_start') or 0
+    relevant = []
+    for note in args.get('shooting_notes', []):
+        if note.get('last_shot_only') and (not unit or card.id != document.storyboard.shots[-1].model_card_ids[-1]):
+            continue
+        if scope := note.get('scope'):
+            if not source or source.start is None or source.end is None:
+                continue
+            if scope['end'] <= source.start + offset or scope['start'] >= source.end + offset:
+                continue
+        relevant.append(note)
     return {'prompt_unit': {'card_id': card.id, 'shot': unit, 'segment': segment, **continuity, **({'excerpt': excerpt} if excerpt else {})},
             'script_text': excerpt or args['script_text'],
-            **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
+            **({'shooting_notes': relevant} if relevant else {}),
             'designs': designs, 'references': references, 'config': card.config.model_dump(mode='json'), 'mode': args['mode'],
             'correction_notes': args.get('structure_resume', {}).get('correction_notes', args.get('correction_notes', ''))}
 

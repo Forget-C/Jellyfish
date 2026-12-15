@@ -2,8 +2,7 @@
 from collections import defaultdict
 
 from app.models.directing import StoryboardDraft
-from app.services.chapters.explanations import scene_explanations
-from app.services.chapters.storyboard_context import applicable_notes
+from app.services.chapters.explanations import object_notes, scene_explanations
 from app.services.chapters.storyboard_identity import overview
 from app.services.chapters.storyboards import read_draft
 
@@ -49,7 +48,7 @@ def scene_context(row):
     return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
                  text=draft.raw_text[scene.span.start:scene.span.end], source_start=scene.span.start,
                  explanations=scene_explanations(draft, scene),
-                 notes=[note.text for note in applicable_notes(draft.shooting_notes, scene) if note.choice == 'adopt'])
+                 notes=object_notes(draft, scene))
             for scene in draft.scenes]
 
 

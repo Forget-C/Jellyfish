@@ -25,14 +25,26 @@ try {
     [texts[2]]: [actor('保安', texts[2].slice(3))],
   } } })
   assert.ok(setup.ok())
-  const raw = texts.join('')
+  const detail = '快递员又名沈星。'
+  const tone = '采用冷色调。'
+  const raw = texts.join('') + detail + tone + '下集揭秘。'
   await send(studio + '/chapters', { id: 'semantics', project_id: project, title: '快递', index: 0, raw_text: raw })
   const scenes = texts.map((text, i) => {
     const start = raw.indexOf(text)
     return { id: 'abc'[i], title: '地点' + i, span: { start, end: start + text.length } }
   })
-  await send(path + query, { revision: 0, stage: 'configure', scenes,
+  const initial = await send(path + query, { revision: 0, stage: 'configure', scenes,
+    source_notes: [
+      { id: 'alias', category: 'continuity', span: { start: raw.indexOf(detail), end: raw.indexOf(tone) } },
+      { id: 'tone', category: 'shooting', span: { start: raw.indexOf(tone), end: raw.indexOf('下集') } },
+      { id: 'future', category: 'cross_episode', span: { start: raw.indexOf('下集'), end: raw.length } },
+    ],
     source_version: createHash('sha256').update(raw).digest('hex') }, 'PUT')
+  await send(path + '/context' + query, { revision: initial.revision, scene_id: 'a', scope: 'shared_notes', shooting_notes: [
+    { id: 'who', text: detail, source_note_ids: ['alias'], scene_ids: ['a', 'b'] },
+    { id: 'look', text: tone, source_note_ids: ['tone'] },
+    { id: 'maybe', text: '疑似同伙', choice: 'review' },
+  ] }, 'PUT')
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
   await button('画布').click()
@@ -43,7 +55,11 @@ try {
   await page.getByRole('article', { name: '快递员 · 待确认' }).waitFor()
   await button('全场对象管理').click()
   await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: /^沈星 人物 · 2 场/ }).waitFor({ timeout: 8000 })
-  const { organization_calls } = await calls()
+  const { organization_calls, note_objects, clue_calls } = await calls()
+  assert.doesNotMatch(JSON.stringify([organization_calls, note_objects, clue_calls]), /冷色调|下集揭秘|疑似同伙/)
+  for (const row of [...note_objects, ...organization_calls[0].scene_context]) {
+    assert.equal(JSON.stringify(row).includes(detail), (row.scene ?? row.sequence_id) !== 'c')
+  }
   assert.equal(organization_calls.length, 1)
   assert.deepEqual(organization_calls[0].scene_context.map(scene => scene.text), texts)
   const { items } = await send(path + '/cross-scene-objects' + query)
