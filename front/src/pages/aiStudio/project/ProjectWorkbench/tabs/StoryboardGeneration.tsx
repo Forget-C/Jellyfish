@@ -682,7 +682,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {referencePanel}
     {object && <WorkspaceScrollPanel>
       <StoryboardObjectDetail readingPositions={readingPositions.current} key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
-        busy={busy} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject}
+        busy={busy} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject} onStaged={onUpdate}
         onSaved={data => {
           if (object.adding) {
             const previous = new Set(draft.contexts?.[configured.id]?.objects?.map(item => item.id))

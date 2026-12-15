@@ -194,11 +194,12 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     }
   }
   const changes = action === 'adopt' ? candidateChoices(review, storyIds, choices, references?.assets ?? []) : []
-  const stage = async () => {
+  const stage = async (updates = changes) => {
+    if (!updates.length || readOnly || saving) return false
     setSaving(true)
     setError('')
     try {
-      const { data } = await candidates.save(changes)
+      const { data } = await candidates.save(updates)
       if (data) {
         setReload(value => value + 1)
         onStaged(data)
@@ -218,7 +219,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     return () => onDirty(false)
   }, [dirty, saving, leaving, onDirty])
   useWorkspaceDraft({
-    name: uiText("对象参考"), busy: !leaving && saving, dirty, discard: () => setLeaving(true),
+    name: uiText("对象参考"), busy: !leaving && saving, waitOnExit: !!changes.length, dirty, discard: () => setLeaving(true),
     save: readOnly ? undefined : () => changes.length ? stage() : save(undefined, true),
   })
   const extractionLabel = extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")
@@ -265,7 +266,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             <Alert type="warning" message={uiText("只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
-            {!!changes.length && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
+            {!!changes.length && !!error && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("重试暂存")}</Button>}
             <Button disabled={dirty} onClick={discard}>
               {uiText("放弃候选")}
             </Button>
@@ -277,10 +278,15 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             onChoices={(value, edit) => {
               if (!edit && !editingSaved) candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)
+              if (edit && !editingSaved) void stage(candidateChoices(review, storyIds, value, references.assets ?? []))
               setChoices(value)
               setAction(editingSaved ? 'refresh' : 'adopt')
             }}
-            onStoryIds={value => { setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
+            onStoryIds={value => {
+              if (!editingSaved) void stage(candidateChoices(review, value, choices, references.assets ?? []))
+              setStoryIds(value)
+              setAction(editingSaved ? 'refresh' : 'adopt')
+            }}
             reloadAssets={reloadAssets} />
         </>}
       </div>
