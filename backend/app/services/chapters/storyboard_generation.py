@@ -168,7 +168,8 @@ async def save_candidates(db, project_id, chapter_id, draft_id, body):
 async def save_context(db, project_id, chapter_id, draft_id, body):
     """在同一草稿锁内保存依据并读取受影响的场次。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if body.scope == 'remove_object' or body.scope == 'object' and body.object_action == 'discard':
+    if (body.scope == 'remove_object' or body.scope == 'object' and body.object_action == 'discard'
+            or body.scope in ('references', 'object') and body.object_action == 'adopt'):
         receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
         if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
             return await progress(db, row, project_id)
