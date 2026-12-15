@@ -176,7 +176,7 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         if len(notes) != len(saved.shooting_notes):
             row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
             storyboard_context.update_notes(row, saved, notes)
-            saved.waiting_scene_ids = row.waiting_authorizations or []
+            saved.waiting_scene_ids = list(row.waiting_authorizations or [])
             await db.flush()
     if saved.stage == 'configure' and saved.waiting_scene_ids:
         # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
