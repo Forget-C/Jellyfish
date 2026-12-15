@@ -267,6 +267,14 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') in ('screens-first', 'screens'):
+                groups = []
+                for name, evidence, description in [('大屏', 'A17机房', ''), ('小张', '工号6754', '短发；维修服'), ('小王', '工号8832', '短发')]:
+                    rows = [item for item in args['organization_members'] if item['name'] == name]
+                    if rows:
+                        groups.append(dict(members=[item['id'] for item in rows], evidence=evidence, description=description,
+                                           temporary_members=[item['id'] for item in rows if control['report_mode'] == 'screens' and item['label'] and item['label'] != '破裂']))
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'detail':
                 owner, detail = args['organization_members']
                 link = dict(left=owner['id'], right=detail['id'], basis='detail',

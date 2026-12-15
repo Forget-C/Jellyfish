@@ -1,4 +1,5 @@
 """批量提取终态后，只归组仍有效的候选。"""
+import re
 from collections import defaultdict
 from copy import deepcopy
 
@@ -92,18 +93,22 @@ def draft_scene_context(draft):
 
 
 def proposals(inputs):
-    """只排除没有跨场同类型异身份可比较的成员，旧成员仅参与本轮增量关系。"""
+    """比较同类型的不同身份或形象，旧成员仅参与本轮增量关系。"""
     by_kind = defaultdict(list)
     for item in inputs.values():
         by_kind[item['kind']].append(item)
+
+    def comparable_pair(item, other):
+        if item['scene'] == other['scene']:
+            return item['story'] != other['story'] and item['requested'] and other['requested']
+        return item['story'] != other['story'] or item['appearance'] != other['appearance']
+
     # 已保护的成员只作查证。当没有可调整的关系时直接生成报告。
     candidates = [item for item in inputs.values() if any(
-        (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and item['story'] != other['story']
-        and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
+        (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and comparable_pair(item, other)
         for other in by_kind[item['kind']])]
     active = {item['kind'] for item in candidates if not item['protected'] and (item['fresh'] or item['requested'])
-              and any(not other['protected'] and item['story'] != other['story']
-                      and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
+              and any(not other['protected'] and comparable_pair(item, other)
                       for other in by_kind[item['kind']])}
     # 手动整理时，环境和细节可以属于不同类型。
     requested = defaultdict(list)
@@ -190,7 +195,9 @@ def _place_group(entries, story, profiles, positions, pending):
         if not item['fresh']:
             continue
         key = item['appearance']
-        if key == 'default' and len(existing) == 1:
+        if item.get('temporary'):
+            key = 'default'
+        elif key == 'default' and len(existing) == 1:
             key = next(iter(existing))
         elif key == 'default' and len(existing) > 1:
             pending.add(item['id'])
@@ -361,6 +368,30 @@ async def deliver(db, task, original, groups, result, context):
     result['report']['preview'] = result.pop('preview')
 
 
+def _share_appearance(group, entries, planned, profiles, conflicts):
+    """首次整合只提取每场都有的完整短语，避免从否定或相反描述中截取相同字串。"""
+    if not group.description.strip() or not all(item['fresh'] and not item['edited'] for item in entries):
+        return {}
+    looks = {planned[item['id']][2] for item in entries}
+    if len(looks) != 1:
+        return {}
+    look = next(iter(looks))
+    profile = profiles.get(look, {})
+    if 'description' in profile:
+        return {}
+
+    def phrases(text):
+        return [part.strip() for part in re.split(r'[，,。；;、]', text) if part.strip()]
+
+    shared = set(phrases(group.description))
+    local = {item['id']: phrases(item['description']) for item in entries}
+    if not shared or not all(shared.issubset(parts) for parts in local.values()):
+        conflicts.update(local)
+        return {}
+    profiles[look] = {**profile, 'description': group.description.strip()}
+    return {key: '，'.join(part for part in parts if part not in shared) for key, parts in local.items()}
+
+
 def _apply(row, task, original, groups, result, context, positions, reviewed, current):
     """按本次读取的草稿投影整理结果，预演和正式写入走同一套规则。"""
     initial = positions.copy()
@@ -370,6 +401,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     details = {}
     duplicates = {}
     suggestions = {}
+    conflicts = {key for key, value in result.get('decisions', {}).items() if value['outcome'] == 'ambiguous'}
     participants = set(result.get('participants', []))
     decisions = result.get('decisions', {})
     evidence = {key: value['evidence'][:500] for key, value in decisions.items()}
@@ -393,7 +425,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     for group in groups:
         keys = set(group.members)
         for key in keys - assignments.keys():
-            evidence[key] = group.evidence[:500]
+            if key not in conflicts:
+                evidence[key] = group.evidence[:500]
             reasons[key] = 'ambiguous' if len(proposed[key]) > 1 else 'invalid'
         if len(keys) != len(group.members):
             continue
@@ -431,6 +464,11 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 reasons.update((item['id'], 'ambiguous') for item in entries)
                 continue
             story, name, entries = plan
+            # 临时状态仅还原证据链内成对的自动候选，独立的持久形象不能吸收它们。
+            temporary = set(group.temporary_members)
+            states = [item for item in entries if item['id'] in temporary]
+            if len(states) > 1 and conflicts.isdisjoint(temporary) and all(item['fresh'] and not item['adopted'] for item in states):
+                entries = [dict(item, temporary=True) if item['id'] in temporary else item for item in entries]
             profiles = dict(appearances.get(story, {}))
             pending = set()
             planned = _place_group(entries, story, profiles, positions, pending)
@@ -442,18 +480,15 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             appearances[story] = profiles
             if story not in outside and (story not in names or names[story] == automatic.get(story)):
                 names[story] = automatic[story] = name
-            shared = group.description.strip()
-            if not all(item['fresh'] and not item['edited'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
-                shared = ''
-            if shared and story not in outside and 'default' not in profiles:
-                profiles['default'] = {'description': shared}
-            else:
-                shared = ''
+            descriptions = {}
+            if (story not in outside and not pending and conflicts.isdisjoint(planned)
+                    and not any(owner == story and key not in planned for key, (owner, _, _) in positions.items())):
+                descriptions = _share_appearance(group, entries, planned, profiles, conflicts)
             for item in entries:
                 if not item['fresh']:
                     continue
                 key = planned[item['id']][2]
-                local = item['description'].replace(shared, '', 1).strip(' ，,。；;') if shared else item['description']
+                local = descriptions.get(item['id'], item['description'])
                 if targets and initial[item['id']] == positions[item['id']] and local == item['description']:
                     continue
                 assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
@@ -498,7 +533,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'expired'
         elif item['protected'] or current.get(key) != item or (item['unknown'] and key not in suggestions):
             reason = 'protected'
-        elif assignments.get(key, {}).get('match_required'):
+        elif key in conflicts or assignments.get(key, {}).get('match_required'):
             reason = 'ambiguous'
         elif initial[key] != positions[key]:
             reason = 'changed'
