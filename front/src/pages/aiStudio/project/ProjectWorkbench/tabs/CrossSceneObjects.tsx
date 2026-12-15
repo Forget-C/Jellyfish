@@ -1042,6 +1042,12 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             allGroups.some(other => other !== group && other.confirmed && other.kind === group.kind)) : []
           const sceneNumber = (item: CrossSceneItem) => draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1
           const image = compact && photo(only)
+          const summary = <>{uiText(objectKinds[group.kind])} · {compact && !group.first
+            ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
+            : uiText("{{count}} 场", { count: group.count })}
+            {' · '}<span>{uiText("已确认 {{used}}/{{total}}", { used: confirmedCount, total: group.members.length })}</span>
+            {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
+          </>
           const feedback = confirmations.find(entry => entry.state === 'failed'
             ? entry.groupKey === group.key : entry.key === comparisonKey(group.members[0]))
           const confirmationFailed = feedback?.state === 'failed'
@@ -1066,7 +1072,8 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             <img src={buildFileDownloadUrl(image.main_image_file_id!)} alt={image.name} width={36} height={36}
               onError={() => setFailed(current => [...current, image.main_image_file_id!])} />
           </button>}
-          <Tooltip trigger={['hover', 'focus']} title={rows.length || confirmedCount === group.members.length ? group.name : group.name + " · " + hint} placement="topLeft">
+          <Tooltip trigger={['hover', 'focus']} title={<>{group.name}<br />{summary}
+            {!rows.length && confirmedCount !== group.members.length && <> · {hint}</>}</>} placement="topLeft">
           <Button type="text" aria-current={group === current} data-overview={!detail || !!compact}
             disabled={saving} onClick={() => {
               setSwitching(false)
@@ -1081,12 +1088,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {image ? <span /> : <Icon aria-hidden />}
             <span>
               <strong>{group.name}</strong>
-              <small>{uiText(objectKinds[group.kind])} · {compact && !group.first
-                ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
-                : uiText("{{count}} 场", { count: group.count })}
-                {' · '}<span>{uiText("已确认 {{used}}/{{total}}", { used: confirmedCount, total: group.members.length })}</span>
-                {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
-              </small>
+              <small>{summary}</small>
             </span>
             <span>
               {group.members.some(text.problem) && <small>{uiText("待修正")}</small>}
