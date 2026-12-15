@@ -5794,5 +5794,8 @@
   "全场对象": "All objects",
   "开始整理": "Start organizing",
   "整理操作": "Organization actions",
-  "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged."
+  "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged.",
+  "当前筛选": "Current filter",
+  "自选对象": "Custom selection",
+  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again."
 }

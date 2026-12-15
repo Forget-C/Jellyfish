@@ -160,6 +160,8 @@ async def deliver(db, task, original, groups, result, context):
     if not row or row.stage != 'configure':
         return
     initial = positions.copy()
+    targets = task.input_snapshot.get('manual_targets')
+    outside = {value[0] for key, value in initial.items() if targets and key not in targets}
     evidence = {}
     reasons = {}
     before = {item['scene']: item for item in context}
@@ -191,11 +193,12 @@ async def deliver(db, task, original, groups, result, context):
             reasons.update((item['id'], 'existing') for item in entries)
             positions.update(planned)
             appearances[story] = profiles
-            names.setdefault(story, name)
+            if story not in outside:
+                names.setdefault(story, name)
             shared = group.description.strip()
             if not all(item['fresh'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
                 shared = ''
-            if shared and 'default' not in profiles:
+            if shared and story not in outside and 'default' not in profiles:
                 profiles['default'] = {'description': shared}
             else:
                 shared = ''
@@ -212,6 +215,8 @@ async def deliver(db, task, original, groups, result, context):
 
     entries = []
     for key, item in original.items():
+        if targets and key not in targets:
+            continue
         story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
         reason = reasons.get(key, 'existing' if not item['fresh'] else 'unrelated')
         if key not in positions:
@@ -229,7 +234,7 @@ async def deliver(db, task, original, groups, result, context):
         stories[story].add(scene)
     result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
                             reused=sum(len(scenes) > 1 for scenes in stories.values()),
-                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope='all' if task.input_snapshot.get('manual_targets') else 'batch')
+                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope=task.input_snapshot.get('manual_scope', 'batch'))
 
 
 async def latest_report(db, row, items):

@@ -22,7 +22,7 @@ export function OrganizationSummary({ report, draft, close, inspect }: {
   return <section className="app-workspace-scroll storyboard-cross-scene" aria-label={uiText("最近整理报告")}
     style={{ overflowWrap: 'anywhere', paddingBlock: 16 }}>
     <Space wrap><strong>{uiText("最近整理报告")}</strong><Button onClick={close}>{uiText("返回对象")}</Button></Space>
-    <p>{new Date(report.finished).toLocaleString()} · {uiText(report.scope === 'failed' ? "模型异常" : report.scope === 'all' ? "全场对象" : "批量提取")}</p>
+    <p>{new Date(report.finished).toLocaleString()} · {uiText(report.scope === 'failed' ? "模型异常" : report.scope === 'filtered' ? "当前筛选" : report.scope === 'custom' ? "自选对象" : report.scope === 'all' ? "全场对象" : "批量提取")}</p>
     <p>{[...new Set(report.entries.map(item => scenes.get(item.scene)))].join('、')}</p>
     <p>{uiText("参与对象")} {report.entries.length} · {uiText("{{before}} 组 → {{after}} 组", { before: report.before, after: report.after })}</p>
     <p>{uiText("跨场复用")} {report.reused} · {uiText("独立保留")} {report.independent} · {labels.changed} {count('changed')}

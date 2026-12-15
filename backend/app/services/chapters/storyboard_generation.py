@@ -340,6 +340,8 @@ class OrganizationRequest(Contract):
     request_id: UUID = Field(strict=False)
     revision: int
     members: dict[str, str | None] = Field(min_length=1)
+    visible: dict[str, str | None] | None = None
+    scope: Literal['all', 'filtered', 'custom'] = 'all'
 
 
 async def organize(db, project_id, chapter_id, draft_id, body: OrganizationRequest):

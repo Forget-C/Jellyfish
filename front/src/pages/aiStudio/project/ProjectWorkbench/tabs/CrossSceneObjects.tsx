@@ -69,7 +69,9 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
 export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
-  const [organize, setOrganize] = useState<string>()
+  const [organize, setOrganize] = useState<{ request: string; baseline: string }>()
+  const [organizationScope, setScope] = useState<'all' | 'filtered' | 'custom'>('all')
+  const [chosen, choose] = useState<string[]>([])
   const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
@@ -142,13 +144,21 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const items = review?.items ?? []
   const targets = items.filter(item => !item.read_only)
   const organizing = !!Object.keys(draft.organization_tasks ?? {}).length
+  const baseline = JSON.stringify([review?.revision, targets.map(item => [item.candidate.id, item.task_id])])
+  const openOrganization = () => {
+    choose([])
+    setScope('all')
+    setOrganize({ request: crypto.randomUUID(), baseline })
+  }
   const startOrganization = async () => {
     if (!organize || !review) return
     setSaving(true)
     try {
       const { data } = await StudioChaptersService.organizeStoryboardObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
-          revision: review.revision, request_id: organize, members: Object.fromEntries(targets.map(row => [id(row), row.task_id])),
+          revision: review.revision, request_id: organize.request, scope: organizationScope,
+          visible: Object.fromEntries(targets.map(row => [id(row), row.task_id])),
+          members: Object.fromEntries(participants.map(row => [id(row), row.task_id])),
         },
       })
       if (data) onUpdate(data)
@@ -266,6 +276,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   })
   const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
   const groupReferences = [...new Set(members.map(validReference).filter((row): row is AssetSummary => !!row))]
+  const participants = targets.filter(row => organizationScope === 'filtered' ? filtering && matches.has(row) : organizationScope === 'all' || chosen.includes(id(row)))
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const hidden = additions.filter(item => !shown.has(item))
   const focusTarget = useRef<string>()
@@ -1234,18 +1245,35 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </div>}
     {gallery}
     {organize && <Modal open title={uiText("重新整理")} okText={uiText("开始整理")} confirmLoading={saving}
-      okButtonProps={{ disabled: disabled || organizing || !targets.length }}
+      okButtonProps={{ disabled: disabled || organizing || !participants.length || organize.baseline !== baseline }}
       onCancel={() => setOrganize(undefined)} onOk={startOrganization}>
-      <p>{uiText("全场对象")} · {targets.length}</p>
+      <Radio.Group value={organizationScope} onChange={event => { setScope(event.target.value); choose([]) }}>
+        <Radio value="all" aria-label={uiText("全场对象")}>{uiText("全场对象")} · {targets.length}</Radio>
+        <Radio value="filtered" disabled={!filtering}>{uiText("当前筛选")}</Radio>
+        <Radio value="custom">{uiText("自选对象")}</Radio>
+      </Radio.Group>
+      {organizationScope === 'custom' && <div style={{ maxHeight: '45dvh', overflowY: 'auto' }}>
+        {allGroups.map(group => <div key={group.key}>
+          <strong>{group.name}</strong>
+          {group.members.filter(item => !item.read_only).map(item => <div key={id(item)}>
+            <Checkbox checked={chosen.includes(id(item))}
+              onChange={event => choose(event.target.checked ? [...chosen, id(item)] : chosen.filter(key => key !== id(item)))}>
+              {name(item)} · {title(item)}
+            </Checkbox>
+          </div>)}
+        </div>)}
+      </div>}
+      <p>{uiText("参与对象")} · {participants.length}</p>
+      {organize.baseline !== baseline && <p role="status">{uiText("对象范围已变化，请重新核对")}</p>}
       <p>{uiText("已确认对象和人工调整的归属保持不变。")}</p>
     </Modal>}
     {actions && createPortal(<>
       {!!items.length && !confirming && !adoptedChanges && (mobile ? <StoryboardMenu menu={{ items: [
         { key: 'run', label: uiText("重新整理"), disabled: disabled || organizing || !targets.length,
-          onClick: () => setOrganize(crypto.randomUUID()) },
+          onClick: openOrganization },
         { key: 'report', label: uiText("最近整理报告"), disabled: detailDirty || !review?.report, onClick: () => showReport(true) },
       ] }}><Button aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
-        <Button disabled={disabled || organizing || !targets.length} onClick={() => setOrganize(crypto.randomUUID())}>{uiText("重新整理")}</Button>
+        <Button disabled={disabled || organizing || !targets.length} onClick={openOrganization}>{uiText("重新整理")}</Button>
         {review?.report && <Button disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
       </>)}
       {lostMember && <Space size="small">
