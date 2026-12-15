@@ -65,8 +65,9 @@ try {
   const existing = await open()
   const prior = await send(existing + query)
   const llm = api + '/api/v1/llm'
+  const current = await send(llm + '/models/' + (await send(llm + '/model-settings')).default_text_model_id)
   const other = await send(llm + '/models', {
-    id: 'replacement-id', name: 'replacement-text', category: 'text', provider_id: 'canvas-runtime-provider',
+    id: 'replacement-id', name: 'replacement-text', category: 'text', provider_id: current.provider_id,
   })
   await send(llm + '/model-settings', { default_text_model_id: other.id }, 'PUT')
   await button('确认承接状态').click()
@@ -74,7 +75,7 @@ try {
   const completed = await send(existing + query)
   assert.deepEqual(completed.runs[1].continuity, { scene_id: 'a', task_id: prior.runs[0].task_id, text: '静候五秒。' })
   assert.deepEqual(completed.waiting_scene_ids, [])
-  assert.deepEqual([...new Set((await send(controls)).model_names)], ['controlled-text'])
+  assert.deepEqual([...new Set((await send(controls)).model_names)], [current.name])
   const abandoned = await open()
   const state = await send(abandoned + query)
   const calls = (await send(controls)).model_invocations

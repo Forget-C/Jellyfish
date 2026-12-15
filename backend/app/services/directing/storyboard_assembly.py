@@ -93,6 +93,13 @@ def storyboard_design_inputs(args: dict) -> dict:
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
             'subject_topics': sorted(SUBJECT_TOPICS), 'required_subject_topics': sorted(REQUIRED_SUBJECTS)}
+    for item in inputs['objects']:
+        if item.get('story_id') in args.get('unrevealed_names', {}):
+            item.pop('appearance_name', None)
+            item.pop('appearance_description', None)
+    for key in ('related_scenes', 'chapter_clues'):
+        if args.get(key):
+            inputs[key] = args[key]
     if args.get('continuity'):
         inputs['continuity'] = args['continuity']
     capability = args.get('production_capability') or {}
@@ -109,11 +116,14 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     objects = {item['id']: item['kind'] for item in args['objects']}
     object_sources = {(item['kind'], item['name'], item['excerpt'], None) for item in args['objects']}
     errors = []
+    unrevealed = {name for names in args.get('unrevealed_names', {}).values() for name in names}
 
     def report(path, error):
         errors.append({'type': 'value_error', 'loc': path, 'ctx': {'error': ValueError(error)}})
 
     def check_field(field, path, span):
+        if field.text and any(name in field.text for name in unrevealed):
+            report(path, '镜头提前揭示后场称呼，请沿用本场称呼及遮挡')
         if span is None and field.excerpt:
             return
         try:

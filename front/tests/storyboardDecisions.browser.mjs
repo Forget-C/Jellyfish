@@ -59,8 +59,13 @@ try {
   await page.goto(original)
   await button('拒绝建议').first().waitFor()
   const usage = async () => (await send(api + '/api/v1/film/tasks/' + run.task_id + '/result')).usage
+  const received = async () => {
+    const counts = await send(controls)
+    return counts.model_invocations + counts.harness_invocations
+  }
   const waiting = await usage()
   assert.ok(waiting.plan.requests > 0)
+  assert.equal(waiting.plan.requests, await received())
   await button('拒绝建议').first().click()
   await page.getByLabel('其他意见').last().fill('旁白放在镜头末尾')
   await button('暂时搁置').click()
@@ -82,6 +87,7 @@ try {
   await other.getByRole('button', { name: '同意建议' }).last().click()
   assert.equal((await read()).runs[0].question.id, run.question.id)
   assert.deepEqual(await usage(), waiting)
+  assert.equal(waiting.plan.requests, await received())
   const url = path + '/tasks/' + run.task_id + '/answer' + query
   const data = { action: 'reject', question_id: run.question.id, draft_revision: run.question.draft_revision,
     independent: run.question.independent.map(q => ({ action: 'agree', question_id: q.id, draft_revision: q.draft_revision })) }
@@ -112,6 +118,7 @@ try {
   assert.equal((await send(drafts + query))[0].name, '新方案')
   assert.equal((await answer(data)).status(), 200)
   assert.deepEqual(await usage(), finished)
+  assert.equal(finished.plan.requests, await received())
   assert.equal((await send(drafts + query))[0].name, '新方案')
   assert.equal((await answer({ ...data, action: 'agree' })).status(), 409)
   assert.equal(after.review_status, 'blocked')

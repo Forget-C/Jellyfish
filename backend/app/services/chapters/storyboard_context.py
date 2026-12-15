@@ -10,7 +10,9 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import DivisionClue, SourceSpan
-from app.services.chapters.explanations import invalidate_division_evidence, selected_notes
+from app.services.chapters.explanations import (
+    division_evidence, invalidate_division_evidence, object_explanations, object_notes, scene_narrative, selected_notes,
+)
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
@@ -368,6 +370,48 @@ def execution_notes(draft, scene, context):
                                 last_shot_only='cross_episode' in kinds)
         notes.append(row.model_dump(mode='json'))
     return notes
+
+
+def _unrevealed_names(draft, scene, context):
+    """同一身份在后场才有的称呼仅用于本地校验，不交给前场模型。"""
+    known = [scene_narrative(draft, item) for item in draft.scenes if item.span.end <= scene.span.end]
+    names = {obj.name for obj in context.objects}
+    stories = {obj.story_id or obj.id for obj in context.objects}
+    hidden = {}
+    for later in draft.scenes:
+        if later.span.start < scene.span.end or later.id not in draft.contexts:
+            continue
+        for obj in draft.contexts[later.id].objects:
+            story = obj.story_id or obj.id
+            if story in stories and obj.name not in names and not any(obj.name in text for text in known):
+                hidden.setdefault(story, []).append(obj.name)
+    return hidden
+
+
+def scene_planning(draft, scene, context, clues):
+    """冻结本场及有关的过去事实。每个身份仅追到最近一次出场，不读取后场方案或未通过的设计。"""
+    hidden = _unrevealed_names(draft, scene, context)
+    related = []
+    remaining = {obj.story_id or obj.id for obj in context.objects}
+    for prior in reversed(draft.scenes[:draft.scenes.index(scene)]):
+        objects = [dict(name=obj.name, description=obj.description, story_id=obj.story_id or obj.id)
+                   for obj in draft.contexts.get(prior.id, SceneContext()).objects
+                   if (obj.story_id or obj.id) in remaining]
+        if prior.id != scene.predecessor_id and not objects:
+            continue
+        remaining.difference_update(item['story_id'] for item in objects)
+        related.append(dict(scene_id=prior.id, text=scene_narrative(draft, prior), objects=objects,
+                            explanations=object_explanations(draft, prior), notes=object_notes(draft, prior)))
+    visible = {item.id for item in draft.scenes if item.span.end <= scene.span.end}
+    evidence = division_evidence(context, scene_narrative(draft, scene), object_explanations(draft, scene), scene)
+    for clue in clues:
+        scope = {item['scene_id'] for item in clue['evidence']}
+        if scene.id in scope and scope <= visible:
+            evidence.append(clue)
+    # 划分摘要可能依据全章推断了身份；这种判断只服务归组。
+    evidence = [row for row in evidence if not any(
+        name in row['summary'] for values in hidden.values() for name in values)]
+    return dict(unrevealed_names=hidden, related_scenes=related[::-1], chapter_clues=evidence)
 
 
 async def execution_inputs(db, project_id, draft, scene, context):

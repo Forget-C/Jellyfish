@@ -116,6 +116,16 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
+            return self._respond(messages, **options)
+        # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。
+        sizes = {'input_bytes': sum(len(message.content.encode()) for message in messages)}
+        control.setdefault('text_sizes', []).append(sizes)
+        response = self._respond(messages, **options)
+        sizes['output_bytes'] = len(response.content.encode())
+        return response
+
+    def _respond(self, messages, **options):
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         if control.get('inspect_budget'):
             control.setdefault('budget_output_caps', []).append(options.get('max_tokens'))
@@ -233,9 +243,12 @@ class ControlledModel:
             return AIMessage(content='{"groups":[]}')
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
-            if os.getenv('CANVAS_TEST_LEGACY_COPY'):
+            if control.get('fail_props') and all(row['kind'] == 'prop' for row in args['organization_members']):
+                raise RuntimeError('controlled prop failure')
+            if os.getenv('CANVAS_TEST_LEGACY_COPY') or control.get('report_mode') == 'complex':
                 groups = []
-                for name in ('林渡', '工程师', '怪手', '异怪'):
+                names = ('异怪', '工程师', '旧椅子') if control.get('report_mode') == 'complex' else ('林渡', '工程师', '怪手', '异怪')
+                for name in names:
                     rows = [item for item in args['organization_members'] if item['name'] == name]
                     if len(rows) < 2:
                         continue
@@ -261,8 +274,6 @@ class ControlledModel:
             deadline = monotonic() + 45
             while control.get('hold_organization') and monotonic() < deadline:
                 sleep(.03)
-            if control.get('fail_props') and all(row['kind'] == 'prop' for row in args['organization_members']):
-                raise RuntimeError('controlled prop failure')
             if control.get('fail_organization'):
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
@@ -1141,6 +1152,7 @@ class HarnessProvider(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
+            control['harness_invocations'] = control.get('harness_invocations', 0) + 1
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
             if (control.get('local_review') or {}).get('batch'):
                 if any(message.type == 'tool' for message in messages):
