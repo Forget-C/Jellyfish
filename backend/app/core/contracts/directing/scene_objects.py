@@ -149,3 +149,26 @@ class SceneObjectCandidateReview(Contract):
     removed: list[SceneObjectCandidate]
     modified: list[SceneObjectCandidate]
     retained_choices: list[SceneObjectCandidate]
+
+
+class OrganizationInput(Contract):
+    """批次结束后补入当前仍有效的成员。"""
+
+    scenes: list[Identity]
+    organization_members: list[dict] = Field(default_factory=list)
+
+
+class StoryGroup(Contract):
+    """仅允许引用成员与原文证据，不接受模型创建的身份。"""
+
+    members: list[Identity] = Field(min_length=2)
+    evidence: Text
+    formal_name: Text | None = Field(default=None, max_length=255)
+    representative: Text | None = Field(default=None, max_length=255)
+    description: str = Field(default='', max_length=2000)
+
+
+class OrganizationResult(Contract):
+    """未列出的对象保持原归属。"""
+
+    groups: list[StoryGroup]

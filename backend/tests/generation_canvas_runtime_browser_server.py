@@ -114,6 +114,16 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if 'organization_members' in args:
+            control.setdefault('organization_calls', []).append(args)
+            if not control.get('organization_sources'):
+                return SimpleNamespace(content='{"groups":[]}')
+            people = [obj for obj in args['organization_members'] if obj['name'] in ('林医生', '林渡')]
+            assert len(people) == 2
+            return SimpleNamespace(content=json.dumps({'groups': [{
+                'members': [item['id'] for item in people], 'formal_name': '林渡',
+                'evidence': '林医生就是林渡', 'description': '左眉有疤',
+            }]}))
         if args.get('script_text', '').startswith('阿青推门。') and 'division_baseline' in args:
             assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'
             titles = ['开门', '插叙', '进门', '门口', '早', '晚', '星', '夜', '明']
@@ -340,6 +350,8 @@ class ControlledModel:
                 return SimpleNamespace(content=json.dumps({'objects': [
                     {'kind': 'character', 'name': '小张', 'excerpt': excerpt, 'description': outfit}
                     for excerpt, outfit in [('小张进门。', '红衣'), ('小张点头。', '蓝衣'), ('小张离开。', '黑衣')]]}))
+            if text in control.get('organization_sources', {}):
+                return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][text]}))
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
                 name if isinstance(name, dict) else
@@ -646,7 +658,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
