@@ -378,7 +378,7 @@ export function ObjectResourceControls({ pickerForm, emptyReference, projectId, 
       {(!!more.length || remove) && <StoryboardMenu menu={{ items: [
         ...more.map(action => ({ ...action, key: action.label })),
         ...(remove && more.length ? [{ type: 'divider' as const }] : []),
-        ...(remove ? [{ key: 'remove', label: uiText("移除对象"), danger: true, onClick: remove }] : []),
+        ...(remove ? [{ key: 'remove', label: uiText("删除对象"), danger: true, onClick: remove }] : []),
       ] }}>
         <Button type="text" className="storyboard-object-more" disabled={disabled}
           aria-label={uiText("更多操作：{{name}}", { name: item.name })} icon={<MoreOutlined />} />

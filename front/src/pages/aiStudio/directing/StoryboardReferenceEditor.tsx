@@ -1,3 +1,4 @@
+import { useStoryboardObjectDeletion } from './useStoryboardObjectDeletion'
 import { confirmCandidates, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { StoryboardObjectCards, type SceneBatch } from './StoryboardObjectCards'
@@ -150,13 +151,11 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
       onOk: () => setAction('skip'),
     })
   }
-  const remove = (id: string, name: string) => Modal.confirm({
-    title: uiText("移除对象 · {{name}}", { name }), okText: uiText("确认移除"), cancelText: uiText("取消"),
-    content: uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
-    onOk: () => save(id),
-  })
-  const save = async (removeId?: string, continuing = false, selected?: CrossSceneItem[]) => {
-    if (readOnly || saving || (!removeId && action === 'adopt' && !selected?.length)) return false
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const save = async (remove?: CrossSceneItem, continuing = false, selected?: CrossSceneItem[]) => {
+    if (readOnly || saving || (!remove && action === 'adopt' && !selected?.length)) return false
+    const deletion = remove && await confirmDeletion(remove)
+    if (remove && !deletion) return false
     setSaving(true)
     setError('')
     const expectedImages = Object.fromEntries(Object.entries(choices).flatMap(([id, asset]) => {
@@ -165,7 +164,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     }))
     try {
       const affected = draft.scenes.filter(item => {
-        if (removeId || selected) return item.id === scene.id
+        if (selected) return item.id === scene.id
         if (item.id !== scene.id) return false
         const old = initial?.objects || []
         if (action === 'saved' || action === 'discard') return false
@@ -178,11 +177,10 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             (candidate && (candidate.description !== obj.description || candidate.name !== obj.name))
         })
       })
-      if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return false }
-      const { data } = selected ? await confirmCandidates(projectId, chapterId, draft, selected, onStaged)
+      if (!deletion && !await confirmImpact(affected.map(item => item.id))) { setSaving(false); return false }
+      const { data } = deletion ? await deletion() : selected ? await confirmCandidates(projectId, chapterId, draft, selected, onStaged)
         : await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
-        requestBody: removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
-          : { revision: draft.revision, scene_id: scene.id, scope: 'references',
+        requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'references',
           object_action: action, object_task: references?.candidate_task_id, choices, expected_images: expectedImages,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       if (!data) throw new Error(uiText("草稿保存失败"))
@@ -254,9 +252,11 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
           <p>{uiText("未识别到对象，可直接生成分镜")}</p>}
         {references?.error && <Alert type="error" message={references.error} />}
         {initial?.objects?.map(item => <p key={item.id}>{uiText("已确认")} · {item.name} · {item.excerpt}
-          <Button type="link" danger aria-label={uiText("移除对象 · {{name}}", { name: item.name })}
-            disabled={!!batch || readOnly || saving || dirty}
-            onClick={() => remove(item.id, item.name)}>{uiText("移除对象")}</Button>
+          <Button type="link" danger aria-label={uiText("删除对象 · {{name}}", { name: item.name })}
+            disabled={!!batch || readOnly || saving || dirty || !references}
+            onClick={() => void save({ scene_id: scene.id, candidate: item,
+              task_id: references?.candidate_task_id ?? references?.task_id ?? null,
+              adopted: !references?.candidates?.some(row => row.id === item.id) })}>{uiText("删除对象")}</Button>
         </p>)}
         <Space wrap>
           <Button aria-label={extractionLabel} loading={loading} disabled={!!batch || dirty || extracting || !references} onClick={() => void extract()}>

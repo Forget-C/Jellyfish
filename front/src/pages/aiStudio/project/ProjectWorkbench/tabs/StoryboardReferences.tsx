@@ -57,7 +57,7 @@ type Props = {
   onUpdate: (data: DraftRead) => void
   setBusy: (busy: boolean) => void
   tools: (compact: false | 'menu' | 'narrow', candidateTask?: string) => ReactNode
-  remove?: (item: AdoptedObject) => void
+  remove?: (item: CrossSceneItem) => void
   skip?: () => void
   adopt?: (items: CrossSceneItem[], batch?: boolean) => Promise<boolean>
   edit: (target: ReferenceTarget) => void
@@ -207,12 +207,12 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   const removing = useRef<{ id: string; neighbor?: string }>()
   useLayoutEffect(() => {
     const target = removing.current
-    if (!target || disabled || adopted.some(item => item.id === target.id)) return
+    if (!target || disabled || objects.some(item => item.id === target.id)) return
     removing.current = undefined
     const neighbor = target.neighbor && document.getElementById('view-object-' + target.neighbor)
     const control = returnButton.current ?? (neighbor || section.current)
     control?.focus()
-  }, [adopted, disabled])
+  }, [objects, disabled])
   const section = useRef<HTMLElement>(null)
   const { controls, checkbox, endBatch } = sceneBatchControls({
     uiText, section, batch, setBatch, view, setView, review, adopted, objects, rows, pageSize,
@@ -399,10 +399,12 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                     title={!item.name.trim() ? uiText("请填写本场名称") : undefined}
                     disabled={disabled || extracting || candidate.read_only || !item.name.trim()}
                     onClick={() => adopt([candidate])}>{uiText("确认")}</Button>}
-                <ObjectResourceControls compact remove={saved && remove ? () => {
+                <ObjectResourceControls compact remove={remove && !batch && !(pending && !review) ? () => {
                   const position = (page - 1) * pageSize + index
                   removing.current = { id: item.id, neighbor: (rows[position + 1] ?? rows[position - 1])?.item.id }
-                  remove(item)
+                  remove(review?.find(row => row.candidate.id === item.id) ?? {
+                    scene_id: sceneId, task_id: task ?? null, candidate: item, adopted: saved,
+                  })
                 } : undefined} projectId={projectId} item={item} assets={assets}
                   assetId={item.asset_id} expired={image === 'expired'} disabled={disabled || (!saved && extracting)}
                   reloadAssets={reloadAssets} onChoose={(_, asset) => attach(item, candidate, asset)} />

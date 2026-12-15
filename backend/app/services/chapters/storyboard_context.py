@@ -126,7 +126,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         objects = [item for item in previous.objects if item.id != edit.object_id]
         if len(objects) == len(previous.objects):
             raise HTTPException(409, '请重新核对已采用对象')
-        context = previous.model_copy(update={'objects': objects, 'skipped_objects': False})
+        context = previous.model_copy(update={'objects': objects})
         options = await object_options(db, project_id, draft, scene.id)
         if edit.object_task and edit.object_task != (options.candidate_task_id or options.task_id or previous.reviewed_task):
             raise HTTPException(409, '请刷新并核对最新对象候选')
@@ -151,6 +151,14 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         affected.update(set_description(draft, obj.story_id or obj.id, obj.appearance_id, edit.appearance_description))
     if affected:
         invalidate_runs(row, draft.scenes, affected, edit.expected_impact)
+    if edit.scope == 'remove_object' or (edit.scope == 'object' and edit.object_action == 'discard'):
+        context.skipped_objects = False
+        batch = draft.candidate_edits.get(scene.id)
+        if batch and edit.object_id in batch.items:
+            del batch.items[edit.object_id]
+            if not batch.items:
+                del draft.candidate_edits[scene.id]
+            row.candidate_edits = {key: value.model_dump(mode='json') for key, value in draft.candidate_edits.items()}
     if edit.object_action in ('add', 'adopt', 'refresh'):
         names = {obj.story_id or obj.id: obj.name for obj in context.objects}
         row.story_names = names | draft.story_names

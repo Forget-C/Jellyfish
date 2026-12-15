@@ -214,8 +214,8 @@ try {
   assert.equal(await cards.count(), 1)
   await capture('single-card')
   await button('更多操作：新人物').click()
-  await page.getByRole('menuitem', { name: '移除对象' }).click()
-  await globalButton('确认移除').click()
+  await page.getByRole('menuitem', { name: '删除对象' }).click()
+  await globalButton('确认删除').click()
   await pager.getByText('5 / 5').waitFor()
   assert.equal(await cards.count(), 4)
   await cards.last().getByRole('button', { name: /查看.+详情/ }).and(page.locator(':focus')).waitFor()
@@ -268,5 +268,5 @@ try {
   const box = await more.boundingBox()
   assert.ok(box.width >= 36 && box.height >= 36)
   await tablet.touchscreen.tap(box.x + 2, box.y + 2)
-  await tablet.getByRole('menuitem', { name: '移除对象' }).waitFor()
+  await tablet.getByRole('menuitem', { name: '删除对象' }).waitFor()
 } finally { await cleanup() }

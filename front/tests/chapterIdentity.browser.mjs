@@ -199,8 +199,8 @@ try {
     assert.equal(kept.contexts.a.skipped_objects, false)
     const remove = async name => {
       await button('更多操作：' + name).click()
-      await page.getByRole('menuitem', { name: '移除对象' }).click()
-      await commit(() => button('确认移除').click())
+      await page.getByRole('menuitem', { name: '删除对象' }).click()
+      await commit(() => button('确认删除').click())
     }
     await remove('甲二')
     assert.deepEqual((await read()).contexts.a.objects, [confirmed.contexts.a.objects[0]])
