@@ -267,6 +267,28 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'posts':
+                left, right, *rest = args['organization_members']
+                link = dict(left=left['id'], right=right['id'], basis='continuity',
+                            left_quote=left['excerpt'], right_quote=right['excerpt'])
+                group = dict(members=[left['id'], right['id']], evidence='门岗交接', links=[link])
+                if rest:
+                    group.update(split_members=[right['id']], evidence='两位保安同时出现，应拆分',
+                                 counter_scene=rest[0]['scene'], counter_quote=rest[0]['excerpt'])
+                return SimpleNamespace(content=json.dumps({'groups': [group], 'decisions': [
+                    dict(member=row['id'], outcome='independent', evidence='集体镜头') for row in rest]}))
+            if control.get('report_mode') == 'workshop':
+                left, right = args['organization_members']
+                link = dict(left=left['id'], right=right['id'], basis='related',
+                            left_quote=left['excerpt'], right_quote=right['excerpt'])
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    dict(members=[left['id'], right['id']], evidence='A机位于流水线车间，各自需要制作', links=[link])]}))
+            if control.get('report_mode') == 'machine':
+                left, right = args['organization_members']
+                link = dict(left=left['id'], right=right['id'], basis='continuity',
+                            left_quote=left['excerpt'], right_quote=right['excerpt'])
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    dict(members=[left['id'], right['id']], corrected_kind='prop', evidence='同一传送带停转又重启', links=[link])]}))
             if control.get('report_mode') in ('screens-first', 'screens'):
                 groups = []
                 for name, evidence, description in [('大屏', 'A17机房', ''), ('小张', '工号6754', '短发；维修服'), ('小王', '工号8832', '短发')]:

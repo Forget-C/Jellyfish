@@ -217,6 +217,7 @@ async def overview(db, project_id, draft):
             assigned = incoming if not old else None
             if not old and candidate.id in organized:
                 assigned = organized[candidate.id]
+                item.candidate.kind = assigned.get('kind', item.candidate.kind)
                 item.candidate.description = assigned['description']
             if not old and not assigned:
                 item.match_ids = storyboard_candidates.match_options(context, candidate)

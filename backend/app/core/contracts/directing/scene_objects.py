@@ -215,7 +215,7 @@ class StoryLink(Contract):
 
     left: Identity
     right: Identity
-    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation', 'duplicate', 'detail']
+    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation', 'duplicate', 'detail', 'related']
     left_quote: Text
     right_quote: Text
 
@@ -226,6 +226,10 @@ class StoryGroup(Contract):
     members: list[Identity] = Field(min_length=2)
     evidence: Text
     links: list[StoryLink] = Field(default_factory=list)
+    split_members: list[Identity] = Field(default_factory=list)
+    counter_scene: Identity | None = None
+    counter_quote: Text | None = None
+    corrected_kind: Literal['scene', 'prop'] | None = None
     temporary_members: list[Identity] = Field(default_factory=list)
     formal_name: Text | None = Field(default=None, max_length=255)
     representative: Text | None = Field(default=None, max_length=255)

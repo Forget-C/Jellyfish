@@ -102,6 +102,10 @@ def generate_directing_result(kind: str, llm, args: dict):
         'directing_object_organize': (
             '综合 scene_context 中的全章剧情、动作延续、时空关系和适用解释，结合各场原文、别称和已有身份判断。'
             '仅整理 fresh 或 requested 成员与其他成员的关系。充分关联且无反证时按故事身份分组，保留各场称呼和局部出镜。'
+            '若新反证明示原同组是不同身份，单列原组全部成员及双端 links，split_members 列明其中要独立为另一身份的成员，'
+            'counter_scene 引用反证场次 ID，counter_quote 逐字引用能辨别两者的反证，evidence 说明拆分理由。不得因临时变化拆分。'
+            '先按实际用途核实空间与设备。同一实体跨场分类不一致时以双端原文 links 举证，'
+            'corrected_kind 指定统一为 scene 或 prop，evidence 说明建议分类和用途；独立布景和设备并存时单列双成员组以 basis=related 连接，两者各自保留。'
             '对同场同身份同形象且两个成员均 fresh 或均 requested 的重复项，使用 basis=duplicate 明确连接两处原文。'
             '同场普通部件、环境照明或临时效果已独立成项且没有独立制作价值时，单独用双成员组，'
             '仅用一条 basis=detail 连接所属对象 left 与建议收回到其描述的细节 right，逐字引用两端原文。不可把细节作为别称。'

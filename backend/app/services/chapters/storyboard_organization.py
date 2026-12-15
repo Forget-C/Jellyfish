@@ -94,34 +94,74 @@ def scene_context(row):
 
 
 def proposals(inputs):
-    """比较同类型的不同身份或形象，旧成员仅参与本轮增量关系。"""
+    """场所和设备可交叉核对用途，旧成员仅参与本轮增量关系。"""
+    def family(item):
+        return 'character' if item['kind'] == 'character' else 'setting'
+
     by_kind = defaultdict(list)
     for item in inputs.values():
-        by_kind[item['kind']].append(item)
+        by_kind[family(item)].append(item)
 
     def comparable_pair(item, other):
         if item['scene'] == other['scene']:
             return item['story'] != other['story'] and item['requested'] and other['requested']
-        return item['story'] != other['story'] or item['appearance'] != other['appearance']
+        return (item['story'] != other['story'] or item['appearance'] != other['appearance']
+                or item['requested'] and other['requested'])
 
     # 已保护的成员只作查证。当没有可调整的关系时直接生成报告。
     candidates = [item for item in inputs.values() if any(
         (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and comparable_pair(item, other)
-        for other in by_kind[item['kind']])]
-    active = {item['kind'] for item in candidates if not item['protected'] and (item['fresh'] or item['requested'])
+        for other in by_kind[family(item)])]
+    active = {family(item) for item in candidates if not item['protected'] and (item['fresh'] or item['requested'])
               and any(not other['protected'] and comparable_pair(item, other)
-                      for other in by_kind[item['kind']])}
+                      for other in by_kind[family(item)])}
     # 手动整理时，环境和细节可以属于不同类型。
     requested = defaultdict(list)
     for item in inputs.values():
         if item['requested']:
             requested[item['scene']].append(item)
-    comparable = {item['id'] for item in candidates if item['kind'] in active}
+    comparable = {item['id'] for item in candidates if family(item) in active}
     for rows in requested.values():
         if len({item['kind'] for item in rows}) > 1:
             comparable.update(item['id'] for item in rows)
     return [{key: value for key, value in item.items() if key != 'guard'}
             for item in inputs.values() if item['id'] in comparable]
+
+
+def _automatic(entries, positions, manual):
+    """纠正分类与拆组只更改范围内完整的自动身份，不迁移既有参考或人工决定。"""
+    owners = {item['story'] for item in entries}
+    included = {item['id'] for item in entries}
+    if any(story in owners and key not in included for key, (story, _, _) in positions.items()):
+        return False
+    return all(not (item['protected'] or item['unknown'] or item['adopted'] or item['edited'] or item['guard'][0]
+                    or item['group_name'] and not item.get('automatic_name'))
+               and (item['fresh'] or not manual) for item in entries)
+
+
+def _split(group, entries, positions, names, automatic, assignments, reasons):
+    """原身份留给包含锚点的一侧。另一侧复用成员自身编号，不复制旧组形象与参考。"""
+    keys = set(group.members)
+    subset = set(group.split_members)
+    if not subset < keys or len({item['story'] for item in entries}) != 1:
+        return
+    owner = entries[0]['story']
+    if owner in subset:
+        subset = keys - subset
+    moving = [item for item in entries if item['id'] in subset]
+    target = moving[0]['id']
+    if target in names or any(story == target for story, _, _ in positions.values()):
+        return
+    if any(item['appearance'] != 'default' for item in entries):
+        reasons.update((key, 'suggestion') for key in keys)
+        return
+    names[target] = automatic[target] = moving[0]['name']
+    names[owner] = automatic[owner] = next(item['name'] for item in entries if item['id'] not in subset)
+    reasons.update((key, 'existing') for key in keys)
+    for item in moving:
+        key = item['id']
+        positions[key] = (target, item['scene'], 'default')
+        assignments[key] = dict(story=target, appearance='default', kind=item['kind'], description=item['description'], task=item['task'])
 
 
 def _supported_parts(group, entries, redirects, originals):
@@ -431,6 +471,13 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             continue
         valid = [item for key, item in original.items() if key in keys and len(proposed[key]) == 1 and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
+        if any(link.basis == 'related' for link in group.links):
+            if len(valid) == 2 and len(group.links) == 1 and {item['kind'] for item in valid} == {'scene', 'prop'}:
+                link = group.links[0]
+                if ({link.left, link.right} == keys and link.left_quote in original[link.left]['excerpt']
+                        and link.right_quote in original[link.right]['excerpt']):
+                    reasons.update((key, 'independent') for key in keys)
+            continue
         if any(link.basis == 'detail' for link in group.links):
             if _detail_pair(group, valid, draft):
                 link = group.links[0]
@@ -442,13 +489,42 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
         if decision == 'independent':
             reasons.update((item['id'], decision) for item in valid)
             continue
+        if (group.split_members or group.corrected_kind) and (keys & conflicts or any(link.basis == 'duplicate' for link in group.links)):
+            continue
+        if group.split_members:
+            if decision or group.corrected_kind or not group.links or len(valid) != len(keys):
+                continue
+            if (group.counter_scene not in unchanged or not group.counter_quote
+                    or group.counter_quote not in before[group.counter_scene]['text']
+                    or not any(len(part) == len(keys) for part in _supported_parts(group, valid, {}, original))):
+                continue
+            if not targets and not any(item['fresh'] and item['scene'] == group.counter_scene
+                                       and item == current.get(key) for key, item in original.items()):
+                continue
+            if not _automatic(valid, positions, targets):
+                reasons.update((key, 'suggestion') for key in keys)
+                continue
+            _split(group, valid, positions, names, automatic, assignments, reasons)
+            continue
+        if group.corrected_kind:
+            if (decision or not group.links or len(valid) != len(keys)
+                    or not any(item['fresh'] or item['requested'] for item in valid)
+                    or {item['kind'] for item in valid} != {'scene', 'prop'}):
+                continue
+            corrected = [dict(item, kind=group.corrected_kind) for item in valid]
+            if not any(len(part) == len(keys) for part in _supported_parts(group, corrected, {}, original)):
+                continue
+            if not _automatic(valid, positions, targets):
+                reasons.update((key, 'suggestion') for key in keys)
+                continue
+            valid = [dict(item, fresh=True) for item in corrected]
         redirects = {}
         if not decision:
             valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
         for item in valid:
             key = item['id']
             if item['description'] != original[key]['description']:
-                assignments[key] = dict(story=item['story'], appearance=item['appearance'],
+                assignments[key] = dict(story=item['story'], appearance=item['appearance'], kind=item['kind'],
                                         description=item['description'], task=item['task'])
         for entries in _supported_parts(group, [item for item in valid if not item['protected']], redirects, original):
             if not any(item['requested'] if targets else item['fresh'] for item in entries):
@@ -488,9 +564,10 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                     continue
                 key = planned[item['id']][2]
                 local = descriptions.get(item['id'], item['description'])
-                if targets and initial[item['id']] == positions[item['id']] and local == item['description']:
+                if (targets and initial[item['id']] == positions[item['id']] and local == item['description']
+                        and item['kind'] == original[item['id']]['kind']):
                     continue
-                assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
+                assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'], kind=item['kind'])
                 if item['id'] in pending:
                     assignments[item['id']]['match_required'] = True
     if initial.keys() != positions.keys():
@@ -534,8 +611,10 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'protected'
         elif key in conflicts or assignments.get(key, {}).get('match_required'):
             reason = 'ambiguous'
-        elif initial[key] != positions[key]:
+        elif initial[key] != positions[key] or assignments.get(key, {}).get('kind', item['kind']) != item['kind']:
             reason = 'changed'
+        if reasons.get(key) == 'suggestion' and reason == 'protected' and item == current.get(key):
+            reason = 'suggestion'
         if key in details:
             reason = 'suggestion'
         if key in duplicates:
