@@ -435,6 +435,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     const key = id(item)
     const submit = await confirmDeletion(item, modified.includes(item) || shared.some(edit => edit.member_id === key))
     if (!submit) return
+    await deleteMembers([item], submit)
+  }
+  const deleteMembers = async (rows: CrossSceneItem[], submit: () => Promise<{ data?: DraftRead | null }>) => {
+    const keys = new Set(rows.map(id))
     setSaving(true)
     setError('')
     try {
@@ -442,13 +446,13 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       if (data) {
         const remaining = <T,>(values: Record<string, T>) => {
           const next = { ...values }
-          delete next[key]
+          for (const key of keys) delete next[key]
           return next
         }
         setFormal(remaining)
         setAssets(remaining)
-        setShared(values => values.filter(edit => edit.member_id !== key))
-        if (opened && id(opened) === key) setDetail(undefined)
+        setShared(values => values.filter(edit => !keys.has(edit.member_id)))
+        if (opened && keys.has(id(opened))) setDetail(undefined)
         onUpdate(data)
       }
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -730,6 +734,36 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       }), locate)
     }
   }
+  const cannotDelete = (group: Group) => disabled || confirming || !!queued || group.members.some(row =>
+    row.read_only || moving(row) || ['queued', 'running'].includes(draft.object_task_statuses?.[row.scene_id] ?? ''))
+  const deleteGroup = async (group: Group) => {
+    if (cannotDelete(group)) return
+    const rows = group.members
+    const confirmed = rows.filter(inUse)
+    const scenes = [...new Map(rows.map(row => [row.scene_id, title(row)])).values()]
+    const details = <>
+      <p>{uiText("共 {{total}} 个成员 · 已确认 {{used}} · 待确认 {{pending}}", {
+        total: rows.length, used: confirmed.length, pending: rows.length - confirmed.length,
+      })}</p>
+      <p>{uiText("涉及场次")} · {scenes.join('、')}</p>
+      <details>
+        <summary>{uiText("成员明细")}</summary>
+        <div style={{ maxHeight: '25dvh', overflowY: 'auto' }}>
+          {rows.map(row => <div key={id(row)}>{name(row)} · {appearanceName(row) || uiText("默认形象")} ·
+            {' '}{uiText(inUse(row) ? "已确认" : "待确认")}</div>)}
+        </div>
+      </details>
+    </>
+    if (!await confirmImpact(confirmed.map(row => row.scene_id), undefined,
+      uiText("删除整组成员及其暂存和未保存修改，保留项目资源。"), undefined,
+      { title: uiText("删除分组") + ' · ' + group.name, okText: uiText("确认删除"), details })) return
+    const delete_group = { story_id: story(rows[0]), members: Object.fromEntries(rows.map(row => [id(row), row.task_id])) }
+    await deleteMembers(rows, () => StudioChaptersService.adoptCrossSceneObjects({
+      projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
+        revision: draft.revision, decisions: {}, delete_group, expected_impact: draft.object_impact ?? {},
+      },
+    }))
+  }
   const dissolve = async (group: Group) => {
     if (disabled || group.members.some(row => row.read_only)) return
     if (!await confirmImpact([], undefined,
@@ -969,11 +1003,15 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     { key: 'rename', label: uiText("修改故事身份名称") },
     ...(mergeable ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
     ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
-    ...(group.members.length > 1 ? [{ key: 'dissolve', label: uiText("解散分组"), disabled: group.members.some(row => row.read_only) }] : []),
+    ...(group.members.length > 1 ? [
+      { key: 'dissolve', label: uiText("解散分组"), disabled: group.members.some(row => row.read_only) },
+      { key: 'delete', label: uiText("删除分组"), danger: true, disabled: cannotDelete(group) },
+    ] : []),
   ]
   const runGroupAction = (group: Group, key: string) => {
     setSplitting(key === 'split' ? [] : undefined)
     if (key === 'dissolve') void dissolve(group)
+    if (key === 'delete') void deleteGroup(group)
     if (key === 'merge') setMerge({ source: group.key })
     if (key === 'rename') setNaming({ id: story(group.members[0]), value: group.name })
   }
