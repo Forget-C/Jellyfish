@@ -58,7 +58,7 @@ export type DraftRead = {
     /**
      * 仍有候选的整理任务，按任务 ID 提供进度或单独重试入口。
      */
-    organization_tasks?: Record<string, 'running' | 'failed'>;
+    organization_tasks?: Record<string, 'running' | 'failed' | 'cancelled'>;
     object_task_ids?: Record<string, string>;
     object_review_states?: Record<string, 'empty' | 'pending' | 'reviewed'>;
     clue_tasks?: Record<string, 'failed' | 'running'>;

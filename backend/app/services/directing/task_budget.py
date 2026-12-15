@@ -21,9 +21,11 @@ def save_usage(task, budget=None):
     """在持锁的任务事务中用累计值覆盖旧回执，避免恢复后重复累加。"""
     budget = budget or active_budget.get()
     if budget and budget.task_id == task.id and budget.usage.get('stages'):
-        task.storyboard_interaction = {**(task.storyboard_interaction or {}), 'budget_usage': budget.usage,
+        state = task.storyboard_interaction or {}
+        elapsed = budget.used_seconds - state.get('previous_task_seconds', 0)
+        task.storyboard_interaction = {**state, 'budget_usage': budget.usage,
             'usage_plan': budget.plan_id, 'receipt': {'provider': budget.provider, 'model': budget.model,
-                        'elapsed_ms': round(budget.used_seconds * 1000), 'stages': budget.usage['stages']}}
+                        'elapsed_ms': round(elapsed * 1000), 'stages': budget.usage['stages']}}
 
 
 TOOL_LIMIT = 16

@@ -163,7 +163,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const changedBasis = items.filter(item => item.basis_changed)
   const organizeLabel = uiText(changedBasis.length ? "归属依据有变化" : "重新整理")
   const targets = items.filter(item => !item.read_only)
-  const organizing = !!Object.keys(draft.organization_tasks ?? {}).length
+  const organizing = Object.values(draft.organization_tasks ?? {}).some(status => status !== 'cancelled')
   const baseline = JSON.stringify([review?.revision, targets.map(item => [item.candidate.id, item.task_id])])
   const openOrganization = () => {
     choose([])

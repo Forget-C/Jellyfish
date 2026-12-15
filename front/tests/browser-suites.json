@@ -30,6 +30,7 @@
     "storyboard-batch-retry": { "file": "storyboardBatchRetry.browser.mjs", "ports": [4840, 8840], "timeoutMs": 180000 },
     "storyboard-capacity": { "file": "storyboardCapacity.browser.mjs", "ports": [4839, 8839], "timeoutMs": 180000 },
     "storyboard-chapter-clues": { "file": "storyboardChapterClues.browser.mjs", "ports": [4816, 8816], "timeoutMs": 180000 },
+    "storyboard-organization-recovery": { "file": "storyboardOrganizationRecovery.browser.mjs", "ports": [5626, 9626], "timeoutMs": 90000 },
     "storyboard-recovery": { "file": "storyboardRecovery.browser.mjs", "ports": [5698, 9698], "timeoutMs": 90000 },
     "storyboard-model-lock": { "file": "storyboardModelLock.browser.mjs", "ports": [5606, 9606], "timeoutMs": 90000 },
     "storyboard-budget": { "file": "storyboardBudget.browser.mjs", "ports": [5682, 9682], "timeoutMs": 180000 },

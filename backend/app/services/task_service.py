@@ -172,6 +172,13 @@ class TaskService:
             )
         except ValueError as error:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
+        if source.target_type == 'storyboard_organization' and source.error_code == 'chapter_request_unknown':
+            # 只有显式重试才可继续未决请求。累计额度沿用，原任务的阶段回执不再计入新任务。
+            state = source.storyboard_interaction or {}
+            usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            used = state.get('used_seconds', 0)
+            child.storyboard_interaction = dict(organization=state.get('organization'), budget_usage=usage,
+                                                used_seconds=used, previous_task_seconds=used)
         return child, False
 
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
@@ -588,6 +595,8 @@ class TaskService:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
         save_usage(row)
+        if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
+            row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -609,7 +618,7 @@ class TaskService:
         task.result = {**task.result, 'application_error': reason}
         await self.db.flush()
 
-    async def record_chapter_request(self, budget, worker_id, pending):
+    async def record_chapter_request(self, budget, worker_id, pending, *, organization=None):
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
         row = await self._lock(budget.task_id)
         if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id or row.cancel_requested_at:
@@ -618,6 +627,8 @@ class TaskService:
         row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
+        if organization is not None:
+            row.storyboard_interaction.update(organization=organization, request_state='ready')
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
