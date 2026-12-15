@@ -77,6 +77,8 @@ try {
   await until(async () => !(await overview()).items.some(row => row.basis_changed))
   const after = await calls()
   assert.equal(after.note_objects.length, 2)
+  assert.equal(after.clue_calls.length, 2)
+  assert.deepEqual(after.clue_calls[1].chapter_scenes.map(item => item.scene_id), [scenes[0].id])
   assert.equal(after.group_designs?.length ?? 0, 0)
   assert.match(JSON.stringify(after.organization_calls[1]), /怪手是独立生物/)
   assert.doesNotMatch(JSON.stringify(after.organization_calls[1]), /冷色调|怪手属于异怪/)

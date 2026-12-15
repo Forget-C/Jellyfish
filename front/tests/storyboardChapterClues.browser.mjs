@@ -41,6 +41,24 @@ try {
   assert.match(clue_inputs.find(row => row.sequence_id === 'a').chapter_clues[0].summary, /举椅/)
   assert.equal(clue_inputs.find(row => row.sequence_id === 'c').chapter_clues.length, 0)
   assert.deepEqual((await send(path + query)).scenes.map(row => row.span), scenes.map(row => row.span))
+  const before = await calls()
+  await send(studio + '/chapters/clues', { source_explanations: [{
+    id: 'window', policy_version: 2, kind: 'explanation', source_version: createHash('sha256').update(raw).digest('hex'),
+    excerpt: texts[2], start: scenes[2].span.start, end: raw.length, text: '窗外仍然是同一台终端所在的工位',
+  }] }, 'PATCH')
+  await page.reload()
+  assert.deepEqual((await send(path + query)).explanation_update.scene_ids, ['c'])
+  await button('原文解释有更新').click()
+  await button('同步原文解释').click()
+  await button('原文解释有更新').waitFor({ state: 'hidden' })
+  await button('重新提取').waitFor()
+  assert.equal((await calls()).model_invocations, before.model_invocations)
+  await button('重新提取').click()
+  for (let i = 0; i < 80 && (await calls()).clue_inputs.length < 4; i++) await page.waitForTimeout(150)
+  const refreshed = await calls()
+  assert.match(refreshed.clue_inputs.at(-1).chapter_clues[0].summary, /举椅/)
+  assert.equal(refreshed.clue_calls.length, 2)
+  assert.deepEqual(refreshed.clue_calls[1].chapter_scenes.map(item => item.scene_id), ['c'])
 } finally {
   await cleanup()
 }

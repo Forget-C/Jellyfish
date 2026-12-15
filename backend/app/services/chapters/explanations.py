@@ -119,6 +119,23 @@ def scene_narrative(draft, scene):
     return text
 
 
+def invalidate_division_evidence(row, draft, **changes):
+    """解释变化仅使依赖它的本场判断待补查，逐字事实仍可复用。"""
+    proposed = draft.model_copy(update=changes)
+    contexts = dict(row.contexts or {})
+    for scene in draft.scenes:
+        context = draft.contexts.get(scene.id)
+        if not context or not (context.division_summary or context.division_clues):
+            continue
+        if identity_basis(object_explanations(draft, scene), object_notes(draft, scene)) != identity_basis(
+                object_explanations(proposed, scene), object_notes(proposed, scene)):
+            saved = dict(contexts[scene.id])
+            saved.pop('division_summary', None)
+            saved['division_clues'] = [item for item in saved.get('division_clues', []) if item['kind'] == 'fact']
+            contexts[scene.id] = saved
+    row.contexts = contexts
+
+
 def division_evidence(context, narrative, explanations, scene):
     """提取与整理共用仍有原文或有效解释支持的划分线索。"""
     clues_for_scene = []

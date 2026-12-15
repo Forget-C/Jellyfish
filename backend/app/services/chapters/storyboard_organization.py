@@ -76,9 +76,8 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     return row, result
 
 
-def scene_context(row):
+def draft_scene_context(draft):
     """每场原文和有效解释只传一份，不按对象重复。"""
-    draft = read_draft(row)
     saved = dict(draft.contexts)
     contexts = []
     for scene in draft.scenes:
@@ -375,8 +374,10 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     decisions = result.get('decisions', {})
     evidence = {key: value['evidence'][:500] for key, value in decisions.items()}
     reasons = {key: value['outcome'] for key, value in decisions.items()}
-    before = {item['scene']: item for item in context}
-    unchanged = {item['scene'] for item in scene_context(row) if before.get(item['scene']) == item}
+    # 补分析属于本次任务的冻结输入，草稿本身只保存划分时确认的线索。
+    before = {item['scene']: dict(item, clues=[clue for clue in item['clues'] if not clue['id'].startswith('supplement:')])
+              for item in context}
+    unchanged = {item['scene'] for item in draft_scene_context(read_draft(row)) if before.get(item['scene']) == item}
     basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
     assignments = result['assignments']
     draft = read_draft(row)
@@ -545,7 +546,7 @@ async def latest_report(db, row, items):
     report = OrganizationReport(id=task.id, finished=task.finished_at.isoformat() + 'Z', **data)
     latest = {item.candidate.id: item for item in items}
     previous = (task.result or {}).get('identity_basis', {})
-    current = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in scene_context(row)}
+    current = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in draft_scene_context(read_draft(row))}
     for entry in report.entries:
         item = latest.get(entry.id)
         if entry.reason == 'merged':
@@ -606,7 +607,7 @@ async def check_suggestions(db, row, draft, review, body):
     if body.keep_separate:
         state = dict(row.organization_state or {})
         separate = list(state.get('separate', []))
-        basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in scene_context(row)}
+        basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in draft_scene_context(read_draft(row))}
         scenes = {item.candidate.id: item.scene_id for item in review.items}
         for chain in _chains(report.entries):
             if chain[0].id not in changes:
