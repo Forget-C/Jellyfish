@@ -46,7 +46,7 @@ if os.getenv('CANVAS_TEST_SCALE'):
     from threading import Lock
     scale_lock = Lock()
     seen_queries = set()
-    control.update(sql_queries=0, repeated_reads=0, extraction_active=0, extraction_peak=0, repairs=0)
+    control.update(sql_queries=0, repeated_reads=0, extraction_active=0, extraction_peak=0, format_repairs=0)
 
     @event.listens_for(engine.sync_engine, 'before_cursor_execute')
     def count_queries(_conn, _cursor, statement, params, _context, _many):
@@ -182,7 +182,7 @@ class ControlledModel:
                 return SimpleNamespace(content=json.dumps({'shots': shots}, ensure_ascii=False))
         if os.getenv('CANVAS_TEST_SCALE'):
             with scale_lock:
-                control['repairs'] += int(len(messages) > 2)
+                control['format_repairs'] += int(len(messages) > 2 and messages[-1].type != 'tool')
             if 'existing_assets' in args:
                 with scale_lock:
                     control['extraction_active'] += 1
@@ -232,6 +232,10 @@ class ControlledModel:
                 control.setdefault('organization_evidence', []).append(json.loads(messages[-1].content))
             else:
                 control.setdefault('repairs', []).append(data)
+                if control.get('report_mode') == 'exhaust-tools':
+                    return AIMessage(content='', tool_calls=[
+                        dict(id=f'lookup-{i}', name='read_organization_scene', args={'scene': scene})
+                        for i, scene in enumerate(data['scenes'][:17])])
                 deadline = monotonic() + 45
                 while control.get('report_mode') == 'hold-repair' and monotonic() < deadline:
                     sleep(.03)
@@ -362,12 +366,20 @@ class ControlledModel:
                     links=[dict(left=rows[0]['id'], right=item['id'], basis='action',
                                 left_quote='负责调试设备', right_quote='不存在的动作' if item['scene'] == 'd' else '负责调试设备')
                            for item in rows[1:]])]}))
-            if control.get('report_mode') == 'pairs':
+            if control.get('report_mode') in ('pairs', 'more-pairs'):
                 groups = []
-                for evidence in ('左眉有疤', '手持金色奖杯'):
+                details = ['左眉有疤', '手持金色奖杯']
+                if control['report_mode'] == 'more-pairs':
+                    details.append('戴红帽手捧蓝花')
+                for evidence in details:
                     keys = [item['id'] for item in args['organization_members'] if evidence in item['excerpt']]
                     if len(keys) >= 2:
                         groups.append({'members': keys, 'evidence': evidence})
+                if os.getenv('CANVAS_TEST_SCALE'):
+                    linked = {key for group in groups for key in group['members']}
+                    return SimpleNamespace(content=json.dumps({'groups': groups, 'decisions': [
+                        dict(member=item['id'], outcome='independent', evidence='各有独立的旅客编号')
+                        for item in args['organization_members'] if item['id'] not in linked]}))
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'malformed' and len(messages) == 2:
                 return AIMessage(content='{"groups":42}')
@@ -384,6 +396,10 @@ class ControlledModel:
                     dict(member=rows[0]['id'], outcome='independent', evidence='北客只在此场出现'),
                     dict(member=rows[1]['id'], outcome='ambiguity', evidence='银章也可能是制服配饰'),
                 ]}))
+            if control.get('report_mode') == 'exhaust-tools':
+                return AIMessage(content=json.dumps({'groups': [], 'decisions': [
+                    dict(member=item['id'], outcome='independent', evidence='各有独立的旅客编号')
+                    for item in args['organization_members'][:-1]]}))
             if control.get('report_mode') in ('empty', 'timeout'):
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':
