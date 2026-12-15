@@ -2,7 +2,45 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export async function verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side }) {
+export function videoReceipts({ send, controls, runUrl, output, front, side, offset = 0 }) {
+  const image = name => 'data:image/png;base64,' + readFileSync(output + '/media/' + name + '.png', 'base64')
+  const images = { [front[1]]: image('asset'), [side[1]]: image('costume') }
+  assert.notEqual(images[front[1]], images[side[1]])
+  const history = new Map()
+  const submit = async (model, expected) => {
+    const index = offset + history.size
+    const checked = await send(runUrl('/precheck'), { card_id: model.id })
+    assert.ok(checked.can_run, JSON.stringify(checked.diagnostics))
+    const { subjects, frames, reference_images } = checked.input.video_media
+    assert.ok(!frames.first && !frames.last && !frames.keys.length && !reference_images?.length)
+    assert.equal((await send(controls)).media_calls.length, index)
+    assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), expected)
+    const result = await send(runUrl('/runs'), { preview_token: checked.preview_token, request_id: crypto.randomUUID() })
+    for (let i = 0; i < 100; i++) {
+      const run = (await send(runUrl('/runtime'))).runs.find(row => row.id === result.run_id)
+      if (run.lifecycle === 'finished') {
+        assert.equal(run.nodes[0].status, 'succeeded', JSON.stringify(run.nodes[0]).slice(-850))
+        assert.equal(run.nodes[0].card_id, model.id)
+        history.set(result.run_id, run.nodes[0].basis)
+        break
+      }
+      await delay(150)
+    }
+    assert.ok(history.has(result.run_id), 'video did not finish')
+    const { media_calls } = await send(controls)
+    assert.equal(media_calls.length, index + 1)
+    const { body } = media_calls[index]
+    const prompt = model.prompt.segments[0].text
+    assert.ok(body.prompt === prompt || body.prompt.startsWith(prompt + '\n'))
+    assert.ok(!body.images?.length && !body.reference_images?.length && !body.first_frame && !body.last_frame)
+    assert.deepEqual(body.subjects ?? [], subjects.map(({ name, media }) => ({
+      name, images: media.map(item => images[item.file_id]),
+    })))
+  }
+  return { submit, history }
+}
+
+export async function verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side, offset = 0 }) {
   const button = name => page.getByRole('button', { name, exact: true })
   const canvasUrl = studio + '/generation-canvases/' + canvasId + query
   const canvas = () => send(canvasUrl)
@@ -11,7 +49,7 @@ export async function verifyAppearanceVideo({ page, send, controls, studio, canv
   const objects = document.storyboard.objects.filter(obj => obj.story_name === '林渡')
   const card = (id, doc = document) => doc.cards.find(row => row.id === id)
 
-  assert.deepEqual((await send(controls)).media_calls, [])
+  assert.equal((await send(controls)).media_calls.length, offset)
   // 三张卡都可使用两种形象，分别验证显式改选、镜头关联和仅由提示词命中。
   const models = shots.map(shot => card(shot.segments[0].model_card_id))
   models.forEach((model, index) => {
@@ -32,36 +70,7 @@ export async function verifyAppearanceVideo({ page, send, controls, studio, canv
   await page.reload()
   await button('对象参考').waitFor()
   const runUrl = path => studio + '/generation-canvases/' + canvasId + path + query
-  const image = name => 'data:image/png;base64,' + readFileSync(output + '/media/' + name + '.png', 'base64')
-  const images = { [front[1]]: image('asset'), [side[1]]: image('costume') }
-  assert.notEqual(images[front[1]], images[side[1]])
-  const history = new Map()
-  const submit = async (model, expected) => {
-    const index = history.size
-    const checked = await send(runUrl('/precheck'), { card_id: model.id })
-    assert.ok(checked.can_run, JSON.stringify(checked.diagnostics))
-    const { subjects } = checked.input.video_media
-    assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), expected)
-    const result = await send(runUrl('/runs'), { preview_token: checked.preview_token, request_id: crypto.randomUUID() })
-    for (let i = 0; i < 100; i++) {
-      const run = (await send(runUrl('/runtime'))).runs.find(row => row.id === result.run_id)
-      if (run.lifecycle === 'finished') {
-        assert.equal(run.nodes[0].status, 'succeeded', JSON.stringify(run.nodes[0]).slice(-850))
-        assert.equal(run.nodes[0].card_id, model.id)
-        history.set(result.run_id, run.nodes[0].basis)
-        break
-      }
-      await delay(150)
-    }
-    assert.ok(history.has(result.run_id), 'video did not finish')
-    const { media_calls } = await send(controls)
-    assert.equal(media_calls.length, index + 1)
-    const { body } = media_calls[index]
-    assert.equal(body.prompt.split('\n')[0], model.prompt.segments[0].text)
-    assert.deepEqual(body.subjects, subjects.map(({ name, media }) => ({
-      name, images: media.map(item => images[item.file_id]),
-    })))
-  }
+  const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side, offset })
   await submit(models[0], [front[1]])
   await submit(models[1], [front[1]])
   await submit(models[2], [side[1]])
@@ -95,7 +104,7 @@ export async function verifyAppearanceVideo({ page, send, controls, studio, canv
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   await preview.getByText(/请.*选择.*林渡.*形象/).first().waitFor()
   await preview.getByRole('button', { name: '返回画布', exact: true }).click()
-  assert.equal((await send(controls)).media_calls.length, 3)
+  assert.equal((await send(controls)).media_calls.length, offset + 3)
   assert.deepEqual(card(ambiguous.id, (await canvas()).document).prompt, ambiguous.prompt)
   const junior = objects.find(obj => obj.appearance_name === '少年')
   const associations = page.getByRole('region', { name: '关联来源', exact: true })

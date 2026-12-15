@@ -1,3 +1,4 @@
+import { videoReceipts } from './storyboardAppearanceVideo.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -116,11 +117,16 @@ try {
   assert.match(items.find(row => row.candidate.name === '持炮队员').candidate.description, /处置队/)
   const automaticGroups = new Set(items.map(row => row.story_id || row.candidate.id)).size
   assert.equal(automaticGroups, 9)
+  const front = ['object-browser-character', 'object-browser-image']
+  const side = ['costume-character', 'costume-image']
   await send(cross, { revision: initial.revision, expected_impact: initial.object_impact,
-    decisions: Object.fromEntries(items.map(({ candidate, task_id, story_id }) => [candidate.id, {
-      task_id, story_id: story_id || candidate.id,
-      ...candidate.name === '林渡' && { asset_id: 'object-browser-character', image_file_id: 'object-browser-image', reference_changed: true },
-    }])) })
+    decisions: Object.fromEntries(items.map(({ candidate, task_id, story_id, scene_id }) => {
+      const [asset_id, image_file_id] = scene_id === initial.scenes[1].id ? side : front
+      return [candidate.id, {
+        task_id, story_id: story_id || candidate.id,
+        ...candidate.name === '林渡' && { asset_id, image_file_id, reference_changed: true },
+      }]
+    })) })
   await page.goto(configure.href)
   await button('查看场次 · 样本0').click()
   await button('生成本场分镜').click()
@@ -189,39 +195,14 @@ try {
   assert.equal(metrics.sizes.length, metrics.requests)
   writeFileSync(output + '/fresh-usage.json', JSON.stringify(metrics, null, 2))
   console.log('成员、自动归组、故事镜头、制作片段、文本请求', items.length, automaticGroups, shots.length, units.length, metrics.requests)
-  const image = 'data:image/png;base64,' + readFileSync(output + '/media/asset.png', 'base64')
-  const images = { 'object-browser-image': image }
-  const history = new Map()
-  const submit = async (model, expected) => {
-    const index = history.size
-    const checked = await send(runUrl('/precheck'), { card_id: model.id })
-    assert.ok(checked.can_run, JSON.stringify(checked.diagnostics))
-    const { subjects } = checked.input.video_media
-    assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), expected)
-    const result = await send(runUrl('/runs'), { preview_token: checked.preview_token, request_id: crypto.randomUUID() })
-    for (let i = 0; i < 100; i++) {
-      const run = (await send(runUrl('/runtime'))).runs.find(row => row.id === result.run_id)
-      if (run.lifecycle === 'finished') {
-        assert.equal(run.nodes[0].status, 'succeeded', JSON.stringify(run.nodes[0]).slice(-850))
-        assert.equal(run.nodes[0].card_id, model.id)
-        history.set(result.run_id, run.nodes[0].basis)
-        break
-      }
-      await delay(150)
+  const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
+  const expectedImages = [front, null, front, front, side, side, null, front, null, front, front, front, null, front, null]
+  for (const [i, shot] of shots.entries()) {
+    for (const segment of shot.segments) {
+      await submit(card(segment.model_card_id), expectedImages[i] ? [expectedImages[i][1]] : [])
     }
-    assert.ok(history.has(result.run_id), 'video did not finish')
-    const { media_calls } = await send(controls)
-    assert.equal(media_calls.length, index + 1)
-    const { body } = media_calls[index]
-    assert.ok(body.prompt.startsWith(model.prompt.segments[0].text))
-    assert.deepEqual(body.subjects, subjects.map(({ name, media }) => ({
-      name, images: media.map(item => images[item.file_id]),
-    })))
   }
-  for (const index of [0, 4]) {
-    const segment = document.storyboard.shots[index].segments[0]
-    await submit(document.cards.find(row => row.id === segment.model_card_id), ['object-browser-image'])
-  }
+  assert.equal(history.size, 16)
 } finally {
   await cleanup()
 }
