@@ -160,6 +160,42 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
           position: field || (typeof source.start === 'number' && typeof source.end === 'number' ? `正文 ${source.start + 1}–${source.end}` : undefined), issue, missing: !target }
       }),
     ]))
+    const fixed = document.fixed_source
+    const basis = fixed && byId.get(fixed.card_id)
+    if (fixed?.whole_chapter && basis && 'text' in basis && document.storyboard) {
+      const text = Array.from(basis.text ?? '')
+      const categories: Record<string, string> = {
+        production: uiText("制作说明"), background: uiText("背景设定"), shooting: uiText("拍摄要求"),
+        continuity: uiText("连续性说明"), cross_episode: uiText("跨集说明"), pending: uiText("待定事项"),
+      }
+      const usedBy = new Map((document.storyboard.effective_notes ?? []).map(row => [row.id, row.source_note_ids]))
+      for (const note of document.storyboard.source_notes ?? []) {
+        const { start, end } = note.span
+        const excerpt = text.slice(start, end).join('')
+        const reference = {
+          source: { card_id: fixed.card_id, start, end, excerpt, source_version: fixed.chapter_version },
+          label: (categories[note.category] ?? uiText("其他说明")) + ' · ' + (start + 1) + '–' + end + ' · ' + excerpt,
+        }
+        items[fixed.card_id] ??= []
+        items[fixed.card_id].push(reference)
+        for (const scene of document.storyboard.scenes ?? []) {
+          if ((start < scene.end && end > scene.start) || scene.shooting_notes?.some(row => usedBy.get(row.id)?.includes(note.id))) {
+            items[scene.card_id]?.push(reference)
+          }
+        }
+      }
+      for (const scene of document.storyboard.scenes ?? []) {
+        const rows = items[scene.card_id]
+        const source = rows?.[0]?.source
+        if (!source) continue
+        for (const note of scene.shooting_notes ?? []) rows.push({ source, label: uiText("拍摄解释") + ' · ' + note.text })
+        for (const note of scene.source_explanations ?? []) rows.push({ source, label: uiText("原文补充解释") + ' · ' + note.text })
+        for (const member of scene.grouping_sources ?? []) {
+          const reason = member.manual ? uiText("人工决定") : member.evidence || uiText("已有归属")
+          rows.push({ source, label: [uiText("归组依据"), member.name, member.story_name, reason, member.excerpt].filter(Boolean).join(' · ') })
+        }
+      }
+    }
     for (const card of document.cards || []) {
       if (!('frame_origin' in card) || !card.frame_origin) continue
       const origin = card.frame_origin

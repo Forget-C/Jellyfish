@@ -121,11 +121,18 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
 def append_notes(document, draft, tasks):
     """合并共享说明，以本次实际采用的解释身份和原文交集记录适用镜头。"""
     index = document.storyboard
+    index.source_notes = [item.model_dump(mode='json') for item in draft.source_notes]
+    index.effective_notes = [item.model_dump(mode='json') for item in draft.shooting_notes
+                             if item.choice in ('adopt', 'delegate')]
     by_note = {}
     for scene in index.scenes:
         if not scene.task_id:
             continue
-        for note in tasks[scene.task_id].input_snapshot['run_args'].get('shooting_notes', []):
+        snapshot = tasks[scene.task_id].input_snapshot
+        scene.shooting_notes = snapshot['run_args'].get('shooting_notes', [])
+        scene.source_explanations = snapshot['run_args'].get('source_explanations', [])
+        scene.grouping_sources = snapshot.get('grouping_sources', [])
+        for note in scene.shooting_notes:
             span = note.get('scope') or {'start': 0, 'end': len(draft.raw_text)}
             start, end = span['start'], span['end']
             if note['id'] not in by_note:

@@ -1,4 +1,7 @@
 {
+  "重试失败范围": "Retry failed items",
+  "整理失败，可重试": "Grouping failed, retry available",
+  "容量不足，未处理": "Capacity exceeded, not processed",
   "全章线索分析未完成 · 重试": "Chapter analysis incomplete · Retry",
   "分析章节线索": "Analyzing chapter clues",
   "已确认对象": "Confirmed objects",
@@ -5471,6 +5474,9 @@
   "解释范围需核对": "Review note scope",
   "原指定场次": "Previously selected scenes",
   "原排除场次": "Previously excluded scenes",
+  "归属依据有变化": "Grouping evidence changed",
+  "解释已更新，以下对象的归属与相关分镜需核对。可保留现状、手动调整或重新整理。": "Notes changed. Review these objects and their storyboards. Keep the current groups, adjust them manually or regroup.",
+  "已有归属": "Existing assignment",
   "范围变化": "Changed ranges",
   "可复用": "Reusable",
   "需重新核对": "Review again",

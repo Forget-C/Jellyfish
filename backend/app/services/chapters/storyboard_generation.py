@@ -584,6 +584,28 @@ async def save_temporary_edits(db: AsyncSession, project_id: str, chapter_id: st
     return saved
 
 
+async def _grouping_sources(db, draft, context):
+    """仅固定本次受理的归属与可核实的同一组证据，人工决定优先。"""
+    if not context.objects:
+        return []
+    report = await db.scalar(select(Task.result).where(
+        Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
+        Task.status == 'succeeded').order_by(Task.finished_at.desc(), Task.id.desc()).limit(1))
+    entries = {entry['id']: entry for entry in (report or {}).get('report', {}).get('entries', [])}
+    sources = []
+    for item in context.objects:
+        story = item.story_id or item.id
+        manual = bool(item.manual_scene_id or item.id in context.manual_memberships)
+        entry = entries.get(item.id, {})
+        evidence = ''
+        if not manual and entry.get('story') == story and entry.get('appearance') == item.appearance_id:
+            evidence = entry.get('evidence', '')
+        sources.append(dict(id=item.id, name=item.name, story_id=story, appearance_id=item.appearance_id,
+                            story_name=draft.story_names.get(story), manual=manual, evidence=evidence,
+                            excerpt=item.excerpt, span=item.span.model_dump() if item.span else None))
+    return sources
+
+
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
                        continuity: SceneContinuity | None = None, *, revision: dict | None = None,
                        authorization: dict | None = None) -> Task:
@@ -619,6 +641,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
         snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
+                  'grouping_sources': await _grouping_sources(db, draft, context),
                   'description_ids': [item['id'] for item in design['objects'] if 'description' in item],
                   'prepared_reference_ids': design.get('prepared_reference_ids'), 'predecessor_title': previous,
                   'storyboard_request': {'interactive': True},

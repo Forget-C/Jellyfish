@@ -714,6 +714,9 @@ class CanvasStoryboardScene(BaseModel):
     end: int = Field(gt=0)
     task_id: str | None
     shot_ids: list[str]
+    shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    grouping_sources: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity: SceneContinuity | None = None
 
 
@@ -726,6 +729,8 @@ class CanvasStoryboard(BaseModel):
     origins: dict[str, CanvasStoryboardOrigin]
     objects: list[CanvasStoryboardObject]
     shots: list[CanvasStoryboardShot]
+    source_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    effective_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     scenes: list[CanvasStoryboardScene] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity_check_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     visual_continuity: dict[str, CanvasVisualContinuity] = Field(default_factory=dict, exclude_if=lambda value: not value)

@@ -144,6 +144,8 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const [detailDirty, setDetailDirty] = useState(false)
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
+  const changedBasis = items.filter(item => item.basis_changed)
+  const organizeLabel = uiText(changedBasis.length ? "归属依据有变化" : "重新整理")
   const targets = items.filter(item => !item.read_only)
   const organizing = !!Object.keys(draft.organization_tasks ?? {}).length
   const baseline = JSON.stringify([review?.revision, targets.map(item => [item.candidate.id, item.task_id])])
@@ -1262,6 +1264,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     {organize && <Modal open title={uiText("重新整理")} okText={uiText("开始整理")} confirmLoading={saving}
       okButtonProps={{ disabled: disabled || organizing || !participants.length || organize.baseline !== baseline }}
       onCancel={() => setOrganize(undefined)} onOk={startOrganization}>
+      {!!changedBasis.length && <div style={{ maxHeight: '20dvh', overflowY: 'auto' }}>
+        <strong>{uiText("解释已更新，以下对象的归属与相关分镜需核对。可保留现状、手动调整或重新整理。")}</strong>
+        {changedBasis.map(row => <div key={id(row)}>{title(row)} · {name(row)}</div>)}
+      </div>}
       <Radio.Group value={organizationScope} onChange={event => { setScope(event.target.value); choose([]) }}>
         <Radio value="all" aria-label={uiText("全场对象")}>{uiText("全场对象")} · {targets.length}</Radio>
         <Radio value="filtered" disabled={!filtering}>{uiText("当前筛选")}</Radio>
@@ -1284,11 +1290,11 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </Modal>}
     {actions && createPortal(<>
       {!!items.length && !confirming && !adoptedChanges && (mobile ? <StoryboardMenu menu={{ items: [
-        { key: 'run', label: uiText("重新整理"), disabled: disabled || organizing || !targets.length,
+        { key: 'run', label: organizeLabel, disabled: disabled || organizing || !targets.length,
           onClick: openOrganization },
         { key: 'report', label: uiText("最近整理报告"), disabled: detailDirty || !review?.report, onClick: () => showReport(true) },
       ] }}><Button aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
-        <Button disabled={disabled || organizing || !targets.length} onClick={openOrganization}>{uiText("重新整理")}</Button>
+        <Button disabled={disabled || organizing || !targets.length} onClick={openOrganization}>{organizeLabel}</Button>
         {review?.report && <Button disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
       </>)}
       {lostMember && <Space size="small">

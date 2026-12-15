@@ -140,7 +140,11 @@ class TaskService:
         if source.target_type == 'storyboard_organization':
             snapshot.pop('await_extractions', None)
             snapshot.setdefault('organization_root', source.id)
-            snapshot.setdefault('organization_sources', source.result)
+            if failed := (source.result or {}).get('failed_batches'):
+                snapshot['retry_batches'] = failed
+                snapshot.setdefault('organization_sources', source.result['sources'])
+            else:
+                snapshot.setdefault('organization_sources', source.result)
         input_files = (await self.db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
                        .where(TaskInput.task_id == source.id))).all()
         try:
