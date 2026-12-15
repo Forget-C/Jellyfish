@@ -414,11 +414,13 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
+    import json
     from threading import Event
     from app import task_worker
 
     started, release, fail = Event(), Event(), Event()
     release.set()
+    appearances = []
 
     class ExternalModel(BaseChatModel):
         @property
@@ -432,6 +434,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 raise RuntimeError('本场重提失败')
             result = ('{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"},'
                       '{"name":"雨","kind":"prop","excerpt":"雨。","description":"落雨"}]}')
+            if appearances:
+                result = json.dumps({'objects': [
+                    {'kind': 'character', 'name': '小雨', 'excerpt': '小雨。', 'local_group': 'rain',
+                     'appearance_kind': 'age', 'appearance_name': label, 'description': label + '蓝衣'}
+                    for label in appearances]})
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
 
     monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
@@ -1128,6 +1135,76 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             else:
                 assert last['contexts'] == confirmed['contexts']
                 assert last['revision'] == confirmed['revision']
+
+            # 两形象共用同一段，逆序返回时不可互换编辑与参考，换主图后保留原引用并提示失效。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            (await client.post(path + '/editor', params=query, headers=new, json={'action': 'open'})).raise_for_status()
+            appearances.extend(['少年', '老年'])
+            initial_task = await extract(new)
+            start = await read()
+            young, older = (await group_review())['items']
+            key = young['candidate']['id']
+            older_id = older['candidate']['id']
+            assert key != older_id and young['story_id'] == older['story_id']
+            (await client.patch(image, json={'file_id': files[0]})).raise_for_status()
+            (await stage(new, start['revision'], initial_task, description='少年的衣着', reference_changed=True,
+                         asset_id=role, image_file_id=files[0])).raise_for_status()
+            start = await read()
+            (await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': start['revision'], 'decisions': {older_id: {'task_id': initial_task,
+                    'story_id': older['story_id']}}})).raise_for_status()
+            start = await read()
+            appearances.reverse()
+            release.clear()
+            started.clear()
+            accepted = await client.post(path + '/objects', headers=new, params={
+                **query, 'scene_id': 'a', 'request_id': str(uuid4()), 'discard_candidate_revision': start['revision']})
+            task_id = accepted.raise_for_status().json()['data']['task_id']
+            await worker.tick()
+            assert await asyncio.to_thread(started.wait, 5)
+            changed, rejected = await asyncio.gather(
+                client.patch(image, json={'file_id': files[1]}),
+                stage(new, start['revision'], initial_task, description='重提期间的旧输入'))
+            changed.raise_for_status()
+            assert rejected.status_code == 409
+            release.set()
+            for _ in range(100):
+                await worker.tick()
+                current = await read()
+                if current['object_task_statuses']['a'] == 'succeeded':
+                    break
+                await asyncio.sleep(.05)
+            assert current['contexts'] == start['contexts']
+            assert current['candidate_edits']['a']['task_id'] == task_id
+            items = {item['candidate']['id']: item for item in (await group_review())['items']}
+            assert set(items) == {key, older_id}
+            assert items[older_id]['adopted'] and not items[key]['adopted']
+            assert items[key]['candidate']['description'] == '少年的衣着'
+            assert items[key]['extracted_candidate']['description'] == '少年蓝衣'
+            assert items[key]['reason_code'] == 'image_changed'
+            assert items[key]['image_file_id'] == files[0]
+
+            # 选段内前后各只有同一成员时，模型改判形象仍需核对，不能生成第二个成员。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            (await client.post(path + '/editor', params=query, headers=new, json={'action': 'open'})).raise_for_status()
+            appearances[:] = ['少年']
+            first_task = await extract(new)
+            before = await read()
+            young, = (await group_review())['items']
+            key = young['candidate']['id']
+            (await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': before['revision'], 'decisions': {key: {'task_id': first_task,
+                    'story_id': young['story_id']}}})).raise_for_status()
+            before = await read()
+            appearances[:] = ['老年']
+            await extract(new)
+            updated, = (await group_review())['items']
+            assert updated['candidate']['id'] == key and updated['reason_code'] == 'updated'
+            assert updated['appearance_id'] == young['appearance_id']
+            assert updated['extracted_appearance_id'] != young['appearance_id']
+            assert (await read())['contexts'] == before['contexts']
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

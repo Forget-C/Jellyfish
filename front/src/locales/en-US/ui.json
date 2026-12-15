@@ -5481,6 +5481,7 @@
   "变更场次的旧成果仅供对照。确认后不会自动重跑。": "Previous results for changed scenes will remain available for comparison only. Confirming will not start regeneration.",
   "更多 · {{name}}": "More · {{name}}",
   "将删除「{{name}}」及其运行记录，此操作不可撤销。": "“{{name}}” and its run history will be deleted. This cannot be undone.",
+  "新形象": "New appearance",
   "新名称": "New name",
   "分镜配置": "Storyboard setup",
   "分镜生成": "Storyboard generation",

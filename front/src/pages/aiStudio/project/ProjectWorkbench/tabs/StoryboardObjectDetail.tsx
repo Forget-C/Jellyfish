@@ -160,6 +160,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const appearance = candidateText ? candidateText.initial : choice
   const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
   const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
+  const extractedAppearance = review?.extracted_appearance_id === 'default' ? uiText("默认形象")
+    : review?.extracted_appearance_id && options[review.extracted_appearance_id]?.name
   const [localProfile, setLocalProfile] = useState<string>()
   const originalProfile = options[appearanceId]?.description ?? ''
   const sameProfile = (edit: SharedAppearanceEdit) => edit.story_id === story && edit.appearance_id === appearanceId
@@ -370,6 +372,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     </Space>
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
     {review?.extracted_candidate && !previous && <>
+      {extractedAppearance && review.extracted_appearance_id !== appearanceId && <p>{uiText("新形象")} · {extractedAppearance}</p>}
       {review.extracted_candidate.name !== name && <p>{uiText("新名称")} · {review.extracted_candidate.name}</p>}
       {review.extracted_candidate.description !== description &&
         <p>{uiText("新描述")} · {review.extracted_candidate.description}</p>}

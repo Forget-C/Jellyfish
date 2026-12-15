@@ -656,8 +656,9 @@ class TaskWorker:
 
             deliver = None
             if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
-                from app.services.directing.scene_objects import storyboard_extraction
+                from app.services.directing.scene_objects import match_reextraction, storyboard_extraction
                 result = storyboard_extraction(generated, task.input_snapshot["agent_input"])
+                match_reextraction(result, task.input_snapshot.get("prior_members", []))
             elif task.kind == "directing_object_extract":
                 from app.services.directing.scene_objects import SceneObjectService
 
