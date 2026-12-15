@@ -97,6 +97,7 @@ class ControlledModel:
     def invoke(self, messages):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
+        control['model_invocations'] = control.get('model_invocations', 0) + 1
         if response := video_prompt_response(messages):
             unit = json.loads(messages[1].content)['prompt_unit']
             intent = unit.get('shot_intent', {})
@@ -125,7 +126,7 @@ class ControlledModel:
                 return SimpleNamespace(content='{"groups":[]}')
             incremental = any(obj['name'] == '小林' for obj in args['organization_members'])
             pair = ('林医生', '小林' if incremental else '林渡')
-            people = [obj for obj in args['organization_members'] if obj['name'] in pair]
+            people = [obj for obj in args['organization_members'] if obj['name'] in pair and obj.get('label') != '老年']
             assert len(people) == (2 if incremental else 3)
             return SimpleNamespace(content=json.dumps({'groups': [{
                 'members': [item['id'] for item in people], 'formal_name': '林渡',
