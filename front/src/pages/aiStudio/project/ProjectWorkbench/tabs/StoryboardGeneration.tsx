@@ -1,3 +1,4 @@
+import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { StoryboardReading } from '../../../directing/StoryboardReading'
@@ -530,12 +531,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     adding: true, saved: false, trigger,
     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
   })
-  const removeObject = async (scene: DraftScene, id: string, name: string) => {
-    if (!await confirmImpact([scene.id], undefined, uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
-      undefined, { title: uiText("移除对象 · {{name}}", { name }), okText: uiText("确认移除") })) return
-    await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
-      scope: 'remove_object', revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, object_id: id,
-    } }))
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const removeObject = async (item: CrossSceneItem) => {
+    const submit = await confirmDeletion(item)
+    if (submit) await update(submit)
   }
   const clearReferences = async (scene: DraftScene, action: 'discard' | 'skip', task?: string) => {
     const count = action === 'skip' ? draft.contexts?.[scene.id]?.objects?.length ?? 0 : 0
@@ -871,7 +870,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 skip={progress ? undefined : () => void clearReferences(scene, 'skip')}
                 adopt={progress ? undefined : (rows, batch) => adopt(scene, rows, batch)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
-                remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
+                remove={progress ? undefined : removeObject}
                 tools={(compactObjects, candidateTask) => <>
                   {!progress && organization}
                   {!progress && (taskId && extracting ? <StoryboardMenu menu={{ items: [

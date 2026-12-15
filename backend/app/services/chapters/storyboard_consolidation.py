@@ -1,4 +1,4 @@
-"""只依据任务中已确认的故事身份整合，未确认的对象各自独立。"""
+"""按有效任务的故事身份与具体形象整合，沿用草稿中最新的显示名称。"""
 from uuid import uuid4
 
 from app.schemas.generation_canvas import (
@@ -26,25 +26,42 @@ def _rebind(document, cards, identities):
             use.object_id = identities.get(use.object_id, use.object_id)
 
 
-def _local_description(document, scene, description, shared_id):
-    """保留限定本场的状态及其镜头范围，不新建第二张共享人物卡。"""
+def _local_description(document, entries, shared_id):
+    """正文完全相同的本场说明只保留一张，合并其来源与适用范围。"""
     index = document.storyboard
+    first, description = entries[0]
     note = TextContentCard(id=uuid4().hex, text=description.text)
     document.cards.append(note)
-    document.display_titles[f'card:{note.id}'] = f'{scene.title} · {description.name}'
-    shots = [shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
-             and description.object_id in shot.object_ids]
+    document.display_titles[f'card:{note.id}'] = '、'.join(f'{scene.title} · {card.name}' for scene, card in entries)
+    origins = [index.origins[card.id] for _, card in entries]
+    shots = [shot.shot_id for scene, card in entries for shot in index.shots
+             if shot.shot_id in scene.shot_ids and card.object_id in shot.object_ids]
     index.origins[note.id] = CanvasStoryboardOrigin(
-        semantic_key=f'scene-object:{scene.scene_id}:{shared_id}', sources=list(index.origins[description.id].sources),
-        manual_scene_ids=list(index.origins[description.id].manual_scene_ids),
+        semantic_key=f'scene-object:{first.scene_id}:{shared_id}', sources=[source for origin in origins for source in origin.sources],
+        manual_scene_ids=[key for origin in origins for key in origin.manual_scene_ids],
         applicability=CanvasStoryboardApplicability(fields=['text'], shot_ids=shots, phase='all', occurrence_ids=[]))
 
 
-def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
+def _describe(document, entries, shared, title, appearance):
+    """只使用显式共享外观或完全相同的正文，不按词句猜测共性。"""
+    local = {}
+    for scene, card in entries:
+        if card.text != appearance:
+            local.setdefault(card.text, []).append((scene, card))
+    if not appearance and len(local) == 1 and (len(entries) > 1 or shared.name == title):
+        shared.name = title
+        return
+    for group in local.values():
+        _local_description(document, group, shared.object_id)
+    shared.name = title
+    shared.text = appearance or title
+
+
+def consolidate(document: CanvasDocument, tasks, draft):
     """先确定共享描述，按场次保留不同参考，再一起改写边与引用。"""
     index = document.storyboard
     cards = {card.id: card for card in document.cards}
-    confirmed = {(scene.task_id, obj['id']): obj.get('story_id') or obj['id']
+    confirmed = {(scene.task_id, obj['id']): obj
                  for scene in index.scenes if scene.task_id
                  for obj in (tasks[scene.task_id].input_snapshot.get('scene_context') or {}).get('objects', [])}
     canonical, identities, redirects = {}, {}, {}
@@ -62,20 +79,26 @@ def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
             scene = next(scene for scene in index.scenes if scene.scene_id == origin.manual_scene_ids[0])
         else:
             scene = next(scene for scene in index.scenes if scene.start <= origin.sources[0].start < scene.end)
-        story = confirmed.get((scene.task_id, item.object_id))
-        shared = canonical.setdefault((description.type, story), item) if story else item
+        member = confirmed[scene.task_id, item.object_id]
+        story = member.get('story_id') or member['id']
+        appearance = member.get('appearance_id') or 'default'
+        shared = canonical.setdefault((description.type, story, appearance), item)
+        shared.scene_names[scene.scene_id] = description.name
         descriptions.setdefault(shared.description_card_id, []).append((scene, description))
         purpose = (shared.object_id, reference.type, reference.angle, file.file_id if file else None)
         target = references.setdefault(purpose, reference)
         if shared is item:
             # 先保留本场称呼用于出处说明，统一名称只在最终交付时写入卡片。
-            name = story_names.get(story, description.name)
+            profile = draft.appearances.get(story, {}).get(appearance, {})
+            name = draft.story_names.get(story, description.name)
+            shared.story_id, shared.story_name = story, name
+            shared.appearance_id, shared.appearance_name = appearance, profile.get('name')
             title, count = name, 1
             while (description.type, title) in names:
                 count += 1
                 title = f'{name[:244]}（{count}）'
             names.add((description.type, title))
-            titles[key] = (name, title)
+            titles[key] = (title, profile.get('description', ''))
             reference.name = title
             kept.append(item)
             continue
@@ -92,15 +115,8 @@ def consolidate(document: CanvasDocument, tasks, story_names: dict[str, str]):
             for shot in index.shots:
                 if shot.shot_id in scene.shot_ids and item.object_id in shot.object_ids:
                     shot.reference_overrides[shared.object_id] = target.id
-    # 仅将一致的正文作为共享描述。不同的状态（包括首场）按原文和镜头范围保留。
     for key, entries in descriptions.items():
-        shared = cards[key]
-        name, title = titles[key]
-        if name != shared.name or len({(card.name, card.text) for _, card in entries}) > 1:
-            for scene, description in entries:
-                _local_description(document, scene, description, shared.object_id)
-            shared.text = title
-        shared.name = title
+        _describe(document, entries, cards[key], *titles[key])
     index.objects = kept
     for source, target in redirects.items():
         previous = index.origins.pop(source)

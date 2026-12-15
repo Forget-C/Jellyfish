@@ -146,6 +146,16 @@ try {
   await description.fill('蓝衣')
   assert.ok(await save.isDisabled())
   assert.deepEqual((await read()).waiting_scene_ids, ['1'])
+  await button('返回对象列表').click()
+  await button('更多操作：林渡').click()
+  await page.getByRole('menuitem', { name: '删除对象' }).click()
+  const deletion = page.getByRole('dialog', { name: /删除对象 · 甲场 · 林渡/ })
+  for (const text of ['直接影响 · 甲场', '依赖后场 · 乙场', '撤销等待授权 · 乙场', '保留成果 · 丙场']) {
+    await deletion.getByText(text).waitFor()
+  }
+  await deletion.getByRole('button', { name: /取.*消/ }).click()
+  assert.deepEqual((await read()).waiting_scene_ids, ['1'])
+  await button('查看林渡详情').click()
   await description.fill('黑衣')
   await save.click()
   await modal.getByRole('button', { name: '确认改稿' }).click()

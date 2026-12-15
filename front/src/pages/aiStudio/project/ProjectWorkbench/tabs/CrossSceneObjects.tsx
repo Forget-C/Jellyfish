@@ -1,3 +1,4 @@
+import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { useObjectSummary } from './objectSummary'
 import { objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
@@ -7,7 +8,7 @@ import { useCandidateText } from './useCandidateText'
 import { updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
-import { confirmCandidates, confirmationRange, type ConfirmationScope, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { confirmCandidates, confirmationRange, type ConfirmationScope, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
 import { ObjectResourceControls, objectKinds, ScopeReview } from '../../../directing/StoryboardObjectCards'
@@ -428,35 +429,16 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   </Button>
   const moving = (item: CrossSceneItem) => adjusted.some(row =>
     row === item || story(row) === story(item) || row.story_id === story(item))
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
   const discard = async (item: CrossSceneItem) => {
     if (disabled || item.read_only || moving(item)) return
-    const remove = inUse(item)
     const key = id(item)
-    const staged = candidateChanged(draft.candidate_edits?.[item.scene_id]?.items[key])
-    const loss = previous(item) ? uiText("本次更新将一并移除，保留其他候选和项目资源。")
-      : remove ? uiText("只移除本场对象及其关联，保留项目资源与待核对候选。")
-      : uiText(staged ? "仅放弃此候选及其暂存修改，保留其他成员。" : "仅放弃此候选，保留其他成员和项目资源。")
-    const warning = modified.includes(item) ? loss + ' ' + uiText("此对象的未保存修改也将丢弃。") : loss
-    const confirmed = await confirmImpact(remove ? [item.scene_id] : [], undefined, warning, undefined, {
-      title: remove ? uiText("移除对象 · {{name}}", { name: name(item) }) : uiText("放弃候选") + ' · ' + name(item),
-      okText: uiText(remove ? "确认移除" : "确认放弃"),
-    })
-    if (!confirmed) return
+    const submit = await confirmDeletion(item, modified.includes(item) || shared.some(edit => edit.member_id === key))
+    if (!submit) return
     setSaving(true)
     setError('')
     try {
-      const submit = () => StudioChaptersService.saveStoryboardContext({
-        projectId, chapterId, draftId, xStoryboardWindow,
-        requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: item.scene_id, object_id: key,
-          ...(remove ? { scope: 'remove_object' as const, object_task: item.task_id } : { scope: 'object' as const,
-            object_task: item.task_id, object_action: 'discard' as const, choices: { [key]: null } }) },
-      })
-      const { data } = await submit().catch(async cause => {
-        if (cause instanceof ApiError && cause.status < 500) throw cause
-        const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
-        if (latest?.revision !== draft.revision + 1) throw cause
-        return submit()
-      })
+      const { data } = await submit()
       if (data) {
         const remaining = <T,>(values: Record<string, T>) => {
           const next = { ...values }
@@ -465,6 +447,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         }
         setFormal(remaining)
         setAssets(remaining)
+        setShared(values => values.filter(edit => edit.member_id !== key))
         if (opened && id(opened) === key) setDetail(undefined)
         onUpdate(data)
       }
@@ -975,7 +958,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         ? { key: 'merge', label: uiText("合并到其他对象"), onClick: () => setMerge({ source: current.key }) } : null,
       canSplit && !splitting ? { key: 'move', label: uiText("移出此组"), disabled: disabled || detail.read_only,
         onClick: () => void adjust([detail]) } : null,
-      { key: 'discard', label: uiText(inUse(detail) ? "移除对象" : "放弃候选"), danger: true,
+      { key: 'discard', label: uiText("删除对象"), danger: true,
         disabled: disabled || detail.read_only || !!splitting || moving(detail), onClick: () => void discard(detail) },
     ] }}>
       <Button type="text" className="storyboard-identity-action" aria-label={single ? uiText("分组操作") : uiText("{{name}}的更多操作", { name: name(detail) })}

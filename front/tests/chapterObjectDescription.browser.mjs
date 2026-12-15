@@ -325,7 +325,7 @@ try {
     await entry.or(button('乙组 · 小张的更多操作')).waitFor()
     if (await entry.isVisible()) await entry.click()
     await button('乙组 · 小张的更多操作').click({ timeout: 3500 })
-    await page.getByRole('menuitem', { name: '移除对象' }).click()
+    await page.getByRole('menuitem', { name: '删除对象' }).click()
     await page.getByText('本次更新将一并移除，保留其他候选和项目资源。').waitFor()
   }
   await removeUpdate()
@@ -338,7 +338,7 @@ try {
     assert.ok(result.ok())
     await route.abort()
   }, { times: 1 })
-  await button('确认移除').click()
+  await button('确认删除').click()
   await button('已确认 1/2').waitFor()
   await page.reload()
   await button('已确认 1/2').waitFor()

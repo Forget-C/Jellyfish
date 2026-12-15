@@ -643,6 +643,17 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert skipped['object_review_states']['a'] == 'reviewed'
             assert not (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']['candidates']
 
+            # 旧批次明确跳过后，重提再逐个删除不能替本轮做出跳过决定。
+            rediscovered = await extract(new)
+            recovered = (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']
+            assert len(recovered['candidates']) == 2
+            for member in recovered['candidates']:
+                (await client.put(path + '/context', params=query, headers=new, json={
+                    'revision': (await read())['revision'], 'scene_id': 'a', 'scope': 'object',
+                    'object_action': 'discard', 'object_task': rediscovered, 'object_id': member['id'],
+                    'choices': {member['id']: None}})).raise_for_status()
+            assert not (await read())['contexts']['a']['skipped_objects']
+
             # 同名整组来自独立提取批次。换批或移组后不得只写入范围中仍有效的那一场。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()
