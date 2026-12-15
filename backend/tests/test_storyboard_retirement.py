@@ -15,8 +15,8 @@ from app.models.directing import StoryboardDraft
 from tests.services.test_task_mysql import isolated_database_url
 
 
-def inspect_copy(url):
-    result = subprocess.run([sys.executable, '-m', 'app.scripts.storyboard_retirement'],
+def inspect_copy(url, *options):
+    result = subprocess.run([sys.executable, '-m', 'app.scripts.storyboard_retirement', *options],
                             env={**os.environ, 'JELLYFISH_STORYBOARD_COPY_URL': url},
                             capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -124,5 +124,85 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
         assert set(report['protected_files'][file_id]['canvases']) == {experiment, official, creating}
         assert set(report['candidates']['creating_canvases']) & {experiment, official, creating} == {creating}
         assert not {experiment, official} & set(report['candidates']['drafts'])
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_retired_tasks_cannot_restart_replay_or_publish(copy_url):
+    from fastapi import HTTPException
+    from app.services.task_service import TaskService
+
+    engine = create_async_engine(copy_url)
+    sessions = async_sessionmaker(engine)
+    old, queued, active, unknown, current, other, sent = (uuid4().hex for _ in range(7))
+    try:
+        async with sessions.begin() as db:
+            db.add(Task(id=old, kind='directing_storyboard', target_type='storyboard_draft', status='running',
+                        worker_instance_id='old', stage='awaiting_storyboard_answer',
+                        storyboard_interaction={'pending': {'id': 'question'}, 'resume': {'step': 1}}))
+            db.add(Task(id=queued, kind='directing_object_extract', target_type='storyboard_objects'))
+            db.add(Task(id=active, kind='directing_chapter_clues', target_type='storyboard_clues', status='running'))
+            db.add(Task(id=unknown, kind='directing_note_extract', target_type='storyboard_note_extraction',
+                        status='failed', storyboard_interaction={'request_state': 'pending'}))
+            db.add(Task(id=sent, kind='directing_object_organize', target_type='storyboard_organization',
+                        status='failed', stage='submission_unknown'))
+            db.add(Task(id=current, kind='directing_divide', target_type='storyboard_division',
+                        input_snapshot={'model_execution_basis': dict(model_id='m', model_name='m', provider_key='p',
+                                                                      provider_id='p', base_url=None, model_params={})}))
+            db.add(Task(id=other, kind='directing_divide', target_type='chapter', status='failed'))
+        blocked = inspect_copy(copy_url, '--retire-tasks', old, queued, active, unknown, current, other, sent)
+        assert set(blocked['blocked']) == {active, unknown, current, other, sent}
+        assert {old, queued} <= inspect_copy(copy_url)['tasks'].keys()
+        result = inspect_copy(copy_url, '--retire-tasks', old, queued)
+        assert set(result['retired']) == {old, queued}
+        async with sessions.begin() as db:
+            service = TaskService(db)
+            assert not await service.claim(queued, worker_id='new')
+            assert not await service.requeue_storyboard(old, worker_id='old')
+            assert await service.finish(old, result={'late': True}) is None
+            with pytest.raises(HTTPException) as failure:
+                await service.retry(old, request_id='again', reject_active=False)
+            assert failure.value.status_code == 404
+            assert await service.claim(current, worker_id='new')
+        assert not {old, queued} & inspect_copy(copy_url)['tasks'].keys()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
+    engine = create_async_engine(copy_url)
+    project, chapter, draft, task, live = (uuid4().hex for _ in range(5))
+    basis = dict(model_id='m', model_name='m', provider_key='p', provider_id='p', base_url=None, model_params={})
+    current = dict(basis={}, shooting_notes=[], source_explanations=[], model_execution_basis=basis)
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Project(id=project, name='合成副本', style='other'))
+            await db.flush()
+            db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
+            await db.flush()
+            db.add(StoryboardDraft(id=draft, chapter_id=chapter, name='旧等待', revision=1, raw_text='正文',
+                                   stage='configure', scenes=[], task_ids={'a': task, 'b': live},
+                                   waiting_authorizations={'c': {'basis': {}}, 'd': current}))
+            db.add(Task(id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
+                        status='failed', storyboard_interaction={'repair': {'scope': 'a'}}))
+            db.add(Task(id=live, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
+                        status='succeeded', input_snapshot={'model_execution_basis': basis}))
+        assert task in inspect_copy(copy_url, '--retire-tasks', task)['blocked']
+        rejected = inspect_copy(copy_url, '--retire-tasks', task, live, '--retire-waiting', draft)
+        assert live in rejected['blocked']
+        assert inspect_copy(copy_url)['drafts'][draft]['legacy_waits'] == ['c']
+        result = inspect_copy(copy_url, '--retire-tasks', task, '--retire-waiting', draft)
+        assert result['retired'] == [task]
+        assert result['revoked'] == {draft: ['c']}
+        report = inspect_copy(copy_url)
+        assert report['drafts'][draft]['blockers'] == ['waiting_authorization']
+        assert report['drafts'][draft]['legacy_waits'] == []
+        assert report['tasks'][live]['draft_references'] == [draft]
+        assert task not in report['tasks']
+        assert inspect_copy(copy_url, '--retire-waiting', draft)['revoked'] == {}
     finally:
         await engine.dispose()
