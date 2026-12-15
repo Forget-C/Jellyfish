@@ -9,7 +9,9 @@ export type CandidateRevision = {
     revision: number;
     task_id: string;
     number?: number;
-    action: 'describe' | 'split' | 'merge' | 'reorder' | 'scene' | 'restore' | 'appearance';
+    action: 'describe' | 'split' | 'merge' | 'reorder' | 'scene' | 'restore' | 'appearance' | 'backfill';
+    missed_id?: (string | null);
+    backfill_choice?: ('confirm' | 'reject' | 'repair' | null);
     shot_id?: (string | null);
     source_object_id?: (string | null);
     target_object_id?: (string | null);

@@ -151,13 +151,24 @@ try {
   assert.deepEqual((await (await page.request.get(verify)).json()).data, [])
   const result = await page.request.post(verify, { data: { capability: 'tool_calling' } })
   assert.equal((await result.json()).data.reason, 'tool_result_not_used')
+  // 数据库时间戳按秒存储，将明确失败和后续临时失败分开。
+  await page.waitForTimeout(1100)
+  // 临时失败即使占满历史列表，也不得冲掉明确不支持的结论。
+  await page.request.post(controls, { data: { probe_unavailable: true } })
+  for (let index = 0; index < 50; index++) {
+    const temporary = await page.request.post(verify, { data: { capability: 'tool_calling' } })
+    assert.equal((await temporary.json()).data.reason, 'request_failed')
+  }
+  const history = (await (await page.request.get(verify)).json()).data
+  assert.equal(history.length, 50)
+  assert.ok(history.every(record => record.reason === 'request_failed'))
   const refused = await submitDivision()
   assert.equal(refused.status(), 400, await refused.text())
   assert.match(await refused.text(), /未通过工具调用/)
   await page.reload()
   await page.getByText(/未通过工具调用/).waitFor()
   assert.ok(await button('批量提取对象').isDisabled())
-  assert.equal((await (await page.request.get(controls)).json()).tool_probes, 2)
+  assert.equal((await (await page.request.get(controls)).json()).tool_probes, 52)
   const current = await read()
   assert.deepEqual(current.source_notes, initial.source_notes)
   assert.deepEqual(current.scenes, initial.scenes)

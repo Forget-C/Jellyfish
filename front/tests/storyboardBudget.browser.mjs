@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const switchModel = process.env.CANVAS_TEST_MODEL_CHANGE === '1'
 const timeout = process.env.CANVAS_TEST_BUDGET_TIMEOUT === '1'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-budget-', port: timeout ? 5682 : 5782, apiPort: timeout ? 9682 : 9782,
@@ -20,7 +21,7 @@ try {
   }))
   const texts = ['甲组。', '乙组。'].map(prefix => prefix + props.map(prop => prop.excerpt).join(''))
   const setup = await page.request.post(api + '/test/runtime-controls', { data: {
-    inspect_budget: true, report_mode: timeout ? 'timeout' : 'empty', organization_sources: Object.fromEntries(texts.map(text => [text, props])),
+    inspect_budget: true, report_mode: timeout || switchModel ? 'timeout' : 'empty', organization_sources: Object.fromEntries(texts.map(text => [text, props])),
   } })
   assert.ok(setup.ok())
   const raw = texts.join('')
@@ -150,7 +151,25 @@ try {
     await dialog.getByText(/用量不可得/).first().waitFor()
     assert.equal((await calls()).model_invocations, failed.plan.requests)
   }
-  await (timeout ? checkTimeout() : checkLimits())
+  if (switchModel) {
+    const provider = api + '/api/v1/llm/providers/canvas-runtime-provider'
+    for (let i = 0; i < 100 && (await calls()).organization_calls?.length !== 2; i++) await page.waitForTimeout(100)
+    assert.equal((await calls()).organization_calls.length, 2)
+    await send(provider, { base_url: 'https://alternate.invalid/v1' }, 'PATCH')
+    await page.request.post(api + '/test/runtime-controls', { data: { report_mode: 'empty' } })
+    await button('重试失败范围').waitFor()
+    const task = Object.keys((await send(path + query)).organization_tasks)[0]
+    const receipt = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(receipt.result.completed_batches, 2)
+    assert.equal(receipt.result.failed_batches.length, 64)
+    assert.equal(receipt.usage.stages.initial.requests, 2)
+    await button('重试失败范围').click()
+    await button('确认更换模型').click()
+    await details.waitFor()
+    const batches = (await calls()).organization_calls
+    assert.equal(batches.length, 14)
+    assert.notDeepEqual(batches[0], batches[2])
+  } else await (timeout ? checkTimeout() : checkLimits())
 } finally {
   await cleanup()
 }

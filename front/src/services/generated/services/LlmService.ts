@@ -500,14 +500,19 @@ export class LlmService {
      */
     public static getModelCapabilityVerificationsApiV1LlmModelsModelIdCapabilityVerificationsGet({
         modelId,
+        currentToolOnly = false,
     }: {
         modelId: string,
+        currentToolOnly?: boolean,
     }): CancelablePromise<ApiResponse_list_ModelCapabilityVerificationRead__> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/llm/models/{model_id}/capability-verifications',
             path: {
                 'model_id': modelId,
+            },
+            query: {
+                'current_tool_only': currentToolOnly,
             },
             errors: {
                 422: `Validation Error`,

@@ -79,7 +79,7 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
+from app.services.llm.task_execution import ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -345,6 +345,11 @@ class TaskWorker:
                             async with self.sessions.begin() as db:
                                 await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
 
+                        async def verify():
+                            async with self.sessions() as db:
+                                await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
+
+                        budget.verify = verify
                         budget.persist = persist
                         token = active_budget.set(budget)
                         if task.kind == 'directing_object_organize':
@@ -409,6 +414,8 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except ChapterModelChanged as error:
+            await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
             await self._stop_chapter_budget(task_id, str(error))
         except TimeoutError:
@@ -601,7 +608,8 @@ class TaskWorker:
                     agent_input = {**agent_input, 'chapter_clues': clues}
             if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
-                cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+                cfg = (await resolve_chapter_model(db, basis) if budget else
+                       await resolve_task_model_execution(db, basis, ModelCategoryKey.text))
                 params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
                 if production := task.input_snapshot.get('production_execution_basis'):
                     await resolve_task_model_execution(
@@ -808,7 +816,14 @@ class TaskWorker:
                 async with self.sessions() as db:
                     await TaskService(db).report_progress(task.id, progress=None, stage='assembling_storyboard')
                     await db.commit()
-            if harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
+            # 补漏只替换对象引用。沿用原制作计划，按输入指纹复用未受影响的片段提示词。
+            backfill = task.input_snapshot.get('chapter_backfill')
+            if backfill:
+                async with self.sessions() as db:
+                    saved = (await db.get(Task, task.input_snapshot['chapter_revision_from'])).result
+                if saved.get('review_production'):
+                    generated.attach_production(StoryboardOrganization.model_validate({'shots': saved['review_production']}))
+            elif harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
                 async with self.sessions() as db:
                     latest = (await db.get(Task, task.id)).result or {}
                     if not await self._save_storyboard_checkpoint(db, task, {**latest, **self._storyboard_draft_data(generated)},
@@ -819,7 +834,7 @@ class TaskWorker:
                                                    execute=plan_storyboard_production)
             async with self.sessions() as db:
                 checkpoint = await self._prepare_storyboard_checkpoint(db, task, generated, repair)
-                prior = saved if source_id else (await db.get(Task, task.id)).result or {}
+                prior = saved if source_id or backfill else (await db.get(Task, task.id)).result or {}
                 structure_history = prior.get('structure_history') or prior.get('storyboard_structure')
                 if structure_history:
                     checkpoint['structure_history'] = structure_history

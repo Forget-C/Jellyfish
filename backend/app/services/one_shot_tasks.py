@@ -75,6 +75,12 @@ async def create_one_shot_task(
         if active is not None:
             raise HTTPException(409, detail="task_target_busy")
 
+    if target_type in ('storyboard_note_extraction', 'storyboard_notes'):
+        previous = await db.scalar(select(Task).where(
+            Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id)
+            .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+        if previous and previous.error_code == 'chapter_model_changed' and previous.input_snapshot['agent_input'] == payload:
+            retry_of_task_id = previous.id
     if model_id is None:
         settings = await db.get(ModelSettings, 1)
         model_id = settings.default_text_model_id if settings else None

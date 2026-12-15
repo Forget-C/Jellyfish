@@ -10,6 +10,7 @@ from openai import APIError
 
 from app.core.contracts.directing.scene_objects import OrganizationResult, StoryGroup
 
+from app.services.llm.task_execution import ChapterModelChanged
 from app.services.directing.task_budget import CORRECTION_LIMIT, BudgetedModel, BudgetExceeded
 
 
@@ -164,10 +165,10 @@ def organize(llm, inputs):
         try:
             prior = saved['batches'].get(str(index))
             response = OrganizationResult.model_validate(prior) if prior else inputs['invoke'](llm, batch)
-        except (HTTPError, APIError, RuntimeError, ValueError) as error:
+        except (HTTPError, APIError, RuntimeError, ValueError, ChapterModelChanged) as error:
             failed.append(keys)
             failure = error
-            if isinstance(error, BudgetExceeded):
+            if isinstance(error, (BudgetExceeded, ChapterModelChanged)):
                 failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
                 break
             continue
@@ -180,6 +181,8 @@ def organize(llm, inputs):
     if failure and not finished and not isinstance(failure, BudgetExceeded):
         raise failure
     groups, result = _summary(finished, omitted, failed)
+    if isinstance(failure, ChapterModelChanged):
+        result.update(model_changed=str(failure), completed_batches=len(finished))
     if isinstance(failure, BudgetExceeded):
         result.update(stop_reason=str(failure), completed_batches=len(finished),
                       request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
@@ -229,6 +232,9 @@ def _repair(llm, inputs, groups, result, saved):
         try:
             llm.budget.correct('semantic')
             patch = _ask(llm, inputs, data, allowed, cache)
+        except ChapterModelChanged as error:
+            result.update(model_changed=str(error), failed_batches=[sorted(allowed or members)])
+            break
         except (HTTPError, APIError, RuntimeError, ValueError) as error:
             if isinstance(error, BudgetExceeded):
                 result['stop_reason'] = str(error)

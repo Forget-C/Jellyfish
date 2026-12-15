@@ -322,9 +322,9 @@ async def get_model(
     summary="读取模型能力验证历史",
 )
 async def get_model_capability_verifications(
-    model_id: str, db: AsyncSession = Depends(get_db),
+    model_id: str, db: AsyncSession = Depends(get_db), current_tool_only: bool = False,
 ) -> ApiResponse[list[ModelCapabilityVerificationRead]]:
-    return success_response(await list_verifications(db, await get_model_service(db, model_id=model_id)))
+    return success_response(await list_verifications(db, await get_model_service(db, model_id=model_id), current_tool_only=current_tool_only))
 
 
 @router.post(

@@ -484,7 +484,7 @@ def _delete_group(row, draft, review, body):
     row.record_action()
 
 
-def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
+def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption, *, keep_draft=None):
     """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
     if body.delete_group:
         _delete_group(row, draft, review, body)
@@ -590,6 +590,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             raise HTTPException(409, '请重新核对共享形象及使用场次')
         shared.add(identity)
         affected.update(set_description(draft, *identity, edit.description))
+    affected.discard(keep_draft)
     invalidate_runs(row, draft.scenes, affected, body.expected_impact)
     row.story_names = names
     row.appearances = draft.appearances

@@ -1,4 +1,4 @@
-import { useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
+import { useModelConfirmation, useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { useSceneContinuity } from '../../../directing/useSceneContinuity'
@@ -210,12 +210,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }, 1000)
     return () => { active = false; clearTimeout(timer) }
   }, [projectId, chapterId, draftId, draft, running, busy, referencePanel])
-  const update = async (send: () => Promise<{ data?: DraftRead | null }>, started = false) => {
+  const withModel = useModelConfirmation()
+  const update = async (send: (confirmation?: string) => Promise<{ data?: DraftRead | null }>, started = false) => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      const { data } = await send()
+      const { data } = await withModel(send) ?? {}
       if (data) {
         if (started && continuityScene && data.runs?.some(item => item.scene_id === continuityScene.id)) setNotes({})
         onUpdate(data, started)
@@ -225,8 +226,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
+  const [openMissed, setOpenMissed] = useState('')
+  const decideMissed = (taskId: string, id: string, choice: CandidateRevision['backfill_choice']) =>
+    void update(() => StudioChaptersService.reviseChapterStoryboard({ ...location, requestBody: {
+      task_id: taskId, revision: draft.revision, action: 'backfill', missed_id: id, backfill_choice: choice,
+    } }), choice === 'repair')
   const loss = useCandidateLoss(draft)
-  const extract = (ids: string[]) => update(() => StudioChaptersService.extractStoryboardObjectBatch({
+  const extract = (ids: string[]) => update(xStoryboardModel => StudioChaptersService.extractStoryboardObjectBatch({ xStoryboardModel,
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
       discard_candidate_scenes: loss(ids).ids,
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
@@ -253,7 +259,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const authorized = waiting.filter(scene => draft.waiting_scene_ids?.includes(scene.id))
   const joining = waiting.filter(scene => !authorized.includes(scene))
   const starting = [...pending, ...joining]
-  const submit = (body: GenerationRequest) => void update(() => send(body), true)
+  const submit = (body: GenerationRequest) => void update(confirmation => send(body, confirmation), true)
   const generate = (sceneId?: string, retryTaskId?: string, continuity?: GenerationRequest['continuity']) => {
     if (toolsBlocked || unknown || detailChanged || (continuityScene && !continuity)) return
     submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: sceneId,
@@ -605,7 +611,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </div>
   const organization = <>
     {clueStatus === 'failed' && <Button size="small" disabled={toolsBlocked || busy || browsing}
-      onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
+      onClick={() => void update(xStoryboardModel => StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel,
         ...location, taskId: clueTask,
       }))}>{uiText("全章线索分析未完成 · 重试")}</Button>}
     {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
@@ -618,8 +624,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {cancelledOrganization && <small role="status">{uiText("整理已取消")}</small>}
     {completion && <small role="status">{completion}</small>}
     {failedOrganization && <BudgetRetry key={failedOrganization} taskId={failedOrganization}
-      disabled={toolsBlocked || busy || browsing || !!organizing} onRetry={() => void update(() =>
-        StudioChaptersService.retryStoryboardObjectOrganization({ ...location, taskId: failedOrganization }))} />}
+      disabled={toolsBlocked || busy || browsing || !!organizing} onRetry={() => void update(xStoryboardModel =>
+        StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel, ...location, taskId: failedOrganization }))} />}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && createPortal(organization, actions)}
@@ -996,6 +1002,38 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </Space>
           </section>}
           {run.status === 'succeeded' && <>
+            {run.backfill?.map(item => {
+              const key = run.task_id + ':' + item.missed_id
+              return <section key={key} style={{ overflowWrap: 'anywhere' }}>
+                <Button type="link" aria-expanded={openMissed === key}
+                  onClick={() => setOpenMissed(openMissed === key ? '' : key)}>
+                  {uiText("查看{{name}}补漏详情", { name: item.appearance ? item.name + ' · ' + item.appearance : item.name })}
+                </Button>
+                {item.required && item.choice !== 'repair' && <strong>{uiText("必要引用待解决")}</strong>}
+                {openMissed === key && <>
+                  <p>{item.excerpt}</p>
+                  {!item.member_id && <p>{uiText("请在全场对象中核对补漏成员")}</p>}
+                  <p>{uiText("影响镜头")} · {item.shot_ids.join('、') || '—'}</p>
+                  {item.choice === 'confirm' && <p>{uiText("已确认对象，草案尚未更新")}</p>}
+                  {item.choice === 'reject' && <p>{uiText("不作为独立对象处理")}</p>}
+                  {item.choice === 'repair' && <p>{uiText("已更新镜头引用")} · {item.source_task_id}</p>}
+                  {item.member_id && item.shot_ids.length > 0 && (!item.choice || item.choice === 'confirm') && <>
+                    <p>{uiText("续修会调用文本模型，仅更新所列镜头的引用并复查。")}</p>
+                    <Button disabled={busy || toolsBlocked || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'repair')}>
+                      {item.choice ? uiText("继续修复") : uiText("确认并继续修复")}
+                    </Button>
+                  </>}
+                  {!item.choice && item.member_id && <Space wrap>
+                    <Button disabled={busy || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'confirm')}>
+                      {uiText("仅确认对象")}
+                    </Button>
+                    <Button disabled={busy || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'reject')}>
+                      {uiText("不作为独立对象处理")}
+                    </Button>
+                  </Space>}
+                </>}
+              </section>
+            })}
             {run.issues?.map((issue, i) => <div key={i}>
               <strong>{issue.kind === 'suggestion' ? uiText("普通建议")
                 : run.review_status === 'pending' ? uiText("待确认事项")
@@ -1141,6 +1179,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [unknown, setUnknown] = useState(false)
+  const [modelError, setModelError] = useState('')
   const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -1148,6 +1187,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
     void request.then(({ data }) => {
       setUnknown(!scene && data?.error_code === 'chapter_request_unknown')
       const result = data?.result
+      setModelError(result?.model_changed || (data?.error_code === 'chapter_model_changed' && data.error) || '')
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
         issues: (result.review ?? result.review_repair?.report)?.issues?.map((issue: { requirements: string }) => issue.requirements) ?? [],
         done: scene ? (result.review_draft ?? result.storyboard_structure?.draft)?.shots?.length ?? 0 : result.completed_batches,
@@ -1158,6 +1198,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   if (status === undefined) return error ? <small role="status">{error}</small> : null
   if (!status) return <>
     {unknown && <small role="status">{uiText("整理结果未核实，重试可能重复计费")}</small>}
+    {modelError && !scene && <small role="status">{modelError}</small>}
     <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
       {scene ? uiText("重试本场") : uiText("重试失败范围")}
     </Button>

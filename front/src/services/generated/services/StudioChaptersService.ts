@@ -732,12 +732,14 @@ export class StudioChaptersService {
         draftId,
         projectId,
         requestBody,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
         draftId: string,
         projectId: string,
         requestBody: GenerationRequest,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_DraftRead_> {
         return __request(OpenAPI, {
@@ -748,6 +750,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -959,12 +962,14 @@ export class StudioChaptersService {
         draftId,
         projectId,
         requestBody,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
         draftId: string,
         projectId: string,
         requestBody: DivisionEdit,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
@@ -975,6 +980,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -1176,6 +1182,7 @@ export class StudioChaptersService {
         projectId,
         requestId,
         revision,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
@@ -1183,6 +1190,7 @@ export class StudioChaptersService {
         projectId: string,
         requestId: string,
         revision: number,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
@@ -1193,6 +1201,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -1217,6 +1226,7 @@ export class StudioChaptersService {
         projectId,
         requestId,
         requestBody,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
@@ -1224,6 +1234,7 @@ export class StudioChaptersService {
         projectId: string,
         requestId: string,
         requestBody: ExtractionSelection,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
@@ -1234,6 +1245,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -1326,6 +1338,7 @@ export class StudioChaptersService {
         sceneId,
         requestId,
         discardCandidateRevision,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
@@ -1334,6 +1347,7 @@ export class StudioChaptersService {
         sceneId: string,
         requestId: string,
         discardCandidateRevision?: (number | null),
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
@@ -1344,6 +1358,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -1485,12 +1500,14 @@ export class StudioChaptersService {
         draftId,
         taskId,
         projectId,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
         draftId: string,
         taskId: string,
         projectId: string,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_DraftRead_> {
         return __request(OpenAPI, {
@@ -1502,6 +1519,7 @@ export class StudioChaptersService {
                 'task_id': taskId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
@@ -1523,12 +1541,14 @@ export class StudioChaptersService {
         draftId,
         projectId,
         requestBody,
+        xStoryboardModel,
         xStoryboardWindow,
     }: {
         chapterId: string,
         draftId: string,
         projectId: string,
         requestBody: ObjectBatch,
+        xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_DraftRead_> {
         return __request(OpenAPI, {
@@ -1539,6 +1559,7 @@ export class StudioChaptersService {
                 'draft_id': draftId,
             },
             headers: {
+                'x-storyboard-model': xStoryboardModel,
                 'x-storyboard-window': xStoryboardWindow,
             },
             query: {
