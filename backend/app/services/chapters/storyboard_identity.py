@@ -92,7 +92,32 @@ class CrossSceneItem(Contract):
     reason: str | None = None
 
 
+class OrganizationEntry(Contract):
+    id: str
+    name: str
+    scene: str
+    task: str | None
+    story: str
+    appearance: str
+    excerpt: str
+    evidence: str
+    reason: str
+    stale: bool = False
+
+
+class OrganizationReport(Contract):
+    id: str
+    finished: str
+    scope: str
+    before: int
+    after: int
+    reused: int
+    independent: int
+    entries: list[OrganizationEntry]
+
+
 class CrossSceneOverview(Contract):
+    report: OrganizationReport | None = None
     revision: int
     items: list[CrossSceneItem]
     assets: list[AssetSummary]

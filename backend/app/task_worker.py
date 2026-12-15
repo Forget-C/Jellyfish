@@ -616,7 +616,7 @@ class TaskWorker:
                 row, original = await organization.members(db, task)
             candidates = organization.proposals(original)
             groups = []
-            context = organization.scene_context(row) if candidates else []
+            context = organization.scene_context(row) if row else []
             if candidates:
                 payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates,
                            'scene_context': context}
@@ -628,7 +628,7 @@ class TaskWorker:
                 await organization.deliver(db, current, original, groups, result, context)
 
             async with self.sessions.begin() as db:
-                await TaskService(db).finish(task.id, result=result, deliver=publish_groups if groups else None)
+                await TaskService(db).finish(task.id, result=result, deliver=publish_groups)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
             assert operation is not None
