@@ -20,13 +20,19 @@ type TextField = 'name' | 'description'
 type Choice = 'keep' | 'new' | 'custom'
 export type AppearanceChange = { appearance_id?: string; appearance_name?: string }
 export type MemberText = Record<TextField, string> & AppearanceChange & {
-  choices?: Partial<Record<TextField, Choice>>
+  choices?: Partial<Record<TextField | 'appearance', Choice>>
   custom?: Partial<Record<TextField, string>>
 }
 
 type UpdateEditor = { value?: MemberText; change: (value: MemberText) => void }
 
-function UpdateFields({ editor, current, incoming, busy }: {
+export function updateIncomplete(current: MemberText, incoming: MemberText, proposed?: string | null, value?: MemberText) {
+  return !value || (['name', 'description'] as const).some(key => current[key] !== incoming[key] && !value.choices?.[key]) ||
+    !!proposed && proposed !== (current.appearance_id || 'default') && !value.choices?.appearance
+}
+
+function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
+  options: Record<string, { name?: string | null }>; proposed?: string | null
   editor: UpdateEditor; current: MemberText; incoming: MemberText; busy: boolean
 }) {
   const uiText = useUiText()
@@ -63,7 +69,20 @@ function UpdateFields({ editor, current, incoming, busy }: {
       {name && !value.name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     </div>
   }
-  return <>{field('name')}{field('description')}</>
+  const original = current.appearance_id || 'default'
+  return <>{field('name')}
+    {proposed && original !== proposed && <div>
+      <p>{uiText("当前形象")} · {options[original]?.name || uiText("默认形象")}</p>
+      <p>{uiText("新形象")} · {options[proposed]?.name || uiText("默认形象")}</p>
+      <Radio.Group value={value.choices?.appearance ?? null} disabled={busy}
+        onChange={({ target }) => editor.change({ ...value,
+          appearance_id: target.value === 'new' ? proposed : original,
+          choices: { ...value.choices, appearance: target.value } })}>
+        <Radio value="keep">{uiText("保留当前形象")}</Radio>
+        <Radio value="new">{uiText("使用新形象")}</Radio>
+      </Radio.Group>
+    </div>}
+    {field('description')}</>
 }
 
 export function formalAppearanceScenes(draft: DraftRead, story: string, appearance: string) {
@@ -119,12 +138,13 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
-  const [name, setName] = useState(candidateText?.initial?.name ?? current.name)
-  const [decision, setDecision] = useState(previous && (staged?.description === undefined || staged.description === null) ? 'keep' : 'custom')
+  const [inputName, setName] = useState(candidateText?.initial?.name ?? current.name)
   const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
-  const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
+  const [localUpdate, setLocalUpdate] = useState<MemberText>()
+  const name = localUpdate?.name ?? inputName
+  const description = localUpdate?.description ?? custom
   const [localAsset, choose] = useState<AssetSummary | null>()
-  const reference = auto && staged?.reference_changed ? staged : item
+  const reference = previous ?? (auto && staged?.reference_changed ? staged : item)
   const assetId = localAsset === undefined ? reference.asset_id ?? null : localAsset?.id ?? null
   const [saving, setSaving] = useState(false)
   const expectedImage = localAsset === undefined ? reference.image_file_id : localAsset?.main_image_file_id
@@ -155,9 +175,9 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   }
   const story = identity || item.id
   const options = draft.appearances?.[story] ?? {}
-  const originalAppearance = staged?.appearance_id || item.appearance_id || review?.appearance_id || 'default'
+  const originalAppearance = previous?.appearance_id || staged?.appearance_id || item.appearance_id || review?.appearance_id || 'default'
   const [choice, setChoice] = useState<AppearanceChange>()
-  const appearance = candidateText ? candidateText.initial : choice
+  const appearance = localUpdate ?? (candidateText ? candidateText.initial : choice)
   const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
   const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
   const extractedAppearance = review?.extracted_appearance_id === 'default' ? uiText("默认形象")
@@ -211,9 +231,9 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     other.kind === item.kind && (other.story_id || other.id) === story && (other.appearance_id || 'default') === appearanceId)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const referenceChanged = assetId !== (item.asset_id ?? null) || (!!localAsset && expectedImage !== item.image_file_id)
+  const referenceChanged = assetId !== (reference.asset_id ?? null) || (!!localAsset && expectedImage !== reference.image_file_id)
   const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
-  const dirty = memberChanged || (!shared && profileChanged)
+  const dirty = !!localUpdate || memberChanged || (!shared && profileChanged)
   const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, profile, description, asset?.name ?? assetId,
@@ -238,13 +258,28 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const lastField = useRef<HTMLElement>()
   const save = async (action: 'stage' | 'save' | 'auto' = 'save') => {
     if (saving || busy || outdated) return false
-    const keep = previous && name.trim() === previous.name && description.trim() === previous.description &&
-      (identity || item.id) === (previous.story_id || previous.id) && (assetId ?? null) === (previous.asset_id ?? null) &&
-      (image ?? null) === (previous.image_file_id ?? null)
     setBusy(true)
     setSaving(true)
     setError('')
     try {
+      if (previous && review) {
+        if (updateIncomplete(previous, item, review.extracted_appearance_id, localUpdate)) return false
+        const changed = name.trim() !== previous.name || description.trim() !== previous.description ||
+          appearanceId !== previous.appearance_id || referenceChanged
+        if (changed && !await confirmImpact([scene.id])) return false
+        const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+          projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestBody: {
+            revision: draft.revision, expected_impact: draft.object_impact, decisions: {
+              [item.id]: { task_id: review.task_id, story_id: currentStory, review_update: true,
+                name: name.trim(), description: description.trim(), appearance_id: appearanceId,
+                reference_changed: referenceChanged, asset_id: assetId, image_file_id: expectedImage },
+            },
+          },
+        })
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        onSaved(data)
+        return true
+      }
       if (review && profileChanged) {
         if (!await confirmImpact(profileScenes)) return false
         const { data } = await StudioChaptersService.adoptCrossSceneObjects({
@@ -270,14 +305,14 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
         onSaved(data)
         return true
       }
-      if (!keep && !await confirmImpact(saved ? affected : [scene.id, ...affected])) return false
+      if (!await confirmImpact(saved ? affected : [scene.id, ...affected])) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_name: name.trim(), object_description: description.trim(), ...choice,
           appearance_description: profileChanged ? profile : undefined,
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
-          object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
+          object_action: adding ? 'add' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
           story_ids: !previous && (identityChanged || staged?.story_id || !saved) ? { [item.id]: identity || item.id } : {} },
       })
@@ -309,7 +344,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     setError('')
     setSpan(selected)
   }
-  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || expired
+  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (expired && (!previous || referenceChanged)) ||
+    !!previous && !updateEditor && updateIncomplete(previous, item, review?.extracted_appearance_id, localUpdate)
   const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
     !storyboardImpact(draft, affected).requiresReview
   useEffect(() => {
@@ -355,7 +391,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {!groupHeading && <>
       {!!local.failed && !busy && <Button onClick={() => void local.retry()}>{uiText("重试暂存")}</Button>}
-      {review && !auto && <Button disabled={disabled || !dirty}
+      {review && !auto && !previous && <Button disabled={disabled || !dirty}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
         onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
@@ -377,16 +413,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {review.extracted_candidate.description !== description &&
         <p>{uiText("新描述")} · {review.extracted_candidate.description}</p>}
     </>}
-    {previous && updateEditor ? <UpdateFields current={previous} incoming={item} editor={updateEditor} busy={busy} /> : <>
-    {previous && <div>
-      <p>{uiText("当前描述")} · {previous.description}</p>
-      <p>{uiText("新描述")} · {item.description}</p>
-      <Radio.Group value={decision} disabled={busy} onChange={event => setDecision(event.target.value)}>
-        <Radio value="keep">{uiText("保留当前描述")}</Radio>
-        <Radio value="new">{uiText("使用新描述")}</Radio>
-        <Radio value="custom">{uiText("自定义描述")}</Radio>
-      </Radio.Group>
-    </div>}
+    {previous ? <UpdateFields current={previous} incoming={item} options={options} proposed={review?.extracted_appearance_id}
+      editor={updateEditor ?? { value: localUpdate, change: setLocalUpdate }} busy={busy} /> : <>
     <div className="storyboard-appearance-row">
     <label>{uiText("本场名称")}
       <Input status={!name.trim() && (name || candidateText) ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
@@ -436,7 +464,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
         onChange={event => editProfile(event.target.value)} />
     </div>
     <label>{uiText("本场描述")}
-      <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
+      <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description}
         onChange={event => {
           setCustom(event.target.value)
           candidateText?.change({ name, description: event.target.value })

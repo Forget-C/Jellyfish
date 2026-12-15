@@ -3,7 +3,7 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
+import { updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -201,7 +201,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const pendingUpdate = (item: CrossSceneItem) => {
     const old = previous(item)
     const value = formal[id(item)]
-    return !!old && (!value || (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key]))
+    return !!old && updateIncomplete(old, item.candidate, item.extracted_appearance_id, value)
   }
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
   const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
@@ -371,6 +371,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       original === story(item) && source === target ? source : source + ' → ' + target,
       resource(asset(item))?.name ?? uiText("纯文字"),
       choice?.name && uiText(choice.name === 'keep' ? "保留当前名称" : choice.name === 'new' ? "使用新名称" : "自定义名称"),
+      choice?.appearance && uiText(choice.appearance === 'keep' ? "保留当前形象" : "使用新形象"),
       choice?.description && uiText(choice.description === 'keep' ? "保留当前描述" : choice.description === 'new' ? "使用新描述" : "自定义描述"),
     ].filter(Boolean).join(' · ') }
   }
@@ -563,7 +564,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     !storyboardImpact(draft, [...sharedScenes, ...modified.filter(inUse).map(row => row.scene_id)]).requiresReview
   const leave = useWorkspaceDraft({
     name: uiText("全场对象管理"), busy: autoSaving || saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length || !!shared.length),
-    saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
+    saveBlockedReason: incomplete ? uiText("请逐项核对变化的字段") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
     retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: autoSaving || formalSave === 'saving' || !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length || shared.length ? uiText("未保存修改")
@@ -603,6 +604,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         const old = previous(row)
         const value = formal[id(row)]
         return !old || !value || value.name.trim() !== old.name || value.description.trim() !== old.description ||
+          (value.appearance_id && value.appearance_id !== old.appearance_id) ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
       if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
