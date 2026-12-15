@@ -21,8 +21,8 @@ export const compareName = (name: string) => name.trim().replace(/　/g, ' ').re
 export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopted ? undefined :
   draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
 
-/** 普通安全候选会以自己的 ID 作为默认值，只有实际关联或确认过的身份才独立成组。 */
-export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending = (row: CrossSceneItem) => !!row.reason_code,
+/** 普通安全候选会以自己的 ID 作为默认值，同名不能作为归并身份的依据。 */
+export function objectGroups(items: CrossSceneItem[], draft: DraftRead,
   names: Record<string, string> = {}, stories: Record<string, string> = {}) {
   const linked = new Set(items.filter(row => row.story_id && row.story_id !== row.candidate.id).map(row => row.story_id))
   const groups = new Map<string, { key: string; kind: CrossSceneItem['candidate']['kind']; name: string;
@@ -36,16 +36,14 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead, pending 
     const target = stories[id] ?? draft.candidate_edits?.[row.scene_id]?.items[id]?.story_id ?? row.story_id ?? id
     const name = names[target] || (confirmed && draft.story_names?.[target]) || row.candidate.name
     const label = kind + ':' + compareName(name)
-    const key = confirmed ? storyGroupKey(kind, target) : 'name:' + label
+    const key = storyGroupKey(kind, target)
     let group = groups.get(key)
     if (!group) {
       group = { key, kind, name, confirmed, members: [], pending: false, label }
       groups.set(key, group)
       labels.set(label, (labels.get(label) ?? 0) + 1)
     }
-    group.pending ||= pending(row) || (confirmed
-      ? group.members.some(item => item.scene_id === row.scene_id)
-      : group.members.length > 0)
+    group.pending ||= !row.adopted && !updateSource(draft, row)
     group.members.push(row)
   }
   return [...groups.values()].map(group => ({ ...group,
@@ -58,7 +56,6 @@ type NavigationProps = {
   projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
   focusId?: string; names: Record<string, string>; additions: CrossSceneItem[]
   stories: Record<string, string>
-  needsReview: (item: CrossSceneItem) => boolean
   inUse: (item: CrossSceneItem) => boolean
   imageState: (item: CrossSceneItem) => string
   pendingUpdate: (item: CrossSceneItem) => boolean
@@ -68,7 +65,7 @@ type NavigationProps = {
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, inUse, imageState, pendingUpdate, appearanceName }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, inUse, imageState, pendingUpdate, appearanceName }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
@@ -102,12 +99,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
   }
-  const allGroups = objectGroups(items, draft, needsReview, names, stories)
+  const allGroups = objectGroups(items, draft, names, stories)
   const pendingGroups = allGroups.filter(group => group.pending)
-  // 名称归属涉及整组，文字、图片与同场冲突只涉及具体成员。
-  const affected = new Set(pendingGroups.flatMap(group => group.confirmed
-    ? group.members.filter(row => needsReview(row) || group.members.some(other => other !== row && other.scene_id === row.scene_id))
-    : group.members))
   const query = compareName(search)
   const matches = new Set(items.filter(item => {
     if (selectedOnly && !additions.includes(item)) return false
@@ -120,7 +113,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       .some(value => value && compareName(value).includes(query))
   }))
   const filtering = selectedOnly || !!(kind || scene || status || image || update || query)
-  // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
+  // 确认后保留原有显示顺序。
   const filter = JSON.stringify([kind, scene, status, image, update, search, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
   const previousOrder = order.current
@@ -139,7 +132,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     }
   }
   const filtered = allGroups.filter(group => group.members.some(row => matches.has(row)))
-  const pending = filtered.filter(group => group.members.some(row => matches.has(row) && affected.has(row)))
+  const pending = filtered.filter(group => group.members.some(row => matches.has(row) && !inUse(row)))
   const active = member ?? (previousOrder?.filter === filter ? previousOrder.active : undefined)
   const retainedGroup = previousOrder?.filter === filter && previousOrder.active && allGroups.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
@@ -252,7 +245,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
-    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal: pendingGroups.length, matches, filtering,
+    opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
