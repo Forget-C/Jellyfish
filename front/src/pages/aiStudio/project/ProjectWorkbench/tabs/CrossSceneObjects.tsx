@@ -79,7 +79,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [assets, setAssets] = useState<Record<string, AssetSummary | null>>({})
 
 
-  const [merge, setMerge] = useState<{ source: string; target?: string }>()
+  const [merge, setMerge] = useState<{ source: string; target?: string; reuse?: Record<string, string> }>()
   const [names, setNames] = useState<Record<string, string>>({})
   const [splitting, setSplitting] = useState<string[]>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
@@ -208,8 +208,11 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   }
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
   const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
-  const appearance = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ? id(row)
-    : appearanceChoice(row)?.appearance_id || row.appearance_id || 'default'
+  const appearance = (row: CrossSceneItem) => {
+    const choice = appearanceChoice(row)
+    if (moves[id(row)]?.appearance_name) return JSON.stringify([row.story_id || id(row), row.appearance_id, choice?.appearance_name])
+    return choice?.appearance_name ? id(row) : choice?.appearance_id || row.appearance_id || 'default'
+  }
   const appearanceName = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ||
     draft.appearances?.[story(row)]?.[appearance(row)]?.name || undefined
   const {
@@ -663,8 +666,27 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
+  const matchingLooks = destination && current.kind === destination.kind
+    ? [...new Map(groupMembers.map(row => [appearance(row), row])).entries()].flatMap(([key, row]) => {
+      const label = appearanceName(row)
+      if (!label) return []
+      const options = [...new Set(destination.members.filter(item => appearanceName(item) === label).map(appearance))]
+      return options.length ? [{ key, label, options }] : []
+    }) : []
+  const mergeChoice = (row: CrossSceneItem): AppearanceChange | undefined => {
+    const reuse = merge?.reuse?.[appearance(row)]
+    if (reuse) return { appearance_id: reuse }
+    const label = appearanceName(row)
+    return label ? { appearance_name: label } : undefined
+  }
+  const mergedAppearance = (row: CrossSceneItem) => {
+    if (!groupMembers.includes(row)) return appearance(row)
+    const choice = mergeChoice(row)
+    return choice?.appearance_id || (choice?.appearance_name ? 'new:' + appearance(row) : 'default')
+  }
   const conflict = destination && (current.kind !== destination.kind ? destination.members[0]
-    : combined.find((item, i) => combined.slice(0, i).some(other => item.scene_id === other.scene_id)))
+    : combined.find((item, i) => combined.slice(0, i).some(other =>
+      item.scene_id === other.scene_id && mergedAppearance(item) === mergedAppearance(other))))
   const unavailable = combined.find(row => row.read_only)
   const adjust = async (rows: CrossSceneItem[], target?: typeof current, sourceGroup = current) => {
     if (disabled || !sourceGroup?.confirmed || !rows.length || rows.some(row => row.read_only)) return
@@ -681,6 +703,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     }
     if ((target ? combined : rows).some(row => inUse(row) || id(row) in stories)) {
       const next = change.target_id ?? 'new:' + crypto.randomUUID()
+      setMoves(values => ({ ...values, ...Object.fromEntries(rows.map(row =>
+        [id(row), target && row.story_id !== next ? mergeChoice(row) : undefined])) }))
       setNames(values => ({ ...values, [next]: change.name }))
       setStories(values => {
         const changed = { ...values }
@@ -694,7 +718,11 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     } else {
       await stage(rows, () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow,
-        requestBody: { revision: draft.revision, decisions: {}, adjustment: change },
+        requestBody: { revision: draft.revision, decisions: {}, ...(change.target_id ? {
+          group_changes: Object.fromEntries(rows.map(row => [id(row), {
+            task_id: row.task_id, story_id: change.target_id!, ...mergeChoice(row),
+          }])),
+        } : { adjustment: change }) },
       }), locate)
     }
   }
@@ -1150,10 +1178,28 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           aria-label={uiText("选择保留身份")} placeholder={uiText("选择保留身份")} disabled={saving}
           options={destinations.map(group => ({ value: group.key,
             label: [group.name, uiText(objectKinds[group.kind]), title(group.members[0])].join(' · ') }))}
-          value={merge.target} onChange={target => setMerge({ ...merge, target })} />
+          value={merge.target} onChange={target => setMerge({ source: merge.source, target })} />
         {destination && compareGroup(destination)}
+        {destination && !!matchingLooks.length && <section aria-label={uiText("同名形象")}>
+          <strong>{uiText("同名形象")}</strong>
+          {matchingLooks.map(({ key, label, options }) => {
+            const members = (rows: CrossSceneItem[], look: string) => rows.filter(row => appearance(row) === look).map(name).join('、')
+            return <div key={key}>
+              <p>{label} · {members(groupMembers, key)}</p>
+              <Radio.Group value={merge.reuse?.[key] || ''} disabled={saving}
+                onChange={event => setMerge({ ...merge, reuse: { ...merge.reuse, [key]: event.target.value } })}>
+                <Space direction="vertical">
+                  <Radio value="">{uiText("独立保留")}</Radio>
+                  {options.map(value => <Radio key={value} value={value}>
+                    {uiText("复用形象")} · {label} · {members(destination.members, value)}
+                  </Radio>)}
+                </Space>
+              </Radio.Group>
+            </div>
+          })}
+        </section>}
         {destination && conflict && <Alert type="warning"
-          message={uiText(current.kind !== destination.kind ? "不同类型的对象不能合并" : "同一场次不能重复采用同一故事身份")}
+          message={uiText(current.kind !== destination.kind ? "不同类型的对象不能合并" : "本场已有同一身份的相同形象，请选择其他形象")}
           action={<Button onClick={() => { setMerge(undefined); clear(id(conflict)) }}>
             {uiText("定位{{name}}", { name: name(conflict) })}
           </Button>} />}
