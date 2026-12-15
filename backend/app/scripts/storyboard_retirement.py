@@ -11,11 +11,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
 from app.core.contracts.model_execution import ModelExecutionBasis
-from app.models import FileItem, FileUsage, Task, TaskInput, TaskOutput
-from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
-from app.models.directing import StoryboardDraft
+from app.models import Chapter, FileItem, FileUsage, Task, TaskInput, TaskOutput
+from app.models.canvas_assistant import CanvasAssistantSession
+from app.models.canvas_edit_approval import CanvasEditApprovalSnapshot
+from app.models.canvas_generation_approval import CanvasGenerationApproval
+from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
+from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.chapters.storyboards import DELIVERY_STAGES, read_draft
+from app.services.generation_canvas.store import CanvasStore
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN
 
 
@@ -247,15 +251,97 @@ async def retire(db, task_ids, draft_ids):
     return dict(blocked={}, retired=sorted(task_ids), revoked=revoked)
 
 
+async def protected_links(db, tasks, drafts, canvases, draft_ids, selected):
+    """排除其他业务的关联和活跃记录，不能通过级联删除来推定它们属于清理范围。"""
+    protected = set()
+    targets = selected | draft_ids
+    for task in tasks:
+        protected.update(targets.intersection(references(
+            [task.target_id, task.input_snapshot, task.storyboard_interaction, task.result])))
+    for key, row in drafts.items():
+        if key not in draft_ids:
+            protected.update(targets.intersection(references([
+                row.canvas_id, row.contexts, row.candidate_edits, row.delivery_request, row.organization_state,
+                row.temporary_edits, row.appearances, row.waiting_authorizations])))
+    for key, canvas in canvases.items():
+        if key not in selected:
+            protected.update(targets.intersection(references([canvas.document, canvas.detached_proofs])))
+    for model in (CanvasRun, CanvasAssistantSession, CanvasGenerationApproval, CanvasEditApprovalSnapshot):
+        protected.update(await db.scalars(select(model.canvas_id).where(model.canvas_id.in_(selected)).with_for_update()))
+    for source in await db.scalars(select(FileUsage.source_ref).with_for_update()):
+        if source.partition(':')[0] in targets:
+            protected.add(source.partition(':')[0])
+    return protected
+
+
+async def remove_reviewed(db, draft_ids, experiment_ids):
+    """在一次性副本重新核实整批范围，任一项失效则不写入。"""
+    drafts = {row.id: row for row in await db.scalars(select(StoryboardDraft).with_for_update())}
+    tasks = list(await db.scalars(select(Task).with_for_update()))
+    canvases = {row.id: row for row in await db.scalars(select(GenerationCanvas).with_for_update())}
+    report = await preflight(db)
+    blocked, selected = {}, set()
+    for key in draft_ids:
+        item = report['drafts'].get(key)
+        if not item or item['blockers'] or item.get('unresolved_tasks'):
+            blocked[key] = 'unresolved'
+            continue
+        row = drafts[key]
+        # 已交付仅可在单独列明实验画布和唯一回执时成对移除。
+        experiment = row.stage == 'delivered' and row.canvas_id in experiment_ids
+        if not experiment and (key not in report['candidates']['drafts'] or row.stage not in ('division', 'configure')):
+            blocked[key] = 'not_candidate'
+            continue
+        if row.delivery_request or row.task_ids:
+            blocked[key] = 'unresolved'
+            continue
+        if row.canvas_id:
+            canvas = canvases[row.canvas_id]
+            owner = await db.scalar(select(Chapter.project_id).where(Chapter.id == row.chapter_id))
+            document = records(canvas.document)
+            source = records(document.get('fixed_source'))
+            owned = owner and canvas.project_id == owner and document.get('project_id') == owner
+            exclusive = sum(other.canvas_id == canvas.id for other in drafts.values()) == 1
+            # 公共删除入口以画布 ID 为 LIKE 前缀，不能允许通配符。
+            identified = document.get('id') == canvas.id and re.fullmatch(r'[A-Za-z0-9-]+', canvas.id)
+            if (not owned or not exclusive or not identified or canvas.sequence_id
+                    or source.get('chapter_id', row.chapter_id) != row.chapter_id):
+                blocked[key] = 'ownership'
+                continue
+            selected.add(canvas.id)
+    for key in experiment_ids:
+        if key not in report['experimental_canvases'] or key not in selected or report['canvases'][key]['blockers']:
+            blocked[key] = 'not_reviewed_experiment'
+    for key in await protected_links(db, tasks, drafts, canvases, draft_ids, selected):
+        blocked[key] = 'reference'
+    if blocked:
+        return dict(blocked=blocked, removed_drafts=[], removed_canvases=[])
+    for key in sorted(selected):
+        canvas = canvases[key]
+        await CanvasStore(db, canvas.project_id).delete_record(canvas, expected_revision=canvas.revision)
+    for key in sorted(draft_ids):
+        db.add(StoryboardAbandonment(id=key, chapter_id=drafts[key].chapter_id))
+        await db.delete(drafts[key])
+    return dict(blocked={}, removed_drafts=sorted(draft_ids), removed_canvases=sorted(selected))
+
+
 async def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--retire-tasks', nargs='+', help='一次性副本已核清的旧任务 ID')
     parser.add_argument('--retire-waiting', nargs='+', help='已核清的草稿 ID，仅移除旧等待与指定的旧任务链接')
+    parser.add_argument('--remove-drafts', nargs='+', help='副本已核清的不兼容草稿 ID，包含其专属创建中画布')
+    parser.add_argument('--remove-experiments', nargs='+', help='单独核清的实验画布 ID，必须同时列出其回执草稿')
     args = parser.parse_args()
+    removing = args.remove_drafts or args.remove_experiments
+    if removing and (args.retire_tasks or args.retire_waiting):
+        parser.error('先退役旧任务并核实结果，再单独清理')
     engine = create_async_engine(copy_url())
     try:
         async with async_sessionmaker(engine, autoflush=False)() as db:
-            if args.retire_tasks or args.retire_waiting:
+            if removing:
+                async with db.begin():
+                    report = await remove_reviewed(db, set(args.remove_drafts or ()), set(args.remove_experiments or ()))
+            elif args.retire_tasks or args.retire_waiting:
                 async with db.begin():
                     report = await retire(db, set(args.retire_tasks or ()), set(args.retire_waiting or ()))
             else:
