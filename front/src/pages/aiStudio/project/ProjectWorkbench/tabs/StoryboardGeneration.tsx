@@ -146,8 +146,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const newNote = !!editingNote && !draft.shooting_notes?.some(item => item.id === editingNote)
   const noteChanged = newNote ? !!updatedNote?.text.trim() : sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
     : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
-  const continuityScene = draft.scenes.find(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
-      notes[scene.id]?.trim() && !draft.runs?.some(run => run.scene_id === scene.id))
+  const continuityScene = draft.scenes.find(scene => scene.selected !== false && scene.predecessor_id &&
+      notes[scene.id]?.trim() && notes[scene.id].trim() !== scene.continuity_text && !draft.runs?.some(run => run.scene_id === scene.id))
 
   useLayoutEffect(() => {
     if (!browsing) return
@@ -317,8 +317,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   })
   useWorkspaceDraft({
     name: uiText("场次承接"), dirty: !browsing && !!continuityScene, discard: () => setNotes({}),
-    save: continuityScene && draft.scenes.some(item => item.id === continuityScene.predecessor_id && item.selected === false)
-      ? () => saveContinuity(continuityScene, notes[continuityScene.id].trim()) : undefined,
+    save: continuityScene ? () => saveContinuity(continuityScene, notes[continuityScene.id].trim()) : undefined,
     exitLabels: { title: uiText("放弃未保存的修改？"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       description: uiText("切换前请确认承接说明。") },
   })
@@ -374,20 +373,32 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const continuityEditor = (scene: DraftScene, previous: DraftScene, close?: () => void) => {
     if (scene.selected === false || draft.runs?.some(item => item.scene_id === scene.id) || (close && scene.continuity_text && previous.selected === false)) return null
     const prior = draft.runs?.find(run => run.scene_id === previous.id)
+    const ending = prior?.descriptions?.[prior.descriptions.length - 1]
     return <ContinuityEditor scene={scene} previous={previous} prior={prior} focus={!!close}
       busy={busy || detailChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
-      note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
+      onAccept={prior && ending && ending.length <= 2000 && !scene.continuity_text && authorized.includes(scene) ? () => {
+        close?.()
+        submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: scene.id, confirm_continuity: true,
+          continuity: { scene_id: previous.id, task_id: prior.task_id, text: ending } })
+      } : undefined}
+      note={notes[scene.id] ?? scene.continuity_text ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
       onInclude={async () => {
         if (await saveScenes(draft.scenes.map(item => item.id === previous.id ? { ...item, selected: true } : item))) {
           setNotes({})
           close?.()
         }
-      }} onConfirm={async text => {
-        if (previous.selected === false) {
+      }} onConfirm={async (text, saveOnly) => {
+        if (saveOnly) {
           if (await saveContinuity(scene, text)) close?.()
-        } else if (prior) {
+        } else {
+          const changed = scene.continuity_text !== text
+          const accepted = await confirmImpact(changed ? [scene.id] : [], undefined,
+            uiText("仅生成「{{scene}}」", { scene: scene.title }), undefined, {
+              title: uiText("核对承接与生成范围"), okText: uiText("确认生成"), details: <p>{text}</p>,
+            })
+          if (!accepted) return
           close?.()
-          generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
+          generate(scene.id, undefined, { scene_id: previous.id, task_id: prior?.task_id, text })
         }
       }} />
   }
@@ -1183,7 +1194,7 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
 
 
 /** 未勾选前场时允许手填依据，勾选后须等前场结果通过。 */
-function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange, onInclude, onConfirm }: {
+function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange, onInclude, onConfirm, onAccept }: {
   scene: DraftScene
   previous: DraftScene
   prior?: SceneRun
@@ -1192,7 +1203,8 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
   note: string
   onChange: (value: string) => void
   onInclude: () => void
-  onConfirm: (value: string) => void
+  onAccept?: () => void
+  onConfirm: (value: string, saveOnly?: boolean) => void
 }) {
   const uiText = useUiText()
   const toolsBlocked = useStoryboardToolsBlocked()
@@ -1202,6 +1214,7 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
   }
   return <Space wrap>
     {!!prior?.descriptions?.length && <p>{uiText("前场末镜")} · {prior.descriptions[prior.descriptions.length - 1]}</p>}
+    {onAccept && !note.trim() && <Button disabled={busy} onClick={onAccept}>{uiText("确认承接状态")}</Button>}
     {manual && <Button disabled={busy} onClick={onInclude}>
       {uiText("补选「{{scene}}」", { scene: previous.title })}
     </Button>}
@@ -1209,8 +1222,10 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
       <Input disabled={busy} autoFocus={focus} id={'continuity-' + scene.id} aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
         placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
         value={note} onChange={event => onChange(event.target.value)} />
-      <Button disabled={(!manual && toolsBlocked) || busy || !note.trim()} onClick={() => onConfirm(note.trim())}>
-        {manual ? uiText("确认承接说明") : uiText("确认承接并生成")}
+      <Button disabled={busy || !note.trim() || note.trim() === scene.continuity_text}
+        onClick={() => onConfirm(note.trim(), true)}>{uiText("保存说明")}</Button>
+      <Button disabled={toolsBlocked || busy || !note.trim()} onClick={() => onConfirm(note.trim())}>
+        {uiText("保存并继续生成")}
       </Button>
     </>}
   </Space>

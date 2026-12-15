@@ -149,7 +149,7 @@ try {
     await refreshed
     assert.equal(await continuity.inputValue(), '已起身')
     assert.ok(await continuity.evaluate(input => input === document.activeElement))
-    await button('确认承接说明').click()
+    await button('保存说明').click()
     await panel.waitFor({ state: 'hidden' })
     assert.equal((await read()).scenes[1].continuity_text, '已起身')
     await blocked.click()

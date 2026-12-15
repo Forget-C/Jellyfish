@@ -755,6 +755,8 @@ class ControlledModel:
                 'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text') in ('起身。', '转身。', '站定。', '穿衣。', '出门。', '挥手。', '入场。', '落座。') and 'mode' in args:
             text = args['script_text']
+            if args.get('continuity'):
+                control.setdefault('continuity_inputs', []).append(args['continuity'])
             control.setdefault('storyboard_note_requests', {})[text] = args.get('shooting_notes', [])
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
                 'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))

@@ -312,7 +312,8 @@ try {
   await button('生成分镜（2 场）').click()
   await button('处理待办（1）').click()
   await page.getByLabel('雨景承接说明').fill('静候结束后看向窗外。')
-  await button('确认承接并生成').click()
+  await button('保存并继续生成').click()
+  await page.getByRole('dialog', { name: '核对承接与生成范围' }).getByRole('button', { name: '确认生成' }).click()
   await button('创建画布').waitFor()
   const runs = (await readDivision()).runs
   assert.equal(runs.length, 2)

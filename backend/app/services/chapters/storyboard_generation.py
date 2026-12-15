@@ -44,6 +44,7 @@ class GenerationRequest(Contract):
 
     revision: int
     continuity: SceneContinuity | None = None
+    confirm_continuity: bool = False
     scene_id: Identity | None = None
     retry_task_id: Identity | None = None
     request_id: UUID | None = Field(default=None, strict=False)
@@ -742,6 +743,8 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     link = body.continuity
     if link and (not body.scene_id or body.retry_task_id or selected[0].predecessor_id != link.scene_id):
         raise HTTPException(409, '承接场次已变化')
+    if body.confirm_continuity and (not link or not link.task_id or body.scene_id not in row.waiting_by_scene):
+        raise HTTPException(409, '等待授权已变化，请重新核对')
     retry_revision = None
     if body.retry_task_id:
         # 以失败任务身份区分本次重试与重放，迟到的请求不得重试下一次失败。
@@ -763,13 +766,32 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         del tasks[body.scene_id]
     pending = [scene for scene in selected if scene.id not in tasks]
     selected_ids = {scene.id for scene in draft.scenes if scene.selected}
-    if link:
-        if link.scene_id not in selected_ids or tasks.get(link.scene_id) != link.task_id or not link.task_id:
+    if link and link.scene_id in selected_ids:
+        if tasks.get(link.scene_id) != link.task_id or not link.task_id:
             raise HTTPException(409, '前场任务已变化')
         upstream = await db.get(Task, link.task_id)
         if not upstream or storyboards.review_status(upstream) != 'passed':
             raise HTTPException(409, '请先完成前场分镜')
+        if body.confirm_continuity:
+            shots = upstream.result['review_draft']['shots']
+            ending = (shots[-1].get('visible_result') or {}).get('text') or shots[-1]['excerpt']
+            if selected[0].continuity_text or link.text != ending:
+                raise HTTPException(409, '前场状态已变化，请重新核对')
+            if body.request_id:
+                row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
+            await start_waiting(db, project_id, row, confirmed_scene=body.scene_id, confirmed_text=ending)
+            return await progress(db, row, project_id)
+    elif link and link.task_id:
+        raise HTTPException(409, '前场已不在生成范围')
     if pending:
+        if body.continuity and pending[0].continuity_text != link.text:
+            # 手动改写只为本场重新授权，依赖后场不能沿用原等待。
+            scene = pending[0]
+            scene.continuity_text = link.text
+            invalidate_runs(row, draft.scenes, {scene.id})
+            tasks = dict(row.task_ids)
+            row.scenes = [{**item, 'continuity_text': link.text} if item['id'] == scene.id else item for item in row.scenes]
+            row.revision += 1
         await check_scene_inputs(db, project_id, draft, tasks)
         ready = [scene for scene in pending if scene.id not in draft.blocked_scenes]
         if not ready:
@@ -858,7 +880,7 @@ def _authorization(draft, scene, model_basis):
             'source_explanations': scene_explanations(draft, scene)}
 
 
-async def start_waiting(db, project_id, row):
+async def start_waiting(db, project_id, row, *, confirmed_scene=None, confirmed_text=None):
     """调用者已锁定草稿。只处理尚获授权且前场仍为当前结果的依赖。"""
     if row.stage != 'configure' or not row.waiting_authorizations:
         return
@@ -891,7 +913,7 @@ async def start_waiting(db, project_id, row):
             continue
         previous = tasks.get(scene.predecessor_id)
         prior = await db.get(Task, previous) if previous else None
-        text = _ending(scene, prior) if prior else None
+        text = confirmed_text if scene.id == confirmed_scene else _ending(scene, prior) if prior else None
         if not text:
             waiting[scene.id] = snapshot
             continue
