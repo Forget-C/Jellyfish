@@ -26,6 +26,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, Can
 from app.services.chapters.storyboard_context import SceneContext, execution_inputs, invalidate_runs
 from app.services.chapters import storyboard_candidates, storyboard_corrections
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
@@ -34,7 +35,7 @@ from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
-from app.services.llm.task_execution import freeze_model_execution
+from app.services.llm.task_execution import ChapterModelChanged, freeze_model_execution, resolve_chapter_model
 from app.services.task_service import TaskService
 
 
@@ -625,13 +626,19 @@ async def _grouping_sources(db, draft, context):
     return sources
 
 
-async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
-                       continuity: SceneContinuity | None = None, *, revision: dict | None = None,
-                       authorization: dict | None = None) -> Task:
-    """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
+async def _generation_model(db):
+    """同次批量授权的立即和等待场次共用一个固定模型。"""
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    return freeze_model_execution(model, provider, config)
+
+
+async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
+                       continuity: SceneContinuity | None = None, *, revision: dict | None = None,
+                       authorization: dict | None = None, model_basis: ModelExecutionBasis | None = None) -> Task:
+    """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
+    model_basis = model_basis or await _generation_model(db)
     context = draft.contexts.get(scene.id, SceneContext())
     explanations = scene_explanations(draft, scene)
     args = {
@@ -657,7 +664,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     return await TaskService(db).submit(
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
-        target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
+        target_id=draft.id, project_id=canvas.project_id, provider_id=model_basis.provider_id,
         snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
                   'object_order': str(time_ns()), 'task_public_metadata': {'draft_id': draft.id},
@@ -666,8 +673,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
                   'prepared_reference_ids': design.get('prepared_reference_ids'), 'predecessor_title': previous,
                   'storyboard_request': {'interactive': True},
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
-                  'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
-                  'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json')})
+                  'model_id': model_basis.model_id, 'model_name': model_basis.model_name, 'provider_key': model_basis.provider_key,
+                  'model_execution_basis': model_basis.model_dump(mode='json')})
 
 
 class StopGeneration(Contract):
@@ -772,10 +779,10 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if not body.scene_id:
                 waiting.update(scene.id for scene in ready if scene.predecessor_id in selected_ids)
             ready = [scene for scene in ready if scene.predecessor_id not in selected_ids]
+        model_basis = await _generation_model(db) if waiting != set(row.waiting_by_scene) else None
         # 仅授权等待前场时不会立即入队，也需在保存授权前核对工具能力。
-        if not ready and waiting != set(row.waiting_by_scene):
-            model = await get_model_by_category(db, ModelCategoryKey.text)
-            await require_storyboard_tools(db, model.id)
+        if not ready and model_basis:
+            await require_storyboard_tools(db, model_basis.model_id)
         if waiting != set(row.waiting_by_scene) and body.request_id:
             row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
@@ -802,12 +809,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                 task.storyboard_interaction = {key: value for key, value in (previous.storyboard_interaction or {}).items()
                                                if key in ('answers', 'resume')}
             else:
-                task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
+                task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision, model_basis=model_basis)
             storyboard_corrections.carry(row, task, retry_revision)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         previous = row.waiting_by_scene
-        row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene)
+        row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene, model_basis)
                                       for scene in draft.scenes if scene.id in waiting}
         row.record_action()
         row.task_ids = tasks
@@ -842,10 +849,10 @@ def _ending(scene, prior):
     return text if fact and 0 < len(text) <= 2000 and text in final['excerpt'] and source.count(text) == 1 else None
 
 
-def _authorization(draft, scene):
+def _authorization(draft, scene, model_basis):
     """固定实际解释快照，启动时只允许不改变有效输入的出处或范围修订。"""
     context = draft.contexts.get(scene.id, SceneContext())
-    return {'basis': _dependent_basis(draft, scene),
+    return {'basis': _dependent_basis(draft, scene), 'model_execution_basis': model_basis.model_dump(mode='json'),
             'shooting_notes': storyboard_context.execution_notes(draft, scene, context),
             'source_explanations': scene_explanations(draft, scene)}
 
@@ -860,6 +867,7 @@ async def start_waiting(db, project_id, row):
     selected = {scene.id for scene in draft.scenes if scene.selected}
     authorized = row.waiting_by_scene
     waiting = {}
+    admitted_models = {}
     suspended = storyboards.missing_continuity(row.scenes)
     for scene in draft.scenes:
         if scene.id not in authorized or scene.id in tasks or not scene.selected:
@@ -867,7 +875,18 @@ async def start_waiting(db, project_id, row):
         if scene.id in suspended or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes:
             continue
         snapshot = authorized[scene.id]
-        if snapshot['basis'] != _dependent_basis(draft, scene):
+        if snapshot['basis'] != _dependent_basis(draft, scene) or not snapshot.get('model_execution_basis'):
+            continue
+        # 同一次检查按完整执行依据复核，已失效的接入也不能留给更远的后场。
+        basis = ModelExecutionBasis.model_validate(snapshot['model_execution_basis'])
+        key = basis.model_dump_json()
+        if key not in admitted_models:
+            try:
+                await resolve_chapter_model(db, basis)
+                admitted_models[key] = True
+            except ChapterModelChanged:
+                admitted_models[key] = False
+        if not admitted_models[key]:
             continue
         previous = tasks.get(scene.predecessor_id)
         prior = await db.get(Task, previous) if previous else None
@@ -876,10 +895,10 @@ async def start_waiting(db, project_id, row):
             waiting[scene.id] = snapshot
             continue
         link = SceneContinuity(scene_id=scene.predecessor_id, task_id=previous, text=text)
-        target = await generation_target(db, project_id, row.chapter_id, row, draft)
         try:
             async with db.begin_nested():
-                task = await submit_scene(db, draft, scene, target, link, authorization=snapshot)
+                target = await generation_target(db, project_id, row.chapter_id, row, draft)
+                task = await submit_scene(db, draft, scene, target, link, authorization=snapshot, model_basis=basis)
         except HTTPException:
             # 执行期间依据失效不得把上游的成功结果回滚，也不得自动重试。
             continue

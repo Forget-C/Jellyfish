@@ -256,7 +256,7 @@ class DraftRead(DivisionFields):
     comparison_evidence: dict[str, SceneTaskEvidence] = Field(default_factory=dict)
     comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
     analysis_task_id: str | None = None
-    organization_tasks: dict[str, Literal['running', 'failed']] = Field(
+    organization_tasks: dict[str, Literal['running', 'failed', 'cancelled']] = Field(
         default_factory=dict, description='仍有候选的整理任务，按任务 ID 提供进度或单独重试入口。')
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_review_states: dict[str, Literal['empty', 'pending', 'reviewed']] = Field(default_factory=dict)

@@ -1,5 +1,6 @@
 """按模型输入容量保留完整出处，跨批关系通过共同成员核对。"""
 from collections import defaultdict
+from hashlib import sha256
 from itertools import combinations
 from json import dumps
 
@@ -7,7 +8,7 @@ from httpx import HTTPError
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from openai import APIError
 
-from app.core.contracts.directing.scene_objects import OrganizationResult
+from app.core.contracts.directing.scene_objects import OrganizationResult, StoryGroup
 
 from app.services.llm.task_execution import ChapterModelChanged
 from app.services.directing.task_budget import CORRECTION_LIMIT, BudgetedModel, BudgetExceeded
@@ -99,7 +100,7 @@ def _pending(inputs, omitted):
     current = {item['id']: item for item in items}
     for batch in inputs['retry']:
         rows = [current[key] for key in batch if key in current]
-        if len(rows) < 2:
+        if not rows:
             continue
         scenes = {row['scene'] for row in rows}
         context = [scene for scene in inputs['context'] if scene['scene'] in scenes]
@@ -150,6 +151,11 @@ def organize(llm, inputs):
     failure = None
     pending = _pending(inputs, omitted)
     finished = inputs['finished'] = {}
+    basis = sha256(dumps([inputs['candidates'], inputs['context'], inputs.get('guards'), inputs['max_tokens']],
+                         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    saved = inputs.get('saved') or {'basis': basis, 'batches': {}}
+    if saved['basis'] != basis:
+        raise ValueError('整理依据已变化，请核对后重新整理')
     for index, batch in enumerate(pending):
         if inputs['stopped'].is_set():
             raise TimeoutError('整理已取消')
@@ -157,7 +163,8 @@ def organize(llm, inputs):
         if isinstance(llm, BudgetedModel):
             llm.budget.progress = f'已完成 {len(finished)} 批，当前待核对 {len(keys)} 个成员，另有 {len(failed)} 批未完成。'
         try:
-            response = inputs['invoke'](llm, batch)
+            prior = saved['batches'].get(str(index))
+            response = OrganizationResult.model_validate(prior) if prior else inputs['invoke'](llm, batch)
         except (HTTPError, APIError, RuntimeError, ValueError, ChapterModelChanged) as error:
             failed.append(keys)
             failure = error
@@ -168,6 +175,9 @@ def organize(llm, inputs):
         clues = [clue['id'] for scene in batch['scene_context'] for clue in scene.get('clues', [])
                  if clue['id'] in response.checked_clues]
         finished[index] = set(keys), clues, response
+        if not prior and inputs.get('checkpoint'):
+            saved['batches'][str(index)] = response.model_dump(mode='json')
+            inputs['checkpoint'](saved)
     if failure and not finished and not isinstance(failure, BudgetExceeded):
         raise failure
     groups, result = _summary(finished, omitted, failed)
@@ -178,7 +188,11 @@ def organize(llm, inputs):
                       request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
     result['preview'] = inputs['preview'](groups, result)
     if isinstance(llm, BudgetedModel) and not failed:
-        return _repair(llm, inputs, groups, result)
+        if repair := saved.get('repair'):
+            groups = [StoryGroup.model_validate(group) for group in repair['groups']]
+            result.update(decisions=repair['decisions'], checked_clues=repair['checked_clues'])
+            result['preview'] = inputs['preview'](groups, result)
+        return _repair(llm, inputs, groups, result, saved)
     return groups, result
 
 
@@ -202,7 +216,7 @@ def _revise(groups, keys, update):
     return combine(kept + update)
 
 
-def _repair(llm, inputs, groups, result):
+def _repair(llm, inputs, groups, result, saved):
     """修正只看未通过的成员及必要依据。每轮重新预演，未解决问题严格减少才继续。"""
     members = {item['id']: item for item in inputs['candidates']}
     issues, clues = _problems(inputs, result)
@@ -222,8 +236,10 @@ def _repair(llm, inputs, groups, result):
             result.update(model_changed=str(error), failed_batches=[sorted(allowed or members)])
             break
         except (HTTPError, APIError, RuntimeError, ValueError) as error:
+            result['failed_batches'] = [sorted(allowed or members)]
             if isinstance(error, BudgetExceeded):
-                result['stop_reason'] = str(error)
+                result.update(stop_reason=str(error), completed_batches=len(inputs['finished']),
+                              request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
             break
         additions = [group for group in patch.groups if targets.intersection(group.members)
                      and allowed.issuperset(group.members) and all(
@@ -243,6 +259,10 @@ def _repair(llm, inputs, groups, result):
         if not checked and len(remaining) >= len(issues):
             break
         groups, result, issues, clues = candidate, trial, remaining, unchecked
+        if inputs.get('checkpoint'):
+            saved['repair'] = dict(groups=[group.model_dump(mode='json') for group in groups],
+                                   decisions=result['decisions'], checked_clues=result['checked_clues'])
+            inputs['checkpoint'](saved)
     return groups, result
 
 

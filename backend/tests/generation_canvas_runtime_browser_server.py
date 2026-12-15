@@ -209,6 +209,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_repair' in args:
             data = args['organization_repair']
+            if control.get('report_mode') == 'fail-repair':
+                raise RuntimeError('controlled repair failure')
             if messages[-1].type == 'tool':
                 control.setdefault('organization_evidence', []).append(json.loads(messages[-1].content))
             else:
