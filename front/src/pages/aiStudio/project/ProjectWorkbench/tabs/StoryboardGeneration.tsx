@@ -18,7 +18,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip, message } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -167,23 +167,33 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [configured.id, draft])
-  const lastExtraction = useRef(draft)
-  useEffect(() => {
-    const previous = lastExtraction.current
-    lastExtraction.current = draft
-    if (previous.id !== draft.id) return
-    for (const scene of draft.scenes) {
-      const task = draft.object_task_ids?.[scene.id]
-      if (task && draft.object_task_statuses?.[scene.id] === 'succeeded' &&
-        (previous.object_task_ids?.[scene.id] !== task || previous.object_task_statuses?.[scene.id] !== 'succeeded')) {
-        void message.success({ key: task, content: scene.title + ' · ' + uiText("对象提取完成") })
-      }
-    }
-  }, [draft, uiText])
+  const extractions = Object.values(draft.object_task_statuses ?? {}).filter(status => ['running', 'queued'].includes(status)).length
   const organizations = Object.entries(draft.organization_tasks ?? {})
   const organizing = organizations.some(([, status]) => status === 'running')
   const failedOrganization = organizations.find(([, status]) => status === 'failed')?.[0]
-  const running = organizing || Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
+  const lastExtraction = useRef(draft)
+  const [completion, setCompletion] = useState('')
+  useEffect(() => {
+    const previous = lastExtraction.current
+    lastExtraction.current = draft
+    if (previous.id !== draft.id || extractions || organizing || failedOrganization) {
+      setCompletion('')
+      return
+    }
+    if (Object.values(previous.organization_tasks ?? {}).includes('running')) {
+      setCompletion(uiText("整理完成"))
+      return
+    }
+    const finished = draft.scenes.filter(({ id }) => draft.object_task_statuses?.[id] === 'succeeded' &&
+      (previous.object_task_ids?.[id] !== draft.object_task_ids?.[id] || previous.object_task_statuses?.[id] !== 'succeeded'))
+    if (finished.length) setCompletion((finished.length === 1 ? finished[0].title + ' · ' : '') + uiText("对象提取完成"))
+  }, [draft, extractions, organizing, failedOrganization, uiText])
+  useEffect(() => {
+    if (!completion) return
+    const timer = setTimeout(() => setCompletion(''), 3000)
+    return () => clearTimeout(timer)
+  }, [completion])
+  const running = organizing || extractions > 0
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy || referencePanel) return
@@ -586,14 +596,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         <small>{uiText("补齐后请再次发起")}</small>
       </>}
     </div>
-  const organization = failedOrganization ? <Button size="small" disabled={busy || browsing}
+  const organization = <>
+    {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
+    {organizing && <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>}
+    {completion && <small role="status">{completion}</small>}
+    {failedOrganization && <Button size="small" disabled={busy || browsing}
     onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
       ...location, taskId: failedOrganization,
-    }))}>{uiText("重新整理")}</Button> : organizing ? <small role="status">
-    <LoadingOutlined /> {uiText("正在整理对象")}
-  </small> : null
+    }))}>{uiText("重新整理")}</Button>}
+  </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
-    {actions && organization && createPortal(organization, actions)}
+    {actions && createPortal(organization, actions)}
     <CrossSceneObjects focusId={focusId}
       onAdd={draft.object_task_statuses?.[configured.id] === 'succeeded' ? () => {
         addObject(null)

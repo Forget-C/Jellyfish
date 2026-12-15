@@ -556,9 +556,17 @@
 }
 .storyboard-cross-sidebar {
   display: grid;
-  grid-template-rows: 56px minmax(0, 1fr) 52px;
+  grid-template-rows: 56px 28px minmax(0, 1fr) 52px;
   min-height: 0;
   min-width: 0;
+}
+.storyboard-cross-totals {
+  color: var(--app-text-secondary);
+  font-size: 12px;
+  line-height: 28px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow-x: auto;
 }
 .storyboard-cross-sidebar .storyboard-cross-stats { justify-content: space-between; font-size: 13px; }
 .storyboard-cross-filters {

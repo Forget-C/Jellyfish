@@ -104,6 +104,7 @@ type Props = {
   chapterId: string
   retain?: (input: string) => void
   busy: boolean
+  refreshing?: boolean
   setBusy: (value: boolean) => void
   onDirty: (dirty: boolean) => void
   onAutosaved?: (draft: DraftRead) => void
@@ -115,7 +116,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ shared, readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
+export function StoryboardObjectDetail({ refreshing, shared, readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -130,7 +131,9 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const extraction = draft.object_task_statuses?.[scene.id]
   const locked = !!review && (extraction === 'running' || extraction === 'queued')
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
-  const busy = submitting || locked || replaced
+  // 刷新归组期间仍禁用提交，但文本框只读以保留焦点和光标。
+  const lockedInput = submitting || locked || replaced
+  const busy = lockedInput || !!refreshing
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft)
   const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
@@ -432,7 +435,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       editor={updateEditor ?? { value: localUpdate, change: setLocalUpdate }} busy={busy} /> : <>
     <div className="storyboard-appearance-row">
     <label>{uiText("本场名称")}
-      <Input status={!name.trim() && (name || candidateText) ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
+      <Input status={!name.trim() && (name || candidateText) ? "error" : undefined} maxLength={255} disabled={lockedInput} readOnly={refreshing} value={name} onBlur={candidateText?.flush}
         onChange={event => {
           setName(event.target.value)
           candidateText?.change({ name: event.target.value, description })
@@ -475,11 +478,11 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
         </Popover>
       </div>
       <Input.TextArea aria-label={uiText("形象描述")} maxLength={2000} value={profile}
-        disabled={busy || !!(shared && appearanceId !== originalAppearance)}
+        disabled={lockedInput || !!(shared && appearanceId !== originalAppearance)} readOnly={refreshing}
         onChange={event => editProfile(event.target.value)} />
     </div>
     <label>{uiText("本场描述")}
-      <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description}
+      <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={lockedInput} readOnly={refreshing} value={description}
         onChange={event => {
           setCustom(event.target.value)
           candidateText?.change({ name, description: event.target.value })
