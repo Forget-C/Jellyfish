@@ -613,11 +613,12 @@ class TaskWorker:
         if task.kind == 'directing_object_organize':
             from app.services.chapters import storyboard_organization as organization
             async with self.sessions() as db:
-                _, original = await organization.members(db, task)
+                row, original = await organization.members(db, task)
             candidates = organization.proposals(original)
             groups = []
             if candidates:
-                payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates}
+                payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates,
+                           'scene_context': organization.scene_context(row)}
                 response = await self._run_script(task, llm, payload, stopped, execute=operation.invoke)
                 groups = response.groups
             result = {'assignments': {}}

@@ -165,7 +165,7 @@ try {
     const { organization_calls } = await (await page.request.get(control)).json()
     const members = organization_calls.at(-1).organization_members
     assert.deepEqual(members.filter(item => item.fresh).map(item => item.scene), ['c'])
-    assert.equal(members.find(item => item.scene === 'a').group_name, '林主任')
+    assert.equal(members.find(item => item.scene === 'a' && item.name === '林医生').group_name, '林主任')
   }
   await batch({ c: manual.object_task_ids.c })
   await verifyAlias(3)
@@ -224,7 +224,7 @@ try {
   await send(control, { hold_organization: false })
   await until(async () => !Object.keys((await inspect()).organization_tasks).length)
   const result = (await send(evidence + '/cross-scene-objects' + query)).items
-  assert.deepEqual(payload.map(item => item.scene).sort(), ['s0', 's10', 's10', 's11', 's2', 's3', 's4', 's5', 's6', 's7'])
+  assert.deepEqual(payload.map(item => item.scene).sort(), ['s0', 's1', 's10', 's10', 's11', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'])
   const incoming = result.find(row => row.scene_id === 's2')
   assert.equal(incoming.story_id, boy.id)
   assert.equal(incoming.appearance_id, 'default')
