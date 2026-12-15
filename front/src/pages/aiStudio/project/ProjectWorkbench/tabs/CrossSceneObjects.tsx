@@ -143,15 +143,16 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh, browsing, retain, discardText])
+  const reviewRevision = review?.revision
   useEffect(() => {
     // 整理可能在读取场次进度和打开全场概览之间完成，此时已无后台任务触发轮询。
-    if (!review || review.revision <= draft.revision || saving || blocked) return
+    if (reviewRevision === undefined || reviewRevision <= draft.revision || saving || blocked) return
     const request = StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
     void request.then(({ data }) => {
-      if (!request.isCancelled && data && data.revision >= review.revision) onUpdate(data)
+      if (!request.isCancelled && data && data.revision >= reviewRevision) onUpdate(data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draftId, review?.revision, draft.revision, saving, blocked, onUpdate])
+  }, [projectId, chapterId, draftId, reviewRevision, draft.revision, saving, blocked, onUpdate])
   const [detailDirty, setDetailDirty] = useState(false)
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []

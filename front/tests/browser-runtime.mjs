@@ -11,10 +11,16 @@ import { once } from 'node:events'
 // 跟随浏览器当前的编辑窗口，接管后用新窗口核对同一草稿。
 export function storyboardRequests(page, controls) {
   let windowId
-  const track = tab => tab.on('request', request => {
+  const observe = request => {
     windowId = request.headers()['x-storyboard-window'] || windowId
-  })
-  track(page)
+  }
+  page.on('request', observe)
+  const track = tab => {
+    page.off('request', observe)
+    page = tab
+    windowId = undefined
+    page.on('request', observe)
+  }
   const headers = () => windowId ? { 'X-Storyboard-Window': windowId } : {}
   const send = async (url, data, method = data ? 'POST' : 'GET') => {
     const response = await page.request.fetch(url, { method, data, headers: headers() })

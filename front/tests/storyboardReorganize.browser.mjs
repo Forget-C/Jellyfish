@@ -11,7 +11,7 @@ try {
   const id = crypto.randomUUID()
   const path = studio + '/chapters/reorganize/storyboard-drafts/' + id
   const query = '?project_id=' + project
-  const { send } = storyboardRequests(page)
+  const { send, track } = storyboardRequests(page)
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
   const names = ['林医生', '林渡', '林渡']
   const sources = Object.fromEntries(names.map((name, index) => {
@@ -107,6 +107,7 @@ try {
   assert.equal(second.report.before, second.report.after)
   const invocations = (await calls()).model_invocations
   const other = await device()
+  track(other)
   await other.goto(page.url())
   const press = name => other.getByRole('button', { name, exact: true }).click({ timeout: 5500 })
   await press('接管编辑')
@@ -126,6 +127,12 @@ try {
   assert.equal(restored.report.id, second.report.id)
   assert.equal(new Set(restored.items.map(item => item.story_id || item.candidate.id)).size, 3)
   assert.deepEqual((await send(path + query)).contexts, saved.contexts)
+  // 旧页重新读取同一草稿，不能覆盖接管窗口后续提交使用的编辑标识。
+  const previous = page.waitForRequest(request => !!request.headers()['x-storyboard-window'])
+  await page.reload()
+  assert.notEqual((await previous).headers()['x-storyboard-window'], undo.headers()['x-storyboard-window'])
+  const renamed = await send(path + '/story-names/' + key + query, { revision: restored.revision, name: '林主任' }, 'PATCH')
+  assert.equal(renamed.story_names[key], '林主任')
   assert.equal((await calls()).model_invocations, invocations)
 } finally {
   await cleanup()
