@@ -18,7 +18,7 @@ from app.core.contracts.directing.scene_objects import ChapterClueInput, Chapter
 from app.core.contracts.directing.scene_objects import OrganizationInput, OrganizationResult, SceneObjectExtraction, SceneObjectExtractionInput
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
-from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
+from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput, NoteExtractionInput, NoteExtractionResult
 from app.core.contracts.task import validate_public_text_field
 from app.core.contracts.task_presentation import TaskResultPresentation
 from app.schemas.skills.script_processing import (
@@ -183,6 +183,15 @@ def _check_chapter_shooting(llm: BaseChatModel, inputs: ShootingCheckInput) -> S
 CHAPTER_DIVISION = OneShotAgent("directing_divide", 1, DivisionTaskInput, DivisionResult, _divide_chapter)
 CHAPTER_SHOOTING_CHECK = OneShotAgent("directing_shooting_check", 1, ShootingCheckInput, ShootingCheckReport, _check_chapter_shooting)
 
+def _extract_shooting_notes(llm, inputs):
+    from app.services.directing.ai import generate_directing_result
+
+    return generate_directing_result('directing_note_extract', llm, inputs.model_dump(mode='json'))
+
+
+NOTE_EXTRACTION = OneShotAgent('directing_note_extract', 1, NoteExtractionInput, NoteExtractionResult, _extract_shooting_notes)
+
+
 def _chapter_clues(llm, inputs):
     from app.services.directing.ai import generate_directing_result
 
@@ -240,6 +249,6 @@ ONE_SHOT_AGENTS = {
     (agent.key, agent.version): agent
     for agent in (
         SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
-        SCENE_OBJECT_EXTRACTION, CHAPTER_CLUES, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
+        SCENE_OBJECT_EXTRACTION, CHAPTER_CLUES, NOTE_EXTRACTION, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }

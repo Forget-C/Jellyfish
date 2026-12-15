@@ -136,6 +136,19 @@ class DivisionExplanation(Contract):
     kind: Literal['explicit', 'suggestion', 'pending', 'conflict']
 
 
+class NoteExtractionInput(Contract):
+    """只给出用户选定的说明及按序排列的场次标题。"""
+
+    selected_notes: list[DivisionNoteSuggestion] = Field(min_length=1)
+    scene_titles: list[str]
+
+
+class NoteExtractionResult(Contract):
+    """独立提炼只允许返回解释，不返回划分或场次变更。"""
+
+    shooting_notes: list[DivisionExplanation] = Field(max_length=100)
+
+
 class DivisionResult(Contract):
     """AI 划场只是建议，用户确认前不建立正式场次。"""
 

@@ -21,6 +21,10 @@ export type DraftShootingNote = {
      */
     source_note_ids?: Array<string>;
     /**
+     * 初次提炼内容，用于识别经人工改写后的同源条目。
+     */
+    extracted_text?: (string | null);
+    /**
      * 可追溯的原文明示要求。
      */
     explicit?: boolean;
