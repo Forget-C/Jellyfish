@@ -144,6 +144,7 @@ class TaskService:
             snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
         if source.target_type == 'storyboard_organization':
             snapshot.pop('await_extractions', None)
+            snapshot['budget_extension'] = bool((source.result or {}).get('stop_reason'))
             snapshot.setdefault('organization_root', source.id)
             if failed := (source.result or {}).get('failed_batches'):
                 snapshot['retry_batches'] = failed

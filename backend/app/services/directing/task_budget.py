@@ -64,7 +64,9 @@ class ChapterBudget(ExecutionBudget):
         budget.task_id = task.id
         snapshot = task.input_snapshot
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
-        if task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
+        if snapshot.get('budget_extension'):
+            budget.base_stage = 'additional'
+        elif task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
             budget.base_stage = 'retry'
         elif snapshot.get('chapter_revision_from') or (task.storyboard_interaction or {}).get('resume'):
             budget.base_stage = 'additional'

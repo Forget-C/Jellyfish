@@ -224,6 +224,10 @@ class ControlledModel:
                                'left_quote': first['excerpt'], 'right_quote': second['excerpt']}
                               for first, second in zip(rows, rows[1:])],
                 }]}))
+            if control.get('report_mode') == 'timeout' and len(control['organization_calls']) == 2:
+                deadline = monotonic() + 315
+                while control.get('report_mode') == 'timeout' and monotonic() < deadline:
+                    sleep(.25)
             deadline = monotonic() + 45
             while control.get('hold_organization') and monotonic() < deadline:
                 sleep(.03)
@@ -1058,7 +1062,8 @@ class HarnessProvider(BaseChatModel):
                     'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
             return ChatResult(generations=[ChatGeneration(message=message)])
         response = self._controlled.invoke(messages, **kwargs)
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content))])
+        usage = control.get('budget_usage') if control.get('budget_usage') and 'prompt_unit' in json.loads(messages[1].content) else None
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content, usage_metadata=usage))])
 
 
 def controlled_model(**params):

@@ -611,10 +611,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
     {organizing && <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>}
     {completion && <small role="status">{completion}</small>}
-    {failedOrganization && <Button size="small" disabled={toolsBlocked || busy || browsing}
-    onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
-      ...location, taskId: failedOrganization,
-    }))}>{uiText("重试失败范围")}</Button>}
+    {failedOrganization && <BudgetRetry key={failedOrganization} taskId={failedOrganization}
+      disabled={toolsBlocked || busy || browsing || organizing} onRetry={() => void update(() =>
+        StudioChaptersService.retryStoryboardObjectOrganization({ ...location, taskId: failedOrganization }))} />}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && createPortal(organization, actions)}
@@ -966,7 +965,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </>} />}
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
-            <Button disabled={toolsBlocked || busy || localChanged || !!unknown} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
+            <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
+              onRetry={() => generate(run.scene_id, run.task_id)} />}
           {run.question && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
             <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
             <h4>{run.question.question}</h4>
@@ -1129,4 +1129,39 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
       </Button>
     </>}
   </Space>
+}
+
+function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
+  const uiText = useUiText()
+  const [open, setOpen] = useState(false)
+  const [status, setStatus] = useState<{ reason: string; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+    void request.then(({ data }) => {
+      const result = data?.result
+      setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
+        done: scene ? result.review_draft?.shots?.length ?? 0 : result.completed_batches,
+        remaining: result.failed_batches?.length, requests: result.request_limit, seconds: result.seconds_limit } : null)
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [taskId, scene])
+  if (status === undefined) return error ? <small role="status">{error}</small> : null
+  if (!status) return <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
+    {scene ? uiText("重试本场") : uiText("重试失败范围")}
+  </Button>
+  return <>
+    <Button size="small" onClick={() => setOpen(true)}>{scene ? uiText("查看本场限额") : uiText("整理达到限额")}</Button>
+    <Modal open={open} title={scene ? uiText("本场达到限额") : uiText("整理达到限额")} onCancel={() => setOpen(false)}
+      cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled }}
+      onOk={() => { setOpen(false); onRetry() }}>
+      <p>{uiText(status.reason)}</p>
+      {status.pending && <p>{uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试")}</p>}
+      <p>{scene ? uiText("已保留 {{done}} 个镜头，继续处理本场未完成的步骤。", { done: status.done })
+        : uiText("已完成 {{done}} 批，剩余 {{remaining}} 批", { done: status.done, remaining: status.remaining })}</p>
+      <p>{uiText("仅继续未完成的范围，最多追加 {{requests}} 次模型请求、{{seconds}} 秒，可能产生费用。", {
+        requests: status.requests, seconds: status.seconds,
+      })}</p>
+    </Modal>
+  </>
 }

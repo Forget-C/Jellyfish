@@ -128,11 +128,14 @@ def organize(llm, inputs):
         allowed = set(keys)
         groups.extend(group for group in response.groups if allowed.issuperset(group.members))
         count += 1
-    if failure and not count:
+    if failure and not count and not isinstance(failure, BudgetExceeded):
         raise failure
     result = {'assignments': {}, 'omitted': sorted(omitted)}
     if failed:
         result['failed_batches'] = failed
         if isinstance(failure, BudgetExceeded):
             result['stop_reason'] = str(failure)
+            result['completed_batches'] = count
+            result['request_limit'] = llm.budget.requests
+            result['seconds_limit'] = llm.budget.limit_seconds
     return (combine(groups) if count > 1 else groups), result

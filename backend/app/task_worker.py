@@ -44,7 +44,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.task_budget import BudgetedModel, ChapterBudget, active_budget
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -405,8 +405,12 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except BudgetExceeded as error:
+            await self._stop_chapter_budget(task_id, str(error))
         except TimeoutError:
-            if not await self._preserve_unknown_submission(task_id):
+            if token and not active_budget.get().remaining_seconds:
+                await self._stop_chapter_budget(task_id, '任务执行时间已达上限')
+            elif not await self._preserve_unknown_submission(task_id):
                 await self._fail(task_id, "execution_timeout", "任务执行超时")
         except ContinuityNotReady as error:
             await self._fail(task_id, "continuity_changed", str(error))
@@ -429,6 +433,17 @@ class TaskWorker:
         finally:
             if token is not None:
                 active_budget.reset(token)
+
+    async def _stop_chapter_budget(self, task_id, reason):
+        """保留最近一次已提交的阶段成果，追加执行前不开放交付。"""
+        async with self.sessions.begin() as db:
+            task = await db.get(Task, task_id, with_for_update=True)
+            budget = active_budget.get()
+            result = dict(task.result or {})
+            if task.target_type == 'storyboard_draft':
+                result.update(stop_reason=reason, request_limit=budget.requests, seconds_limit=budget.limit_seconds,
+                              pending_request=(task.storyboard_interaction or {}).get('request_state') == 'pending')
+            await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason, result=result)
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
         async with self.sessions.begin() as db:

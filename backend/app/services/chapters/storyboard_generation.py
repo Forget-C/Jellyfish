@@ -782,7 +782,19 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             basis = link
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
-            task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
+            if body.retry_task_id and previous.error_code == 'chapter_budget_exhausted':
+                # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
+                task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
+                task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
+                                       'budget_extension': True}
+                task.result = {key: value for key, value in (previous.result or {}).items()
+                               if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
+                if document := task.result.get('document'):
+                    task.result['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
+                task.storyboard_interaction = {key: value for key, value in (previous.storyboard_interaction or {}).items()
+                                               if key in ('answers', 'resume', 'repair')}
+            else:
+                task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
             storyboard_corrections.carry(row, task, retry_revision)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
