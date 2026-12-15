@@ -308,7 +308,10 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
 async def cross_scene_objects(db, project_id, chapter_id, draft_id):
     """按当前草稿获取跨场候选。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
-    return await storyboard_identity.overview(db, project_id, read_draft(row))
+    from app.services.chapters.storyboard_organization import latest_report
+    review = await storyboard_identity.overview(db, project_id, read_draft(row))
+    review.report = await latest_report(db, row, review.items)
+    return review
 
 
 async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
@@ -330,6 +333,20 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     storyboard_identity.adopt(row, draft, review, body)
     row.adoption_receipt = receipt
     await db.flush()
+    return await progress(db, row, project_id)
+
+
+class OrganizationRequest(Contract):
+    request_id: UUID = Field(strict=False)
+    revision: int
+    members: dict[str, str | None] = Field(min_length=1)
+
+
+async def organize(db, project_id, chapter_id, draft_id, body: OrganizationRequest):
+    """锁内复核所见来源，重放同一请求时不再提交。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    draft = read_draft(row)
+    await storyboard_objects.submit_organization(db, project_id, draft, body)
     return await progress(db, row, project_id)
 
 

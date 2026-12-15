@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-reorganize-', port: 4831, apiPort: 8831, env: { CANVAS_TEST_CONTEXT: '1' },
+})
+try {
+  const page = await device()
+  const project = 'canvas-project'
+  const id = crypto.randomUUID()
+  const path = studio + '/chapters/reorganize/storyboard-drafts/' + id
+  const query = '?project_id=' + project
+  let windowId
+  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
+  const names = ['林医生', '林渡', '林渡']
+  const sources = Object.fromEntries(names.map((name, index) => {
+    const excerpt = name + '左眉有疤。林医生就是林渡。'
+    return ['甲组。' + index + excerpt, [{ kind: 'character', name, excerpt, description: '左眉有疤' }]]
+  }))
+  const texts = Object.keys(sources)
+  const controls = data => page.request.post(api + '/test/runtime-controls', { data })
+  await controls({ organization_sources: sources, report_mode: 'empty' })
+  const raw = texts.join('')
+  await send(studio + '/chapters', { id: 'reorganize', project_id: project, title: '交接', index: 0, raw_text: raw })
+  const scenes = texts.map((text, i) => {
+    const start = raw.indexOf(text)
+    return { id: 'abcde'[i], title: '地点' + i, span: { start, end: start + text.length } }
+  })
+  await send(path + query, { revision: 0, stage: 'configure', scenes,
+    source_version: createHash('sha256').update(raw).digest('hex') }, 'PUT')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+  await button('画布').click()
+  await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
+  assert.equal((await calls()).model_invocations || 0, 0)
+  await button('批量提取对象').click()
+  await button('提取所选（3 场）').click()
+  const until = async check => {
+    for (let i = 0; i < 100; i++) {
+      if (await check()) return
+      await new Promise(resolve => setTimeout(resolve, 150))
+    }
+    assert.fail('后台整理未到预期阶段')
+  }
+  await until(async () => (await calls()).organization_calls?.length === 1)
+  const overview = () => send(path + '/cross-scene-objects' + query)
+  await until(async () => (await overview()).report)
+  const original = await overview()
+  const first = original.items[0]
+  const key = first.candidate.id
+  const saved = await send(path + '/cross-scene-objects' + query, { revision: original.revision,
+    decisions: { [key]: { story_id: key, task_id: first.task_id } } })
+  await controls({ report_mode: '', hold_organization: true })
+  await page.reload()
+  await button('全场对象管理').click()
+  await button('重新整理').click({ timeout: 5000 })
+  const modal = page.getByRole('dialog', { name: '重新整理' })
+  await modal.getByText('全场对象 · 3').waitFor()
+  const before = (await calls()).model_invocations
+  const posting = page.waitForRequest(req => req.url().includes('/object-organization') && req.method() === 'POST')
+  await button('开始整理').click()
+  const req = await posting
+  await send(req.url(), req.postDataJSON())
+  await until(async () => (await calls()).organization_calls.length === 2)
+  await controls({ hold_organization: false })
+  await until(async () => (await overview()).report?.id !== original.report.id)
+  await page.reload()
+  await button('最近整理报告').click()
+  await page.getByText(/3 组 → 1 组/).waitFor()
+  const latest = await overview()
+  assert.ok(latest.items.every(item => item.story_id === key))
+  assert.deepEqual((await send(path + query)).contexts, saved.contexts)
+  assert.deepEqual(latest.items.map(item => item.task_id), original.items.map(item => item.task_id))
+  assert.equal((await calls()).organization_calls.length, 2)
+  assert.equal((await calls()).model_invocations, before + 1)
+} finally {
+  await cleanup()
+}

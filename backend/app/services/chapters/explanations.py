@@ -72,3 +72,30 @@ async def lock_explanation_update(db, chapter_id: str, expected: str):
     if chapter_basis_version(chapter.raw_text, chapter.source_explanations) != expected:
         raise HTTPException(409, '章节原文或解释已更新，请重新读取后保存')
     return chapter
+
+
+def selected_notes(notes, scene):
+    """仅选择已采用或委托设计、适用于本场且未被排除的解释。"""
+    return [note for note in notes if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
+            and (note.scene_ids is None or scene.id in note.scene_ids)
+            and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
+
+
+def object_notes(draft, scene):
+    """确认过的身份和场记说明辅助理解对象，拍法、跨集与未决信息不参与身份判断。"""
+    excluded = {item.id for item in draft.source_notes
+                if item.category in ('production', 'cross_episode', 'pending', 'shooting')}
+    return [note.text for note in selected_notes(draft.shooting_notes, scene)
+            if note.choice == 'adopt' and not excluded.intersection(note.source_note_ids)
+            and not any(word in note.text for word in ('色调', '灯光', '摄影', '机位', '打光', '镜头', '景别', '运镜'))]
+
+
+def scene_narrative(draft, scene):
+    """保留场内正文的原始偏移，让穿插说明仅通过有效解释参与对象提取和归组。"""
+    start, end = scene.span.start, scene.span.end
+    text = draft.raw_text[start:end]
+    for note in draft.source_notes:
+        left, right = max(start, note.span.start), min(end, note.span.end)
+        if left < right:
+            text = text[:left - start] + ' ' * (right - left) + text[right - start:]
+    return text

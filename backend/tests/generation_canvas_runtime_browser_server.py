@@ -99,6 +99,7 @@ class ControlledModel:
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         control['model_invocations'] = control.get('model_invocations', 0) + 1
         if response := video_prompt_response(messages):
+            control.setdefault('note_prompts', []).append(json.loads(messages[1].content))
             unit = json.loads(messages[1].content)['prompt_unit']
             intent = unit.get('shot_intent', {})
             if intent.get('narrative_role', {}).get('text') == '固定机位':
@@ -146,6 +147,11 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'empty':
+                return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'reject':
+                keys = [item['id'] for item in args['organization_members']]
+                return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '不在原文里'}]}))
             if any(obj['name'] == '桥客' for obj in args['organization_members']):
                 by_name = {o['name']: o['id'] for o in args['organization_members']}
                 chain = ['北客', '东客', '桥客', '南客', '西客']
@@ -454,6 +460,11 @@ class ControlledModel:
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
             text = args['script_text']
+            if text.startswith('甲组。开门。'):
+                control['inline_text'] = text
+                return SimpleNamespace(content=json.dumps({'objects': [
+                    {'kind': 'character', 'name': word, 'excerpt': word} for word in ('开门', '阿旧', '关门')
+                    if word in text]}))
             if text in ('甲组。阿玉。', '乙组。阿玉。'):
                 control.setdefault('basis_extractions', []).append(args)
             deadline = monotonic() + 45
@@ -468,6 +479,7 @@ class ControlledModel:
                     {'kind': 'character', 'name': '小张', 'excerpt': excerpt, 'description': outfit}
                     for excerpt, outfit in [('小张进门。', '红衣'), ('小张点头。', '蓝衣'), ('小张离开。', '黑衣')]]}))
             if text in control.get('organization_sources', {}):
+                control.setdefault('note_objects', []).append(args)
                 return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][text]}))
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
@@ -775,7 +787,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

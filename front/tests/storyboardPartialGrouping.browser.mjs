@@ -75,6 +75,43 @@ try {
   assert.equal(new Set(chain.map(story)).size, 3)
   assert.equal(new Set(['学徒', '小工', '工人'].map(story)).size, 3)
   assert.equal(story('老张'), story('张师傅'))
+  const count = (await calls()).model_invocations
+  await page.reload()
+  await button('全场对象管理').click()
+  await button('最近整理报告').click({ timeout: 4500 })
+  const report = page.getByRole('region', { name: '最近整理报告' })
+  await report.getByText(/10 组 → 7 组/).waitFor()
+  await report.getByText(/人工保护/).first().waitFor()
+  await button('本次变化').click()
+  assert.equal(await report.getByRole('article').count(), 3)
+  await report.locator('summary').first().click()
+  await report.getByText(/交接包裹/).first().waitFor()
+  await button('未能应用').click()
+  await report.getByText(/桥客 ·/).waitFor()
+  await button('返回对象').click()
+  assert.equal((await calls()).model_invocations, count)
+  const overview = () => send(path + '/cross-scene-objects' + query)
+  const prior = await overview()
+  const east = actor('东客')
+  await send(path + '/cross-scene-objects' + query, { revision: prior.revision, decisions: {},
+    group_names: { 'new:east': '东部客人' },
+    group_changes: { [east.candidate.id]: { task_id: east.task_id, story_id: 'new:east' } } })
+  await page.reload()
+  await button('最近整理报告').click()
+  await report.getByRole('article').filter({ hasText: '东客' }).getByText('已过期').waitFor()
+  assert.equal((await calls()).model_invocations, count)
+  for (const mode of ['empty', 'reject']) {
+    await page.request.post(api + '/test/runtime-controls', { data: { report_mode: mode } })
+    const other = path.replace(id, crypto.randomUUID())
+    const fresh = await send(other + query, { revision: 0, stage: 'configure', scenes,
+      source_version: createHash('sha256').update(raw).digest('hex') }, 'PUT')
+    await send(other + '/object-batch' + query, { revision: fresh.revision, request_id: crypto.randomUUID(), targets: { a: null, b: null } })
+    let latest
+    await until(async () => (latest = (await send(other + '/cross-scene-objects' + query)).report))
+    assert.equal(latest.before, latest.after)
+    assert.equal(latest.entries.length, 5)
+    assert.ok(latest.entries.every(row => row.reason === (mode === 'empty' ? 'unrelated' : 'invalid')))
+  }
 } finally {
   await cleanup()
 }

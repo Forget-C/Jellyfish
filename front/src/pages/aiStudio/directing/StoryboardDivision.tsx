@@ -436,7 +436,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               showSource(gaps[(i + 1) % gaps.length])
             }}>{uiText("定位未覆盖原文")}</Button>}
             {!!scenes.length && <div role="group" aria-label={uiText("场次分布")} className="storyboard-distribution">
-              {segments.map(segment => <button key={segment.start} type="button" title={segment.label} aria-label={segment.label}
+              {segments.map(segment => <button key={segment.id ?? segment.start} type="button" title={segment.label} aria-label={segment.label}
                 aria-pressed={segment.id ? segment.id === focus : locate?.start === segment.start}
                 data-gap={!segment.id} onClick={() => showSource(segment, segment.id)}
                 style={{ left: segment.start / chars.length * 100 + '%', width: (segment.end - segment.start) / chars.length * 100 + '%' }} />)}

@@ -1,10 +1,12 @@
 """批量提取终态后，只归组仍有效的候选。"""
 from collections import defaultdict
 
+from sqlalchemy import select
+
+from app.models.task import Task
 from app.models.directing import StoryboardDraft
-from app.services.chapters.explanations import scene_explanations
-from app.services.chapters.storyboard_context import applicable_notes
-from app.services.chapters.storyboard_identity import overview
+from app.services.chapters.explanations import object_notes, scene_explanations, scene_narrative
+from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
 
@@ -19,6 +21,7 @@ async def members(db, task, *, lock=False, positions=None):
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
     confirmed = {obj.id for context in dict(draft.contexts).values() for obj in context.objects}
+    targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
     result = {}
     for item in review.items:
@@ -28,16 +31,22 @@ async def members(db, task, *, lock=False, positions=None):
         if positions is not None:
             positions[obj.id] = (story, scene, item.appearance_id)
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
-        if scene in batch and not fresh:
+        if targets:
+            fresh = obj.id in targets and targets[obj.id] == item.task_id and not item.adopted
+        elif scene in batch and not fresh:
             continue
         if item.match_ids or item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
+        protected = False
         if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
-            continue
+            if not targets:
+                continue
+            fresh = False
+            protected = True
         profile = appearances.get(story, {}).get(item.appearance_id, {})
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
-                              adopted=item.adopted, story=story, appearance=item.appearance_id, label=profile.get('name'),
+                              adopted=item.adopted, protected=protected, story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
     return row, result
@@ -47,9 +56,9 @@ def scene_context(row):
     """每场原文和有效解释只传一份，不按对象重复。"""
     draft = read_draft(row)
     return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
-                 text=draft.raw_text[scene.span.start:scene.span.end], source_start=scene.span.start,
+                 text=scene_narrative(draft, scene), source_start=scene.span.start,
                  explanations=scene_explanations(draft, scene),
-                 notes=[note.text for note in applicable_notes(draft.shooting_notes, scene) if note.choice == 'adopt'])
+                 notes=object_notes(draft, scene))
             for scene in draft.scenes]
 
 
@@ -148,8 +157,11 @@ async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
     row, current = await members(db, task, lock=True, positions=positions)
-    if not current:
+    if not row or row.stage != 'configure':
         return
+    initial = positions.copy()
+    evidence = {}
+    reasons = {}
     before = {item['scene']: item for item in context}
     unchanged = {item['scene'] for item in scene_context(row) if before.get(item['scene']) == item}
     assignments = result['assignments']
@@ -158,19 +170,25 @@ async def deliver(db, task, original, groups, result, context):
     names = dict(draft.story_names)
     for group in groups:
         keys = set(group.members)
+        for key in keys - assignments.keys():
+            evidence[key] = group.evidence[:500]
+            reasons[key] = 'invalid'
         if len(keys) != len(group.members):
             continue
-        valid = [item for key, item in original.items() if key in keys and key not in assignments
+        valid = [item for key, item in original.items() if key in keys and key not in assignments and not item['protected']
                  and item['scene'] in unchanged and item == current.get(key)]
         for entries in _supported_parts(group, valid):
             plan = group_plan(group, entries)
             if not plan:
+                reasons.update((item['id'], 'ambiguous') for item in entries)
                 continue
             story, name = plan
             profiles = dict(appearances.get(story, {}))
             planned = _place_group(entries, story, profiles, positions)
             if not planned:
+                reasons.update((item['id'], 'conflict') for item in entries)
                 continue
+            reasons.update((item['id'], 'existing') for item in entries)
             positions.update(planned)
             appearances[story] = profiles
             names.setdefault(story, name)
@@ -191,3 +209,46 @@ async def deliver(db, task, original, groups, result, context):
         row.story_names = names
         row.appearances = appearances
         row.revision += 1
+
+    entries = []
+    for key, item in original.items():
+        story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
+        reason = reasons.get(key, 'existing' if not item['fresh'] else 'unrelated')
+        if key not in positions:
+            reason = 'invalid'
+        elif scene not in unchanged:
+            reason = 'expired'
+        elif item['protected'] or current.get(key) != item:
+            reason = 'protected'
+        elif initial[key] != positions[key]:
+            reason = 'changed'
+        entries.append(dict(id=key, scene=scene, task=item['task'], story=story, appearance=look,
+                            name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason))
+    stories = defaultdict(set)
+    for story, scene, _ in positions.values():
+        stories[story].add(scene)
+    result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
+                            reused=sum(len(scenes) > 1 for scenes in stories.values()),
+                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope='all' if task.input_snapshot.get('manual_targets') else 'batch')
+
+
+async def latest_report(db, row, items):
+    """报告只读取最近一次完成的快照，逐成员与当前关系比较。 """
+    task = await db.scalar(select(Task).where(
+        Task.target_type == 'storyboard_organization', Task.target_id == row.id,
+        Task.status.in_(['succeeded', 'failed'])).order_by(Task.finished_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()).limit(1))
+    if not task:
+        return None
+    data = (task.result or {}).get('report')
+    if not data:
+        if task.status != 'failed':
+            return None
+        size = len({item.story_id or item.candidate.id for item in items})
+        data = dict(scope='failed', before=size, after=size, reused=0, independent=size, entries=[])
+    report = OrganizationReport(id=task.id, finished=task.finished_at.isoformat() + 'Z', **data)
+    latest = {item.candidate.id: item for item in items}
+    for entry in report.entries:
+        item = latest.get(entry.id)
+        entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
+            item.task_id, item.story_id or item.candidate.id, item.appearance_id)
+    return report

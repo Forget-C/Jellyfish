@@ -38,6 +38,8 @@ try {
   await send(path + query, { revision: 0, stage: 'configure', name: '按确认依据生成',
     source_version: createHash('sha256').update(raw).digest('hex'),
     scenes: [{ id: 's0', title: '场景0', span: { start: 0, end: raw.length } }] }, 'PUT')
+  await send(path + '/context' + query, { revision: (await read()).revision, scene_id: 's0', scope: 'shared_notes',
+    shooting_notes: [{ id: 'tone', text: '冷色调', scope: { start: gaze.length, end: gaze.length + reflection.length } }] }, 'PUT')
   await send(controls, { storyboard_release: 100 })
   const front = ['object-browser-character', 'object-browser-image']
   const side = ['costume-character', 'costume-image']
@@ -65,6 +67,12 @@ try {
   await page.getByRole('region', { name: '创建中' }).getByText('按确认依据生成').click()
   await button('生成本场分镜').click()
   await button('创建画布').waitFor()
+  const { note_prompts, group_designs } = await send(controls)
+  assert.equal(group_designs[0].shooting_notes[0].text, '冷色调')
+  assert.equal(note_prompts.length, 3)
+  for (const item of note_prompts) {
+    assert.equal(JSON.stringify(item.shooting_notes ?? []).includes('冷色调'), item.prompt_unit.excerpt === reflection)
+  }
   const canvasId = (await read()).canvas_id
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + canvasId)

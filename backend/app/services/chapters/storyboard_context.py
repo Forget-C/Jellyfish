@@ -10,6 +10,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import SourceSpan
+from app.services.chapters.explanations import selected_notes
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
@@ -21,13 +22,20 @@ from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 
-class SceneShootingNote(ShootingNote):
+class ScopedNote(ShootingNote):
     """草稿的指定场次范围，受理后仅记录当前命中的场次。"""
 
     scene_ids: list[Identity] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
 
 
-class DraftShootingNote(SceneShootingNote):
+class SceneShootingNote(ScopedNote):
+    """受理时固定的用途标记，不接受草稿直接传入。"""
+
+    continuity_fact: bool = Field(default=False, exclude_if=lambda value: not value)
+    last_shot_only: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+class DraftShootingNote(ScopedNote):
     """全章、选段或指定场次共享的解释，逐场排除优先。"""
 
     excluded: list[Identity] = Field(default_factory=list)
@@ -246,18 +254,9 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
     await db.flush()
 
 
-def applicable_notes(notes, scene):
-    """逐场投影，调整其他场次的适用范围不影响本场既有成果。"""
-    return [SceneShootingNote(**note.model_dump(include=set(ShootingNote.model_fields)),
-                              scene_ids=[scene.id] if note.scene_ids else None) for note in notes
-            if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
-            and (note.scene_ids is None or scene.id in note.scene_ids)
-            and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
-
-
 def note_basis(notes, scene):
     """本场仍适用时，范围和出处仅用于追溯。"""
-    return [(note.choice, note.text.strip()) for note in applicable_notes(notes, scene)]
+    return [(note.choice, note.text.strip()) for note in selected_notes(notes, scene)]
 
 
 def update_notes(row, draft, notes, expected_impact=None):
@@ -319,7 +318,14 @@ def execution_notes(draft, scene, context):
     """固定授权时命中的解释与本场补充。"""
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
-    notes.extend(note.model_dump(mode='json') for note in applicable_notes(draft.shooting_notes, scene))
+    categories = {item.id: item.category for item in draft.source_notes}
+    for note in selected_notes(draft.shooting_notes, scene):
+        kinds = {categories.get(key) for key in note.source_note_ids}
+        row = SceneShootingNote(**note.model_dump(include=set(ShootingNote.model_fields)),
+                                scene_ids=[scene.id] if note.scene_ids else None,
+                                continuity_fact=note.explicit and note.choice == 'adopt' and 'continuity' in kinds,
+                                last_shot_only='cross_episode' in kinds)
+        notes.append(row.model_dump(mode='json'))
     return notes
 
 

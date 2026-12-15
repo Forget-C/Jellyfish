@@ -1,3 +1,4 @@
+import { OrganizationSummary } from './OrganizationReport'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { useObjectSummary } from './objectSummary'
 import { identitySuggestions, objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
@@ -51,7 +52,7 @@ function MemberSource({ draft, item }: { draft: DraftRead; item: CrossSceneItem 
 export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'projectId' | 'chapterId' | 'draft'>) {
   const uiText = useUiText()
   const [items, setItems] = useState<CrossSceneItem[]>([])
-  const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses])
+  const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses, draft.organization_tasks])
   useEffect(() => {
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
     void request.then(({ data }) => setItems(data?.items ?? []))
@@ -68,6 +69,8 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
 export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
+  const [organize, setOrganize] = useState<string>()
+  const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
   const [confirmationScope, setConfirmationScope] = useState<ConfirmationScope>()
@@ -104,7 +107,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const discardText = text.discard
   const [refresh, retry] = useState(0)
   const draftId = draft.id
-  const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses])
+  const tasks = JSON.stringify([draft.object_task_ids, draft.object_task_statuses, draft.organization_tasks])
   const previous = (row: CrossSceneItem) => updateSource(draft, row)
   const inUse = (row: CrossSceneItem) => row.adopted || !!previous(row)
   useEffect(() => {
@@ -137,6 +140,23 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const [detailDirty, setDetailDirty] = useState(false)
   const title = (item: CrossSceneItem) => draft.scenes.find(scene => scene.id === item.scene_id)?.title || ''
   const items = review?.items ?? []
+  const targets = items.filter(item => !item.read_only)
+  const organizing = !!Object.keys(draft.organization_tasks ?? {}).length
+  const startOrganization = async () => {
+    if (!organize || !review) return
+    setSaving(true)
+    try {
+      const { data } = await StudioChaptersService.organizeStoryboardObjects({
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
+          revision: review.revision, request_id: organize, members: Object.fromEntries(targets.map(row => [id(row), row.task_id])),
+        },
+      })
+      if (data) onUpdate(data)
+      showReport(false)
+      setError('')
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setOrganize(undefined); setSaving(false) }
+  }
   const name = (item: CrossSceneItem) => title(item) + ' · ' + item.candidate.name
   const id = (item: CrossSceneItem) => item.candidate.id
   const story = (item: CrossSceneItem) => stories[id(item)] ?? item.story_id ?? id(item)
@@ -1213,7 +1233,21 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       </Modal>
     </div>}
     {gallery}
+    {organize && <Modal open title={uiText("重新整理")} okText={uiText("开始整理")} confirmLoading={saving}
+      okButtonProps={{ disabled: disabled || organizing || !targets.length }}
+      onCancel={() => setOrganize(undefined)} onOk={startOrganization}>
+      <p>{uiText("全场对象")} · {targets.length}</p>
+      <p>{uiText("已确认对象和人工调整的归属保持不变。")}</p>
+    </Modal>}
     {actions && createPortal(<>
+      {!!items.length && !confirming && !adoptedChanges && (mobile ? <StoryboardMenu menu={{ items: [
+        { key: 'run', label: uiText("重新整理"), disabled: disabled || organizing || !targets.length,
+          onClick: () => setOrganize(crypto.randomUUID()) },
+        { key: 'report', label: uiText("最近整理报告"), disabled: detailDirty || !review?.report, onClick: () => showReport(true) },
+      ] }}><Button aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
+        <Button disabled={disabled || organizing || !targets.length} onClick={() => setOrganize(crypto.randomUUID())}>{uiText("重新整理")}</Button>
+        {review?.report && <Button disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
+      </>)}
       {lostMember && <Space size="small">
         <small role="status">{uiText("对象已不存在")}</small>
         <Button type="link" onClick={returnToList}>{uiText("返回对象列表")}</Button>
@@ -1348,7 +1382,12 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {confirming ? selectionStats : pendingStats}
           </div>
         </aside>}
-    <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
+    {reportOpen && review?.report && <OrganizationSummary report={review.report} draft={draft} close={() => showReport(false)}
+      inspect={key => {
+        const row = items.find(item => id(item) === key)
+        if (row) { showReport(false); openDetail(row) }
+      }} />}
+    <WorkspaceScrollPanel style={reportOpen && review?.report ? { display: 'none' } : undefined} ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {range.changed && <ScopeReview disabled={disabled} accept={() => {

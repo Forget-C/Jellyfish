@@ -34,6 +34,7 @@ import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
 import type { GenerationRequest } from '../models/GenerationRequest';
 import type { ObjectBatch } from '../models/ObjectBatch';
+import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
@@ -1349,6 +1350,45 @@ export class StudioChaptersService {
                 'request_id': requestId,
                 'discard_candidate_revision': discardCandidateRevision,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Organize Storyboard Objects
+     * 只整理当前成员，不触发场次提取。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static organizeStoryboardObjects({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: OrganizationRequest,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-organization',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

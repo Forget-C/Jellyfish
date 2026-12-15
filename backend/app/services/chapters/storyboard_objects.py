@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.explanations import explanation_digest, scene_explanations
+from app.services.chapters.explanations import explanation_digest, object_notes, scene_explanations, scene_narrative
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
@@ -82,9 +82,8 @@ async def chapter_clue_task(db, project_id, draft):
         return {}
     inputs = ChapterClueInput(
         chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
-                         'text': draft.raw_text[item.span.start:item.span.end]} for item in draft.scenes],
-        source_notes=[{'category': item.category, 'text': draft.raw_text[item.span.start:item.span.end]}
-                      for item in draft.source_notes],
+                         'text': scene_narrative(draft, item)} for item in draft.scenes],
+        source_notes=[{'scene_id': scene.id, 'text': text} for scene in draft.scenes for text in object_notes(draft, scene)],
         source_explanations=draft.current_explanations)
     key = sha256(inputs.model_dump_json().encode()).hexdigest()
     receipt = await submit_one_shot_task(
@@ -104,9 +103,12 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
     known = {obj.story_id or obj.id: obj for context in draft.contexts.values() for obj in context.objects}
     explanations = scene_explanations(draft, scene)
+    if not (narrative := scene_narrative(draft, scene)).strip():
+        raise HTTPException(422, '场次只有说明，请先核对正文范围')
     inputs = SceneObjectExtractionInput(
-        sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
+        sequence_id=scene.id, script_text=narrative,
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
+        object_notes=object_notes(draft, scene),
         source_explanations=explanations, explanation_version=explanation_digest(explanations),
         preparation_revision=draft.revision,
         known_appearances={story: {key: profile.get('name', '') for key, profile in draft.appearances[story].items()}
@@ -189,6 +191,23 @@ async def supplement_manual_sources(db, task, result):
         objects.append(obj)
     if objects != context.get('objects', []):
         row.contexts = {**row.contexts, scene: dict(context, objects=objects)}
+
+
+async def submit_organization(db, project_id, draft, body):
+    """已有成员按原始提取任务固定，不能将换批后的同名对象纳入范围。"""
+    from app.services.chapters.storyboard_identity import overview
+    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(mode='json'),
+                   target_type='storyboard_organization', target_id=draft.id)
+    if await find_one_shot_request(db, **request):
+        return
+    review = await overview(db, project_id, draft)
+    visible = {item.candidate.id: item.task_id for item in review.items if not item.read_only}
+    if body.revision != draft.revision or body.members != visible:
+        raise HTTPException(409, '对象范围已变化，请重新核对')
+    scenes = list(dict.fromkeys(item.scene_id for item in review.items if item.candidate.id in body.members))
+    await create_one_shot_task(db, **request, project_id=project_id, reject_active=True, title='重新整理对象',
+                               inputs=OrganizationInput(scenes=scenes), metadata={'draft_id': draft.id},
+                               snapshot_metadata={'manual_targets': body.members, 'object_order': str(time_ns())})
 
 
 async def queue_organization(db, project_id, draft, request_id, scenes, payload):
@@ -292,14 +311,14 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
                 carry_candidate_edits(draft, key, task, candidates)
     pending = {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
     storyboard_candidates.restore(draft, pending)
-    if pending:
+    if pending or draft.contexts:
         retry = aliased(Task)
         rows = await db.execute(select(Task.id, Task.status, Task.input_snapshot['organization_sources'],
-            Task.result).where(Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
+            Task.result, Task.input_snapshot['manual_targets']).where(Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
             Task.project_id == project_id, Task.stage != WAITING_EXTRACTIONS, Task.status != 'succeeded',
             ~select(retry.id).where(retry.retry_of_task_id == Task.id).exists()))
-        for key, status, retry_sources, completed in rows:
-            if any(pending.get(scene) == task for scene, task in (retry_sources or completed or {}).items()):
+        for key, status, retry_sources, completed, manual in rows:
+            if manual or any(pending.get(scene) == task for scene, task in (retry_sources or completed or {}).items()):
                 draft.organization_tasks[key] = 'running' if status in ('queued', 'running') else 'failed'
     return pending
 
@@ -384,14 +403,13 @@ def record_adoption(context, task_id, candidates, choices):
 async def organized_items(db, tasks):
     """只投影当前来源任务，失败和取消沿用各自的上一批归属。"""
     parents = {task.input_snapshot.get('organization_task') for task in tasks} - {None}
-    if not parents:
-        return {}
     sources = {task.id for task in tasks}
-    drafts = {task.input_snapshot['task_public_metadata']['draft_id'] for task in tasks
-              if task.input_snapshot.get('organization_task')}
+    drafts = {task.input_snapshot.get('task_public_metadata', {}).get('draft_id') for task in tasks}
     results = await db.scalars(select(Task.result).where(
         Task.target_type == 'storyboard_organization', Task.target_id.in_(drafts), Task.status == 'succeeded',
-        or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents))))
+        or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents),
+            Task.input_snapshot['object_order'].as_string().is_not(None)))
+        .order_by(Task.created_at, Task.input_snapshot['object_order'].as_string(), Task.id))
     return {key: assignment for result in results for key, assignment in result.get('assignments', {}).items()
             if assignment['task'] in sources}
 

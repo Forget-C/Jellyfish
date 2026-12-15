@@ -109,7 +109,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     if inputs['objects']:
         instruction += ('objects 是可供设计选用的已采用对象，无需全部出镜。story_id 标识故事身份，镜头引用本场 id。'
                         'excerpt 是原文摘录，本场 name 可与原文不同，description 是创作者的本场要求，不得当作原文事实。'
-                        '按 shooting_notes 中的拍摄解释和本场补充落实必须出镜的要求。')
+                        '按 shooting_notes 落实 continuity_fact 明示连续性事实，last_shot_only 只指导末镜衔接。普通拍摄参考不强制出镜。')
     if inputs.get('continuity'):
         instruction += 'continuity.text 是已确认的前场状态，在本场动作和视觉设计中延续该状态，不作为本场原文引用。'
     if inputs.get('video_timing'):
