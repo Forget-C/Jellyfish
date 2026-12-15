@@ -94,6 +94,11 @@ try {
   })
   assert.equal(stale.status(), 409)
   assert.deepEqual((await send(path + query)).contexts.a, after)
+  await button('最近整理报告').click()
+  await button('撤销上次整理').click()
+  await button('确认撤销').click()
+  await button('撤销上次整理').waitFor({ state: 'hidden' })
+  assert.deepEqual((await send(path + query)).contexts.a.objects, saved.contexts.a.objects)
 } finally {
   await cleanup()
 }

@@ -320,7 +320,7 @@ async def cross_scene_objects(db, project_id, chapter_id, draft_id):
     from app.services.chapters.storyboard_organization import latest_report
     review = await storyboard_identity.overview(db, project_id, read_draft(row))
     from app.services.chapters.storyboard_undo import preview
-    review.undo = preview(row, review.items)
+    review.undo = preview(row, review)
     review.report = await latest_report(db, row, review.items)
     return review
 
@@ -341,10 +341,17 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
                              .order_by(model.id).with_for_update())
     draft = read_draft(row)
     review = await storyboard_identity.overview(db, project_id, draft)
+    from app.services.chapters import storyboard_undo
     if body.report_id:
         from app.services.chapters.storyboard_organization import check_suggestions
+        before = storyboard_undo.capture(row)
+        members = {item.candidate.id: dict(scene=item.scene_id, task=item.task_id, source=item.story_id,
+                                           story=body.group_changes[item.candidate.id].story_id)
+                   for item in review.items if item.candidate.id in body.group_changes}
         await check_suggestions(db, row, draft, review, body)
     storyboard_identity.adopt(row, draft, review, body)
+    if body.report_id:
+        storyboard_undo.remember(row, before, receipt, members, mode='suggestions')
     row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)

@@ -123,6 +123,7 @@ class OrganizationReport(Contract):
 
 
 class OrganizationUndo(Contract):
+    reasons: dict[str, int] = Field(default_factory=dict)
     id: str
     count: int
     skipped: int

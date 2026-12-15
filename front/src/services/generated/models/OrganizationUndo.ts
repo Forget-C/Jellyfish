@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type OrganizationUndo = {
+    reasons?: Record<string, number>;
     id: string;
     count: number;
     skipped: number;
