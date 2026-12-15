@@ -24,7 +24,7 @@ def capture(row):
         'contexts', 'candidate_edits', 'appearances', 'story_names')}
 
 
-def remember(row, before, operation, members, *, mode='automatic', sources=None):
+def remember(row, before, operation, members, *, mode='automatic', sources=None, root=None):
     """最近报告不一定是最近有效操作。 """
     after = capture(row)
     changes = {}
@@ -36,7 +36,36 @@ def remember(row, before, operation, members, *, mode='automatic', sources=None)
     if not changes and not members:
         return
     undo = dict(id=operation, changes=changes, members=members, mode=mode, sources=sources or {})
-    row.organization_state = {**(row.organization_state or {}), 'undo': undo}
+    state = row.organization_state or {}
+    if mode == 'automatic':
+        # 每次重试独立发布投影。撤销只排除本操作实际发布过的成员。
+        undo['root'] = root or operation
+        undo['published'] = {operation: [key for key, item in members.items() if not item.get('merged')]}
+        previous = state.get('undo')
+        if root and previous and previous.get('root') == root:
+            _combine_attempts(previous, undo)
+    row.organization_state = {**state, 'undo': undo}
+
+
+def _combine_attempts(previous, undo):
+    """仅串联同一次手动整理的连续变更，不跨过重试前的人工修改。"""
+    undo['published'].update(previous['published'])
+    undo['sources'] = {**previous['sources'], **undo['sources']}
+    undo['members'] = {**previous['members'], **undo['members']}
+    blocked = dict(previous.get('blocked', {}))
+    for field, batch in previous['changes'].items():
+        changes = undo['changes'].setdefault(field, {})
+        for key, pair in batch.items():
+            if key not in changes:
+                changes[key] = pair
+            elif changes[key][0] == pair[1]:
+                changes[key][0] = pair[0]
+            else:
+                for member, saved in undo['members'].items():
+                    if (saved['scene'] == key if field in ('contexts', 'candidate_edits')
+                            else key in (saved.get('source'), saved['story'])):
+                        blocked[member] = 'modified'
+    undo['blocked'] = blocked
 
 
 def _saved(context, key):
@@ -89,7 +118,7 @@ def _conflicts(row, undo, review):
     changes = undo['changes']
     images = {asset.id: asset.main_image_file_id for asset in review.assets}
     current = {item.candidate.id: item for item in review.items}
-    blocked = {}
+    blocked = dict(undo.get('blocked', {}))
     members = undo['members']
     for key, saved in members.items():
         if not saved.get('merged'):
@@ -199,10 +228,12 @@ async def restore(db, project, row, body):
     if undo['mode'] == 'suggestions':
         changes = _restore_members(row, undo, blocked)
     elif undo['mode'] == 'automatic' and undo['members']:
-        restored = undo['members'].keys() - blocked.keys()
-        assignments = sorted(key for key in restored if not undo['members'][key].get('merged'))
-        if assignments:
-            state['excluded'] = {**state.get('excluded', {}), undo['id']: assignments}
+        restored = {key for key, item in undo['members'].items() if key not in blocked and not item.get('merged')}
+        excluded = dict(state.get('excluded', {}))
+        for operation, keys in undo.get('published', {undo['id']: restored}).items():
+            if assignments := sorted(restored.intersection(keys)):
+                excluded[operation] = assignments
+        state['excluded'] = excluded
         changes = _automatic_changes(row, undo, blocked)
     for field, batch in changes.items():
         current = dict(getattr(row, field) or {})

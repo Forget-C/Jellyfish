@@ -305,6 +305,8 @@ class ControlledModel:
                 for number in range(18):
                     text = f'第{number:02d}号旅客拿起旅行箱。'
                     keys = [item['id'] for item in args['organization_members'] if item['excerpt'] == text]
+                    if not keys:
+                        continue
                     groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') in ('engineers', 'repair'):

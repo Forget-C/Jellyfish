@@ -516,7 +516,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
         for key in initial.keys() - positions.keys():
             item = original[key]
             affected_members[key] = dict(scene=item['scene'], name=item['name'], story=initial[key][0], merged=True)
-        storyboard_undo.remember(row, snapshot, task.id, affected_members, sources=sources)
+        storyboard_undo.remember(row, snapshot, task.id, affected_members, sources=sources,
+                                 root=task.input_snapshot.get('organization_root'))
     entries = []
     omitted = set(result.get('omitted', []))
     failed = {key for batch in result.get('failed_batches', []) for key in batch}
