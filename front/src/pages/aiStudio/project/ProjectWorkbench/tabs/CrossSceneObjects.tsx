@@ -1,6 +1,6 @@
 import { objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
-import { AppstoreOutlined, ArrowRightOutlined, ReloadOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
 import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
@@ -67,6 +67,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const [selected, select] = useState<string[]>([])
   const [shared, setShared] = useState<SharedAppearanceEdit[]>([])
   const sharedScenes = shared.flatMap(edit => formalAppearanceScenes(draft, edit.story_id, edit.appearance_id))
@@ -81,6 +82,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [splitting, setSplitting] = useState<string[]>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [failed, setFailed] = useState<string[]>([])
+  const [formalSave, setFormalSave] = useState<'saving' | 'failed'>()
   const [batch, setBatch] = useState<{
     members: CrossSceneItem[]; options: AssetSummary[]; notice?: string
     mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
@@ -120,11 +122,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         }
         setReview(data)
         if (!browsing) setAwaitingTakeover(false)
-        // 其他场次完成提取时，保留当前正在核对的选择，不从草稿恢复待核对项。
-        select(current => data.items.filter(row => !row.read_only && !row.adopted &&
-          (editing.current.some(({ item }) => item.candidate.id === row.candidate.id) && !keys.has(row.candidate.id)
-            ? current.includes(row.candidate.id)
-            : !row.reason_code && row.story_id && row.selected !== false)).map(row => row.candidate.id))
       }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
@@ -138,7 +135,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.id ?? null : item.asset_id
   const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
-  const chosen = items.filter(item => !item.read_only && !previous(item) && selected.includes(id(item)))
+  const confirmable = items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim())
+  const additions = confirmable.filter(item => selected.includes(id(item)))
   const reloadAssets = async () => {
     const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     return data?.assets ?? []
@@ -205,7 +203,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   }
   const needsReview = (item: CrossSceneItem) => previous(item) ? pendingUpdate(item) || imageConflict(item) : !!unresolved(item)
   const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
-  const additions = chosen.filter(item => !item.adopted && (!unresolved(item) || imageConflict(item)))
   const {
     allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus,
@@ -218,7 +215,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     !imageConflict(row) && !(id(row) in stories)
   const members = groupMembers
   const pendingMembers = current?.confirmed ? members.filter(row => affected.has(row)).length : 0
-  const comparing = !blocked && current?.pending && !current.confirmed && members.length > 1 && members.some(eligible)
+  const comparing = !confirming && !blocked && current?.pending && !current.confirmed && members.length > 1 && members.some(eligible)
   const repeated = (row: CrossSceneItem) => members.some(other => other !== row && other.scene_id === row.scene_id)
   // 比对仅覆盖本次提取批次，不覆盖创作者的采用勾选。
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
@@ -259,19 +256,21 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       focusTarget.current = target
     }
   }
-  const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
   type Group = typeof allGroups[number]
-  const multiple = allGroups.filter(group => group.members.some(item => !item.adopted && !previous(item))).length > 1
-  const groupReady = ready.filter(row => groupMembers.includes(row) && !imageConflict(row) && !repeated(row))
+  const groupReady = confirmable.filter(row => groupMembers.includes(row))
   const selectedInGroup = groupReady.filter(row => additions.includes(row)).length
   const setAdoption = (rows: CrossSceneItem[], checked: boolean) => {
     if (disabled) return
     const keys = new Set(rows.map(id))
     select(current => checked ? [...new Set([...current, ...keys])] : current.filter(key => !keys.has(key)))
-    // 待核对项的临时勾选不覆盖草稿里的采用意愿。
-    candidates.select(rows.filter(item => !item.adopted && !item.reason_code), () => checked)
   }
-  const allSafe = ready.length === additions.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
+  const exitConfirmation = () => {
+    if (selectedOnly) returnToObjects()
+    select([])
+    setConfirming(false)
+  }
+  const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
+  const allSafe = ready.length === additions.length && ready.every(item => additions.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(inUse).length
   const appearance = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ? id(row)
@@ -378,6 +377,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   useEffect(() => {
     if (!browsing) return
     setAwaitingTakeover(true)
+    setFormalSave(undefined)
     if (retained) {
       retain(retained)
       discardText()
@@ -527,8 +527,9 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       setSaving(false)
     })
   })
-  const label = adoptedChanges ? uiText("保存修改") : additions.length
-    ? uiText("确认采用（{{count}}）", { count: additions.length }) : uiText("确认采用")
+  const label = adoptedChanges
+    ? uiText(formalSave === 'saving' ? "保存中" : formalSave === 'failed' ? "重试保存" : "保存修改")
+    : uiText("确认（{{count}}）", { count: additions.length })
   const rename = async (value: string) => {
     const key = identity ?? (single && id(single))
     if (!key || disabled || !current) return
@@ -563,19 +564,23 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
+  // 停输计时也属于正在进行的自动保存，离开时等待最新输入落盘。
+  const autoSaving = adoptedChanges && !disabled && !browsing && !error && !duplicate &&
+    !edits.some(row => unresolved(row) || (previous(row) && formal[id(row)])) &&
+    !storyboardImpact(draft, [...sharedScenes, ...modified.filter(inUse).map(row => row.scene_id)]).requiresReview
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length || !!shared.length),
+    name: uiText("全场对象管理"), busy: autoSaving || saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length || !!shared.length),
     saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
-    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: !!queued || text.busy || staging === 'pending',
+    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: autoSaving || formalSave === 'saving' || !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length || shared.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
-    discard: () => { text.discard(); setFormal({}); setShared([]); resetMembership(); setAssets({}); setFailedStage(undefined) },
+    discard: () => { setFormalSave(undefined); text.discard(); setFormal({}); setShared([]); resetMembership(); setAssets({}); setFailedStage(undefined) },
     save: () => save(edits, false),
     exitLabels: text.failed || failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
       : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
-      save: uiText("保存修改"), description: uiText("保存已采用对象的修改后继续？不会采用已选候选。") },
+      save: uiText(formalSave === 'failed' ? "重试保存" : "保存修改"), description: uiText("保存已确认对象的修改后继续？其他候选保持原状。") },
   })
   const save = async (rows: CrossSceneItem[], safe: boolean) => {
     if (disabled || !review || (!rows.length && !adjustment && !shared.length)) return false
@@ -606,6 +611,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
       if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
+      if (adoptedChanges) setFormalSave('saving')
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names, shared_descriptions: shared },
       })
@@ -632,6 +638,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         throw cause
       })
       if (data) {
+        setFormalSave(undefined)
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
         const remaining = <T,>(values: Record<string, T>) =>
           Object.fromEntries(Object.entries(values).filter(([key]) => !decisions[key]))
@@ -644,16 +651,21 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         onUpdate(data)
       }
       return !!data
-    } catch (cause) { setError(apiErrorMessage(cause)); return false }
-    finally { setSaving(false) }
+    } catch (cause) {
+      if (adoptedChanges) setFormalSave('failed')
+      setError(apiErrorMessage(cause))
+      return false
+    } finally {
+      setSaving(false)
+      setFormalSave(state => state === 'saving' ? undefined : state)
+    }
   }
   useEffect(() => {
-    if (!adoptedChanges || disabled || browsing || error || duplicate || edits.some(unresolved) ||
-      edits.some(row => previous(row) && formal[id(row)]) ||
-      storyboardImpact(draft, [...sharedScenes, ...modified.filter(inUse).map(row => row.scene_id)]).requiresReview) return
+    if (!adoptedChanges) setFormalSave(undefined)
+    if (!autoSaving) return
     const timer = window.setTimeout(() => void save(edits, false), 800)
     return () => window.clearTimeout(timer)
-  }, [formal, shared, assets, stories, names, draft, review, disabled, browsing, error, duplicate, adoptedChanges])
+  }, [formal, shared, assets, stories, names, draft, review, autoSaving, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
@@ -765,38 +777,9 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     if (single) setDetail(undefined)
     set(value)
   }
-  const toolbar = useRef<HTMLDivElement>(null)
-  const stats = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
-  const filterGrid = useRef<HTMLDivElement>(null)
-  const [compactFilters, setCompactFilters] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
-  useLayoutEffect(() => {
-    if (mobile) {
-      setShowFilters(false)
-      return
-    }
-    const bar = toolbar.current!
-    const progress = stats.current!
-    // 收纳和展开都使用完整筛选栏的列宽，避免切换时按收纳后的尺寸反复展开。
-    const measure = () => {
-      const style = getComputedStyle(bar)
-      const grid = getComputedStyle(filterGrid.current!)
-      const widths = ['--search-min', '--kind-min', '--scene-min', '--status-min', '--reset-size']
-      const minimum = widths.reduce((sum, name) => sum + parseFloat(grid.getPropertyValue(name)), 0)
-        + (widths.length - 1) * parseFloat(grid.columnGap)
-      const available = bar.clientWidth - progress.offsetWidth - parseFloat(style.paddingLeft)
-        - parseFloat(style.paddingRight) - parseFloat(style.columnGap)
-      const compact = available < minimum
-      setCompactFilters(compact)
-      if (!compact) setShowFilters(false)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(bar)
-    observer.observe(progress)
-    return () => observer.disconnect()
-  }, [mobile])
+  useEffect(() => setShowFilters(false), [mobile])
   const count = [kind, scene, status].filter(Boolean).length
   const filterLabel = count ? uiText("筛选（{{count}}）", { count }) : uiText("筛选")
   const selectors = <>
@@ -807,10 +790,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
         options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
   </>
-  const filters = <div ref={filterGrid} className="storyboard-cross-filters" data-compact={!mobile && compactFilters}>
+  const filters = <div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
         onChange={event => changeFilter(setSearch)(event.target.value)} />
-      {!mobile && compactFilters ? <Popover trigger="click" placement="bottomLeft" destroyOnHidden
+      <Popover trigger="click" placement="bottomLeft" destroyOnHidden
         open={showFilters} onOpenChange={setShowFilters}
         content={<div role="group" aria-label={uiText("筛选")} className="storyboard-cross-options"
           onKeyDown={event => {
@@ -818,15 +801,18 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             event.stopPropagation()
             setShowFilters(false)
             filterButton.current?.focus()
-          }}>{selectors}</div>}>
+          }}>
+          {selectors}
+          <Button disabled={!count} onClick={() => {
+            setKind('')
+            setScene('')
+            setStatus('')
+          }}>{uiText("重置筛选")}</Button>
+        </div>}>
         <Button ref={filterButton} aria-label={filterLabel} aria-expanded={showFilters} aria-pressed={!!count}>
           {filterLabel}
         </Button>
-      </Popover> : selectors}
-      <Tooltip title={uiText("重置筛选")}>
-        <Button type="text" icon={<ReloadOutlined />} aria-label={uiText("重置筛选")}
-          disabled={!(kind || scene || status || search)} onClick={() => clear()} />
-      </Tooltip>
+      </Popover>
     </div>
   const moveButton = (item: CrossSceneItem, group: Group) => {
     if (blocked || item.read_only) return null
@@ -877,7 +863,17 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             }
           }} />
   )
-  const adoptionStats = <span role="status">{uiText("已采用 {{used}} · 未采用 {{count}}", { used: adopted, count: items.length - adopted })}</span>
+  const complete = !!items.length && adopted === items.length
+  const progress = !review ? uiText("加载中") : !items.length ? uiText("暂无对象")
+    : uiText("已确认 {{used}}/{{total}}", { used: adopted, total: items.length })
+  const matching = confirmable.filter(row => matches.has(row))
+  const canStart = !disabled && !browsing && !batch && !splitting && !!confirmable.length
+  const pendingStats = <>
+    <span className="storyboard-cross-count" data-pending={pending.length > 0}>
+      {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
+    </span>
+    {nextButton}
+  </>
   const switcher = <Button ref={switchButton} className="storyboard-switch" aria-label={uiText("切换对象")}
         icon={<DownOutlined />} aria-expanded={switching} onClick={() => setSwitching(true)}
         onKeyDown={event => {
@@ -902,6 +898,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   }
   const detailActions = detail && current && <>
     {inUse(detail) ? <Tag color="success">{uiText("已确认")}</Tag>
+      : confirming ? <Checkbox checked={additions.includes(detail)} disabled={disabled || !confirmable.includes(detail)}
+        aria-label={uiText("选择{{name}}", { name: name(detail) })} onChange={event => setAdoption([detail], event.target.checked)} />
       : <Button type="primary" disabled={disabled || detail.read_only || moving(detail) || !detail.candidate.name.trim()}
         title={detail.read_only ? uiText("正在重新提取，上一批候选暂时只读") : undefined}
         onClick={() => void confirmMember(detail)}>{uiText("确认对象")}</Button>}
@@ -1075,7 +1073,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
-        {adoptionStats}
+        <span role="status">{progress}</span>
         {navigation}
         {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
       </Modal>
@@ -1083,22 +1081,22 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     {gallery}
     {actions && createPortal(<>
       {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
-      {!browsing && (multiple || additions.length > 0 || selectedOnly) && <Space.Compact>
-        <Button disabled={saving || !!splitting || (!selectedOnly && !additions.length)}
-          onClick={() => switchMember(selectedOnly ? returnToObjects : inspectSelection)}>
-          {selectedOnly ? uiText("返回全部对象") : hidden.length ? uiText("筛选外 {{count}}", { count: hidden.length }) : uiText("查看已选")}
-        </Button>
-        <StoryboardMenu menu={{ items: [
-          { key: 'all', label: uiText("全选可采用对象"), disabled: !ready.length, onClick: () => setAdoption(ready, true) },
-          { key: 'none', label: uiText("取消全部选择"), disabled: !additions.length, onClick: () => setAdoption(additions, false) },
-        ] }}>
-          <Button aria-label={uiText("已选 {{count}}", { count: additions.length })} icon={<DownOutlined />} disabled={disabled || selecting} />
-        </StoryboardMenu>
-      </Space.Compact>}
-      <Space.Compact>
-        <Button type="primary" disabled={disabled || selecting || !!duplicate || submission.some(unresolved) || (!submission.length && !adjustment && !shared.length)}
-          onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
-      </Space.Compact>
+      {adoptedChanges || confirming ? <>
+          {!adoptedChanges && <Button disabled={saving} onClick={exitConfirmation}>{uiText("取消")}</Button>}
+          <Button type="primary" disabled={disabled || selecting || !!duplicate || submission.some(unresolved) || (!submission.length && !adjustment && !shared.length)}
+            onClick={async () => {
+              if (await save(submission, !adoptedChanges && allSafe) && confirming && !adoptedChanges) exitConfirmation()
+            }}>{label}</Button>
+        </> : <div className="storyboard-confirm-progress">
+          <Button type="primary" disabled={!canStart} onClick={() => {
+            select(matching.map(id))
+            setConfirming(true)
+          }}>
+            <span>{complete && '✓ '}{progress}</span>
+            {canStart && <span>{uiText("批量确认（{{count}}）", { count: confirmable.length })}</span>}
+          </Button>
+          {canStart && <small>{progress}</small>}
+        </div>}
     </>, actions)}
     {merge && current?.key === merge.source && <Modal open title={uiText("合并到其他对象")}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
@@ -1174,18 +1172,18 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         {error && <Alert type="error" message={error} />}
       </Space>
     </Modal>}
-    <div ref={toolbar} role="toolbar" aria-label={uiText("对象筛选与进度")} className="storyboard-cross-toolbar">
-      {!mobile && filters}
-      <div ref={stats} className="storyboard-cross-stats">
-        {mobile ? switcher : adoptionStats}
-        <span className="storyboard-cross-count" data-pending={pending.length > 0}>
-          {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
-        </span>
-        {nextButton}
-      </div>
-    </div>
     <div className="storyboard-progress">
-      {!mobile && navigation}
+      {mobile ? <div className="storyboard-cross-stats">{switcher}{pendingStats}</div>
+        : <aside className="storyboard-cross-sidebar">
+          {filters}
+          {navigation}
+          <div className="storyboard-cross-stats">
+            {confirming && (selectedOnly || hidden.length > 0)
+              ? <Button onClick={() => switchMember(selectedOnly ? returnToObjects : inspectSelection)}>
+                {selectedOnly ? uiText("返回全部对象") : uiText("筛选外 {{count}}", { count: hidden.length })}
+              </Button> : pendingStats}
+          </div>
+        </aside>}
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
@@ -1200,7 +1198,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       image_file_id: expectedImage(detail), story_id: story(detail), appearance_id: detail.appearance_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
-      shared={{ edits: shared, change: setShared }} onStaged={onUpdate}
+      shared={{ taskId: detail.task_id, edits: shared, change: setShared }} onStaged={onUpdate}
       updateEditor={previous(detail) ? {
         value: formal[id(detail)], change: value => setFormal(current => ({ ...current, [id(detail)]: value })),
       } : undefined}
@@ -1232,7 +1230,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
     {current && <div className="storyboard-summary-heading">
-    {!blocked && !comparing && !splitting && !!groupReady.length && <Checkbox
+    {confirming && !blocked && !comparing && !splitting && !!groupReady.length && <Checkbox
       className="storyboard-select-group" aria-label={uiText("全选本组")} disabled={disabled}
       checked={selectedInGroup === groupReady.length} indeterminate={selectedInGroup > 0 && selectedInGroup < groupReady.length}
       onChange={event => setAdoption(groupReady, event.target.checked)}>
@@ -1314,7 +1312,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       const { candidate } = item
       const Icon = kindIcons[candidate.kind]
       const sameName = !current?.confirmed && repeated(item)
-      const selectedHere = chosen.includes(item)
+      const selectedHere = additions.includes(item)
       const toggle = (checked: boolean) => setAdoption([item], checked)
       const readOnly = unavailableDraft || item.read_only
       const locked = readOnly || !!failedStage
@@ -1329,7 +1327,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             : comparing ? <Checkbox disabled={locked || !eligible(item)}
             aria-label={uiText("比对{{name}}", { name: name(item) })} checked={checked.includes(item)}
             onChange={event => setComparison({ ...comparison, [comparisonKey(item)]: event.target.checked })} />
-            : !inUse(item) && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
+            : confirming && !inUse(item) && <Checkbox id={'identity-' + value} disabled={locked} aria-label={uiText("选择{{name}}", { name: name(item) })}
             checked={selectedHere} onChange={event => toggle(event.target.checked)} />}
           <h3 title={heading}>{heading}</h3>
           {filtering && matches.has(item) && <Tag color="processing">{uiText(selectedOnly ? "已选" : "匹配筛选")}</Tag>}

@@ -7,7 +7,7 @@ import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { CloseOutlined } from '@ant-design/icons'
-import { Alert, Button, Dropdown, Input, Popover } from 'antd'
+import { Alert, Button, Dropdown, Input, Popover, Typography } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -256,7 +256,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             <Button type="link" aria-label={status}>{status}</Button>
           </Popover> : status}
           {view.cross && !editor.readOnly && retry && <Button type="link" onClick={() => void retry()}>{uiText("重试暂存")}</Button>}
-          {retained && <Popover trigger="click" content={<div className="storyboard-status-details" style={{ whiteSpace: 'pre-wrap' }}>{retained}</div>}>
+          {retained && <Popover trigger="click" content={<Typography.Paragraph className="storyboard-status-details" style={{ whiteSpace: 'pre-wrap' }}
+            copyable={{ text: retained, tooltips: [uiText("复制未保存输入"), uiText("正文已复制")] }}>{retained}</Typography.Paragraph>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}
           {editor.takeover}

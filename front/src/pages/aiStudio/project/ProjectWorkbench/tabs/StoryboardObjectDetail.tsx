@@ -72,7 +72,7 @@ export function formalAppearanceScenes(draft: DraftRead, story: string, appearan
 }
 
 type Props = {
-  shared?: { edits: SharedAppearanceEdit[]; change: (value: SharedAppearanceEdit[]) => void }
+  shared?: { taskId: string | null; edits: SharedAppearanceEdit[]; change: (value: SharedAppearanceEdit[]) => void }
   readingPositions: Map<string, number>
   updateEditor?: UpdateEditor
   candidateText?: CandidateTextEditor
@@ -164,7 +164,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     Object.entries(draft.candidate_edits?.[row.id]?.items ?? {}).some(([id, entry]) =>
       (entry.story_id || id) === story && (entry.appearance_id || 'default') === appearanceId))
   const profileEdit = (value: string): SharedAppearanceEdit => ({
-    story_id: story, appearance_id: appearanceId, member_id: item.id, task_id: review?.task_id ?? null, description: value,
+    story_id: story, appearance_id: appearanceId, member_id: item.id, task_id: shared?.taskId ?? review?.task_id ?? null, description: value,
   })
   const editProfile = (value: string) => {
     if (!shared) return setLocalProfile(value)
@@ -302,16 +302,17 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     setSpan(selected)
   }
   const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
+    !(assetId && assetId === item.asset_id && image !== item.image_file_id) &&
+    !storyboardImpact(draft, affected).requiresReview
   useEffect(() => {
-    if (!onAutosaved || (!saved && !(auto && profileChanged)) || adding || disabled || !dirty || saving || error || retain ||
-      (assetId && assetId === item.asset_id && image !== item.image_file_id) ||
-      storyboardImpact(draft, affected).requiresReview) return
+    if (!autoSaving) return
     const timer = window.setTimeout(() => void save('auto'), 800)
     return () => window.clearTimeout(timer)
-  }, [name, description, profile, identity, choice, assetId, image, disabled, dirty, saving, error, draft, retain])
+  }, [name, description, profile, identity, choice, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
-    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving || (local.busy && !busy), discard: back,
-    waitOnExit: local.busy, retry: local.failed ? local.retry : undefined,
+    name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
+    waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
     feedback: local.failed ? uiText("暂存失败") : local.busy ? uiText("正在暂存") : undefined,
     save: () => save(review ? 'stage' : 'save'),
     saveBlockedReason: disabled && !saving && !local.failed ? uiText("请先核对本场名称、身份和参考。") : undefined,
