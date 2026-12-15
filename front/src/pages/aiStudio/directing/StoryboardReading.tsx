@@ -25,7 +25,10 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const [pane, setPane] = useState<'source' | 'notes'>(initialNotes ? 'notes' : 'source')
   const returnTo = useRef<HTMLElement>()
   const [size, setSize] = useState(16)
-  const [all, setAll] = useState(false)
+  const [view, setView] = useState('scene')
+  const [returnPosition, setReturnPosition] = useState<{
+    full: boolean; focus?: SourceSpan; sourceTop: number; listTop: number; trigger: HTMLElement
+  }>()
   const [sceneSearch, setSceneSearch] = useState('')
   const matches = draft.scenes.filter((item, index) =>
     (String(index + 1) + ' ' + item.title).toLowerCase().includes(sceneSearch.trim().toLowerCase()))
@@ -37,6 +40,8 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const list = useRef<HTMLDivElement>(null)
   const chars = Array.from(draft.raw_text)
   const notes = draft.shooting_notes ?? []
+  const sources = draft.source_notes ?? []
+  const sourceById = new Map(sources.map(item => [item.id, item]))
   const { start, end } = full ? { start: 0, end: chars.length } : scene.span
   const [selection, setSelection] = useState<SourceSpan>()
   const [selecting, setSelecting] = useState(false)
@@ -124,10 +129,17 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     if (value) update({ scope, scene_ids: null })
     else add(scope)
   }
-  const cuts = [...new Set([start, end, scene.span.start, ...(focus ? [focus.start, focus.end] : []), ...notes.flatMap(note =>
+  const cuts = [...new Set([start, end, scene.span.start, ...(focus ? [focus.start, focus.end] : []),
+    ...sources.flatMap(item => [item.span.start, item.span.end]), ...notes.flatMap(note =>
     note.scope ? [note.scope.start, note.scope.end] : [])])].filter(n => n >= start && n <= end).sort((a, b) => a - b)
   const related = (span: SourceSpan, range: SourceSpan) => span.start < range.end && span.end > range.start
-  const visible = notes.filter(note => note.id === editId || (filter ? note.scope && related(note.scope, filter) : all || intersects(note, scene)))
+  const linked = (note: DraftShootingNote, span: SourceSpan) => (note.scope && related(note.scope, span)) ||
+    note.source_note_ids?.some(id => {
+      const item = sourceById.get(id)
+      return item && related(item.span, span)
+    })
+  const visible = notes.filter(note => note.id === editId || (filter ? linked(note, filter)
+    : view === 'review' ? note.choice === 'review' : view === 'all' || intersects(note, scene)))
   const adding = value && !notes.some(item => item.id === editId)
   if (adding) visible.unshift(value)
   const update = (patch: Partial<DraftShootingNote>) => value && change({ ...value, ...patch })
@@ -141,8 +153,8 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     try { return Number(localStorage.getItem(key)) || 0 } catch { return 0 }
   }
   useLayoutEffect(() => {
-    if (list.current) list.current.scrollTop = filter || all ? 0 : position(notesKey)
-  }, [filter, notesKey, all])
+    if (list.current) list.current.scrollTop = filter || view !== 'scene' ? 0 : position(notesKey)
+  }, [filter, notesKey, view])
   useLayoutEffect(() => {
     const top = position(textKey)
     const changed = previousScene && previousScene !== scene.id
@@ -156,7 +168,25 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     if (span.start < start || span.end > end) setFull(true)
     setFocus({ ...span })
   }
+  // 暂时跳到出处或适用场次的原文，不切换编辑上下文，也不提交当前输入。
+  const visit = (span: SourceSpan, trigger: HTMLElement) => {
+    setReturnPosition({ full, focus, sourceTop: source.current?.scrollTop ?? 0, listTop: list.current?.scrollTop ?? 0, trigger })
+    locate(span)
+  }
+  const back = () => {
+    if (!returnPosition) return
+    setPane('notes')
+    setFull(returnPosition.full)
+    setFocus(returnPosition.focus)
+    setReturnPosition(undefined)
+    requestAnimationFrame(() => {
+      if (source.current) source.current.scrollTop = returnPosition.sourceTop
+      if (list.current) list.current.scrollTop = returnPosition.listTop
+      returnPosition.trigger.focus({ preventScroll: true })
+    })
+  }
   const showNotes = (span?: SourceSpan) => {
+    setReturnPosition(undefined)
     if (span) {
       setFocus(span)
       if (!suggestions) setFilter(span)
@@ -177,13 +207,15 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
           options={[{ label: uiText("本场原文"), value: 'scene' }, { label: uiText("全章原文"), value: 'chapter' }]}
           onChange={value => {
             setSelection(undefined)
+            setReturnPosition(undefined)
             setFull(value === 'chapter')
             setFocus(undefined)
             if (!suggestions) setFilter(undefined)
           }} />
         <Select aria-label={uiText("原文字号")} value={size} onChange={setSize}
           options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
-        {focus && <Button onClick={() => { setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText("清除定位")}</Button>}
+        {returnPosition && <Button onClick={back}>{uiText("返回解释")}</Button>}
+        {focus && !returnPosition && <Button onClick={() => { setFocus(undefined); if (!suggestions) setFilter(undefined) }}>{uiText("清除定位")}</Button>}
         {selection && !selecting &&
           <div className="storyboard-selection-actions" role="toolbar" aria-label={uiText("选区操作")}
             ref={selectionTools} onMouseDown={event => event.preventDefault()}>
@@ -216,7 +248,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
           const text = chars.slice(span.start, end).join('')
           const active = focus ? related(span, focus) : false
           const target = span.start === (focus?.start ?? scene.span.start)
-          if (!active && !notes.some(note => note.scope && related(note.scope, span))) return <span key={end} data-locate={target}>{text}</span>
+          if (!active && !notes.some(note => linked(note, span))) return <span key={end} data-locate={target}>{text}</span>
           return <mark role="button" tabIndex={0} onPointerDown={event => {
             // Chrome 在可聚焦元素上会阻止原生拖选，释放指针后恢复键盘入口。
             pressed.current = event.currentTarget
@@ -233,9 +265,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     {suggestions && <section>{suggestions(locate)}</section>}
     <section style={suggestions ? { display: 'none' } : undefined}>
       <Space wrap>
-        <Select id={'notes-' + scene.id} aria-label={uiText("解释范围")} value={all ? 'all' : 'scene'}
-          options={[{ label: uiText("本场解释"), value: 'scene' }, { label: uiText("全部解释"), value: 'all' }]}
-          onChange={value => { setFocus(undefined); setFilter(undefined); setAll(value === 'all') }} />
+        <Select id={'notes-' + scene.id} aria-label={uiText("解释范围")} value={view}
+          options={[{ label: uiText("本场解释"), value: 'scene' }, { label: uiText("全部解释"), value: 'all' }, { label: uiText("待核对"), value: 'review' }]}
+          onChange={value => { setFocus(undefined); setFilter(undefined); setReturnPosition(undefined); setView(value) }} />
         <StoryboardMenu menu={{ items: [
           { key: 'all', label: uiText("添加全章解释"), onClick: () => add() },
           { key: 'excerpt', label: uiText("添加选段解释"), onClick: () => choose(addTrigger.current!) },
@@ -244,7 +276,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
         </StoryboardMenu>
         {actions}
       </Space>
-      <div ref={list} onScroll={event => { if (!filter && !all) remember(notesKey, event.currentTarget.scrollTop) }}
+      <div ref={list} onScroll={event => { if (!filter && view === 'scene') remember(notesKey, event.currentTarget.scrollTop) }}
         role="region" aria-label={uiText("解释列表")}>
         {visible.map(note => {
           const editing = note.id === editId
@@ -253,17 +285,32 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
           const excluded = exclusions.includes(scene.id)
           const applies = draft.scenes.filter(item => intersects(current, item) && !exclusions.includes(item.id))
           return <article key={note.id} data-excluded={!!excluded}>
-            <small>{uiText(current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
+            <small>{uiText(current.explicit ? "原文明示" : current.source === 'check' ? "AI 建议" : "用户填写")} · {uiText(current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
               : current.choice === 'skip' ? "已忽略" : current.choice === 'review' ? "待核对" : "采用解释")}</small>
             {excluded && <small>{uiText("本场已排除")}</small>}
             {!editing && <p>{note.text}</p>}
             {current.scope && <button type="button" aria-label={uiText("定位原文") + ' · ' + note.text}
               onClick={() => locate(current.scope!)}>{sourceSlice(draft.raw_text, current.scope)}</button>}
+            {sources.map((item, index) => current.source_note_ids?.includes(item.id) && <button type="button" key={item.id}
+              aria-label={uiText("定位说明 {{n}} 原文", { n: index + 1 })} disabled={selecting}
+              onClick={event => visit(item.span, event.currentTarget)}>
+              {uiText("说明 {{n}}", { n: index + 1 })} · {sourceSlice(draft.raw_text, item.span)}
+            </button>)}
             <small>{uiText("适用 {{count}} 场", { count: applies.length })} · {applies.map(item => item.title).join('、') || uiText("无")}</small>
+            {!!current.source_note_ids?.length && !!applies.length && <Space wrap>
+              {applies.map(item => <Button key={item.id} type="link" size="small" disabled={selecting}
+                aria-label={uiText("定位适用场次 · {{title}}", { title: item.title })}
+                onClick={event => visit(item.span, event.currentTarget)}>{item.title}</Button>)}
+            </Space>}
             {editing ? <div>
               {value ? <>
                 <Input.TextArea aria-label={uiText("解释内容")} autoFocus rows={3} maxLength={10000} disabled={disabled}
-                  value={value.text} onFocus={event => { field.current = event.target }} onChange={event => update({ text: event.target.value })} />
+                  value={value.text} onFocus={event => { field.current = event.target }} onChange={event => update({ text: event.target.value, explicit: false, source: 'user' })} />
+                {!!sources.length && <Select mode="multiple" style={{ width: '100%' }} disabled={disabled || selecting}
+                  aria-label={uiText("关联说明")} placeholder={uiText("关联说明")} optionFilterProp="label"
+                  options={sources.map((item, index) => ({ value: item.id,
+                    label: uiText("说明 {{n}}", { n: index + 1 }) + ' · ' + sourceSlice(draft.raw_text, item.span) }))}
+                  value={value.source_note_ids ?? []} onChange={ids => update({ source_note_ids: ids, explicit: false, source: 'user' })} />}
                 <Space wrap>
                   <Button disabled={disabled} onClick={event => choose(event.currentTarget)}>{uiText("调整范围")}</Button>
                   {!value.scene_ids && <Button disabled={disabled || selecting}
