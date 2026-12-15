@@ -49,6 +49,11 @@ def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
     """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
     if row.stage in DELIVERY_STAGES:
         raise HTTPException(409, '正在创建画布，草稿只读')
+    check_window(db, row)
+
+
+def check_window(db: AsyncSession, row: StoryboardDraft) -> None:
+    """已受理交付的核验仍属于发起窗口，交付后仅重放首次回执。"""
     if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
             and row.editor_window != db.info['storyboard_window']):
         raise HTTPException(409, '当前窗口只读，请先接管编辑')
