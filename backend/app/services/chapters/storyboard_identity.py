@@ -209,8 +209,11 @@ async def overview(db, project_id, draft):
     return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)
 
 
-def _adjust(row, draft, review, change, decisions):
+def _adjust(draft, review, body, decisions):
     """在同一草稿修订内核对完整成员范围，统一保存关系与依赖名称。"""
+    change = body.adjustment
+    if body.group_changes or body.group_names or body.safe_only:
+        raise HTTPException(409, '请重新核对身份成员')
     members = [item for item in review.items if item.story_id == change.source_id]
     moved = [item for item in members if item.candidate.id in change.member_ids]
     if len(moved) != len(change.member_ids):
@@ -226,42 +229,30 @@ def _adjust(row, draft, review, change, decisions):
             raise HTTPException(409, '请重新核对要合并的身份')
         if len({item.candidate.kind for item in combined}) != 1:
             raise HTTPException(409, '不同类型的对象不能合并')
-        if len({item.scene_id for item in combined}) != len(combined):
-            raise HTTPException(409, '同一场次不能重复采用同一故事身份')
         if any(item.candidate.id in decisions and decisions[item.candidate.id].story_id != target for item in kept):
             raise HTTPException(409, '请重新核对要保留的身份')
-        draft.story_names.pop(change.source_id, None)
         default_name = draft.story_names.get(target, kept[0].candidate.name)
     else:
         if len(moved) == len(members):
             raise HTTPException(409, '请重新核对要拆分的成员')
         combined = moved
-        target = uuid4().hex
+        target = 'new:' + uuid4().hex
         default_name = moved[0].candidate.name
     adopted = {obj.id for context in draft.contexts.values() for obj in context.objects}
     if any(item.read_only or (not item.adopted and item.candidate.id in adopted) for item in combined):
         raise HTTPException(409, '请重新核对身份成员')
-    draft.story_names[target] = change.name.strip() if change.name else default_name
-    edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
-    affected = set()
+    changes = {}
     for item in moved:
-        if not change.target_id:
-            copy_appearance(draft, change.source_id, target, item.appearance_id)
         key = item.candidate.id
         if key in decisions:
             if decisions[key].story_id != change.source_id:
                 raise HTTPException(409, '请重新核对身份成员')
             decisions[key] = decisions[key].model_copy(update={'story_id': target})
-        if item.adopted:
-            context = draft.contexts[item.scene_id]
-            next(obj for obj in context.objects if obj.id == key).story_id = target
-            affected.add(item.scene_id)
-        else:
-            batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
-            batch['items'].setdefault(key, {}).update(story_id=target, appearance_id=item.appearance_id)
-        item.story_id = target
-    row.candidate_edits = edits
-    return affected
+        profile = draft.appearances.get(change.source_id, {}).get(item.appearance_id, {})
+        changes[key] = MemberChange(task_id=item.task_id, story_id=target,
+                                    appearance_name=profile.get('name') if change.target_id else None)
+    return body.model_copy(update={'adjustment': None, 'group_changes': changes,
+                                   'group_names': {target: change.name.strip() if change.name else default_name}})
 
 
 def _apply_membership(row, draft, items, body, decisions, assets):
@@ -275,6 +266,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
     fresh = {key: uuid4().hex for key in targets if key.startswith('new:')}
     if not fresh.keys() <= body.group_names.keys():
         raise HTTPException(422, '请填写新分组名称')
+    created = {}
     used = set()
     kinds = {}
     removed = set()
@@ -306,7 +298,16 @@ def _apply_membership(row, draft, items, body, decisions, assets):
             if target in fresh and not change.appearance_id and not change.appearance_name:
                 copy_appearance(draft, source, story, item.appearance_id)
             elif source != story:
-                item.appearance_id = choose_appearance(draft, story, change, item.appearance_id, source)
+                # 同一来源形象跨场只建立一次，明确复用时始终保留目标资料。
+                appearance = item.appearance_id
+                link = (source, appearance, story, change.appearance_name, change.appearance_id)
+                if link not in created:
+                    profile = draft.appearances.get(source, {}).get(appearance, {})
+                    selected = choose_appearance(draft, story, change, appearance, source)
+                    if selected != 'default' and not change.appearance_id and profile.get('description'):
+                        draft.appearances[story][selected]['description'] = profile['description']
+                    created[link] = selected
+                item.appearance_id = created[link]
             if member:
                 if (member.story_id or key) != story:
                     member.story_id = story if story != key else None
@@ -323,8 +324,10 @@ def _apply_membership(row, draft, items, body, decisions, assets):
             item.story_id = story
         if story:
             slot = (item.scene_id, story, item.appearance_id)
-            if slot in used or kinds.setdefault(story, kind) != kind:
-                raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+            if kinds.setdefault(story, kind) != kind:
+                raise HTTPException(409, '不同类型的对象不能合并')
+            if slot in used:
+                raise HTTPException(409, '本场已有同一身份的相同形象，请选择其他形象')
             used.add(slot)
     for key in removed - kinds.keys():
         draft.story_names.pop(key, None)
@@ -346,7 +349,9 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     if row.revision != body.revision or not decisions.keys() <= items.keys():
         raise HTTPException(409, '对象已变化，请重新核对')
     assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
-    affected = _adjust(row, draft, review, body.adjustment, decisions) if body.adjustment else set()
+    affected = set()
+    if body.adjustment:
+        body = _adjust(draft, review, body, decisions)
     if body.group_changes or body.group_names:
         affected = _apply_membership(row, draft, items, body, decisions, assets)
     identities = storyboard_candidates.story_ids(review.items)
