@@ -272,7 +272,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       if (!await confirmImpact(affected.map(item => item.id))) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         ...location, requestBody: { revision: noteRevision.current ?? draft.revision, scene_id: configured.id,
-          scope: items ? 'shared_notes' : 'note', note: supplement, shooting_notes: items },
+          scope: items ? 'shared_notes' : 'note', note: supplement, shooting_note_id: editingNote,
+          shooting_notes: editingNote ? items?.filter(item => item.id === editingNote) : items },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onUpdate(data)
@@ -288,7 +289,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const transition = useWorkspaceDraft({
     name: sharedNotes ? uiText("管理解释") : uiText("本场补充"),
     dirty: !browsing && noteChanged, discard: closeNote, save: saveNote,
-    saveBlockedReason: blocked || sharedNotes?.some(item => !item.text.trim()) ? uiText("请先核对当前修改。") : undefined,
+    saveBlockedReason: blocked || sharedNotes?.some(item => !item.text.trim() || item.scene_ids?.length === 0) ? uiText("请先核对当前修改。") : undefined,
     exitLabels: { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       description: uiText("保存拍摄解释或本场补充后继续？") },
   })
@@ -809,7 +810,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <section>
               <h4>{uiText("拍摄解释")}</h4>
               {shared.map(note => <div key={note.id}>
-                <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
+                <small>{note.scene_ids ? uiText("指定场次") : note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
                 <CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={note.text} />
               </div>)}
               {!shared.length && <div>{uiText("未指定")}</div>}

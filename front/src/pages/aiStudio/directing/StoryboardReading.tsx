@@ -1,6 +1,6 @@
 import { EditOutlined, MoreOutlined, DownOutlined } from '@ant-design/icons'
 import { StoryboardMenu } from './StoryboardSecondary'
-import { Alert, Button, Input, Select, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import type { DraftRead, DraftScene, DraftShootingNote, SourceSpan } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
@@ -26,6 +26,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const returnTo = useRef<HTMLElement>()
   const [size, setSize] = useState(16)
   const [all, setAll] = useState(false)
+  const [sceneSearch, setSceneSearch] = useState('')
+  const matches = draft.scenes.filter((item, index) =>
+    (String(index + 1) + ' ' + item.title).toLowerCase().includes(sceneSearch.trim().toLowerCase()))
   const [filter, setFilter] = useState<SourceSpan>()
   const normalFocus = useState<SourceSpan>()
   const suggestionFocus = useState<SourceSpan>()
@@ -94,6 +97,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   }, [])
   const edit = (note: DraftShootingNote) => {
     setPane('notes')
+    setSceneSearch('')
     onEdit(note)
   }
   const add = (scope?: SourceSpan) => edit({ id: crypto.randomUUID(), text: '', choice: 'adopt', source: 'user', scope })
@@ -117,7 +121,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
     const scope = chapterSpan(span)
     close(false)
     document.getSelection()?.removeAllRanges()
-    if (value) update({ scope })
+    if (value) update({ scope, scene_ids: null })
     else add(scope)
   }
   const cuts = [...new Set([start, end, scene.span.start, ...(focus ? [focus.start, focus.end] : []), ...notes.flatMap(note =>
@@ -249,7 +253,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
           const excluded = exclusions.includes(scene.id)
           const applies = draft.scenes.filter(item => intersects(current, item) && !exclusions.includes(item.id))
           return <article key={note.id} data-excluded={!!excluded}>
-            <small>{uiText(current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
+            <small>{uiText(current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
               : current.choice === 'skip' ? "已忽略" : current.choice === 'review' ? "待核对" : "采用解释")}</small>
             {excluded && <small>{uiText("本场已排除")}</small>}
             {!editing && <p>{note.text}</p>}
@@ -262,7 +266,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
                   value={value.text} onFocus={event => { field.current = event.target }} onChange={event => update({ text: event.target.value })} />
                 <Space wrap>
                   <Button disabled={disabled} onClick={event => choose(event.currentTarget)}>{uiText("调整范围")}</Button>
-                  {value.scope && <Button disabled={disabled || selecting} onClick={() => update({ scope: null })}>{uiText("适用全章")}</Button>}
+                  {!value.scene_ids && <Button disabled={disabled || selecting}
+                    onClick={() => update({ scope: null, scene_ids: [scene.id] })}>{uiText("指定场次")}</Button>}
+                  {(value.scope || value.scene_ids) && <Button disabled={disabled || selecting} onClick={() => update({ scope: null, scene_ids: null })}>{uiText("适用全章")}</Button>}
                   {(['adopt', 'delegate', 'skip'] as const).map(choice =>
                     <Button key={choice} aria-label={choice === 'skip' ? uiText("忽略") : undefined} disabled={disabled} aria-pressed={value.choice === choice}
                       type={value.choice === choice ? 'primary' : 'default'} onClick={() => update({ choice })}>
@@ -280,11 +286,27 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
                     <Button disabled={disabled || selecting} aria-label={uiText("解释操作")} icon={<MoreOutlined />} />
                   </StoryboardMenu>}
                 </Space>
+                {value.scene_ids && <div role="group" aria-label={uiText("指定场次")}>
+                  <Space.Compact block>
+                    <Input allowClear aria-label={uiText("搜索场次")} placeholder={uiText("搜索场次")}
+                      value={sceneSearch} onChange={event => setSceneSearch(event.target.value)} />
+                    <Button aria-label={uiText("全选")} disabled={disabled || !matches.length}
+                      onClick={() => update({ scene_ids: draft.scenes.filter(item => matches.includes(item) || value.scene_ids?.includes(item.id))
+                        .map(item => item.id) })}>{uiText("全选")}</Button>
+                  </Space.Compact>
+                  <div className="storyboard-note-scenes">
+                    {matches.map(item => <Checkbox key={item.id} disabled={disabled} checked={value.scene_ids?.includes(item.id)}
+                      onChange={event => update({ scene_ids: draft.scenes.filter(candidate =>
+                        item === candidate ? event.target.checked : value.scene_ids?.includes(candidate.id)).map(candidate => candidate.id) })}>
+                      {draft.scenes.indexOf(item) + 1} · {item.title}
+                    </Checkbox>)}
+                  </div>
+                </div>}
               </> : <p>{uiText("移除解释")} · {note.text}</p>}
               {error && <Alert type="error" message={error} />}
               <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <Button disabled={disabled} onClick={() => { close(); cancel() }}>{uiText("取消编辑")}</Button>
-                <Button type="primary" disabled={disabled || selecting || (!!value && !value.text.trim())} onClick={() => void save()}>{uiText("保存共享解释")}</Button>
+                <Button type="primary" disabled={disabled || selecting || value?.scene_ids?.length === 0 || (!!value && !value.text.trim())} onClick={() => void save()}>{uiText("保存共享解释")}</Button>
               </Space>
             </div> : <Button id={'edit-note-' + note.id} type="link" disabled={disabled || selecting || !!editId}
               onClick={() => edit(note)} icon={<EditOutlined />} aria-label={uiText("编辑解释")} />}

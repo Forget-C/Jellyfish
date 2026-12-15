@@ -1,7 +1,7 @@
 import { Button, Select, Space, Tag } from 'antd'
 import { WorkbenchChatToolCalls } from '../../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../../../components/workbench/WorkbenchConversation'
-import type { AdoptedObject, DraftRead, DraftScene, SceneRun, SceneTaskEvidence, ShootingNote, SourceExplanation } from '../../../../../services/generated'
+import type { AdoptedObject, DraftRead, DraftScene, SceneRun, SceneTaskEvidence, SceneShootingNote, SourceExplanation } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import { appliedNotes, notesChanged } from '../../../directing/StoryboardNotes'
@@ -97,14 +97,14 @@ function EvidenceExplanations({ notes }: { notes?: SourceExplanation[] | null })
   </>
 }
 
-function EvidenceNotes({ notes, supplement, locate }: { locate?: Locate; notes?: ShootingNote[]; supplement?: string }) {
+function EvidenceNotes({ notes, supplement, locate }: { locate?: Locate; notes?: SceneShootingNote[]; supplement?: string }) {
   const uiText = useUiText()
   return <>
     {!notes && <p>{uiText("历史未记录")}</p>}
     {notes?.length === 0 && <p>{uiText("未指定")}</p>}
     {notes?.map(note => <div key={note.id}>
       {locate?.('edit-note-' + note.id, uiText("定位解释 · {{name}}", { name: note.text }))}
-      <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
+      <small>{note.scene_ids ? uiText("指定场次") : note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
       {note.scope && note.excerpt && <CanvasTextPreview lines={2} text={note.excerpt} label={uiText("选段")} />}
       <CanvasTextPreview lines={2} text={note.text} label={uiText("拍摄解释")} />
     </div>)}

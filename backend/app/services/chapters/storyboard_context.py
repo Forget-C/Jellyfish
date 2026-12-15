@@ -21,8 +21,14 @@ from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 
-class DraftShootingNote(ShootingNote):
-    """同一份原文的共享解释，只保存逐场排除的例外。"""
+class SceneShootingNote(ShootingNote):
+    """草稿的指定场次范围，受理后仅记录当前命中的场次。"""
+
+    scene_ids: list[Identity] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+
+
+class DraftShootingNote(SceneShootingNote):
+    """全章、选段或指定场次共享的解释，逐场排除优先。"""
 
     excluded: list[Identity] = Field(default_factory=list)
 
@@ -47,6 +53,7 @@ class SceneContextEdit(AppearanceChoice):
     object_name: Text | None = Field(default=None, max_length=255)
     appearance_description: str | None = Field(default=None, max_length=2000)
     object_description: str | None = Field(default=None, max_length=2000)
+    shooting_note_id: Identity | None = Field(default=None, description='单条增改仅提交对应解释，移除时提交空列表。')
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
     model_id: Identity | None = None
@@ -109,7 +116,18 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     if edit.scope == 'shared_notes':
         if edit.shooting_notes is None:
             raise HTTPException(422, '请提交共享解释')
-        update_notes(row, draft, edit.shooting_notes)
+        notes = edit.shooting_notes
+        if key := edit.shooting_note_id:
+            if len(notes) > 1 or (notes and notes[0].id != key):
+                raise HTTPException(422, '请仅提交当前解释')
+            original = draft.shooting_notes
+            if any(note.id == key for note in original):
+                notes = [item for note in original for item in (notes if note.id == key else [note])]
+            elif notes and len(original) < 100:
+                notes = [*original, *notes]
+            else:
+                raise HTTPException(422, '请核对解释身份与数量')
+        update_notes(row, draft, notes)
         row.revision += 1
         await db.flush()
         return
@@ -221,9 +239,11 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
 
 
 def applicable_notes(notes, scene):
-    """整章默认全部适用，选段取相交，例外按场次身份排除。"""
-    return [ShootingNote.model_validate(note.model_dump(exclude={'excluded'})) for note in notes
+    """逐场投影，调整其他场次的适用范围不影响本场既有成果。"""
+    return [SceneShootingNote(**note.model_dump(exclude={'excluded', 'scene_ids'}),
+                              scene_ids=[scene.id] if note.scene_ids else None) for note in notes
             if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
+            and (note.scene_ids is None or scene.id in note.scene_ids)
             and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
 
 
@@ -235,6 +255,9 @@ def update_notes(row, draft, notes):
     for note in notes:
         if note.id in scene_ids or not set(note.excluded) <= scene_ids:
             raise HTTPException(422, '请核对解释与场次身份')
+        if note.scene_ids is not None and (note.scope or not set(note.scene_ids) <= scene_ids
+                                           or len(note.scene_ids) != len(set(note.scene_ids))):
+            raise HTTPException(422, '请核对指定场次')
         if span := note.scope:
             excerpt = draft.raw_text[span.start:span.end]
             if span.end > len(draft.raw_text) or not excerpt.strip():
@@ -253,7 +276,7 @@ def update_notes(row, draft, notes):
 
 async def analyze_notes(db, project_id, draft, request_id):
     """全章检查使用本份草稿的固定原文和已确认解释。"""
-    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded'}))
+    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded', 'scene_ids'}))
                                             for note in draft.shooting_notes if note.choice in ('adopt', 'delegate')])
     return await submit_one_shot_task(db, operation=CHAPTER_SHOOTING_CHECK, request_id=request_id.hex,
         inputs=ShootingCheckInput(script_text=draft.raw_text, shooting_preparation=preparation),

@@ -19,6 +19,10 @@ export type SceneContextEdit = {
     object_name?: (string | null);
     appearance_description?: (string | null);
     object_description?: (string | null);
+    /**
+     * 单条增改仅提交对应解释，移除时提交空列表。
+     */
+    shooting_note_id?: (string | null);
     shooting_notes?: (Array<DraftShootingNote> | null);
     note?: string;
     model_id?: (string | null);

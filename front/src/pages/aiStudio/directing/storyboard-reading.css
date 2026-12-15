@@ -55,3 +55,5 @@
   background: var(--app-surface, Canvas);
   box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
 }
+
+.storyboard-note-scenes { display: grid; gap: 4px; max-height: 160px; overflow-y: auto; padding-block: 4px; }

@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { SceneContext } from './SceneContext';
 import type { SceneContinuity } from './SceneContinuity';
-import type { ShootingNote } from './ShootingNote';
+import type { SceneShootingNote } from './SceneShootingNote';
 import type { SourceExplanation } from './SourceExplanation';
 import type { StoryboardHistory } from './StoryboardHistory';
 import type { StoryboardQuestion } from './StoryboardQuestion';
@@ -23,7 +23,7 @@ export type SceneRun = {
     continuity?: (SceneContinuity | null);
     predecessor_title?: (string | null);
     source_explanations?: (Array<SourceExplanation> | null);
-    shooting_notes?: (Array<ShootingNote> | null);
+    shooting_notes?: (Array<SceneShootingNote> | null);
     description_ids?: (Array<string> | null);
     prepared_reference_ids?: (Array<string> | null);
     review_status?: ('passed' | 'pending' | 'blocked' | null);

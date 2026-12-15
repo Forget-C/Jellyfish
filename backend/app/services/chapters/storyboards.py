@@ -16,12 +16,11 @@ from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
-from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
+from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs
 from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.schemas.source_explanations import SourceExplanation
-from app.core.contracts.directing.shooting_preparation import ShootingNote
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
@@ -139,7 +138,7 @@ class SceneTaskEvidence(Contract):
     continuity: SceneContinuity | None = None
     predecessor_title: str | None = None
     source_explanations: list[SourceExplanation] | None = None
-    shooting_notes: list[ShootingNote] | None = None
+    shooting_notes: list[SceneShootingNote] | None = None
     description_ids: list[str] | None = None
     prepared_reference_ids: list[str] | None = None
 
@@ -449,6 +448,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.shooting_notes:
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
+        for note in row.shooting_notes:
+            if note.get('scene_ids') and not set(note['scene_ids']) <= retained:
+                note['choice'] = 'review'
+                note['scene_ids'] = [key for key in note['scene_ids'] if key in retained] or None
     contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())
     if stage == 'configure' and not analyzing and row.initial_video_model is None:
         # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
