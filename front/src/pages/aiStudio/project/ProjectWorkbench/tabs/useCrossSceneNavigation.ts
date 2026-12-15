@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CrossSceneItem, CrossSceneOverview, DraftRead } from '../../../../../services/generated'
 
 type Browse = {
-  search?: string; kind?: string; scene?: string; status?: string; pendingOnly?: boolean
+  search?: string; kind?: string; scene?: string; status?: string; image?: string; update?: string
   member?: string; detail?: boolean; expandedDetail?: boolean; task?: string | null; group?: string; groupIndex?: number; memberIndex?: number; expanded?: string[]
 }
 
@@ -59,13 +59,16 @@ type NavigationProps = {
   focusId?: string; names: Record<string, string>; additions: CrossSceneItem[]
   stories: Record<string, string>
   needsReview: (item: CrossSceneItem) => boolean
-  state: (item: CrossSceneItem) => string
+  inUse: (item: CrossSceneItem) => boolean
+  imageState: (item: CrossSceneItem) => string
+  pendingUpdate: (item: CrossSceneItem) => boolean
+  appearanceName: (item: CrossSceneItem) => string | undefined
 }
 
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, state }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, inUse, imageState, pendingUpdate, appearanceName }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
@@ -83,8 +86,10 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [search, setSearch] = useState(saved.search ?? '')
   const [kind, setKind] = useState(saved.kind ?? '')
   const [scene, setScene] = useState(saved.scene ?? '')
-  const [status, setStatus] = useState(saved.pendingOnly === true ? '待核对'
-    : saved.status && ['已采用', '待采用', '待核对'].includes(saved.status) ? saved.status : '')
+  const [status, setStatus] = useState(saved.status === '已采用' ? '已确认' : saved.status === '待采用' ? '待确认'
+    : saved.status === '已确认' || saved.status === '待确认' ? saved.status : '')
+  const [image, setImage] = useState(saved.image ?? '')
+  const [update, setUpdate] = useState(saved.update ?? '')
   const initialFocus = useRef(focusId ?? saved.member)
   const list = useRef<HTMLElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -103,13 +108,20 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const affected = new Set(pendingGroups.flatMap(group => group.confirmed
     ? group.members.filter(row => needsReview(row) || group.members.some(other => other !== row && other.scene_id === row.scene_id))
     : group.members))
-  const visible = items.filter(item => (!selectedOnly || additions.includes(item)) && (!kind || item.candidate.kind === kind) && (!scene || item.scene_id === scene)
-    && (!status || (status === '待核对' ? affected.has(item) : status === state(item))) && [item.candidate.name, names[stories[id(item)]] ?? draft.story_names?.[stories[id(item)] ?? item.story_id ?? id(item)]]
-      .some(value => value && compareName(value).includes(compareName(search))))
-  const matches = new Set(visible)
-  const filtering = selectedOnly || !!(kind || scene || status || search.trim())
+  const query = compareName(search)
+  const matches = new Set(items.filter(item => {
+    if (selectedOnly && !additions.includes(item)) return false
+    if (kind && item.candidate.kind !== kind || scene && item.scene_id !== scene) return false
+    if (status && (status === '已确认') !== inUse(item)) return false
+    if (image && image !== imageState(item)) return false
+    if (update && (update === '有更新') !== pendingUpdate(item)) return false
+    const story = stories[id(item)] ?? item.story_id ?? id(item)
+    return !query || [item.candidate.name, names[story] ?? draft.story_names?.[story], appearanceName(item)]
+      .some(value => value && compareName(value).includes(query))
+  }))
+  const filtering = selectedOnly || !!(kind || scene || status || image || update || query)
   // 按上次已展示的成员位置续排，确认后新身份与剩余名称组共享原位置。
-  const filter = JSON.stringify([kind, scene, status, search, selectedOnly])
+  const filter = JSON.stringify([kind, scene, status, image, update, search, selectedOnly])
   const order = useRef<{ filter: string; ranks: Map<string, number>; active?: string }>()
   const previousOrder = order.current
   const parents = useRef(new Set<string>())
@@ -131,7 +143,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const active = member ?? (previousOrder?.filter === filter ? previousOrder.active : undefined)
   const retainedGroup = previousOrder?.filter === filter && previousOrder.active && allGroups.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))
-  const matchesFilter = status === '待核对' && retainedGroup ? allGroups.filter(group => filtered.includes(group) || group === retainedGroup) : filtered
+  const matchesFilter = status === '待确认' && retainedGroup ? allGroups.filter(group => filtered.includes(group) || group === retainedGroup) : filtered
   const outside = !selectedOnly && detail && allGroups.find(group => !matchesFilter.includes(group) &&
     group.members.some(row => id(row) === id(detail)))
   const groups = outside ? allGroups.filter(group => group === outside || matchesFilter.includes(group)) : matchesFilter
@@ -166,6 +178,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     setKind('')
     setScene('')
     setStatus('')
+    setImage('')
+    setUpdate('')
     setOpenedId(undefined)
     setMember(undefined)
   }
@@ -177,6 +191,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     setKind(previous.kind ?? '')
     setScene(previous.scene ?? '')
     setStatus(previous.status ?? '')
+    setImage(previous.image ?? '')
+    setUpdate(previous.update ?? '')
     setExpanded(previous.expanded ?? [])
     setMember(previous.member)
     setOpenedId(previous.expandedDetail ? previous.member : undefined)
@@ -225,7 +241,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       if (panel.current) panel.current.scrollTop = previousView.current.panelTop
       previousView.current = undefined
     }
-    anchor.current = { search, kind, scene, status, expanded,
+    anchor.current = { search, kind, scene, status, image, update, expanded,
       member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
   })
@@ -237,7 +253,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
     opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal: pendingGroups.length, matches, filtering,
-    kind, setKind, search, setSearch, scene, setScene, status, setStatus,
+    kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   }
