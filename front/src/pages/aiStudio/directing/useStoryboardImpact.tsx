@@ -2,31 +2,37 @@ import { Modal } from 'antd'
 import type { DraftRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
+/** 自动保存与人工核对共用同一份承接和等待授权范围。 */
+export function storyboardImpact(draft: DraftRead, changed: string[], toggled = new Set<string>()) {
+  const affected = new Set(changed)
+  const direct: string[] = []
+  const dependent: string[] = []
+  const retained: string[] = []
+  const revoked: string[] = []
+  const selected = new Set(draft.scenes.filter(scene => scene.selected).map(scene => scene.id))
+  for (const scene of draft.scenes) {
+    const linked = scene.predecessor_id && affected.has(scene.predecessor_id) &&
+      (selected.has(scene.predecessor_id) || !scene.continuity_text)
+    if (linked) affected.add(scene.id)
+    const selectionLinked = scene.predecessor_id && toggled.has(scene.predecessor_id)
+    if (selectionLinked) toggled.add(scene.id)
+    const revoke = draft.waiting_scene_ids?.includes(scene.id) && (affected.has(scene.id) || toggled.has(scene.id))
+    if (revoke) revoked.push(scene.title)
+    if (!draft.retained_scene_ids?.includes(scene.id) && !revoke) continue
+    const group = changed.includes(scene.id) || (revoke && !linked && !selectionLinked) ? direct : linked || revoke ? dependent : retained
+    group.push(scene.title)
+  }
+  return { direct, dependent, retained, revoked, requiresReview: !!(direct.length || dependent.length) }
+}
+
 export function useStoryboardImpact(draft: DraftRead) {
   const uiText = useUiText()
   return (changed: string[], toggled = new Set<string>(), loss = '', proposed?: DraftRead['scenes'],
     labels?: { title: string; okText: string }) => {
     const cleared = draft.scenes.filter(scene => scene.continuity_text && proposed &&
       !proposed.some(item => item.id === scene.id && item.predecessor_id === scene.predecessor_id))
-    const affected = new Set(changed)
-    const direct: string[] = []
-    const dependent: string[] = []
-    const retained: string[] = []
-    const revoked: string[] = []
-    const selected = new Set(draft.scenes.filter(scene => scene.selected).map(scene => scene.id))
-    for (const scene of draft.scenes) {
-      const linked = scene.predecessor_id && affected.has(scene.predecessor_id) &&
-        (selected.has(scene.predecessor_id) || !scene.continuity_text)
-      if (linked) affected.add(scene.id)
-      const selectionLinked = scene.predecessor_id && toggled.has(scene.predecessor_id)
-      if (selectionLinked) toggled.add(scene.id)
-      const revoke = draft.waiting_scene_ids?.includes(scene.id) && (affected.has(scene.id) || toggled.has(scene.id))
-      if (revoke) revoked.push(scene.title)
-      if (!draft.retained_scene_ids?.includes(scene.id) && !revoke) continue
-      const group = changed.includes(scene.id) || (revoke && !linked && !selectionLinked) ? direct : linked || revoke ? dependent : retained
-      group.push(scene.title)
-    }
-    if (!direct.length && !dependent.length && !loss && !cleared.length) return true
+    const { direct, dependent, retained, revoked, requiresReview } = storyboardImpact(draft, changed, toggled)
+    if (!requiresReview && !loss && !cleared.length) return true
     return new Promise<boolean>(resolve => Modal.confirm({
       zIndex: 2200, title: labels?.title ?? uiText("核对改稿影响"), okText: labels?.okText ?? uiText("确认改稿"), cancelText: uiText("取消"),
       onOk: () => resolve(true), onCancel: () => resolve(false),

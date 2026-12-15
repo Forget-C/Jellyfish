@@ -50,6 +50,8 @@ class SceneContextEdit(Contract):
     object_task: str | None = None
     object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'keep', 'add'] = 'saved'
     choices: dict[str, str | None] = Field(default_factory=dict)
+    expected_impact: dict[str, str | None] | None = Field(
+        default=None, description='核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。')
     expected_images: dict[str, Identity] = Field(default_factory=dict)
     story_ids: dict[str, Identity] = Field(default_factory=dict)
 
@@ -77,12 +79,18 @@ async def video_option(db, model_id):
     return option
 
 
-def invalidate_runs(row, scenes, affected):
+def invalidate_runs(row, scenes, affected, expected_impact=None):
     """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
     selected = {scene.id for scene in scenes if scene.selected}
     for scene in scenes:
         if scene.predecessor_id in affected and (scene.predecessor_id in selected or not scene.continuity_text):
             affected.add(scene.id)
+    # 生成与等待启动不递增草稿修订，锁内只复核本次变更实际波及的场次。
+    if expected_impact is not None:
+        current = dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {})
+        if any(current.get(key) != expected_impact.get(key) or (key in current) != (key in expected_impact)
+               for key in affected):
+            raise HTTPException(409, '分镜成果或等待授权已变化，请重新核对修改影响')
     if row.waiting_authorizations:
         row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations
                                       and scene.selected and scene.predecessor_id in selected and scene.id not in affected]
@@ -132,7 +140,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         if edit.shooting_notes is not None:
             update_notes(row, draft, edit.shooting_notes)
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
-        invalidate_runs(row, draft.scenes, {scene.id})
+        invalidate_runs(row, draft.scenes, {scene.id}, edit.expected_impact)
     if edit.object_action in ('add', 'adopt', 'refresh'):
         names = {obj.story_id or obj.id: obj.name for obj in context.objects}
         row.story_names = names | draft.story_names

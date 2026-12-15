@@ -196,7 +196,7 @@ try {
   assert.ok(!await keepName.isChecked())
   assert.equal(await name.inputValue(), '小张替身')
   await keepName.check()
-  assert.ok(await button('保存并采用（1）').isDisabled())
+  assert.ok(await button('保存修改').isDisabled())
   const originalDraft = await read()
   await useNew.check()
   assert.equal(await description.inputValue(), '青色外套')
@@ -204,8 +204,7 @@ try {
   assert.equal(await description.inputValue(), '暗红外套')
   assert.equal((await read()).revision, originalDraft.revision)
   const saveOnly = async () => {
-    await button('保存选项').click()
-    await page.getByRole('menuitem', { name: '仅保存修改' }).click()
+    await button('保存修改').click()
   }
   await saveOnly()
   await keep.waitFor({ state: 'hidden' })

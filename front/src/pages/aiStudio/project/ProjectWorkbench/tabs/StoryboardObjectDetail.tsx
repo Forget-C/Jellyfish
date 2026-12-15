@@ -10,7 +10,7 @@ import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
+import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
 import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
 import { useCandidateText, type CandidateTextEditor } from './useCandidateText'
@@ -79,6 +79,7 @@ type Props = {
   busy: boolean
   setBusy: (value: boolean) => void
   onDirty: (dirty: boolean) => void
+  onAutosaved?: (draft: DraftRead) => void
   onStaged?: (draft: DraftRead) => void
   onSaved: (draft: DraftRead) => void
   draft: DraftRead
@@ -87,7 +88,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -166,7 +167,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
   const lastField = useRef<HTMLElement>()
-  const save = async (action: 'stage' | 'save' = 'save') => {
+  const save = async (action: 'stage' | 'save' | 'auto' = 'save') => {
     if (saving || busy || outdated) return false
     const keep = previous && name.trim() === previous.name && description.trim() === previous.description &&
       (identity || item.id) === (previous.story_id || previous.id) && (assetId ?? null) === (previous.asset_id ?? null) &&
@@ -190,7 +191,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       if (!keep && !await confirmImpact([scene.id])) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
-        requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'object', object_id: item.id,
+        requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_name: name.trim(), object_description: description.trim(),
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
           object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
@@ -198,7 +199,11 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
           story_ids: !previous && (identityChanged || staged?.story_id || !saved) ? { [item.id]: identity || item.id } : {} },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
-      onSaved(data)
+      if (action === 'auto' && onAutosaved) {
+        const updated = data.contexts?.[scene.id]?.objects?.find(row => row.id === item.id)
+        if (updated && identityChanged) setIdentity(updated.story_id || '')
+        onAutosaved(data)
+      } else onSaved(data)
       return true
     } catch (cause) {
       setError(apiErrorMessage(cause))
@@ -220,6 +225,13 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     setSpan(selected)
   }
   const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  useEffect(() => {
+    if (!onAutosaved || !saved || adding || disabled || !dirty || saving || error || retain ||
+      (assetId && assetId === item.asset_id && image !== item.image_file_id) ||
+      storyboardImpact(draft, [scene.id]).requiresReview) return
+    const timer = window.setTimeout(() => void save('auto'), 800)
+    return () => window.clearTimeout(timer)
+  }, [name, description, identity, assetId, image, disabled, dirty, saving, error, draft, retain])
   const leave = useWorkspaceDraft({
     name: uiText("对象详情"), dirty: dirty && !retain, busy: saving || (local.busy && !busy), discard: back,
     waitOnExit: local.busy, retry: local.failed ? local.retry : undefined,
