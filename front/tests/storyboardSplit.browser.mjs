@@ -49,18 +49,20 @@ try {
       image_file_id: 'object-browser-image' },
   } })
   const before = (await send(review)).items
+  const generate = async scene_id => {
+    await send(path + '/generate' + query, { revision: (await send(path + query)).revision, scene_id })
+    for (let i = 0; i < 80; i++) {
+      if ((await send(path + query)).retained_scene_ids.includes(scene_id)) return
+      await delay(150)
+    }
+    assert.fail('分镜生成超时')
+  }
+  await generate('s0')
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=split&draft=' + id + '&step=configure')
   await button('全场对象管理').click()
   const groups = page.getByRole('navigation', { name: '对象分组' }).locator('button[aria-current]')
-  const pending = page.getByLabel('选择场景1 · 林医生')
-  const toggle = async () => {
-    const response = page.waitForResponse(row => row.url().includes('/candidate-edits?'))
-    await pending.click()
-    assert.ok((await response).ok())
-  }
-  await toggle()
   await button('选择拆分成员').click()
-  assert.ok(await button('确认采用（1）').isDisabled())
+  assert.ok(await button('拆分为新组').isDisabled())
   await button('取消拆分').click()
   await chooseMemberReference(page, '场景0 · 男人', '换装参考')
   await button('选择拆分成员').click()
@@ -69,7 +71,6 @@ try {
   await button('取消拆分').click()
   assert.ok(await button('保存修改').isEnabled())
   await chooseMemberReference(page, '场景0 · 男人', '已有角色')
-  await toggle()
   const move = async () => {
     if (!await button('场景0 · 男人的更多操作').isVisible()) await page.getByRole('article', { name: '场景0 · 男人' }).getByText('男人', { exact: true }).click()
     await button('场景0 · 男人的更多操作').click()
@@ -89,6 +90,7 @@ try {
   assert.equal(await groups.count(), 1)
   await move()
   await button('保存修改').click()
+  await button('确认改稿').click()
   await button('取消调整').waitFor({ state: 'hidden' })
   await page.reload()
   await selectObjectGroup(page, '男人')
@@ -113,12 +115,18 @@ try {
   assert.ok(!(await page.getByRole('region', { name: '场次成员' }).innerText()).includes(story_id))
   assert.deepEqual(after, [moved[0], { ...moved[1], story_id }, { ...moved[2], story_id }, moved[3]])
   assert.doesNotMatch(await groups.filter({ hasText: '男人' }).innerText(), /待核对/)
-  // 同场的另一身份、异类对象均不可合并，且提供冲突定位。
+  // 已生成的成员参与调整，正式修改需一次核对后共同保存。
+  const confirmed = after[1]
+  await send(review, { revision: (await send(review)).revision, decisions: {
+    [confirmed.candidate.id]: { task_id: confirmed.task_id, story_id },
+  } })
+  // 默认形象同场重复与异类对象都必须先解决。
   for (const [object_kind, object_name] of [['character', '护士'], ['prop', '病历']]) {
     const key = crypto.randomUUID()
     await send(path + '/context' + query, { revision: (await send(path + query)).revision, scene_id: 's1', scope: 'object',
       object_id: key, object_action: 'add', object_name, object_kind, choices: { [key]: null } }, 'PUT')
   }
+  await generate('s1')
   await page.reload()
   const initial = await send(path + query)
   const unmerged = (await send(review)).items
@@ -126,7 +134,7 @@ try {
     await assert.rejects(send(review, { revision: initial.revision, decisions: {}, adjustment: {
       source_id: story_id, target_id: conflict.story_id,
       member_ids: [after[1].candidate.id, after[2].candidate.id],
-    } }), /不能合并|不能重复采用/)
+    } }), /不能合并|相同形象/)
   }
   const dialog = page.getByRole('dialog', { name: '合并到其他对象' })
   const open = async () => {
@@ -190,19 +198,17 @@ try {
   await chooseMemberReference(page, '场景1 · 林医生', '换装参考')
   await selectObjectGroup(page, '男人')
   await chooseMemberReference(page, '场景3 · 小林', '已有角色')
-  const selection = page.waitForResponse(response => response.url().includes('/candidate-edits'))
-  await page.getByRole('checkbox', { name: '选择场景3 · 小林' }).check()
-  assert.ok((await selection).ok())
   const staged = (await send(review)).items
   const unrelated = staged.find(row => row.scene_id === 's3')
   assert.equal(unrelated.image_file_id, 'object-browser-image')
-  assert.ok(unrelated.selected && !unrelated.adopted)
+  assert.ok(!unrelated.selected && !unrelated.adopted)
   assert.deepEqual((await send(path + query)).story_names, initial.story_names)
   const costume = studio + '/entities/character/costume-character/images'
   const slot = costume + '/' + (await send(costume)).items[0].id
   await send(slot, { file_id: 'object-browser-image' }, 'PATCH')
   const prior = await send(path + query)
   await button('保存修改').click()
+  await button('确认改稿').click()
   const affected = page.getByRole('article', { name: '场景1 · 林医生' })
   await affected.getByRole('button', { name: '核对主图' }).waitFor({ timeout: 4000 })
   assert.deepEqual(await send(path + query), prior)
@@ -218,6 +224,7 @@ try {
     await route.abort('failed')
   })
   await button('保存修改').click()
+  await button('确认改稿').click()
   await button('取消调整').waitFor({ state: 'hidden' })
   await page.reload()
   await selectObjectGroup(page, '林大夫')
@@ -235,7 +242,7 @@ try {
   assert.deepEqual(final.contexts.s0.objects, [{ ...initial.contexts.s0.objects[0], story_id: fresh }])
   assert.deepEqual((await send(review)).items, staged.map(row => {
     if (row.story_id !== story_id && row.story_id !== kept) return row
-    if (row.scene_id === 's1') return { ...row, story_id: fresh,
+    if (row.scene_id === 's1') return { ...row, story_id: fresh, candidate: { ...row.candidate, asset_id: 'object-browser-character' },
       asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }
     return { ...row, story_id: row.scene_id === 's2' ? kept : fresh }
   }))

@@ -1335,3 +1335,82 @@ async def test_shared_notes_follow_window_and_revision():
     finally:
         app.dependency_overrides.pop(get_db, None)
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_concurrent_appearance_merge():
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = '青年。少年。'
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '合并',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            query = {'project_id': project}
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': i * 3, 'end': i * 3 + 3}}
+                               for i, key in enumerate(['a', 'b'])]}
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+
+            async def read():
+                return (await client.get(path, params=query)).raise_for_status().json()['data']
+
+            async def add(scene, name, original=None):
+                body = {'revision': (await read())['revision'], 'scene_id': scene, 'scope': 'object',
+                        'object_action': 'add', 'object_kind': 'character', 'object_id': 'obj',
+                        'object_name': name, 'choices': {'obj': None}}
+                if original:
+                    body.update(story_ids={'obj': original['id']}, appearance_id=original['appearance_id'])
+                else:
+                    body.update(appearance_name='少年', appearance_description=name, expected_impact={})
+                response = await client.put(path + '/context', params=query, json=body)
+                return response.raise_for_status().json()['data']['contexts'][scene]['objects'][-1]
+
+            source = await add('a', '林渡')
+            second = await add('b', '小林', source)
+            target = await add('a', '林医生')
+            before = await read()
+            version = before['revision']
+            body = {'revision': version, 'decisions': {}, 'group_changes': {
+                row['id']: {'story_id': target['id'], 'task_id': None, 'appearance_name': '少年'}
+                for row in [source, second]}}
+
+            async def merge():
+                return await client.post(path + '/cross-scene-objects', params=query, json=body)
+
+            merged, renamed = await asyncio.gather(merge(), client.patch(
+                path + '/story-names/' + target['id'], params=query, json={'revision': version, 'name': '林大夫'}))
+            assert sorted([merged.status_code, renamed.status_code]) == [200, 409]
+            current = await read()
+            assert current['revision'] == version + 1
+            if renamed.is_success:
+                assert current['contexts'] == before['contexts']
+                assert current['appearances'] == before['appearances']
+                assert current['story_names'] == {**before['story_names'], target['id']: '林大夫'}
+                body['revision'] = current['revision']
+                (await merge()).raise_for_status()
+                current = await read()
+            assert source['id'] not in current['story_names']
+            assert source['id'] not in current['appearances']
+            assert current['contexts']['a']['objects'][1] == target
+            key = current['contexts']['a']['objects'][0]['appearance_id']
+            assert key != target['appearance_id']
+            for scene, row in [('a', source), ('b', second)]:
+                assert current['contexts'][scene]['objects'][0] == {
+                    **row, 'story_id': target['id'], 'appearance_id': key}
+            assert current['appearances'][target['id']] == {
+                target['appearance_id']: {'name': '少年', 'description': '林医生'},
+                key: {'name': '少年', 'description': '林渡'}}
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        await engine.dispose()
