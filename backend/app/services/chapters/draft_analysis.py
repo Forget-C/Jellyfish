@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
+from pydantic import PrivateAttr
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,7 @@ class DivisionAnalysis(Contract):
     source_notes: list[SourceNote]
     shooting_notes: list[DraftShootingNote]
     uncertain_scene_ids: list[str]
+    _summaries: dict[str, str] = PrivateAttr(default_factory=dict)
 
 
 async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, edit: DivisionEdit):
@@ -53,6 +55,8 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    '新增拍法和推断是 suggestion，待定问题是 pending，与正文冲突是 conflict，不能作为明示事实。'
                                    '核对正文与说明，conflict_excerpt 逐字引用发生冲突的正文，scene_numbers 指明受影响场次。'
                                    '跨集说明仅提炼本集明确的末镜衔接，单独标 handoff，未来剧情标 future，严禁混入衔接。'
+                                   '每场 purpose 在 500 字内说明剧情作用、人物身份与别称、空间、道具及前后场连续性，'
+                                   '参考相关说明，后场关键物件在首次出现的场次标明，不把推断当作明示事实。'
                                    '仅在原文明示动作延续、时间连续或结束状态依赖时，'
                                    '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
                                    '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))
@@ -146,6 +150,8 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
         explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, notes, candidates)
+        purposes = {item.id: scene.purpose for item, scene in zip(candidates, suggestions, strict=True)
+                    if len(scene.purpose) <= 500 and not scene.needs_review}
         # 模型编号只在本次响应内有效，解析出处后再合入遗漏的人工标记。
         notes.extend(note for note in prior.values() if note.manual)
         notes.sort(key=lambda note: note.span.start)
@@ -158,5 +164,8 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                     scene.predecessor_id = scene.continuity_source = scene.continuity_text = scene.continuity_reason = None
                     review.append(scene.id)
             explanations = [note for note in explanations if not removed.intersection(note.scene_ids or [])]
-    return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
-                            source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)
+    analysis = DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
+                                source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)
+    if candidates:
+        analysis._summaries = {item.id: purposes[item.id] for item in candidates if item.id in purposes}
+    return analysis
