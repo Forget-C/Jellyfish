@@ -40,6 +40,21 @@ storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTU
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
+if os.getenv('CANVAS_TEST_SCALE'):
+    from sqlalchemy import event
+    from threading import Lock
+    scale_lock = Lock()
+    seen_queries = set()
+    control.update(sql_queries=0, repeated_reads=0, extraction_active=0, extraction_peak=0, repairs=0)
+
+    @event.listens_for(engine.sync_engine, 'before_cursor_execute')
+    def count_queries(_conn, _cursor, statement, params, _context, _many):
+        control['sql_queries'] += 1
+        if statement.startswith('SELECT'):
+            query = hash((statement, repr(params)))
+            control['repeated_reads'] += int(query in seen_queries)
+            seen_queries.add(query)
+
 if storyboard_video_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
@@ -116,6 +131,16 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if os.getenv('CANVAS_TEST_SCALE'):
+            with scale_lock:
+                control['repairs'] += int(len(messages) > 2)
+            if 'existing_assets' in args:
+                with scale_lock:
+                    control['extraction_active'] += 1
+                    control['extraction_peak'] = max(control['extraction_active'], control['extraction_peak'])
+                sleep(.08)
+                with scale_lock:
+                    control['extraction_active'] -= 1
         if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
             prior = args.get('prior_members', [])
             hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
