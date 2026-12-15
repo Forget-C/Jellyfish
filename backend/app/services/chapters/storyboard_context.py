@@ -107,10 +107,13 @@ class SceneContext(Contract):
 
     def merge_evidence(self, primary, name, removed, alias, excerpt):
         """整合多个重复项时，先前已核实的出处和称谓随保留成员转移。"""
-        for records, value in ((self.merged_sources, excerpt), (self.merged_aliases, alias if name != alias else None)):
+        def merge(records, value):
             for item in (value, *records.pop(removed, [])):
                 if item and item not in records.setdefault(primary, []):
                     records[primary].append(item)
+
+        merge(self.merged_sources, excerpt)
+        merge(self.merged_aliases, alias if name != alias else None)
 
 
 async def video_option(db, model_id):

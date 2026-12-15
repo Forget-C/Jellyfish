@@ -91,6 +91,7 @@ try {
   assert.equal(next.length, 5)
   const reused = next.find(row => row.candidate.kind === 'character')
   assert.equal(reused.appearance_id, young.appearance_id)
+  assert.deepEqual((await read()).contexts.b?.merged_sources?.[reused.candidate.id], ['少年林渡微笑。'])
   const { appearances } = await read()
   assert.equal(appearances[story][young.appearance_id].name, '少年')
   for (const kind of ['prop', 'scene']) {

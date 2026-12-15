@@ -20,6 +20,7 @@ export type SceneContext = {
     partial_object_task?: (string | null);
     rejected_objects?: Record<string, any>;
     independent_pairs?: Array<Array<string>>;
+    merged_aliases?: Record<string, any>;
     merged_sources?: Record<string, any>;
     division_clues?: Array<DivisionClue>;
     division_summary?: (string | null);

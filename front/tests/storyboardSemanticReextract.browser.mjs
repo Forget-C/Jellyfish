@@ -18,7 +18,7 @@ try {
   const read = () => send(path + query)
   const review = path + '/cross-scene-objects' + query
   const button = name => page.getByRole('button', { name, exact: true })
-  const raw = '甲组。怪手从屏幕探出。东门保安守岗。西门保安抬头。那只手随即拉拽林渡。远处保安惊叫。'
+  const raw = '甲组。怪手从屏幕探出。东门保安守岗。西门保安抬头。那只手随即拉拽林渡。远处保安惊叫。女经理走近。接着女经理递出手机。'
   await send(studio + '/chapters', { id: 'semantic', project_id: 'canvas-project', title: '重提', index: 0, raw_text: raw })
   await send(path + query, { revision: 0, stage: 'configure', name: '重提核对',
     source_version: createHash('sha256').update(raw).digest('hex'),
@@ -42,6 +42,7 @@ try {
   const hand = await add('怪手', '怪手从屏幕探出。')
   await add('保安', '东门保安守岗。')
   await add('保安', '西门保安抬头。')
+  const manager = await add('女经理', '女经理递出手机。')
   const before = (await read()).contexts.s.objects
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button('画布').click()
@@ -50,7 +51,11 @@ try {
   const after = await waitStatus()
   assert.deepEqual(after.contexts.s.objects, before)
   const { items } = await send(review)
-  assert.equal(items.length, 4)
+  assert.equal(items.length, 5)
+  const expanded = items.find(row => row.candidate.id === manager.id)
+  assert.equal(expanded.reason_code, 'updated')
+  assert.equal(expanded.candidate.excerpt, '接着女经理递出手机。')
+  assert.deepEqual(after.contexts.s.merged_sources[manager.id], ['女经理走近。'])
   const update = items.find(row => row.candidate.id === hand.id)
   assert.equal(update.reason_code, 'updated')
   assert.equal(update.image_file_id, 'object-browser-image')
@@ -59,7 +64,7 @@ try {
   assert.equal(unknown.image_file_id, null)
   assert.equal(unknown.story_id, null)
   assert.equal(unknown.reason_code, 'match_required')
-  assert.deepEqual(unknown.match_ids, before.slice(1).map(item => item.id))
+  assert.deepEqual(unknown.match_ids, before.slice(1, 3).map(item => item.id))
   await button('全场对象管理').click()
   await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: /待匹配/ }).click()
   const selection = page.getByRole('group', { name: '待匹配' })

@@ -180,6 +180,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': '怪手', 'excerpt': '那只手随即拉拽林渡。', 'description': '拉拽林渡', **match},
                 {'kind': 'character', 'name': '保安', 'excerpt': '远处保安惊叫。'},
+                {'kind': 'character', 'name': '女经理', 'excerpt': '女经理走近。', 'local_group': 'manager'},
+                {'kind': 'character', 'name': '女经理', 'excerpt': '接着女经理递出手机。', 'local_group': 'manager'},
             ]}))
         if args.get('script_text') in ('甲组。开机。', '乙组。关机。') and 'existing_assets' in args:
             control.setdefault('clue_inputs', []).append(args)
