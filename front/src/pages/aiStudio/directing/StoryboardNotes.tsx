@@ -6,7 +6,8 @@ import { useUiText } from '../../../uiText'
 import { selectionSpan, sourceSlice, textareaSpan } from './sourceSelection'
 import { xStoryboardWindow } from './storyboardWindow'
 
-export function intersects(note: Pick<DraftShootingNote, 'scope'>, scene: DraftScene) {
+export function intersects(note: Pick<DraftShootingNote, 'scope' | 'scene_ids'>, scene: DraftScene) {
+  if (note.scene_ids) return note.scene_ids.includes(scene.id)
   return !note.scope || (note.scope.start < scene.span.end && scene.span.start < note.scope.end)
 }
 
@@ -17,7 +18,7 @@ export function appliedNotes(notes: DraftShootingNote[], scene: DraftScene) {
 
 export function notesChanged(before: DraftShootingNote[], after: DraftShootingNote[], scene: DraftScene) {
   const applied = (list: DraftShootingNote[]) => JSON.stringify(appliedNotes(list, scene)
-    .map(entry => [entry.id, entry.scope, entry.choice, entry.text]))
+    .map(entry => [entry.id, entry.scope, !!entry.scene_ids, entry.choice, entry.text]))
   return applied(before) !== applied(after)
 }
 
@@ -105,7 +106,7 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
     })
     const apply = (choice: DraftShootingNote['choice']) => {
       const value = decision(choice)
-      if (target && choice !== 'skip') onChange(notes.map(note => note === target ? { ...target, ...value, id: target.id } : note))
+      if (target && choice !== 'skip') onChange(notes.map(note => note === target ? { ...target, ...value, id: target.id, ...(target.scene_ids && { scope: null }) } : note))
       else onChange([...notes, value])
     }
     return { issue, basis, scope, missing, target, canApply, batch, decision, apply }

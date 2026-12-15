@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { ShootingScope } from './ShootingScope';
 /**
- * 同一份原文的共享解释，只保存逐场排除的例外。
+ * 全章、选段或指定场次共享的解释，逐场排除优先。
  */
 export type DraftShootingNote = {
     id: string;
@@ -14,5 +14,6 @@ export type DraftShootingNote = {
     previous_scope_text?: string;
     choice?: 'adopt' | 'delegate' | 'skip' | 'review';
     source?: 'user' | 'check';
+    scene_ids?: (Array<string> | null);
     excluded?: Array<string>;
 };

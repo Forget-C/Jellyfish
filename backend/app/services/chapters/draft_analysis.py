@@ -10,7 +10,7 @@ from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput, SourceSpan
 from app.models.studio import Chapter
 from app.models.task import Task
-from app.services.chapters.storyboards import DivisionEdit, DraftScene, load_draft, save_division
+from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, save_division
 from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.one_shot_tasks import submit_one_shot_task
 
@@ -22,6 +22,8 @@ class DivisionAnalysis(Contract):
     status: str
     candidates: list[DraftScene]
     review_scene_ids: list[str]
+    source_notes: list[SourceNote]
+    uncertain_scene_ids: list[str]
 
 
 async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, edit: DivisionEdit):
@@ -34,8 +36,15 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     draft = await save_division(db, project_id, chapter_id, draft_id, edit, analyzing=True)
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
+                               source_explanations=[item.model_dump(mode='json') for item in draft.current_explanations],
                                division_baseline={}, instruction=(
-                                   '按原文顺序划分场次，完整覆盖整章正文。仅在原文明示动作延续、时间连续或结束状态依赖时，'
+                                   '明确场号和剧本结构优先，其次时空转换和剧情变化，最后看整体语义。镜号不单独拆场。'
+                                   '场次 scenes 保留有画面旁白、闪回、回忆、动作、对白和运镜，勿因标题含说明而排除。'
+                                   '归属不明时优先留在场次并标 needs_review。制作说明、背景设定、拍摄要求、连续性说明、'
+                                   '跨集说明、待定事项、其他说明分别归入 source_notes 的 production、background、shooting、'
+                                   'continuity、cross_episode、pending、other。章末场记回顾不单独成场。'
+                                   '两类摘录分别按原文顺序逐字返回，共同完整覆盖全章。'
+                                   '仅在原文明示动作延续、时间连续或结束状态依赖时，'
                                    '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
                                    '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))
     return await submit_one_shot_task(
@@ -74,10 +83,19 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
         return None
     candidates = []
     review = []
+    uncertain = []
+    notes = []
     if task.status == 'succeeded':
         current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
-        suggestions = DivisionResult.model_validate(task.result).scenes
+        result = DivisionResult.model_validate(task.result)
+        for index, note in enumerate(result.source_notes):
+            start = draft.raw_text.index(note.excerpt, cursor)
+            cursor = start + len(note.excerpt)
+            notes.append(SourceNote(id=f'{task.id}:note:{index}', span=SourceSpan(start=start, end=cursor),
+                                    category=note.category, manual=False, needs_review=note.needs_review))
+        cursor = 0
+        suggestions = result.scenes
         invalid = _invalid_links(suggestions)
         retained = set()
         for index, scene in enumerate(suggestions):
@@ -90,6 +108,8 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                 candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
                                              span=SourceSpan(start=start, end=cursor)))
             candidate = candidates[-1]
+            if scene.needs_review:
+                uncertain.append(candidate.id)
             # 同范围沿用身份。旧草稿的实际前场也保留，但不推测其来源。
             manual = candidate.continuity_source == 'manual' or (
                 candidate.predecessor_id and candidate.continuity_source is None)
@@ -108,4 +128,5 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.predecessor_id = predecessor
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
-    return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review)
+    return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
+                            source_notes=notes, uncertain_scene_ids=uncertain)

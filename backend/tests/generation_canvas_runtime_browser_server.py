@@ -142,6 +142,17 @@ class ControlledModel:
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
                 'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
+        if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
+            *scenes, note = args['script_text'].splitlines()
+            return SimpleNamespace(content=json.dumps({
+                'scenes': [{'title': text.split('｜')[0], 'excerpt': text, 'purpose': '画面叙事',
+                            'needs_review': index == 2} for index, text in enumerate(scenes)],
+                'source_notes': [{'excerpt': note, 'category': 'continuity'}],
+            }, ensure_ascii=False))
+        if args.get('script_text') == '甲组。阿玉。乙组。阿玉。' and 'division_baseline' in args:
+            control.setdefault('basis_divisions', []).append(args)
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': title, 'excerpt': title + '。阿玉。', 'purpose': '场次'} for title in ('甲组', '乙组')]}))
         if args.get('script_text', '').startswith('阿青推门。') and 'division_baseline' in args:
             assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'
             titles = ['开门', '插叙', '进门', '门口', '早', '晚', '星', '夜', '明']
@@ -361,6 +372,8 @@ class ControlledModel:
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
             text = args['script_text']
+            if text in ('甲组。阿玉。', '乙组。阿玉。'):
+                control.setdefault('basis_extractions', []).append(args)
             deadline = monotonic() + 45
             control['group_waiting'] = True
             while control.get('hold_reference_update') and monotonic() < deadline:

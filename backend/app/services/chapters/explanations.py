@@ -35,9 +35,31 @@ def explanation_basis(chapter) -> dict:
     """任务固定有效解释及独立摘要，不读取或改写历史任务。"""
     version = source_version(chapter.raw_text)
     items = [item for item in (chapter.source_explanations or []) if item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION]
-    encoded = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-    return {'items': items, 'version': source_version(encoded)}
+    return {'items': items, 'version': explanation_digest(items)}
 
+
+def explanation_digest(items: list[dict]) -> str:
+    """按实际传入任务的解释范围计算摘要。"""
+    return source_version(json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+
+
+def storyboard_explanations(chapter) -> list[dict]:
+    """固定同版有效原意解释。仅有唯一摘录的历史条目也要定位到整章坐标。"""
+    result = []
+    for item in explanation_basis(chapter)['items']:
+        if item.get('kind') == 'normal':
+            continue
+        if item.get('excerpt') and item.get('start') is None:
+            start = chapter.raw_text.index(item['excerpt'])
+            item = {**item, 'start': start, 'end': start + len(item['excerpt'])}
+        result.append(item)
+    return result
+
+
+def scene_explanations(draft, scene) -> list[dict]:
+    """只发送全章解释和与本场实际相交的解释，不能依靠同名词匹配。"""
+    return [item.model_dump(mode='json') for item in draft.current_explanations
+            if item.start is None or (item.start < scene.span.end and scene.span.start < item.end)]
 
 
 async def lock_explanation_update(db, chapter_id: str, expected: str):

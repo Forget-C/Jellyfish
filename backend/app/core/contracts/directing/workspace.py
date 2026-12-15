@@ -113,12 +113,25 @@ class DivisionSuggestion(Contract):
     purpose: Text
     predecessor_number: int | None = None
     continuity_reason: str | None = None
+    needs_review: bool = False
+
+
+SourceNoteCategory = Literal['production', 'background', 'shooting', 'continuity', 'cross_episode', 'pending', 'other']
+
+
+class DivisionNoteSuggestion(Contract):
+    """按原文顺序返回与场次共同覆盖本章的非叙事说明。"""
+
+    excerpt: Text
+    category: SourceNoteCategory = 'other'
+    needs_review: bool = False
 
 
 class DivisionResult(Contract):
     """AI 划场只是建议，用户确认前不建立正式场次。"""
 
     scenes: list[DivisionSuggestion] = Field(min_length=1)
+    source_notes: list[DivisionNoteSuggestion] = Field(default_factory=list)
 
 
 class DivisionTaskRequest(Contract):
