@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_candidates import confirm_loss
 from app.services.chapters import storyboard_corrections
-from app.services.chapters.storyboard_consolidation import consolidate
+from app.services.chapters.storyboard_consolidation import consolidate, delivery_members
 from app.core.contracts.directing.common import Contract
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
@@ -26,7 +26,7 @@ from app.services.chapters.storyboard_generation import lock_draft, progress
 from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, check_window, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.graph_edit import remove_card
 from app.services.generation_canvas.store import CanvasStore
-from app.services.directing.storyboard_assembly import record_production_basis
+from app.services.directing.storyboard_assembly import StoryboardAssembly, record_production_basis
 
 
 class SceneDeliveryError(HTTPException):
@@ -51,7 +51,10 @@ class DeliveryRequest(Contract):
 def _retain_confirmed(document, objects):
     """章节分镜允许模型补漏，但补漏不等于创作者确认，也不形成画布引用。"""
     index = document.storyboard
-    removed = {key for item in index.objects if item.object_id not in objects
+    prepared = {item.object_id for item in index.objects if item.origin == 'prepared'}
+    if prepared != objects:
+        raise HTTPException(409, '对象或形象引用已变化，请重新核对本场')
+    removed = {key for item in index.objects if item.origin == 'missed'
                for key in (item.description_card_id, item.reference_card_id)}
     if not removed:
         return
@@ -82,8 +85,6 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
     args = snapshot['run_args']
     if (args['source_version'], args['script_text'], args['source_start']) != (draft.source_version, excerpt, start):
         raise HTTPException(409, '场次原文依据已变化')
-    if review_status(task) != 'passed':
-        raise HTTPException(409, '请先核对分镜审查问题')
     document = CanvasDocument.model_validate(result['document'])
     # 保留既有任务时，前面新增或移除场次会改变显示序号，不改变镜头身份。
     previous_number = args.get('scene_number')
@@ -98,9 +99,14 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
-    objects = {obj['id']: obj for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
+    objects = delivery_members(draft, scene.id, task)
     storyboard_corrections.apply(document, task, overrides)
-    _retain_confirmed(document, objects)
+    present = {obj['id'] for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
+    _retain_confirmed(document, present)
+    additions = [obj for key, obj in objects.items() if key not in present]
+    if additions:
+        document = StoryboardAssembly({**args, 'objects': additions}, task.id, document).append_confirmed()
+        index = document.storyboard
     descriptions = snapshot.get('chapter_descriptions', {})
     for card in document.cards:
         if card.type in ('content.character', 'content.place', 'content.prop') and (obj := objects.get(card.object_id)):
@@ -273,8 +279,9 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}
     if len(tasks) != len(selected):
         raise HTTPException(409, '场次任务已变化')
-    if await expired_references(db, project_id, draft):
-        raise HTTPException(409, '项目参考已失效，请更新对象参考')
+    if expired := await expired_references(db, project_id, draft):
+        names = '、'.join(scene.title for scene in selected if scene.id in expired)
+        raise HTTPException(409, f'「{names}」项目参考已失效，请更新对象参考')
     # 候选实质修改递增草稿修订，镜头暂存使用独立版本。两者均在草稿锁内核对。
     if draft.candidate_edits:
         await load_object_statuses(db, project_id, draft)
@@ -295,10 +302,15 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         invalid = [scene.title for scene in selected if required[scene.id] - existing]
         if invalid:
             raise HTTPException(409, f'「{"、".join(invalid)}」的视频模型已删除或类别已变更，请重新选择或仅生成分镜设计')
+    for scene in selected:
+        task = tasks[active[scene.id]]
+        for item in (task.result or {}).get('backfill_decisions', []):
+            if item['required'] and item.get('choice') != 'repair':
+                label = item['name'] + (f" · {item['appearance']}" if item.get('appearance') else '')
+                raise SceneDeliveryError(scene, task.id, f'「{label}」必要引用待解决，请核对补漏详情')
+        if review_status(task) != 'passed':
+            raise SceneDeliveryError(scene, task.id, '请先核对分镜审查问题')
     if body.defer:
-        for scene in selected:
-            if review_status(tasks[active[scene.id]]) != 'passed':
-                raise HTTPException(409, f'「{scene.title}」请先核对分镜审查问题')
         row.stage = 'delivering'
         row.delivery_request = body.model_dump(mode='json', exclude={'defer'})
         row.record_action()
