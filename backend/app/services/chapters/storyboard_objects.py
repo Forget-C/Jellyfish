@@ -370,7 +370,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 item.name = edit.object_name.strip()
             if edit.object_description is not None:
                 item.description = edit.object_description.strip()
-        assignment = assignments.get(identity, {})
+        assignment = assignments.get(identity, {}) if identity not in objects else {}
         story_id = edit.story_ids.get(identity) or assignment.get('story')
         if edit.scope == 'object' and identity in objects and not story_id:
             item.story_id = objects[identity].story_id

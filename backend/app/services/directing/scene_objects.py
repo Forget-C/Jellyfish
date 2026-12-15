@@ -60,7 +60,7 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
 
 def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
-    members, assignments, groups, occupied = {}, {}, {}, set()
+    members, assignments, groups, occupied = {}, {}, {}, {}
     for row in result.objects:
         candidate = object_candidates(SceneObjectExtraction(objects=[row]), args)[0]
         group = (row.kind, row.local_group or candidate.id)
@@ -77,8 +77,10 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
         appearance = appearance or 'default'
         slot = row.kind, story, appearance
         if slot in occupied:
+            if not row.story_id and occupied[slot] != (row.local_group, row.name if not row.local_group else None):
+                raise ValueError('同一出处存在不同对象，请分别标明出处')
             continue
-        occupied.add(slot)
+        occupied[slot] = row.local_group, row.name if not row.local_group else None
         if appearance != 'default':
             candidate.id = sha256(f'{candidate.id}:{appearance}'.encode()).hexdigest()
         if candidate.id in members:
