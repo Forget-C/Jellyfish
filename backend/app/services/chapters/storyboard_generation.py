@@ -21,9 +21,9 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter, Character, Prop, Scene
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
-from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasRead, CreativeBasisCard
 from app.services.chapters.storyboard_context import SceneContext, execution_inputs, invalidate_runs
-from app.services.chapters import storyboard_candidates
+from app.services.chapters import storyboard_candidates, storyboard_corrections
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
@@ -325,9 +325,14 @@ def _task_evidence(task_id, snapshot):
                 prepared_reference_ids=snapshot.get('prepared_reference_ids'))
 
 
-def _shot_participation(candidate):
+def _shot_participation(task, overrides):
     """组装器按审查稿顺序生成镜头，逐个模型卡读取实际参考，不从摘录反推。"""
+    candidate = task.result
     index = (candidate.get('document') or {}).get('storyboard') or {}
+    if overrides and index:
+        document = CanvasDocument.model_validate(candidate['document'])
+        storyboard_corrections.apply(document, task, overrides)
+        index = document.storyboard.model_dump()
     shots = index.get('shots', [])
     result = []
     for position, design in enumerate(candidate['review_draft']['shots']):
@@ -384,7 +389,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],
-            shot_participation=_shot_participation(candidate) if candidate else [],
+            shot_participation=_shot_participation(task, (row.shot_corrections or {}).get(task.id)) if candidate else [],
             shot_timings=[storyboards.StoryboardShotTiming(
                 estimated_seconds=item.get('estimated_seconds'), segment_seconds=production.get(item['id'], []),
             ) for item in candidate['review_draft']['shots']] if candidate else [],
@@ -614,6 +619,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
             task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
+            storyboard_corrections.carry(row, task, retry_revision)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         row.waiting_authorizations = [scene.id for scene in draft.scenes if scene.id in waiting]
@@ -783,7 +789,10 @@ class CandidateRevision(Contract):
     revision: int
     task_id: Identity
     number: int = Field(default=1, ge=1, le=30)
-    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore']
+    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore', 'appearance']
+    shot_id: Identity | None = None
+    source_object_id: Identity | None = None
+    target_object_id: Identity | None = None
     description: Text | None = Field(default=None, max_length=4000)
     split_at: int | None = Field(default=None, ge=1, lt=4000)
 
@@ -899,6 +908,16 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     if reason := storyboard_objects.object_blocker(draft, scene.id):
         raise HTTPException(409, reason)
     args = task.input_snapshot['run_args']
+    if body.action == 'appearance':
+        if body.description or body.split_at or storyboards.review_status(task) != 'passed':
+            raise HTTPException(422, '请先核对镜头结果和修改范围')
+        storyboard_corrections.change(row, task, body)
+        row.revision += 1
+        row.record_action()
+        await db.flush()
+        return await progress(db, row, project_id)
+    if body.shot_id or body.source_object_id or body.target_object_id:
+        raise HTTPException(422, '请单独提交镜头形象修正')
     revision = _revision_inputs(task, body)
     if body.action == 'describe':
         _consume_input(row, task.id, body.number - 1)
@@ -913,6 +932,7 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     elif fallback := task.input_snapshot.get('chapter_fallback'):
         revision['chapter_fallback'] = fallback
     updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)
+    storyboard_corrections.carry(row, updated, revision)
     row.task_ids = {**row.task_ids, scene.id: updated.id}
     row.revision += 1
     row.record_action()
