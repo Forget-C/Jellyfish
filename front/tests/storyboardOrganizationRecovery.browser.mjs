@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const timeout = process.env.CANVAS_TEST_REPAIR_TIMEOUT
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-organize-recovery-', port: 5626, apiPort: 9626, env: { CANVAS_TEST_CONTEXT: '1' },
+  prefix: 'jellyfish-organize-recovery-', port: timeout ? 5638 : 5626, apiPort: timeout ? 9638 : 9626,
+  env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
   const page = await device()
@@ -76,36 +78,56 @@ try {
   await send(organize + query, request)
   await until(async () => (await calls()).repairs?.length === 1)
   const pending = Object.keys((await send(path + query)).organization_tasks).find(id => id !== task)
-  await control({ restart_worker: true })
-  await until(async () => (await calls()).restarts === 1)
-  await control({ report_mode: 'empty' })
-  await page.reload()
   const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
-  assert.match((await result(pending)).error, /重复计费/)
-  assert.equal((await calls()).organization_calls.length, 2)
-  await page.getByText(/整理结果未核实，重试可能重复计费/).waitFor({ timeout: 4000 })
-  await button('重试失败范围').click()
-  await send(organize + '/' + pending + '/retry' + query, {})
-  await until(async () => (await calls()).repairs.length === 2)
-  await until(async () => new Set((await objects()).map(row => row.story_id || row.candidate.id)).size < 10)
-  const final = await calls()
-  assert.equal(final.organization_calls.length, 2)
-  assert.deepEqual(final.repairs[1], final.repairs[0])
-  assert.match(final.budget_calls.at(-1), /模型请求 2\/12/)
-  await control({ report_mode: 'fail-repair' })
-  const current = await send(path + '/cross-scene-objects' + query)
-  const again = await send(organize + query, { ...request, revision: current.revision, request_id: crypto.randomUUID() })
-  const retryable = Object.keys(again.organization_tasks)[0]
-  await until(async () => (await result(retryable)).status === 'succeeded')
-  const receipt = await result(retryable)
-  const omitted = items.find(row => row.candidate.name === '外卖员')
-  assert.ok(receipt.result.failed_batches?.flat().includes(omitted.candidate.id))
-  await control({ report_mode: 'empty' })
-  await send(organize + '/' + retryable + '/retry' + query, {})
-  await until(async () => (await calls()).organization_calls.length === 4)
-  const retried = (await calls()).organization_calls.at(-1).organization_members
-  assert.ok(retried.length < items.length)
-  assert.ok(retried.some(row => row.id === omitted.candidate.id))
+  if (timeout) {
+    try {
+      for (let i = 0; i < 320 && (await result(pending)).status === 'running'; i++) await page.waitForTimeout(1000)
+      const receipt = await result(pending)
+      assert.equal(receipt.status, 'succeeded', receipt.error)
+      const stopped = receipt.result
+      assert.equal(stopped.pending_request, true)
+      assert.equal(stopped.completed_batches, 1)
+      assert.equal(stopped.failed_batches.length, 1)
+      await page.reload()
+      await button('整理达到限额').click({ timeout: 5000 })
+      await page.getByRole('dialog').getByText(/重复计费/).waitFor({ timeout: 4000 })
+      assert.equal((await calls()).repairs.length, 1)
+      assert.equal((await calls()).organization_calls.length, 2)
+      await button('结束本次处理').click()
+    } finally {
+      await control({ report_mode: 'empty' })
+    }
+  } else {
+    await control({ restart_worker: true })
+    await until(async () => (await calls()).restarts === 1)
+    await control({ report_mode: 'empty' })
+    await page.reload()
+    assert.match((await result(pending)).error, /重复计费/)
+    assert.equal((await calls()).organization_calls.length, 2)
+    await page.getByText(/整理结果未核实，重试可能重复计费/).waitFor({ timeout: 4000 })
+    await button('重试失败范围').click()
+    await send(organize + '/' + pending + '/retry' + query, {})
+    await until(async () => (await calls()).repairs.length === 2)
+    await until(async () => new Set((await objects()).map(row => row.story_id || row.candidate.id)).size < 10)
+    const final = await calls()
+    assert.equal(final.organization_calls.length, 2)
+    assert.deepEqual(final.repairs[1], final.repairs[0])
+    assert.match(final.budget_calls.at(-1), /模型请求 2\/12/)
+    await control({ report_mode: 'fail-repair' })
+    const current = await send(path + '/cross-scene-objects' + query)
+    const again = await send(organize + query, { ...request, revision: current.revision, request_id: crypto.randomUUID() })
+    const retryable = Object.keys(again.organization_tasks)[0]
+    await until(async () => (await result(retryable)).status === 'succeeded')
+    const receipt = await result(retryable)
+    const omitted = items.find(row => row.candidate.name === '外卖员')
+    assert.ok(receipt.result.failed_batches?.flat().includes(omitted.candidate.id))
+    await control({ report_mode: 'empty' })
+    await send(organize + '/' + retryable + '/retry' + query, {})
+    await until(async () => (await calls()).organization_calls.length === 4)
+    const retried = (await calls()).organization_calls.at(-1).organization_members
+    assert.ok(retried.length < items.length)
+    assert.ok(retried.some(row => row.id === omitted.candidate.id))
+  }
 } finally {
   await cleanup()
 }

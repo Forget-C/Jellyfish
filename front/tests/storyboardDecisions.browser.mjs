@@ -14,6 +14,7 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const chapters = studio + '/chapters'
   const title = '合并答复'
+  const longTitle = '镜前的林渡与镜中少年同时抬手。'.repeat(8)
   const path = chapters + '/planning/storyboard-drafts/' + crypto.randomUUID()
   const query = '?project_id=canvas-project'
   const read = () => send(path + query)
@@ -27,7 +28,7 @@ try {
   await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '分镜规划', index: 0, raw_text: raw })
   await send(path + query, { revision: 0, stage: 'configure', name: title,
     source_version: createHash('sha256').update(raw).digest('hex'),
-    scenes: [{ id: 's0', title: '镜前', span: { start: 0, end: raw.length } }] }, 'PUT')
+    scenes: [{ id: 's0', title: longTitle, span: { start: 0, end: raw.length } }] }, 'PUT')
 
   const camera = { kind: 'conflict', shot_ids: ['mirror'], requirements: '固定机位与动作冲突', suggestion: '固定机位' }
   const voice = { kind: 'conflict', shot_ids: ['hands'], requirements: '旁白与动作冲突', suggestion: '保留旁白' }
@@ -42,6 +43,10 @@ try {
   await page.getByRole('region', { name: '创建中' }).getByText(title).click()
   await button('生成本场分镜').click()
   await button('逐项答复').waitFor({ timeout: 6000 })
+  await page.setViewportSize({ width: 375, height: 768 })
+  const heading = page.getByRole('region', { name: '创作取舍' }).locator('strong').first()
+  assert.ok((await heading.innerText()).includes(longTitle))
+  assert.ok(await heading.evaluate(el => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 2))
   assert.equal(await button('拒绝建议').count(), 0)
   await button('逐项答复').click()
   assert.equal(await button('拒绝建议').count(), 1)
@@ -49,6 +54,7 @@ try {
   assert.match(await page.evaluate(() => document.activeElement.innerText), /旁白/)
   await button('返回总览').click()
   assert.equal(await page.evaluate(() => document.activeElement.innerText), '逐项答复')
+  await page.setViewportSize({ width: 1440, height: 900 })
   await button('查看明细').click()
   const [run] = (await read()).runs
   assert.deepEqual(run.question.shot_ids, ['mirror', 'reflection'])

@@ -1270,7 +1270,12 @@ function DecisionCards({ question, questionId, title, choices, text, busy, block
   const selected = cards.filter(({ id }) => choices[id] &&
     (choices[id].action !== 'opinion' || choices[id].opinion?.trim())).length
   return <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
-    <strong>{uiText("创作取舍")} · {title} {active ? (index + 1) + '/' + cards.length : ''}</strong>
+    <strong style={{ display: 'flex', gap: 4 }}>
+      <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+        {uiText("创作取舍")} · {title}
+      </span>
+      {active && <span style={{ flexShrink: 0 }}>{index + 1}/{cards.length}</span>}
+    </strong>
     {batch && !active && <div><Space wrap>
       <span>{uiText("已答复 {{done}} / {{total}} 项", { done: selected, total: cards.length })}</span>
       <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

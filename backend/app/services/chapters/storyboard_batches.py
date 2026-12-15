@@ -146,8 +146,12 @@ def timeout_result(inputs, budget):
     omitted = set()
     failed = [[item['id'] for item in batch['organization_members']]
               for index, batch in enumerate(_pending(inputs, omitted)) if index not in finished]
-    groups, result = _summary(finished, omitted, failed)
-    if failed:
+    if repair := inputs.get('repairing'):
+        groups, previous, keys = repair
+        result = {**previous, 'failed_batches': [keys]}
+    else:
+        groups, result = _summary(finished, omitted, failed)
+    if result.get('failed_batches'):
         result.update(stop_reason='任务执行时间已达上限', pending_request=True,
                       completed_batches=len(finished), request_limit=budget.requests, seconds_limit=budget.limit_seconds)
     result['preview'] = inputs['preview'](groups, result)
@@ -249,6 +253,7 @@ def _repair(llm, inputs, groups, result, saved):
         llm.budget.progress = f'尚有 {len(issues)} 个成员和 {len(clues)} 条线索待核对。'
         try:
             llm.budget.correct('semantic')
+            inputs['repairing'] = groups, result.copy(), sorted(allowed or members)
             patch = _ask(llm, inputs, data, allowed, cache)
         except ChapterModelChanged as error:
             result.update(model_changed=str(error), failed_batches=[sorted(allowed or members)])

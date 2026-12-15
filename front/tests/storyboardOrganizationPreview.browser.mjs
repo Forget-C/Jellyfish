@@ -16,7 +16,7 @@ try {
   const names = Array(5).fill('工程师')
   const sources = Object.fromEntries(names.map((name, index) => {
     const excerpt = name + '左眉有疤，负责调试设备。'
-    const supplement = index === 1 ? '工程师核查终端。' : index === 3 ? '旁人核查终端。' : ''
+    const supplement = index === 1 ? '工程师核查终端。' : index === 3 ? '助理工程师核查终端。' : ''
     return ['甲组。' + index + excerpt + supplement, [{ kind: 'character', name, excerpt, description: '左眉有疤' }]]
   }))
   const texts = Object.keys(sources)

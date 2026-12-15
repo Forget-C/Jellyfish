@@ -167,6 +167,18 @@ def _split(group, entries, positions, names, automatic, assignments, reasons):
         assignments[key] = dict(story=target, appearance='default', kind=item['kind'], description=item['description'], task=item['task'])
 
 
+def _mentions(source, start, end, scene, name, counts):
+    # 在原文检查称呼的起点，不能通过截短引文把「助理工程师」归到「工程师」。
+    pos = source.find(name, start, end)
+    if pos < 0 or (pos and source[pos - 1].isalnum()):
+        return False
+    after = pos + len(name)
+    if name[-1].isascii() and after < len(source) and source[after].isascii() and source[after].isalnum():
+        return False
+    return not any(other_scene == scene and other != name and other.startswith(name)
+                   and source.startswith(other, pos) for other_scene, other in counts)
+
+
 def _supported_parts(group, entries, redirects, originals, sources=None):
     """移除失效关系后，只保留可独立核实的连通分量，并按原场次顺序选择组名。"""
     members = {item['id']: item for item in entries}
@@ -185,11 +197,12 @@ def _supported_parts(group, entries, redirects, originals, sources=None):
         scene, name = item['scene'], item['name']
         if not name or name not in quote or counts[scene, name] != 1 or not any(c.isalnum() for c in quote.replace(name, '')):
             return False
+        source = scenes[scene]['text']
         try:
-            source_span(scenes[scene]['text'], quote)
+            start, end = source_span(source, quote)
         except ValueError:
             return False
-        return True
+        return _mentions(source, start, end, scene, name, counts)
 
     if not group.links:
         sources = [item for item in entries if quoted(item, group.evidence)]

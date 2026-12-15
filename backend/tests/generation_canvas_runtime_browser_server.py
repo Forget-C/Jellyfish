@@ -236,7 +236,7 @@ class ControlledModel:
                     return AIMessage(content='', tool_calls=[
                         dict(id=f'lookup-{i}', name='read_organization_scene', args={'scene': scene})
                         for i, scene in enumerate(data['scenes'][:17])])
-                deadline = monotonic() + 45
+                deadline = monotonic() + (315 if os.getenv('CANVAS_TEST_REPAIR_TIMEOUT') else 45)
                 while control.get('report_mode') == 'hold-repair' and monotonic() < deadline:
                     sleep(.03)
                 if control.get('report_mode') == 'repair':
@@ -378,7 +378,7 @@ class ControlledModel:
                     members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
                     links=[dict(left=rows[0]['id'], right=item['id'], basis='action',
                                 left_quote='负责调试设备', right_quote=(
-                                    {'b': '工程师核查终端。', 'd': '旁人核查终端。'}.get(item['scene'], '负责调试设备')
+                                    {'b': '工程师核查终端。', 'd': '助理工程师核查终端。'}.get(item['scene'], '负责调试设备')
                                     if control['report_mode'] == 'engineers' else
                                     '不存在的动作' if item['scene'] == 'd' else '负责调试设备'))
                            for item in rows[1:]])]}))
