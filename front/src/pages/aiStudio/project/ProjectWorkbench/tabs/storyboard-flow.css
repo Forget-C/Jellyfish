@@ -45,6 +45,8 @@
   .storyboard-steps > .ant-btn:not(.storyboard-step-menu) { display: none; }
   .storyboard-steps > span { display: inline-flex; }
   .storyboard-steps { margin-right: auto; }
+  #storyboard-config .resource-editor-page-heading .app-page-title { flex-shrink: 1; }
+  #storyboard-config .resource-editor-page-heading .ant-input { flex-basis: 84px; }
 }
 @container (max-width: 799px) {
   #storyboard-config > .app-page-toolbar { flex-wrap: wrap; gap: 4px; padding-block: 8px; }
