@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { TemporaryInputs } from './TemporaryInputs';
+import type { TemporaryInputs_Output } from './TemporaryInputs_Output';
 export type ApiResponse_TemporaryInputs_ = {
     /**
      * 与 HTTP 状态码一致
@@ -15,7 +15,7 @@ export type ApiResponse_TemporaryInputs_ = {
     /**
      * 实际数据
      */
-    data?: (TemporaryInputs | null);
+    data?: (TemporaryInputs_Output | null);
     /**
      * 附加元信息
      */

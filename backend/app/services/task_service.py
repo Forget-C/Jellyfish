@@ -432,8 +432,8 @@ class TaskService:
         await self.db.flush()
         return True
 
-    async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> int:
-        """Commit one answer per question and make the same task claimable again."""
+    async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> tuple[int, bool]:
+        """返回消息游标和本次是否首次受理，重放不能消费后续问题的暂存输入。"""
         row = await self._lock(task_id)
         if row is None:
             raise HTTPException(404, 'Chat session not found')
@@ -442,7 +442,7 @@ class TaskService:
         answer = command.model_dump(mode='json', exclude={'feedback_id'})
         if previous := answers.get(command.question_id):
             if previous['answer'] == answer:
-                return previous['cursor']
+                return previous['cursor'], False
             raise HTTPException(409, '此问题已收到答复，请刷新后重新核对')
         question = state.get('pending')
         matches = question and (command.question_id, command.draft_revision) == (question['id'], question['draft_revision'])
@@ -507,7 +507,7 @@ class TaskService:
         row.deadline_at = utcnow() + timedelta(days=1)
         self._publish_status(row)
         await self.db.flush()
-        return cursor
+        return cursor, True
 
     async def record_storyboard_feedback(self, task: Task, feedback_id: str, command: dict, reply: str,
                                          *, pending: dict | None = None, failed_suggestion: str | None = None) -> int:
