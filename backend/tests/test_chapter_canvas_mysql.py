@@ -467,7 +467,8 @@ async def test_storyboard_first_delivery(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_late_organization_rechecks_each_member(monkeypatch):
+@pytest.mark.parametrize('action', ['edit', 'restart', 'move', 'confirm', 'delete', 'note', 'replace', 'divide', 'deduplicate', 'split'])
+async def test_late_organization_rechecks_each_member(monkeypatch, action):
     """乱序完成后重试整理，保留手改，失败场补提时复用其余成员的归属。"""
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage
@@ -477,7 +478,9 @@ async def test_late_organization_rechecks_each_member(monkeypatch):
     from app import task_worker
 
 
+    restart = action == 'restart'
     release_first, release_group = Event(), Event()
+    previews = []
     calls = []
     parts = ['林甲是林渡，左眉有疤。', '林乙是林渡，左眉有疤。', '林丙是林渡，左眉有疤。', '林丁见林乙林丙，左眉有疤。']
 
@@ -486,15 +489,39 @@ async def test_late_organization_rechecks_each_member(monkeypatch):
         def _llm_type(self):
             return 'organization-test'
 
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools)
+
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             args = json.loads(messages[1].content)
-            if members := args.get('organization_members'):
+            # 首判遗漏全部成员，暂停第二轮，交错操作后再让修正结果到达。
+            if args.get('organization_members') and len(calls) == 1:
+                previews.append(args['organization_members'])
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='{"groups":[]}'))])
+            if members := args.get('organization_members') or args.get('organization_repair', {}).get('members'):
                 calls.append(members)
                 if len(calls) == 1:
                     raise RuntimeError('整理失败')
                 assert release_group.wait(15)
-                result = {'groups': [{'members': [item['id'] for item in members if item['name'] != '林甲' or len(calls) == 2],
+                result = {'groups': [{'members': [item['id'] for item in members if action == 'replace' or item['name'] != '林甲' or len(calls) <= (3 if restart else 2)],
                                       'formal_name': '林渡', 'evidence': '左眉有疤', 'description': '左眉有疤'}]}
+                if action == 'split':
+                    group = result['groups'][0]
+                    group.pop('description')
+                    if len(calls) > 2:
+                        left, right = [item for item in members if item['scene'] in ('b', 'c')]
+                        group.update(members=[left['id'], right['id']], split_members=[right['id']],
+                                     counter_scene='d', counter_quote='林丁见林乙林丙', links=[{
+                                         'left': left['id'], 'right': right['id'], 'basis': 'continuity',
+                                         'left_quote': left['excerpt'], 'right_quote': right['excerpt']}])
+                        result['decisions'] = [{'member': item['id'], 'outcome': 'independent', 'evidence': item['excerpt']}
+                                               for item in members if item['scene'] in ('a', 'd')]
+                if action == 'deduplicate':
+                    anchor = next(item for item in members if item['name'] == '林甲')
+                    result['groups'][0]['links'] = [
+                        {'left': anchor['id'], 'right': other['id'], 'left_quote': anchor['excerpt'],
+                         'right_quote': other['excerpt'], 'basis': 'duplicate' if other['scene'] == 'a' else 'action'}
+                        for other in members if other != anchor]
             else:
                 text = args['script_text']
                 if text == parts[0]:
@@ -503,6 +530,9 @@ async def test_late_organization_rechecks_each_member(monkeypatch):
                     raise RuntimeError('第四场失败')
                 result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text,
                                        'description': '左眉有疤，' + text[:2]}]}
+                if text == parts[0] and action == 'deduplicate':
+                    result['objects'].append({'name': '伤疤男子', 'kind': 'character', 'excerpt': '左眉有疤。',
+                                              'description': '林甲的别称'})
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result)))])
 
     monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
@@ -560,7 +590,88 @@ async def test_late_organization_rechecks_each_member(monkeypatch):
             for response in await asyncio.gather(*(client.post(retry, params=query, json={}) for _ in range(2))):
                 response.raise_for_status()
             pending = await until(lambda _: len(calls) == 2)
+            if restart:
+                from app.services.task_service import TaskService
+
+                interrupted, = pending['organization_tasks']
+                jobs = list(worker.jobs.values())
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
+                worker.text_pool.shutdown(wait=False)
+                worker = task_worker.TaskWorker(sessions)
+                async with sessions.begin() as db:
+                    await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
+                await until(lambda r: r['organization_tasks'].get(interrupted) == 'failed')
+                result_url = f'http://test/api/v1/film/tasks/{interrupted}/result'
+                for _ in range(2):
+                    result = (await client.get(result_url)).raise_for_status().json()['data']
+                    assert '重复计费' in result['error']
+                    assert sum(stage['requests'] for stage in result['usage']['stages'].values()) == 2
+                    await worker.tick()
+                assert len(calls) == 2
+                retry = path + '/object-organization/' + interrupted + '/retry'
+                (await client.post(retry, params=query, json={})).raise_for_status()
+                pending = await until(lambda _: len(calls) == 3)
+            assert len(previews) == 1
             edited = next(item for item in calls[-1] if item['name'] == '林甲')
+            member_id = edited['id']
+            source = pending['object_task_ids']['a']
+            version = pending['revision']
+            if action not in ('edit', 'restart', 'split'):
+                if action in ('move', 'confirm'):
+                    decision = {'task_id': source, 'story_id': member_id}
+                    body = {'revision': version, 'decisions': {member_id: decision}}
+                    if action == 'move':
+                        body.update(decisions={}, group_names={'new:manual': '另一人'},
+                                    group_changes={member_id: {**decision, 'story_id': 'new:manual'}})
+                    (await client.post(path + '/cross-scene-objects', params=query, json=body)).raise_for_status()
+                elif action == 'deduplicate':
+                    alias = next(item['id'] for item in calls[-1] if item['name'] == '伤疤男子')
+                    (await client.put(path + '/candidate-edits', params=query, json={
+                        'revision': version, 'changes': {'a': {'task_id': source,
+                            'items': {alias: {'description': '人工核实另一人'}}}}})).raise_for_status()
+                elif action == 'divide':
+                    (await client.put(path, params=query, json={**edit, 'revision': version,
+                        'scenes': edit['scenes'][1:]})).raise_for_status()
+                elif action == 'replace':
+                    await batch({'a': source})
+                else:
+                    change = {'revision': version, 'scene_id': 'a'}
+                    if action == 'delete':
+                        change.update(scope='object', object_action='discard', object_task=source,
+                                      object_id=member_id, choices={member_id: None})
+                    else:
+                        change.update(scope='shared_notes', shooting_notes=[{
+                            'id': uuid4().hex, 'text': '林甲与林乙不是同一人', 'choice': 'adopt', 'scope': {'start': 0, 'end': 3}}])
+                    (await client.put(path + '/context', params=query, json=change)).raise_for_status()
+                release_group.set()
+                complete = await until(lambda r: not r['organization_tasks'])
+                overview = await read('/cross-scene-objects')
+                rows = {row['scene_id']: row for row in overview['items']}
+                if action == 'deduplicate':
+                    preserved = {row['candidate']['id']: row['candidate'] for row in overview['items'] if row['scene_id'] == 'a'}
+                    assert set(preserved) == {member_id, alias}
+                    assert preserved[alias]['description'] == '人工核实另一人'
+                    assert not complete['contexts'].get('a', {}).get('merged_sources')
+                    return
+                assert len(rows) == len(overview['items'])
+                if action in ('divide', 'delete'):
+                    assert set(rows) == {'b', 'c'}
+                elif action == 'replace':
+                    assert rows['a']['task_id'] == complete['object_task_ids']['a'] != source
+                elif action == 'move':
+                    assert complete['story_names'][rows['a']['story_id']] == '另一人'
+                else:
+                    assert rows['a']['adopted'] == (action == 'confirm')
+                    assert (rows['a']['story_id'] or member_id) == member_id
+                    if action == 'note':
+                        assert complete['shooting_notes'][0]['text'] == '林甲与林乙不是同一人'
+                (await client.post(retry, params=query, json={})).raise_for_status()
+                await worker.tick()
+                assert (await read('/cross-scene-objects'))['items'] == overview['items']
+                assert len(calls) == (3 if action == 'replace' else 2)
+                return
             (await client.put(path + '/candidate-edits', params=query, json={
                 'revision': pending['revision'], 'changes': {'a': {'task_id': pending['object_task_ids']['a'],
                     'items': {edited['id']: {'description': '人工保留'}}}}})).raise_for_status()
@@ -570,15 +681,21 @@ async def test_late_organization_rechecks_each_member(monkeypatch):
             assert rows['a']['candidate']['description'] == '人工保留'
             story = rows['b']['story_id'] or rows['b']['candidate']['id']
             assert story == rows['c']['story_id'] and story != rows['a']['story_id']
-            assert grouped['appearances'][story]['default']['description'] == '左眉有疤'
+            if action != 'split':
+                assert grouped['appearances'][story]['default']['description'] == '左眉有疤'
             await batch({'d': failed['object_task_ids']['d']})
             final = await until(lambda r: not r['organization_tasks'] and r['object_task_statuses']['d'] == 'succeeded')
-            assert len(calls) == 3
-            assert final['appearances'] == grouped['appearances']
-            assert final['story_names'] == grouped['story_names']
+            assert len(calls) == 3 + restart
             rows = {item['scene_id']: item for item in (await read('/cross-scene-objects'))['items']}
             assert rows['a']['candidate']['description'] == '人工保留'
-            assert {rows[k]['story_id'] or rows[k]['candidate']['id'] for k in 'bcd'} == {story}
+            stories = {rows[k]['story_id'] or rows[k]['candidate']['id'] for k in 'bcd'}
+            if action == 'split':
+                assert len(stories) == 3 and story in stories
+                assert set(final['story_names'].values()) == {'林乙', '林丙'}
+            else:
+                assert final['appearances'] == grouped['appearances']
+                assert final['story_names'] == grouped['story_names']
+                assert stories == {story}
     finally:
         release_first.set()
         release_group.set()
@@ -848,13 +965,19 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             (await change_candidate(new, 'discard', rev + 1, rediscovered, last)).raise_for_status()
             replacement = await extract(new)
             assert (await change_candidate(new, 'undo_discard', rev + 2, rediscovered, last)).status_code == 409
-            (await change_candidate(new, 'discard', rev + 2, replacement, last)).raise_for_status()
+            assert (await change_candidate(new, 'discard', rev + 2, replacement, last)).status_code == 409
+            assert not (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).json()['data']['candidates']
+            (await client.put(path + '/context', params=query, headers=new, json={
+                'revision': rev + 2, 'scene_id': 'a', 'scope': 'allow_rediscovery'})).raise_for_status()
+            replacement = await extract(new)
+            rev = (await read())['revision']
+            (await change_candidate(new, 'discard', rev, replacement, last)).raise_for_status()
             access = (await client.post(path + '/editor', params=query, headers=old, json={'action': 'check'})).json()['data']
             (await client.post(path + '/editor', params=query, headers=old,
                                json={'action': 'take', 'epoch': access['epoch']})).raise_for_status()
             for window in (new, old):
-                assert (await change_candidate(window, 'undo_discard', rev + 3, replacement, last)).status_code == 409
-            assert (await read())['revision'] == rev + 3
+                assert (await change_candidate(window, 'undo_discard', rev + 1, replacement, last)).status_code == 409
+            assert (await read())['revision'] == rev + 1
 
             # 同名整组来自独立提取批次。换批或移组后不得只写入范围中仍有效的那一场。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
@@ -1393,6 +1516,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
             assert all(item['candidate']['id'] != second for item in review['items'])
 
+            (await client.put(path + '/context', params=query, headers=new, json={
+                'revision': removed['revision'], 'scene_id': 'a', 'scope': 'allow_rediscovery'})).raise_for_status()
             fresh = await extract(new)
             key = second
             discard = {'scope': 'object', 'object_action': 'discard', 'choices': {second: None}, 'object_task': fresh}

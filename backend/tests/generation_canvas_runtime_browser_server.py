@@ -168,11 +168,18 @@ class ControlledModel:
             if 'mode' in args and script and 'storyboard_draft' not in args and 'organization_inputs' not in args:
                 import re
                 control.setdefault('group_designs', []).append(args)
-                cuts = [m.start() for m in re.finditer(r'1-0[1-5]-0[2-4]', script)]
-                shots = [{'id': f's{i}', 'excerpt': script[a:b], 'estimated_seconds': 5,
-                          'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] in script[a:b]]}
+                cuts = [m.start() for m in re.finditer(r'镜 1-0[1-5]-0[2-4]', script)]
+                aliases = {'持炮队员': '一名队员', '调试大屏': '大屏'}
+                shots = [{'id': f's{i}', 'excerpt': script[a:b].strip(), 'estimated_seconds': 5,
+                          'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] != '阿旧'
+                                         and aliases.get(obj['name'], obj['name']) in script[a:b]]}
                          for i, (a, b) in enumerate(zip([0, *cuts], [*cuts, len(script)]))]
-                return SimpleNamespace(content=json.dumps({'shots': shots}))
+                if '镜 1-01-01' in script:
+                    shots[0]['estimated_seconds'] = 13
+                ending = next((line for line in reversed(script.splitlines()) if line.startswith('△')), None)
+                if ending:
+                    shots[-1]['visible_result'] = {'state': 'fact', 'excerpt': ending, 'text': ending}
+                return SimpleNamespace(content=json.dumps({'shots': shots}, ensure_ascii=False))
         if os.getenv('CANVAS_TEST_SCALE'):
             with scale_lock:
                 control['format_repairs'] += int(len(messages) > 2 and messages[-1].type != 'tool')
@@ -264,13 +271,17 @@ class ControlledModel:
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('sample_division'):
                 rows = args['organization_members']
-                return SimpleNamespace(content=json.dumps({'groups': [{
-                    'members': [item['id'] for item in rows], 'formal_name': '林渡',
-                    'evidence': '同一主人公连续行动',
-                    'links': [{'left': first['id'], 'right': second['id'], 'basis': 'action',
-                               'left_quote': first['excerpt'], 'right_quote': second['excerpt']}
-                              for first, second in zip(rows, rows[1:])],
-                }]}))
+                aliases = {'怪手': '异怪', '屏幕里的手': '异怪', '椅子': '旧椅子', '屏幕': '调试大屏'}
+                groups, decisions = [], []
+                for name in dict.fromkeys(aliases.get(row['name'], row['name']) for row in rows):
+                    members = [row for row in rows if aliases.get(row['name'], row['name']) == name]
+                    if len(members) == 1:
+                        decisions.append(dict(member=members[0]['id'], outcome='independent', evidence='独立制作对象'))
+                        continue
+                    groups.append(dict(members=[m['id'] for m in members], formal_name=name,
+                        evidence='同一工位连续行动', links=[dict(left=a['id'], right=b['id'], basis='action',
+                            left_quote=a['excerpt'], right_quote=b['excerpt']) for a, b in zip(members, members[1:])]))
+                return SimpleNamespace(content=json.dumps({'groups': groups, 'decisions': decisions}, ensure_ascii=False))
             if control.get('report_mode') == 'timeout' and len(control['organization_calls']) == 2:
                 deadline = monotonic() + 315
                 while control.get('report_mode') == 'timeout' and monotonic() < deadline:
