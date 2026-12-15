@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from app.core.contracts.directing.common import Contract, Identity, Text
-from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance
+from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance, copy_appearance
 
 
 class CandidateEdit(AppearanceChoice):
@@ -112,6 +112,9 @@ def save(row, draft, review, body: CandidateSave):
                 if context and any(obj.id == key for obj in context.objects):
                     raise HTTPException(409, '请在正式对象中修改形象')
                 story = patch.story_id or item.story_id or key
+                if story == key and source != story:
+                    copy_appearance(draft, source, story, item.appearance_id)
+                    source = story
                 current['appearance_id'] = choose_appearance(draft, story, patch, item.appearance_id, source)
                 reassigned[key] = story
             if patch.reference_changed and patch.asset_id and (
