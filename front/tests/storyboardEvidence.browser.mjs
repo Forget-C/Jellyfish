@@ -49,6 +49,10 @@ try {
   const url = origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id
   await page.goto(url + '&step=configure&scene=b')
   const button = name => page.getByRole('button', { name, exact: true })
+  await send(studio + '/chapters/costume', { source_explanations: [{ id: 'rain', policy_version: 2,
+    source_version, excerpt: '窗', start: 9, end: 10, text: '窗是新铁窗' }] }, 'PATCH')
+  await page.reload()
+  assert.deepEqual((await read()).current_explanations.map(item => item.text), ['窗是旧木窗'])
   await button('生成本场分镜').click()
   let run
   for (let i = 0; i < 120; i++) {
@@ -60,6 +64,7 @@ try {
   const model = (await (await page.request.get(control)).json()).group_designs.find(item => item.script_text === '乙组。窗。')
   assert.equal(model.objects.at(-1).description, '暗红外套')
   assert.equal(model.objects.at(-1).manual_scene_id, 'b')
+  assert.deepEqual(model.source_explanations.map(item => item.text), ['窗是旧木窗'])
   assert.deepEqual(run.source_explanations, model.source_explanations)
   assert.deepEqual(run.shooting_notes, model.shooting_notes)
   assert.equal(model.shooting_notes.find(item => item.id === 'window').choice, 'delegate')
@@ -80,8 +85,6 @@ try {
   }
   await page.goto(url + '&step=progress&scene=b')
   await check()
-  await send(studio + '/chapters/costume', { source_explanations: [{ id: 'rain', policy_version: 2,
-    source_version, excerpt: '窗', start: 9, end: 10, text: '窗是新铁窗' }] }, 'PATCH')
   await save({ scope: 'note', note: '关窗' })
   await save({ scope: 'object', object_action: 'refresh', object_id: prop.id,
     object_description: '透明玻璃杯', choices: { [prop.id]: null } })
@@ -95,7 +98,7 @@ try {
   await check()
   await page.getByText('查看配置差异', { exact: true }).click()
   const diff = page.getByRole('region', { name: '当前配置差异' })
-  for (const value of ['关窗', '改用平视', '白色风衣', '透明玻璃杯', '窗是新铁窗', '仅生成分镜设计']) assert.ok((await diff.innerText()).includes(value), value)
+  for (const value of ['关窗', '改用平视', '白色风衣', '透明玻璃杯', '仅生成分镜设计']) assert.ok((await diff.innerText()).includes(value), value)
   assert.ok((await diff.getByRole('img', { name: '小玉的参考图' }).getAttribute('src')).includes('costume-image'))
   assert.equal(await button('创建画布').count(), 0)
   for (const [name, id] of [['对象参考', 'references-b'], ['拍摄解释', 'notes-b'], ['目标视频模型', 'model-b']]) {

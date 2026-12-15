@@ -42,7 +42,14 @@ export type DraftRead = {
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;
+    /**
+     * 本草稿已采用的同版原文补充解释。
+     */
     current_explanations?: Array<SourceExplanation>;
+    /**
+     * 同版正文的有效解释与草稿已采用的版本不同。
+     */
+    explanations_updated?: boolean;
     comparison_evidence?: Record<string, SceneTaskEvidence>;
     comparison_shots?: Record<string, Array<string>>;
     analysis_task_id?: (string | null);

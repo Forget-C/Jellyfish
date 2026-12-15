@@ -36,6 +36,7 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     draft = await save_division(db, project_id, chapter_id, draft_id, edit, analyzing=True)
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
+                               source_explanations=[item.model_dump(mode='json') for item in draft.current_explanations],
                                division_baseline={}, instruction=(
                                    '明确场号和剧本结构优先，其次时空转换和剧情变化，最后看整体语义。镜号不单独拆场。'
                                    '场次 scenes 保留有画面旁白、闪回、回忆、动作、对白和运镜，勿因标题含说明而排除。'
