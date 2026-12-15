@@ -30,12 +30,35 @@ def retained_structure(output: str, issues: list[str], *, validated_shape: Scene
         draft = (validated_shape or SceneStoryboard.model_validate_json(output)).model_dump(mode='json')
     except ValueError:
         draft = None
-    if any(marker in issue for issue in issues for marker in (
+    # 非交互提取仍须允许原有的完整出处纠错，不得误限为仅修关联。
+    if not validated_shape and any(marker in issue for issue in issues for marker in (
             '分镜出处必须', '原文事实必须', '设计字段出处不属于', '镜头身份必须唯一', '创作提议必须')):
+        draft = None
+    if draft and len({shot['id'] for shot in draft['shots']}) != len(draft['shots']):
         draft = None
     return {'output': output, 'draft': draft, 'issues': issues, 'draft_issues': issues if draft else [],
             'attempt_issues': issues}
 
+
+
+def retain_malformed_draft(output, errors):
+    """仅隔离可定位的损坏字段。保留原始响应，缺口不能被默认值消解。"""
+    issues = [('.'.join(map(str, item['loc'])) or '分镜草案') + '：' + item['msg'] for item in errors]
+    saved = retained_structure(output, issues)
+    paths = {item['loc'][:3] for item in errors}
+    if not paths or any(len(path) != 3 or path[0] != 'shots' or not isinstance(path[1], int)
+                        or path[2] not in ('narrative_role', 'visible_result', 'estimated_duration', 'beat', 'estimated_seconds')
+                        for path in paths):
+        return saved
+    raw = json.loads(output)
+    for _, index, key in paths:
+        raw['shots'][index].pop(key, None)
+    try:
+        shape = SceneStoryboard.model_validate(raw)
+    except ValidationError:
+        return saved
+    gaps = [f'shots.{index}.{key}：字段格式损坏，需核对原始输出后修复。' for _, index, key in sorted(paths)]
+    return {**retained_structure(output, gaps, validated_shape=shape), 'format_issues': gaps, 'attempt_issues': issues}
 
 
 def retained_draft_checks_available(saved, args):
@@ -73,6 +96,7 @@ def diagnose_retained_structure(saved: dict, args: dict) -> dict:
                   for item in error.errors(include_url=False, include_input=False, include_context=False)]
     except ValueError as error:
         issues = ['design：' + str(error)]
+    issues.extend(saved.get('format_issues', []))
     return {**saved, 'issues': issues, 'draft_issues': issues}
 
 
@@ -259,6 +283,16 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
         row = {'title': '待定位的问题', 'explanation': '暂时无法定位具体内容，请展开技术诊断查看原始记录。',
                'decision': '请核对原文与草案，说明处理方式；依据不足时保留问题。', 'context': ''}
         if any(message in issue for message in located_messages):
+            continue
+        located_shot = re.match(r'shots\.(\d+)\.([^：]+)：(?:Value error, )?(.+)', issue)
+        if located_shot and int(located_shot[1]) < len(shots):
+            index = int(located_shot[1])
+            label = {'object_ids': '对象关联', 'beat': '节拍', 'narrative_role': '叙事作用',
+                     'visible_result': '可见结果', 'estimated_duration': '预计时长',
+                     'estimated_seconds': '预计秒数', 'occurrences': '镜头出现项', 'excerpt': '原文出处'}.get(located_shot[2], '镜头设计')
+            row.update(title=f'镜头 {index + 1:02d} · {label}', explanation=located_shot[3],
+                       context=shots[index]['excerpt'])
+            result.append(row)
             continue
         rejection_reasons = {
             '结构纠错修改了未涉及错误的关联': '纠错修改了本次问题范围之外的关联，整批修改未采用，原草案保持不变。',
