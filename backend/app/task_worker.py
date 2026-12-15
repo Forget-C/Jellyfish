@@ -1167,12 +1167,13 @@ class TaskWorker:
                     scope=scope)
                 if candidate and (candidate.get('repair_details') or {}).get('status') == 'applied':
                     remaining = [issue for issue in report.issues if issue not in selected.issues]
-                    if any(issue not in remaining for issue in checked.issues):
+                    added = [issue for issue in checked.issues if issue not in remaining]
+                    if any(issue.kind != 'suggestion' for issue in added):
                         return {**draft, 'repair_details': {'status': 'rejected',
                             'reason': '修正未消除原问题或产生新问题，已保留上次草案。',
                             'before_review': report.model_dump(mode='json'), 'changes': []}}, report
                     # 相邻镜头参与复查仅用于核对衔接，不能据此撤销未选中的问题。
-                    checked = StoryboardReviewReport(issues=remaining)
+                    checked = StoryboardReviewReport(issues=remaining + added)
                     async with self.sessions() as db:
                         if not await self._save_storyboard_checkpoint(db, task, {
                                 **candidate, 'review': checked.model_dump(mode='json')}, 'reviewing_storyboard'):

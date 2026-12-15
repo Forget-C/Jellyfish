@@ -34,7 +34,10 @@ try {
       repair_targets: [{ shot_id: 'mirror', field_id: 'visible_result' }] }
     const newIssue = { kind: 'conflict', shot_ids: ['reflection'], requirements: '切近导致画面缺失', suggestion: '保留全景' }
     const descriptions = ['林渡站在镜前', '倒影里是少年', '两人同时抬手']
-    await send(controls, { storyboard_repair_release: true, local_review: { initial: independent ? [conflict, newIssue] : [conflict], recheck: independent ? [] : [newIssue] },
+    const advice = { ...conflict, kind: 'suggestion', requirements: '可再弱化反光', repair_targets: [] }
+    await send(controls, { storyboard_repair_release: true, local_review: {
+      initial: independent ? [conflict, newIssue] : [conflict], recheck: independent ? [advice] : [newIssue],
+    },
       group_shots: { [raw]: ['mirror', 'reflection', 'hands'].map((id, i) => ({
         id, excerpt: [gaze, reflection, together][i], estimated_seconds: 5,
         visible_result: { state: 'proposal', text: descriptions[i] },
@@ -55,7 +58,7 @@ try {
     assert.equal(stats.storyboard_repair_calls, independent ? 2 : 1, JSON.stringify(run))
     assert.deepEqual(stats.local_checks.slice(-2), [[], ['mirror', 'reflection']])
     assert.deepEqual(run.descriptions, independent ? ['保持原地，固定机位切近', ...descriptions.slice(1)] : descriptions)
-    assert.deepEqual(run.issues.map(i => i.requirements), [independent ? newIssue.requirements : conflict.requirements])
+    assert.deepEqual(run.issues.map(i => i.requirements), independent ? [newIssue.requirements, '可再弱化反光'] : [conflict.requirements])
     assert.deepEqual(stats.media_calls, [])
   }
 } finally { await cleanup() }
