@@ -96,7 +96,7 @@ type Props = {
   readingPositions: Map<string, number>
   updateEditor?: UpdateEditor
   candidateText?: CandidateTextEditor
-  groupHeading?: { name: string; scene: string; single?: boolean; actions?: React.ReactNode
+  groupHeading?: { suggestions?: React.ReactNode; name: string; scene: string; single?: boolean; actions?: React.ReactNode
     references: { resource: AssetSummary; scenes: string[] }[]
     attach: (asset?: AssetSummary) => Promise<boolean> }
   target: ReferenceTarget
@@ -423,6 +423,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
         onChange={value => { setKind(value); choose(null); setIdentity('') }} />}
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
+    {groupHeading?.suggestions}
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
     {review?.extracted_candidate && !previous && <>
       {extractedAppearance && review.extracted_appearance_id !== appearanceId && <p>{uiText("新形象")} · {extractedAppearance}</p>}

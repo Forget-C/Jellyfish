@@ -21,6 +21,25 @@ export const compareName = (name: string) => name.trim().replace(/　/g, ' ').re
 export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopted ? undefined :
   draft.contexts?.[row.scene_id]?.objects?.find(obj => obj.id === row.candidate.id)
 
+/** 同名仅提供核对入口。选项以身份和形象 ID 区分，已暂存的人工归属优先。 */
+export function identitySuggestions(draft: DraftRead, row: CrossSceneItem) {
+  const candidate = row.candidate
+  if (row.adopted || row.read_only || updateSource(draft, row) ||
+    draft.candidate_edits?.[row.scene_id]?.items[candidate.id]?.story_id ||
+    (row.story_id && row.story_id !== candidate.id && row.story_id !== candidate.suggested_story_id)) return []
+  const seen = new Set<string>()
+  const options = draft.scenes.flatMap(scene => (draft.contexts?.[scene.id]?.objects ?? []).flatMap(obj => {
+    const story = obj.story_id || obj.id
+    const appearance = obj.appearance_id || 'default'
+    const key = JSON.stringify([story, appearance])
+    if (obj.kind !== candidate.kind || seen.has(key) || scene.id === row.scene_id ||
+      (story !== candidate.suggested_story_id && compareName(obj.name) !== compareName(candidate.name))) return []
+    seen.add(key)
+    return [{ story, appearance, scene, obj, key }]
+  }))
+  return options.length > 1 || !row.story_id ? options : []
+}
+
 /** 普通安全候选会以自己的 ID 作为默认值，同名不能作为归并身份的依据。 */
 export function objectGroups(items: CrossSceneItem[], draft: DraftRead,
   names: Record<string, string> = {}, stories: Record<string, string> = {}) {
@@ -84,7 +103,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [kind, setKind] = useState(saved.kind ?? '')
   const [scene, setScene] = useState(saved.scene ?? '')
   const [status, setStatus] = useState(saved.status === '已采用' ? '已确认' : saved.status === '待采用' ? '待确认'
-    : saved.status === '已确认' || saved.status === '待确认' ? saved.status : '')
+    : saved.status === '已确认' || saved.status === '待确认' || saved.status === '有归属建议' ? saved.status : '')
   const [image, setImage] = useState(saved.image ?? '')
   const [update, setUpdate] = useState(saved.update ?? '')
   const initialFocus = useRef(focusId ?? saved.member)
@@ -119,7 +138,9 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const matches = new Set(items.filter(item => {
     if (selectedOnly && !additions.includes(item)) return false
     if (kind && item.candidate.kind !== kind || scene && item.scene_id !== scene) return false
-    if (status && (status === '已确认') !== inUse(item)) return false
+    if (status === '有归属建议') {
+      if (!identitySuggestions(draft, item).length) return false
+    } else if (status && (status === '已确认') !== inUse(item)) return false
     if (image && image !== imageState(item)) return false
     if (update && (update === '有更新') !== pendingUpdate(item)) return false
     const story = stories[id(item)] ?? item.story_id ?? id(item)
