@@ -5821,6 +5821,7 @@
   "待修正": "Needs correction",
   "配置受阻": "Setup blocked",
   "已授权等待": "Authorized to wait",
+  "前往「{{scene}}」处理{{status}}": "Go to “{{scene}}” · {{status}}",
   "待承接": "Awaiting continuity",
   "时长待定": "Duration pending",
   "预计 {{seconds}} 秒": "Estimated {{seconds}} s",
