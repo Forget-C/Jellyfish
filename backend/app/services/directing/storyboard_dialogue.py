@@ -242,6 +242,9 @@ def storyboard_snapshot(task, *, include_failure=True):
     calls = {event['payload']['id']: event['payload'] for event in events if event['type'].startswith('tool.')}
     answers = state.get('answers', {})
     messages = [_answered_message(event['payload'], answers) for event in events if event['type'] == 'storyboard.message']
+    if task.target_type == 'storyboard_draft' and task.status == TaskStatus.succeeded and (
+            task.result or {}).get('unresolved_replan') and task.result.get('decision_reason'):
+        messages.append(StoryboardDialogueMessage(id=task.id, role='assistant', text=task.result['decision_reason']))
     feedback_started_without_history = any(item['cursor'] == 0 for item in state.get('feedback_receipts', {}).values())
     if (not state or feedback_started_without_history) and task.status in TERMINAL_TASK_STATUSES:
         # Tasks completed before dialogue storage still have their original domain result.

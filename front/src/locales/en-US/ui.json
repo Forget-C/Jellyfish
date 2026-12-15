@@ -394,6 +394,7 @@
   "判断依据": "Evidence",
   "同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。": "Accept to continue with the selected option or reject to keep the original requirements. This reply will not create a canvas or generate images or video.",
   "采用备选方案 {{number}}": "Use alternative {{number}}",
+  "提交全部答复": "Submit all answers",
   "同意建议": "Accept suggestion",
   "画布数": "Canvases",
   "{{count}} 张画布": "Canvases: {{count}}",

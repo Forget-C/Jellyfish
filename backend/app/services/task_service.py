@@ -405,7 +405,7 @@ class TaskService:
             await self.db.flush()
 
     async def pause_storyboard(self, task_id: str, worker_id: str, *, draft: dict, question: dict,
-                               question_scope: str, used_seconds: float, alternatives: list | None = None,
+                               question_scope: str, used_seconds: float, alternatives: list | None = None, groups: dict | None = None,
                                budget_usage: dict | None = None, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
         """Release the Worker slot and keep the current draft and question in one commit."""
         row = await self._lock(task_id)
@@ -419,7 +419,7 @@ class TaskService:
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
-                               pending_scope=question_scope, pending_alternatives=alternatives, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
+                               pending_scope=question_scope, pending_groups=groups, pending_alternatives=alternatives, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
                                resume=None, repair=None, budget_usage=budget_usage, used_seconds=used_seconds, claim_start_used_seconds=None)
         self._publish_status(row)
         await self.db.flush()
@@ -448,6 +448,13 @@ class TaskService:
              else GenerationCanvas.sequence_id == row.target_id)).with_for_update())
         if canvas_revision != row.input_snapshot['interactive_initial_revision']:
             raise HTTPException(409, '画布版本已更新，请刷新后重新核对')
+        groups = state.get('pending_groups') or {}
+        extra = question.get('independent', [])
+        if len(extra) != len(command.independent) or any(
+                item['id'] != reply.question_id or item['draft_revision'] != reply.draft_revision
+                or reply.alternative is not None or reply.feedback_id or item['id'] not in groups
+                for item, reply in zip(extra, command.independent)):
+            raise HTTPException(409, '问题集合已更新，请重新核对')
         cursor = len(state.get('events', []))
         label = {'agree': '同意建议', 'reject': '拒绝建议', 'opinion': '其他意见'}[command.action]
         proposal, capability = state.get('pending_proposal'), state.get('pending_capability')
@@ -469,8 +476,22 @@ class TaskService:
                                             question_resolved=True)
         resume = {'answer': answer, 'question': question, 'scope': state['pending_scope'],
                   'phase': state.get('pending_phase', 'review'), 'cursor': cursor, 'proposal': proposal, 'capability': capability}
+        if groups:
+            resume['scopes'] = groups[question['id']]
+        accepted = {**answers, command.question_id: resume}
         self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'),
-                               pending=None, pending_proposal=None, pending_capability=None, pending_alternatives=None, resume=resume, answers={**answers, command.question_id: resume})
+                               pending=None, pending_groups=None, pending_proposal=None, pending_capability=None,
+                               pending_alternatives=None, resume=resume)
+        for item, reply in zip(extra, command.independent):
+            label = {'agree': '同意建议', 'reject': '拒绝建议', 'opinion': '其他意见'}[reply.action]
+            text = f"「{item['question']}」：{label}。{reply.opinion or item['suggestion']}"
+            message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=item['id'],
+                                                question_resolved=True, answered_question=item)
+            scopes = groups[item['id']]
+            accepted[item['id']] = {'answer': reply.model_dump(mode='json', exclude={'feedback_id'}),
+                'question': item, 'scope': scopes[0], 'scopes': scopes, 'phase': 'review', 'cursor': cursor}
+            self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'))
+        row.storyboard_interaction = {**row.storyboard_interaction, 'answers': accepted}
         paused = next((event['payload'] for event in reversed(state.get('events', [])) if event['type'] == 'tool.paused'), None)
         if paused:
             self._storyboard_event(row, 'tool.completed', {**paused, 'state': 'completed'})
