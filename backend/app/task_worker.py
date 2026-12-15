@@ -347,8 +347,12 @@ class TaskWorker:
 
                         budget.persist = persist
                         token = active_budget.set(budget)
-                        async with budget.timeout():
+                        if task.kind == 'directing_object_organize':
+                            # 截止后仍需核对并交付已完成批次，期限在分批执行处生效。
                             await self._text(task, budget)
+                        else:
+                            async with budget.timeout():
+                                await self._text(task, budget)
                     else:
                         await self._text(task)
                     return
@@ -657,7 +661,13 @@ class TaskWorker:
             context = organization.scene_context(row) if row else []
             payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
-            groups, result = await self._run_script(task, llm, payload, stopped, execute=storyboard_batches.organize)
+            try:
+                async with asyncio.timeout(budget.remaining_seconds if budget else None):
+                    groups, result = await self._run_script(task, llm, payload, stopped, execute=storyboard_batches.organize)
+            except TimeoutError:
+                if not budget or budget.remaining_seconds:
+                    raise
+                groups, result = storyboard_batches.timeout_result(payload, budget)
 
             result['preview'] = organization.preview(row, task, original, groups, result, context, positions, reviewed)
             if result.get('failed_batches'):
@@ -1199,6 +1209,11 @@ class TaskWorker:
             finally:
                 stopped.clear()
 
+        if task.target_type == 'storyboard_draft':
+            async with self.sessions() as db:
+                if not await self._save_storyboard_checkpoint(db, task, {
+                        **checkpoint, 'review': review.model_dump(mode='json')}, 'reviewing_storyboard'):
+                    return None, review
         decision, pending = await self._run_storyboard_decision(
             task, harness, stopped, checkpoint, review, repair, attempted=attempted)
         checkpoint, review = decision.checkpoint, decision.review
@@ -1475,7 +1490,7 @@ class TaskWorker:
         # 复查结束前仅落盘最近核实的版本，中断后保留原问题，避免消费未通过的提示词和正文。
         verified = {**checkpoint, 'review_repair': {'report': review.model_dump(mode='json'), 'recheck_shot_ids': []},
                     'repair_details': {'status': 'attempted', 'reason': '局部修复尚未通过复查，保留原草案。',
-                                       'before_review': review.model_dump(mode='json'), 'changes': []}} if recovery else None
+                                       'before_review': review.model_dump(mode='json'), 'changes': []}} if recovery and task.target_type == 'storyboard_draft' else None
         if prompt_ids and (task.input_snapshot['run_args']['mode'] != 'complete' or not any(issue.repair_targets for issue in selected.issues)):
             from copy import deepcopy
             prior = deepcopy(checkpoint)

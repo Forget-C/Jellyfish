@@ -102,6 +102,20 @@ def _pending(inputs, omitted):
         yield from requests(rows, context, inputs['max_tokens'], omitted)
 
 
+def timeout_result(inputs, budget):
+    """只复用截止前完整返回的批次，正在等待的调用仍需用户明确同意再试。"""
+    finished = dict(inputs.get('finished', {}))
+    omitted = set()
+    failed = [[item['id'] for item in batch['organization_members']]
+              for index, batch in enumerate(_pending(inputs, omitted)) if index not in finished]
+    groups = [group for batch in finished.values() for group in batch]
+    result = {'assignments': {}, 'omitted': sorted(omitted)}
+    if failed:
+        result.update(failed_batches=failed, stop_reason='任务执行时间已达上限', pending_request=True,
+                      completed_batches=len(finished), request_limit=budget.requests, seconds_limit=budget.limit_seconds)
+    return (combine(groups) if len(finished) > 1 else groups), result
+
+
 def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
@@ -110,7 +124,8 @@ def organize(llm, inputs):
     count = 0
     failure = None
     pending = _pending(inputs, omitted)
-    for batch in pending:
+    finished = inputs['finished'] = {}
+    for index, batch in enumerate(pending):
         if inputs['stopped'].is_set():
             raise TimeoutError('整理已取消')
         keys = [item['id'] for item in batch['organization_members']]
@@ -126,7 +141,8 @@ def organize(llm, inputs):
                 break
             continue
         allowed = set(keys)
-        groups.extend(group for group in response.groups if allowed.issuperset(group.members))
+        finished[index] = [group for group in response.groups if allowed.issuperset(group.members)]
+        groups.extend(finished[index])
         count += 1
     if failure and not count and not isinstance(failure, BudgetExceeded):
         raise failure

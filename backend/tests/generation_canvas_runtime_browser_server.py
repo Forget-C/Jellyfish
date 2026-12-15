@@ -1042,7 +1042,8 @@ class HarnessProvider(BaseChatModel):
                     'args': {'issue': 1, 'question': '保留全景吗？', 'suggestion': '保留全景'}}])
             elif control.get('local_review') and not any(
                     message.type == 'tool' and message.tool_call_id == 'local-review' for message in messages):
-                message = AIMessage(content='', tool_calls=[{'id': 'local-review', 'name': 'repair_storyboard_issue',
+                message = AIMessage(content='', usage_metadata=control['local_review'].get('deplete'),
+                    tool_calls=[{'id': 'local-review', 'name': 'repair_storyboard_issue',
                     'args': {'issue': 0, 'approach': '保持原地，固定机位切近'}}])
             elif control.get('question_kind') and inputs.get('answer'):
                 message = AIMessage(content='保留其他设计。')

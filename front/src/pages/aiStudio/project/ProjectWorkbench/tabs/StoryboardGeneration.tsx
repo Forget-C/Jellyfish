@@ -1134,14 +1134,15 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
 function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
-  const [status, setStatus] = useState<{ reason: string; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
+  const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
   const [error, setError] = useState('')
   useEffect(() => {
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     void request.then(({ data }) => {
       const result = data?.result
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
-        done: scene ? result.review_draft?.shots?.length ?? 0 : result.completed_batches,
+        issues: (result.review ?? result.review_repair?.report)?.issues?.map((issue: { requirements: string }) => issue.requirements) ?? [],
+        done: scene ? (result.review_draft ?? result.storyboard_structure?.draft)?.shots?.length ?? 0 : result.completed_batches,
         remaining: result.failed_batches?.length, requests: result.request_limit, seconds: result.seconds_limit } : null)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
@@ -1156,6 +1157,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
       cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled }}
       onOk={() => { setOpen(false); onRetry() }}>
       <p>{uiText(status.reason)}</p>
+      {status.issues.length > 0 && <ul>{status.issues.map((item, i) => <li key={i}>{item}</li>)}</ul>}
       {status.pending && <p>{uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试")}</p>}
       <p>{scene ? uiText("已保留 {{done}} 个镜头，继续处理本场未完成的步骤。", { done: status.done })
         : uiText("已完成 {{done}} 批，剩余 {{remaining}} 批", { done: status.done, remaining: status.remaining })}</p>
