@@ -116,6 +116,11 @@ class ControlledModel:
         args = json.loads(messages[1].content)
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
+            deadline = monotonic() + 45
+            while control.get('hold_organization') and monotonic() < deadline:
+                sleep(.03)
+            if control.get('fail_organization'):
+                raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
             people = [obj for obj in args['organization_members'] if obj['name'] in ('林医生', '林渡')]
@@ -658,7 +663,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

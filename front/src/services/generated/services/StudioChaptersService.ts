@@ -1238,6 +1238,44 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Retry Storyboard Object Organization
+     * 仅重试失败的对象整理，不重新提取对象。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static retryStoryboardObjectOrganization({
+        chapterId,
+        draftId,
+        taskId,
+        projectId,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        taskId: string,
+        projectId: string,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+                'task_id': taskId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Extract Storyboard Object Batch
      * 按选定的场次分别提取对象，不替换已采用的对象。
      * @returns ApiResponse_DraftRead_ Successful Response

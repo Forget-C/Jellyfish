@@ -178,7 +178,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       }
     }
   }, [draft, uiText])
-  const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
+  const organizations = Object.entries(draft.organization_tasks ?? {})
+  const organizing = organizations.some(([, status]) => status === 'running')
+  const failedOrganization = organizations.find(([, status]) => status === 'failed')?.[0]
+  const running = organizing || Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy || referencePanel) return
@@ -582,7 +585,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         <small>{uiText("补齐后请再次发起")}</small>
       </>}
     </div>
+  const organization = failedOrganization ? <Button size="small" disabled={busy || browsing}
+    onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
+      ...location, taskId: failedOrganization,
+    }))}>{uiText("重新整理")}</Button> : organizing ? <small role="status">
+    <LoadingOutlined /> {uiText("正在整理对象")}
+  </small> : null
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
+    {actions && organization && createPortal(organization, actions)}
     <CrossSceneObjects focusId={focusId} onReturn={() => onScene(configured.id, true)} onScene={(scene, member) => onScene(scene, true, undefined, member)} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       actions={actions} />
   </WorkspaceLayout>
@@ -862,6 +872,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
                 tools={(compactObjects, candidateTask) => <>
+                  {!progress && organization}
                   {!progress && (taskId && extracting ? <StoryboardMenu menu={{ items: [
                     { key: 'cancel', label: uiText("取消提取"), onClick: () => void cancelExtraction(taskId) },
                   ] }}>

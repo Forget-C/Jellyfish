@@ -3643,6 +3643,8 @@
   "正在恢复目标运行记录；若记录不存在，请核实画布来源": "Restoring the target run. If the record is missing, verify the canvas source.",
   "正在提交": "Submitting",
   "正在提取分镜": "Extracting storyboard",
+  "正在整理对象": "Organizing objects",
+  "重新整理": "Retry organization",
   "正在提取对象": "Extracting objects",
   "正在查看 v{{number}}（只读） · 当前{{value2}}，当前草稿已保留。": "Viewing v{{number}} (read-only) · Current{{value2}}. Your draft was retained.",
   "正在校验并组装画布": "Validating and assembling canvas",
