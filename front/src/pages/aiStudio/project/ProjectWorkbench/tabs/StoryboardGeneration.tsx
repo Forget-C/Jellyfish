@@ -630,8 +630,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         </Button>
       </Space>}
     </>, actions)}
-    <Modal open={!!discard} title={hasObjects ? uiText("尚未采用的修改") : uiText("尚未应用的镜头描述")}
-      cancelText={uiText("返回处理")} okText={hasObjects ? uiText("放弃未采用修改并创建画布") : uiText("放弃这些修改并创建画布")}
+    <Modal open={!!discard} title={hasObjects ? uiText("尚未确认的修改") : uiText("尚未应用的镜头描述")}
+      cancelText={uiText("返回处理")} okText={hasObjects ? uiText("放弃未确认修改并创建画布") : uiText("放弃这些修改并创建画布")}
       okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver(discard?.request)}
       onCancel={() => {
         setDiscard(undefined)
@@ -639,10 +639,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         if (first) onContext(first.scene_id, first.candidate.id)
         else if (unsavedShots[0]) onScene(unsavedShots[0].scene, !!draft.unselected_edits?.[unsavedShots[0].scene])
       }}>
-      {hasObjects && <p>{uiText("创建画布会放弃下列修改。选择场次或对象可返回处理。")}</p>}
+      {hasObjects && <p>{uiText("创建画布将结束整份草稿，放弃下列修改。选择场次或对象可返回处理。")}</p>}
       {discard?.objects.map(row => {
         const edit = draft.candidate_edits?.[row.scene_id]?.items[row.candidate.id]
-        const fields = [edit?.story_id && uiText("所属分组"), edit?.reference_changed && uiText("参考图"),
+        const fields = [edit?.story_id && uiText("所属分组"), edit?.appearance_id && uiText("形象"), edit?.reference_changed && uiText("参考图"),
           edit?.name != null && uiText("本场名称"), edit?.description != null && uiText("描述")]
         return <div key={row.scene_id + ':' + row.candidate.id}>
           <Button type="link" onClick={() => { setDiscard(undefined); onCross(row.scene_id, row.candidate.id) }}>
