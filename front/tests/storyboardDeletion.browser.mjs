@@ -69,6 +69,13 @@ try {
   const after = await read()
   assert.deepEqual(after.contexts.a.objects, before.contexts.a.objects)
   assert.deepEqual(after.candidate_edits, {})
+  const restore = (revision, item) => page.request.put(path + '/context' + query, {
+    headers: { 'X-Storyboard-Window': windowId }, data: {
+      revision, scene_id: 'a', scope: 'object', object_action: 'undo_discard',
+      object_task: item.task_id, object_id: item.candidate.id, choices: { [item.candidate.id]: null },
+    },
+  })
+  assert.equal((await restore(after.revision, candidate)).status(), 409)
   await button('全场对象管理').click()
   await remove('分组操作')
   await page.getByText(/保留项目资源/).waitFor()
@@ -80,11 +87,35 @@ try {
   assert.equal(empty.contexts.a.skipped_objects, false)
   assert.deepEqual((await send(cross)).items, [])
   assert.deepEqual(await send(asset), resource)
+  await send(api + '/test/runtime-controls', { group_members: [
+    { kind: 'character', name: '小张', excerpt: '小张。', appearance_name: '少年', appearance_kind: 'age' }, '老李',
+  ] })
   await extract()
   await page.reload()
   const rediscovered = (await send(cross)).items
   assert.equal(rediscovered.length, 2)
   assert.ok(rediscovered.every(row => !row.adopted && row.candidate.description !== '红色外套'))
+  await button('返回').click()
+  const undo = button('撤销')
+  await remove('更多操作：小张')
+  await undo.waitFor({ timeout: 3000 })
+  assert.equal((await send(cross)).items.length, 1)
+  await undo.click()
+  await button('查看小张详情').waitFor()
+  assert.deepEqual((await send(cross)).items, rediscovered)
+  await remove('更多操作：小张')
+  await undo.waitFor()
+  const deleted = await read()
+  await undo.waitFor({ state: 'hidden', timeout: 6500 })
+  const young = rediscovered.find(row => row.candidate.name === '小张')
+  assert.equal(deleted.appearances?.[young.story_id]?.[young.appearance_id]?.name, '少年')
+  assert.equal((await restore(deleted.revision, young)).status(), 409)
+  assert.equal((await send(cross)).items.length, 1)
+  await button('全场对象管理').click()
+  await remove('分组操作')
+  await undo.click()
+  await page.getByRole('textbox', { name: '本场名称' }).waitFor()
+  assert.deepEqual((await send(cross)).items, rediscovered.filter(row => row.candidate.name === '老李'))
 } finally {
   await cleanup()
 }

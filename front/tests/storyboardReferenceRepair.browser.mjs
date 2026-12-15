@@ -55,7 +55,9 @@ try {
   assert.equal(expired.scene_blockers.s0.references, '请更新失效的对象参考')
   assert.notEqual(expired.scene_blockers.s2?.references, '请更新失效的对象参考')
   const open = async () => {
-    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=reference-repair&draft=' + id + '&step=configure')
+    await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+    await button('画布').click()
+    await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
     await button('全场对象管理').click()
     await selectObjectGroup(page, '小张', 1)
   }
@@ -70,17 +72,19 @@ try {
   for (const [label, file] of [['原参考图', 'object-browser-image'], ['当前主图', 'costume-image']]) {
     assert.ok((await dialog.getByRole('img', { name: label }).getAttribute('src')).includes(file))
   }
+  assert.ok(await dialog.getByRole('radio', { name: '当前对象' }).isChecked())
+  await dialog.getByRole('radio', { name: '全组' }).check()
   await block('*/candidate-edits*')
-  await button('更新本组参考图').click()
+  await button('更新 3 个对象的参考图').click()
   await dialog.getByRole('alert').waitFor()
   await block()
   assert.equal((await current())[2].image_file_id, 'object-browser-image')
-  await button('更新本组参考图').click()
+  await button('更新 3 个对象的参考图').click()
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual((await current()).map(row => row.image_file_id),
     ['object-browser-image', 'object-browser-image', 'costume-image', 'object-browser-image', null])
   await button('保存修改').click()
-  await button('确认采用（1）').waitFor()
+  await button('已确认 3/6').waitFor()
   await open()
   await card(0).getByRole('img', { name: '已有角色' }).waitFor()
   assert.deepEqual((await current()).map(row => row.image_file_id),
@@ -111,10 +115,10 @@ try {
   await button('保存修改').click()
   await card(0).getByRole('button', { name: '核对主图' }).click()
   assert.ok((await dialog.getByRole('img', { name: '原参考图' }).getAttribute('src')).includes('object-browser-image'))
-  await button('更新本组参考图').click()
+  await button('更新 1 个对象的参考图').click()
   await dialog.waitFor({ state: 'hidden' })
   await button('保存修改').click()
-  await button('确认采用（1）').waitFor()
+  await button('已确认 3/6').waitFor()
   assert.equal((await current())[0].asset_id, 'costume-character')
   await send(image, undefined, 'DELETE')
   await open()

@@ -531,7 +531,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     adding: true, saved: false, trigger,
     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
   })
-  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft, onUpdate)
   const removeObject = async (item: CrossSceneItem) => {
     const submit = await confirmDeletion(item)
     if (submit) await update(submit)

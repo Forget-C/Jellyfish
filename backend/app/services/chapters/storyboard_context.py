@@ -11,7 +11,9 @@ from app.core.contracts.directing.shooting_preparation import (
 )
 from app.core.contracts.directing.workspace import SourceSpan
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
-from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, object_options, record_adoption, validate_assets
+from app.services.chapters.storyboard_objects import (
+    AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
+)
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
@@ -50,7 +52,7 @@ class SceneContextEdit(AppearanceChoice):
     model_id: Identity | None = None
     model_changed: bool = False
     object_task: str | None = None
-    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'keep', 'add'] = 'saved'
+    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'undo_discard', 'keep', 'add'] = 'saved'
     choices: dict[str, str | None] = Field(default_factory=dict)
     expected_impact: dict[str, str | None] | None = Field(
         default=None, description='核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。')
@@ -117,6 +119,16 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     elif edit.scope == 'references':
         context = SceneContext(**previous.model_dump(include={'note', 'model_id', 'model_name', 'individual_model', 'batch_model'}))
         await adopt_objects(db, project_id, draft, edit, context)
+    elif edit.scope == 'object' and edit.object_action == 'undo_discard':
+        # 只恢复原提取结果中的成员；归属、形象和内容仍由原批次及整理结果投影。
+        latest = await last_extraction(db, project_id, draft, scene)
+        if (not latest or latest.status in ('queued', 'running')
+                or candidate_task_id(latest, None) != edit.object_task):
+            raise HTTPException(409, '请刷新并核对最新对象候选')
+        context = previous.model_copy(update={
+            'reviewed_task': None, 'partial_object_task': edit.object_task,
+            'pending_object_ids': [*(previous.pending_object_ids or []), edit.object_id],
+        })
     elif edit.scope == 'object':
         if edit.object_action not in ('adopt', 'refresh', 'keep', 'add', 'discard') or set(edit.choices) != {edit.object_id}:
             raise HTTPException(422, '请只提交当前对象的参考选择')

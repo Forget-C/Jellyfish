@@ -151,7 +151,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
       onOk: () => setAction('skip'),
     })
   }
-  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft, onStaged)
   const save = async (remove?: CrossSceneItem, continuing = false, selected?: CrossSceneItem[]) => {
     if (readOnly || saving || (!remove && action === 'adopt' && !selected?.length)) return false
     const deletion = remove && await confirmDeletion(remove)
