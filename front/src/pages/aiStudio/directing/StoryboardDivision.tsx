@@ -1,7 +1,7 @@
 import { useSceneContinuity } from './useSceneContinuity'
-import { useCandidateLoss } from './useCandidateEdits'
+import { candidateChanged, useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
-import { useStoryboardImpact } from './useStoryboardImpact'
+import { storyboardImpact, useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space, Tooltip } from 'antd'
 import { createPortal, flushSync } from 'react-dom'
@@ -68,6 +68,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const [scenes, setScenes] = useState(initial.scenes)
   useEffect(() => setScenes(initial.scenes), [initial.scenes])
   const [notes, setNotes] = useState<SourceNote[]>(initial.source_notes ?? [])
+  const [conversion, setConversion] = useState<{ scenes: DraftRead['scenes']; note?: SourceNote; scene?: DraftRead['scenes'][number]; key: string }>()
   const [notesOpen, setNotesOpen] = useState(false)
   useEffect(() => setNotes(initial.source_notes ?? []), [initial.source_notes])
   const categories = {
@@ -187,7 +188,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setNotes(nextNotes)
     setScenes(values)
     setChecking(false)
-    if (candidate) return
+    if (candidate || conversion) return
     setAnalysis(undefined)
     if (initial.stage === 'configure') return
     if (!values.length || !invalidDivision(values, chars)) {
@@ -249,6 +250,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, source_notes: sourceNotes, stage,
           confirmed_analysis_id: accepting?.task_id, merge_model_sources: choices, discard_candidate_scenes: ids } })
       if (!data) throw new Error(uiText("草稿保存失败"))
+      setConversion(undefined)
       if (stage === 'division') {
         setAnalysis(undefined)
         setScenes(values)
@@ -311,11 +313,12 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     </div>
   }
   const select = (value?: SourceSpan) => { setLocate(undefined); setSpan(value) }
-  const revised = initial.stage === 'configure' && dirty && !candidate
+  const revised = (initial.stage === 'configure' || !!conversion) && dirty && !candidate
   const onlyNotes = !scenes.length && !!notes.length
   const saveNotes = onlyNotes && (candidate || revised)
   const automatic = failed || !scenes.length && !candidate && !revised
   const discard = () => {
+    setConversion(undefined)
     setShowImpact(false)
     setRenaming(undefined)
     setFocus(initialFocus)
@@ -336,6 +339,60 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     return { label: confirmed ? uiText("重新划分") : uiText("智能划分"),
       disabled: !valid || locked || !!span || !!edit, onClick: () => void analyze() }
   }
+  const convert = async (id: string) => {
+    const scene = scenes.find(item => item.id === id)
+    const note = notes.find(item => item.id === id)
+    if (!scene && !note) return
+    const span = (scene ?? note!).span
+    const previous = initial.scenes.find(item => sameSpan(item.span, span))
+    let details
+    if (scene && previous && initial.stage === 'configure') {
+      setSaving(true)
+      try {
+        const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ chapterId, draftId: initial.id, projectId })
+        if (!data) throw new Error(uiText("草稿读取失败"))
+        const members = data.items.filter(item => item.scene_id === previous.id)
+        const pending = members.filter(item => !item.adopted)
+        const manual = Object.values(initial.candidate_edits?.[previous.id]?.items ?? {}).filter(candidateChanged)
+        const impact = storyboardImpact(initial, [previous.id])
+        details = <>
+          <p>{uiText("将移出对象管理 · {{count}} 个候选", { count: pending.length })}</p>
+          <p>{uiText("已确认对象")} · {members.filter(item => item.adopted).map(item => item.candidate.name).join('、') || uiText("无")}</p>
+          <p>{uiText("候选修改")} · {manual.length} · {uiText("参考图片")} · {members.filter(item => item.image_file_id).length}</p>
+          <p>{uiText("本场补充")} · {initial.contexts?.[previous.id]?.note || uiText("无")}</p>
+          <p>{uiText("需重新生成")} · {[...impact.direct, ...impact.dependent].join('、') || uiText("无")}</p>
+          <p>{uiText("撤销等待授权")} · {impact.revoked.join('、') || uiText("无")}</p>
+        </>
+      } catch (cause) {
+        setError(apiErrorMessage(cause))
+        return
+      } finally { setSaving(false) }
+    }
+    Modal.confirm({
+      zIndex: 2200, title: uiText(scene ? "转为说明" : "转为场次"), okText: uiText("预览转换"), cancelText: uiText("取消"),
+      content: <div style={{ maxHeight: '50dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+        {details}
+        <p>{uiText("确认后保留原文、项目资源和历史任务。转回场次不保证恢复原候选。")}</p>
+      </div>,
+      onOk: () => {
+        const key = crypto.randomUUID()
+        setConversion({ scenes, scene, note, key: scene ? key : previous?.id ?? key })
+        setFocus(key)
+        select(undefined)
+        if (scene) {
+          setScenes(scenes.filter(item => item !== scene).map(item => item.predecessor_id !== id ? item : {
+            ...item, predecessor_id: null, continuity_reason: null, continuity_text: null, continuity_source: null,
+          }))
+          setNotes([...notes, { id: key, span, manual: true }].sort((a, b) => a.span.start - b.span.start))
+          setNotesOpen(true)
+        } else {
+          setNotes(notes.filter(item => item !== note))
+          setScenes([...scenes, previous ?? { id: key, span, title: uiText("场次 {{n}}", { n: scenes.length + 1 }) }]
+            .sort((a, b) => a.span.start - b.span.start))
+        }
+      },
+    })
+  }
   const primary = () => {
     if (running) return uiText("划分中…")
     if (automatic) return failed ? uiText("重试划分") : uiText("智能划分")
@@ -347,7 +404,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (running) return uiText("正在分析原文…")
     if (failed) return uiText("智能划分失败，请重试或手动划分")
     const count = scenes.length
-    if (candidate) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })
+    if (candidate || conversion) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })
       : uiText("{{count}} 场 · 待确认 · 全部覆盖", { count })
     if (!missing) return uiText("{{count}} 场 · 全部覆盖", { count })
     return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered: chars.length - missing, missing })
@@ -424,6 +481,31 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">
             <span role="status">{summary()}</span>
+            {conversion && <Button type="link" disabled={locked || !!edit || !!span} onClick={() => {
+              const restoredScenes = scenes.filter(scene => scene.id !== conversion.key)
+              const restoredNotes = notes.filter(note => note.id !== conversion.key)
+              const original = conversion.scene
+              if (original) {
+                restoredScenes.push(original)
+                for (const prior of conversion.scenes.filter(item => item.predecessor_id === original.id)) {
+                  const child = restoredScenes.find(item => item.id === prior.id)
+                  if (child && !child.predecessor_id && !child.continuity_source) {
+                    restoredScenes[restoredScenes.indexOf(child)] = { ...prior, title: child.title, span: child.span }
+                  }
+                }
+              } else {
+                const old = conversion.note
+                if (old) restoredNotes.push(old)
+              }
+              restoredScenes.sort((a, b) => a.span.start - b.span.start)
+              if (restoredScenes.length && invalidDivision(restoredScenes, chars)) {
+                setError(uiText("选区与已有场次重叠"))
+                return
+              }
+              setScenes(restoredScenes)
+              setNotes(restoredNotes.sort((a, b) => a.span.start - b.span.start))
+              setConversion(undefined)
+            }}>{uiText("撤回转换")}</Button>}
             {!!review.length && <Dropdown trigger={['click']} menu={{ items: review }}>
               <Button type="link">{uiText("{{count}} 场承接需核对", { count: review.length })}</Button>
             </Dropdown>}
@@ -476,6 +558,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               )}
               <Dropdown trigger={['click']} disabled={locked || !valid} menu={{ items: [
                 continuity.menu(scene),
+                { key: 'convert', label: uiText("转为说明") },
                 { key: 'rename', label: uiText("编辑场次名称") },
                 { key: 'range', label: uiText("调整范围") },
                 { key: 'split', label: uiText("拆分场次") },
@@ -483,6 +566,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                 { key: 'remove', label: uiText("移除场次"), danger: true },
               ], onClick: ({ key }) => {
                 if (key === 'continuity') return
+                if (key === 'convert') return void convert(scene.id)
                 if (key === 'rename') setRenaming(scene.id)
                 else setEdit({ action: key as RangeEdit['action'], index: i, selection: span })
               } }}>
@@ -508,8 +592,12 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                 <small>{note.needs_review && uiText("待核对")}</small>
                 <span>{chars.slice(note.span.start, note.span.end).join('')}</span>
               </button>
-              <Dropdown trigger={['click']} disabled={locked} menu={{ items: [...noteItems,
+              <Dropdown trigger={['click']} disabled={locked} menu={{ items: [
+                { key: 'convert', label: uiText("转为场次"),
+                  disabled: scenes.some(item => item.span.start < note.span.end && item.span.end > note.span.start) },
+                ...noteItems,
                 { key: 'remove', danger: true, label: uiText("移除说明") }], onClick: ({ key }) => {
+                if (key === 'convert') return void convert(note.id)
                 persist(scenes, key === 'remove' ? notes.filter(item => item !== note) : notes.map(item => item !== note
                   ? item : { ...item, manual: true, needs_review: false, category: key as SourceNote['category'] }))
               } }}>

@@ -1,6 +1,7 @@
 """批量提取终态后，只归组仍有效的候选。"""
 from collections import defaultdict
 
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.task import Task
@@ -38,7 +39,7 @@ async def members(db, task, *, lock=False, positions=None):
         if item.match_ids or item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
-        protected = False
+        protected = bool(scene in draft.contexts and obj.id in draft.contexts[scene].manual_memberships)
         if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
             if not targets:
                 continue
@@ -46,7 +47,7 @@ async def members(db, task, *, lock=False, positions=None):
             protected = True
         profile = appearances.get(story, {}).get(item.appearance_id, {})
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
-                              adopted=item.adopted, protected=protected, story=story, appearance=item.appearance_id, label=profile.get('name'),
+                              adopted=item.adopted, protected=protected, requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
     return row, result
@@ -68,7 +69,7 @@ def proposals(inputs):
     for item in inputs.values():
         by_kind[item['kind']].append(item)
     return [item for item in inputs.values() if any(
-        (item['fresh'] or other['fresh']) and item['scene'] != other['scene'] and item['story'] != other['story']
+        (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and item['scene'] != other['scene'] and item['story'] != other['story']
         for other in by_kind[item['kind']])]
 
 
@@ -153,6 +154,33 @@ def _place_group(entries, story, profiles, positions):
     return planned
 
 
+def _suggestions(entries, positions, draft, reasons, suggestions):
+    """同一证据链中的已确认成员只能整体建议，歧义或同场碰撞不能暗选。"""
+    confirmed = [item for item in entries if item['adopted']]
+    if len({item['story'] for item in confirmed}) < 2:
+        return False
+    anchors = [item for item in confirmed if not item['requested']]
+    anchor = next(iter(anchors), confirmed[0])
+    target = anchor['story']
+    moves = [item for item in confirmed if item['requested'] and item['story'] != target]
+    occupied = {scene for story, scene, look in positions.values() if story == target and look == anchor['appearance']}
+    ambiguous = (len({item['story'] for item in anchors}) > 1 or len({item['kind'] for item in confirmed}) != 1
+                 or len({look for story, _, look in positions.values() if story == target}) > 1)
+    conflict = len({item['scene'] for item in moves} - occupied) != len(moves)
+    for item in moves:
+        key = item['id']
+        profile = draft.appearances.get(item['story'], {}).get(item['appearance'], {})
+        if conflict or profile.get('description'):
+            reasons[key] = 'conflict'
+        elif ambiguous or item['label'] != anchor['label'] or key in suggestions:
+            suggestions.pop(key, None)
+            reasons[key] = 'ambiguous'
+        else:
+            suggestions[key] = dict(anchor=anchor['id'], target=target, look=anchor['appearance'])
+            reasons[key] = 'suggestion'
+    return True
+
+
 async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
@@ -162,6 +190,7 @@ async def deliver(db, task, original, groups, result, context):
     initial = positions.copy()
     targets = task.input_snapshot.get('manual_targets')
     outside = {value[0] for key, value in initial.items() if targets and key not in targets}
+    suggestions = {}
     evidence = {}
     reasons = {}
     before = {item['scene']: item for item in context}
@@ -180,6 +209,8 @@ async def deliver(db, task, original, groups, result, context):
         valid = [item for key, item in original.items() if key in keys and key not in assignments and not item['protected']
                  and item['scene'] in unchanged and item == current.get(key)]
         for entries in _supported_parts(group, valid):
+            if targets and _suggestions(entries, positions, draft, reasons, suggestions):
+                continue
             plan = group_plan(group, entries)
             if not plan:
                 reasons.update((item['id'], 'ambiguous') for item in entries)
@@ -228,7 +259,7 @@ async def deliver(db, task, original, groups, result, context):
         elif initial[key] != positions[key]:
             reason = 'changed'
         entries.append(dict(id=key, scene=scene, task=item['task'], story=story, appearance=look,
-                            name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason))
+                            name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
         stories[story].add(scene)
@@ -256,4 +287,26 @@ async def latest_report(db, row, items):
         item = latest.get(entry.id)
         entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
+    for entry in report.entries:
+        if entry.anchor:
+            anchor = latest.get(entry.anchor)
+            entry.stale |= not anchor or not anchor.adopted or anchor.story_id != entry.target or anchor.appearance_id != entry.look
     return report
+
+
+async def check_suggestions(db, row, draft, review, body):
+    """校验最新报告、依赖与成员来源，再交给普通归属事务集中处理。"""
+    report = await latest_report(db, row, review.items)
+    changes = body.group_changes
+    if (not report or report.id != body.report_id or not changes or body.expected_impact is None or body.decisions
+            or body.adjustment or body.delete_group or body.shared_descriptions or body.group_names):
+        raise HTTPException(409, '请重新核对整理建议')
+    entries = {entry.id: entry for entry in report.entries if entry.reason == 'suggestion'}
+    adopted = {item.candidate.id for item in review.items if item.adopted}
+    for key, change in changes.items():
+        entry = entries.get(key)
+        if (not entry or entry.stale or key not in adopted or key in draft.contexts[entry.scene].manual_memberships
+                or change.story_id != entry.target or change.appearance_id != entry.look or change.appearance_name
+                or change.reference_changed or any(other.anchor == entry.anchor and other.id not in changes
+                                                    for other in entries.values())):
+            raise HTTPException(409, '请重新核对整理建议')

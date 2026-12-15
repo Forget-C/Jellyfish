@@ -1,4 +1,13 @@
 {
+  "已确认对象": "Confirmed objects",
+  "草稿读取失败": "Unable to read draft",
+  "候选修改": "Candidate edits",
+  "确认后保留原文、项目资源和历史任务。转回场次不保证恢复原候选。": "Confirmation keeps the source, project resources and task history. Converting back may not restore the original candidates.",
+  "将移出对象管理 · {{count}} 个候选": "Leaving object management · {{count}} candidates",
+  "撤回转换": "Undo conversion",
+  "预览转换": "Preview conversion",
+  "转为场次": "Convert to scene",
+  "转为说明": "Convert to note",
   "待匹配": "Awaiting match",
   "待匹配 {{count}}": "Awaiting match {{count}}",
   "放弃匹配": "Discard result",
@@ -5799,5 +5808,8 @@
   "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged.",
   "当前筛选": "Current filter",
   "自选对象": "Custom selection",
-  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again."
+  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again.",
+  "应用建议（{{count}}）": "Apply suggestions ({{count}})",
+  "归入{{name}}": "Assign to {{name}}",
+  "请重新核对整理建议": "Review the organization suggestions again."
 }

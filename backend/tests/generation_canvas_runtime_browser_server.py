@@ -150,6 +150,13 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'pairs':
+                groups = []
+                for evidence in ('左眉有疤', '手持金色奖杯'):
+                    keys = [item['id'] for item in args['organization_members'] if evidence in item['excerpt']]
+                    if len(keys) >= 2:
+                        groups.append({'members': keys, 'evidence': evidence})
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'empty':
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':

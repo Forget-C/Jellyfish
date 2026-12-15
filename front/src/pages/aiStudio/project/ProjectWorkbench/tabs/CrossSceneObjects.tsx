@@ -1410,7 +1410,24 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {confirming ? selectionStats : pendingStats}
           </div>
         </aside>}
-    {reportOpen && review?.report && <OrganizationSummary report={review.report} draft={draft} close={() => showReport(false)}
+    {reportOpen && review?.report && <OrganizationSummary key={review.report.id} report={review.report} draft={draft} close={() => showReport(false)}
+      disabled={disabled || browsing || confirming || adoptedChanges}
+      apply={async entries => {
+        if (!await confirmImpact(entries.map(entry => entry.scene))) return
+        setSaving(true)
+        try {
+          const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+            projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
+              revision: review.revision, report_id: review.report?.id, expected_impact: draft.object_impact ?? {}, decisions: {},
+              group_changes: Object.fromEntries(entries.map(entry => [entry.id,
+                { task_id: entry.task, story_id: entry.target!, appearance_id: entry.look }])),
+            },
+          })
+          if (data) onUpdate(data)
+          setError('')
+        } catch (cause) { showReport(false); setError(apiErrorMessage(cause)); retry(value => value + 1) }
+        finally { setSaving(false) }
+      }}
       inspect={key => {
         const row = items.find(item => id(item) === key)
         if (row) { showReport(false); openDetail(row) }

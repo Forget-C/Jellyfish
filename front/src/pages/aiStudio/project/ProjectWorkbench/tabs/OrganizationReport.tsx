@@ -1,13 +1,21 @@
-import { Button, Space } from 'antd'
+import { storyboardImpact } from '../../../directing/useStoryboardImpact'
+import { Button, Checkbox, Space } from 'antd'
 import { useState } from 'react'
-import type { DraftRead, OrganizationReport } from '../../../../../services/generated'
+import type { DraftRead, OrganizationEntry, OrganizationReport } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
-export function OrganizationSummary({ report, draft, close, inspect }: {
+export function OrganizationSummary({ report, draft, close, inspect, apply, disabled }: {
+  disabled: boolean; apply: (entries: OrganizationEntry[]) => void
   report: OrganizationReport; draft: DraftRead; close: () => void; inspect: (id: string) => void
 }) {
   const uiText = useUiText()
   const [filter, setFilter] = useState('all')
+  const suggested = report.entries.filter(item => item.reason === 'suggestion' && item.anchor)
+  const unsafe = new Set(suggested.filter(item => item.stale).map(item => item.anchor))
+  const [choices, setChoices] = useState<Record<string, boolean>>({})
+  const selected = (anchor: string) => !unsafe.has(anchor) && (choices[anchor] ??
+    !storyboardImpact(draft, suggested.filter(item => item.anchor === anchor).map(item => item.scene)).requiresReview)
+  const pending = suggested.filter(item => selected(item.anchor!))
   const labels: Record<string, string> = {
     protected: uiText("人工保护"), invalid: uiText("来源失效"), expired: uiText("已过期"),
     ambiguous: uiText("待匹配"), conflict: uiText("归属冲突"), unrelated: uiText("无可靠关联"),
@@ -29,10 +37,17 @@ export function OrganizationSummary({ report, draft, close, inspect }: {
       {' · '}{labels.suggestion} {count('suggestion')} · {labels.ambiguous} {count('ambiguous')}</p>
     <Space wrap>{options.map(([key, label]) => <Button key={key} size="small" aria-pressed={filter === key}
       type={filter === key ? 'primary' : 'default'} onClick={() => setFilter(key)}>{label}</Button>)}</Space>
+    {!!suggested.length && <Button type="primary" disabled={disabled || !pending.length} onClick={() => apply(pending)}>
+      {uiText("应用建议（{{count}}）", { count: pending.length })}
+    </Button>}
     {rows.map(item => <article key={item.id} style={{ paddingBlock: 12, borderBottom: '1px solid var(--ant-color-border-secondary)' }}>
       <Space wrap><strong>{item.name} · {scenes.get(item.scene)}</strong><span>{labels[item.reason]}</span>
         {item.stale ? <span>{uiText("已过期")}</span> : <Button type="link" onClick={() => inspect(item.id)}>{uiText("查看对象")}</Button>}
       </Space>
+      {item.anchor && item.target && <div><Checkbox disabled={disabled || unsafe.has(item.anchor)} checked={selected(item.anchor)}
+        onChange={event => setChoices({ ...choices, [item.anchor!]: event.target.checked })}>
+        {uiText("归入{{name}}", { name: draft.story_names?.[item.target] ?? report.entries.find(row => row.id === item.anchor)?.name })}
+      </Checkbox></div>}
       <details><summary>{uiText("归组依据")}</summary>
         {item.evidence && <p>{uiText("智能判断")} · {item.evidence}</p>}
         {item.reason === 'protected' && <p>{uiText("人工决定")}</p>}

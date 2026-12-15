@@ -14,6 +14,7 @@ export type SceneContext = {
     batch_model?: boolean;
     objects?: Array<AdoptedObject>;
     skipped_objects?: boolean;
+    manual_memberships?: Array<string>;
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
     division_summary?: (string | null);
