@@ -415,6 +415,8 @@ export type { ExperimentMessageRead } from './models/ExperimentMessageRead';
 export type { ExperimentSessionCreate } from './models/ExperimentSessionCreate';
 export type { ExperimentSessionRead } from './models/ExperimentSessionRead';
 export type { ExperimentSessionUpdate } from './models/ExperimentSessionUpdate';
+export type { ExplanationSync } from './models/ExplanationSync';
+export type { ExplanationUpdate } from './models/ExplanationUpdate';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileRead } from './models/FileRead';
 export type { FileType } from './models/FileType';

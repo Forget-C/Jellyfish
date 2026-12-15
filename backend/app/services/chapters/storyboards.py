@@ -203,6 +203,14 @@ class TemporarySave(Contract):
     inputs: TemporaryInputs
 
 
+class ExplanationUpdate(Contract):
+    """同版正文的待同步解释和会改变实际生成依据的场次。"""
+
+    version: str
+    notes: list[SourceExplanation]
+    scene_ids: list[str]
+
+
 class DraftRead(DivisionFields):
     """本次流程采用的整章正文与场次范围。"""
 
@@ -224,6 +232,7 @@ class DraftRead(DivisionFields):
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
     current_explanations: list[SourceExplanation] = Field(default_factory=list, description='本草稿已采用的同版原文补充解释。')
+    explanation_update: ExplanationUpdate | None = None
     explanations_updated: bool = Field(default=False, description='同版正文的有效解释与草稿已采用的版本不同。')
     comparison_evidence: dict[str, SceneTaskEvidence] = Field(default_factory=dict)
     comparison_shots: dict[str, list[str]] = Field(default_factory=dict)

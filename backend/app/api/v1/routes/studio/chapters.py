@@ -377,6 +377,14 @@ async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_i
     return success_response(await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/source-explanations', operation_id='sync_storyboard_explanations')
+async def sync_storyboard_explanations(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_generation.ExplanationSync,
+        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """在正文相同的情况下采用已核对的原文补充解释。"""
+    return success_response(await storyboard_generation.sync_explanations(db, project_id, chapter_id, draft_id, body))
+
+
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/context', operation_id='save_storyboard_context')
 async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.SceneContextEdit,
