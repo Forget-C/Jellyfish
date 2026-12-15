@@ -56,6 +56,7 @@ type NavigationProps = {
   projectId: string; chapterId: string; draft: DraftRead; review?: CrossSceneOverview
   focusId?: string; names: Record<string, string>; additions: CrossSceneItem[]
   stories: Record<string, string>
+  confirming: boolean
   inUse: (item: CrossSceneItem) => boolean
   imageState: (item: CrossSceneItem) => string
   pendingUpdate: (item: CrossSceneItem) => boolean
@@ -65,7 +66,7 @@ type NavigationProps = {
 const id = (row: CrossSceneItem) => row.candidate.id
 
 /** 分组顺序和阅读位置只随当前草稿恢复，显式定位优先。 */
-export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, inUse, imageState, pendingUpdate, appearanceName }: NavigationProps) {
+export function useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, confirming, inUse, imageState, pendingUpdate, appearanceName }: NavigationProps) {
   const items = review?.items ?? []
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
@@ -94,7 +95,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const restored = useRef(false)
   const overviewTop = useRef(0)
   const rememberTop = (area: string, top: number) => {
-    if (!restored.current || selectedOnly) return
+    if (!restored.current || selectedOnly || confirming) return
     if (area === ':panel' && anchor.current.detail) area = ':detail'
     if (area === ':panel') overviewTop.current = top
     try { localStorage.setItem(browseKey + area, String(top)) } catch { /* 存储不可用时仍可浏览。 */ }
@@ -162,10 +163,13 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     order.current = { filter, ranks, active: current && id(current.members[0]) }
   })
   const groupMembers = current?.members ?? []
-  // 已选视图只暂存浏览位置，采用勾选始终使用同一份数据。
-  const previousView = useRef<Browse & { listTop: number; panelTop: number; order: typeof order.current }>()
+  // 批量和临时查看筛选外成员各保留一层浏览位置。
+  const snapshot = () => ({ ...anchor.current, order: order.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 })
+  const original = useRef<ReturnType<typeof snapshot>>()
+  const previousView = useRef<ReturnType<typeof snapshot>>()
+  const rememberBrowse = () => { original.current = snapshot() }
   const inspectSelection = () => {
-    previousView.current = { ...anchor.current, order: order.current, listTop: list.current?.scrollTop ?? 0, panelTop: panel.current?.scrollTop ?? 0 }
+    previousView.current = snapshot()
     setSelectedOnly(true)
     setSearch('')
     setKind('')
@@ -175,6 +179,11 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     setUpdate('')
     setOpenedId(undefined)
     setMember(undefined)
+  }
+  const restoreBrowse = () => {
+    previousView.current = original.current
+    original.current = undefined
+    returnToObjects()
   }
   const returnToObjects = () => {
     const previous = previousView.current
@@ -236,6 +245,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     }
     anchor.current = { search, kind, scene, status, image, update, expanded,
       member: key, detail: showingDetail, expandedDetail: showingDetail && groupMembers.length > 1, task: target?.task_id, group: current?.key, groupIndex: groups.indexOf(current), memberIndex }
+    if (confirming) return
     try { localStorage.setItem(browseKey, JSON.stringify(anchor.current)) } catch { /* 保留本次浏览位置。 */ }
   })
   const restoreMember = (key: string) => {
@@ -247,7 +257,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   return {
     opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
-    selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
   }
 }

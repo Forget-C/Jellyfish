@@ -71,6 +71,8 @@ class CrossSceneItem(Contract):
     scene_id: str
     task_id: str | None
     candidate: SceneObjectCandidate | AdoptedObject
+    extracted_candidate: SceneObjectCandidate | None = None
+    extracted_appearance_id: str | None = None
     appearance_id: str = 'default'
     adopted: bool
     selected: bool | None = None
@@ -135,7 +137,8 @@ async def overview(db, project_id, draft):
                 appearance_id=old.appearance_id if old else 'default',
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
-            assigned = task.result.get('assignments', {}).get(candidate.id) if task and not old else None
+            incoming = task.result.get('assignments', {}).get(candidate.id) if task and not adopted else None
+            assigned = incoming if not old else None
             if not old and candidate.id in organized:
                 assigned = organized[candidate.id]
                 item.candidate.description = assigned['description']
@@ -144,8 +147,12 @@ async def overview(db, project_id, draft):
                 item.appearance_id = assigned['appearance']
             if old and not adopted:
                 # 新旧描述须分开呈现。正式成员身份在核对完成前保持不变。
+                item.extracted_appearance_id = incoming['appearance'] if incoming else 'default'
                 updates.add(candidate.id)
             elif not old and batch:
+                if candidate.id in task.input_snapshot.get('prior_candidate_edits', {}):
+                    item.extracted_candidate = item.candidate.model_copy()
+                    item.extracted_appearance_id = item.appearance_id
                 storyboard_candidates.apply_text(item.candidate, batch.items.get(candidate.id))
             items.append(item)
     keys = [(item.candidate.kind, _name_key(item.candidate.name)) for item in items]

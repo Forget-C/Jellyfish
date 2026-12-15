@@ -1,4 +1,6 @@
 {
+  "勾选{{name}}": "Check {{name}}",
+  "已选 {{used}}/{{total}}": "{{used}}/{{total}} selected",
   "只确认所选对象，其余候选保留。依据发生变化时，本场及依赖它的后场需要重新生成。": "Only selected objects are confirmed. Other candidates are kept. Changes require regenerating this scene and dependent scenes.",
   "改选已确认参考": "Change confirmed references",
   "待确认对象": "Pending objects",
@@ -2133,7 +2135,7 @@
   "确认放弃": "Confirm discard",
   "确认提取": "Confirm extraction",
   "有未采用修改，请核对将清除的场次": "Review the scenes whose unapplied changes will be cleared",
-  "提取成功后将清除 {{count}} 场的未采用修改 · {{scenes}}": "Successful extraction will clear unapplied changes in {{count}} scenes · {{scenes}}",
+  "能匹配的对象会保留手动修改。无法匹配时可能丢失 {{count}} 场的候选修改 · {{scenes}}": "Matched objects keep your edits. Unmatched candidates may lose edits in {{count}} scenes · {{scenes}}",
   "将清除 {{count}} 场的未采用修改 · {{scenes}}": "Unapplied changes will be cleared in {{count}} scenes · {{scenes}}",
   "暂存候选修改": "Save candidate changes",
   "有未采用修改": "Unapplied changes",
@@ -5481,6 +5483,7 @@
   "变更场次的旧成果仅供对照。确认后不会自动重跑。": "Previous results for changed scenes will remain available for comparison only. Confirming will not start regeneration.",
   "更多 · {{name}}": "More · {{name}}",
   "将删除「{{name}}」及其运行记录，此操作不可撤销。": "“{{name}}” and its run history will be deleted. This cannot be undone.",
+  "新形象": "New appearance",
   "新名称": "New name",
   "分镜配置": "Storyboard setup",
   "分镜生成": "Storyboard generation",

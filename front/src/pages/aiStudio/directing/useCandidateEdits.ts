@@ -17,7 +17,7 @@ export function useCandidateLoss(draft: DraftRead) {
       Object.values(draft.candidate_edits?.[scene.id]?.items ?? {}).some(candidateChanged))
     const ids = affected.map(scene => scene.id)
     const message = ids.length ? uiText(extracting
-      ? "提取成功后将清除 {{count}} 场的未采用修改 · {{scenes}}"
+      ? "能匹配的对象会保留手动修改。无法匹配时可能丢失 {{count}} 场的候选修改 · {{scenes}}"
       : "将清除 {{count}} 场的未采用修改 · {{scenes}}",
     { count: ids.length, scenes: affected.map(scene => scene.title).join('、') }) : ''
     return { ids, message }
