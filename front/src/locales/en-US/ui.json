@@ -1,4 +1,12 @@
 {
+  "跳转至下一个待确认分组": "Go to the next pending group",
+  "没有其他可确认的分组": "No other groups available to confirm",
+  "待确认成员暂不可操作": "Pending members are currently unavailable",
+  "当前筛选没有待确认分组": "No pending groups match the current filters",
+  "没有待确认分组": "No groups pending confirmation",
+  "待确认 {{count}} 组": "Pending groups: {{count}}",
+  "{{count}} 个对象待确认": "{{count}} pending objects",
+  "待确认 {{count}}": "{{count}} pending",
   "待确认 {{count}} 个": "{{count}} pending",
   "全部完成": "Complete",
   "确认失败": "Confirmation failed",
