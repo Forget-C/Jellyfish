@@ -1,5 +1,5 @@
 import type { CanvasPoint } from '../../../components/canvas/geometry'
-import type { GenerationCanvasGroup } from '../../../services/generated'
+import type { CanvasStoryboard, GenerationCanvasGroup } from '../../../services/generated'
 import type { GraphArrange, GraphSize } from './graphLayout'
 
 type CanvasLayoutPlacement = {
@@ -80,7 +80,7 @@ export function arrangeGenerationCards(ids: string[], groups: GenerationCanvasGr
 
 /** 新提取成员用实际尺寸分行。已有坐标仍由用户控制。 */
 export function placeStoryboardCards(positions: Record<string, CanvasPoint>, retained: Record<string, CanvasPoint>,
-  groups: GenerationCanvasGroup[], origins: Record<string, unknown>, sizes: Record<string, GraphSize>) {
+  groups: GenerationCanvasGroup[], { origins, objects }: CanvasStoryboard, sizes: Record<string, GraphSize>) {
   const generated = groups.filter(group => group.kind !== 'stack' && group.card_ids?.some(id => origins[id] && !retained[id] && sizes[id]))
   if (!generated.length) return positions
   const added = new Set(generated.flatMap(group => (group.card_ids || []).filter(id => origins[id] && !retained[id])))
@@ -88,10 +88,18 @@ export function placeStoryboardCards(positions: Record<string, CanvasPoint>, ret
   const start = 200, gap = 64
   let top = Math.max(0, ...Object.entries(positions).filter(([id]) => !added.has(id) && sizes[id])
     .map(([id, point]) => point.y + sizes[id].height + gap))
+  const stories = new Map(objects.map(item => [item.description_card_id, item.story_id]))
   for (const group of generated) {
     const ids = (group.card_ids || []).filter(id => added.has(id) && sizes[id])
-    for (let offset = 0; offset < ids.length; offset += 3) {
-      const row = ids.slice(offset, offset + 3)
+    for (let offset = 0; offset < ids.length;) {
+      // 行尾放不下同一身份的相邻形象时一起换行；超过三张仍按三列展开。
+      let end = Math.min(offset + 3, ids.length)
+      const story = stories.get(ids[end])
+      if (story && stories.get(ids[offset]) !== story) {
+        while (end > offset && stories.get(ids[end - 1]) === story) end--
+      }
+      const row = ids.slice(offset, end)
+      offset = end
       let left = start
       for (const id of row) {
         next[id] = { x: left, y: top }
