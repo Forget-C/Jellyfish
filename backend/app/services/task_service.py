@@ -24,6 +24,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.model_capabilities import require_storyboard_tools
+from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
@@ -69,8 +70,16 @@ class TaskService:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
-        if target_type in {'storyboard_division', 'storyboard_notes', 'storyboard_clues', 'storyboard_objects',
+        if target_type in {'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
+            if retry_of_task_id:
+                previous = await self.db.get(Task, retry_of_task_id)
+                if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')):
+                    basis = await chapter_retry_basis(self.db, previous)
+                    provider_id = basis['provider_id']
+                    snapshot = {**snapshot, 'model_execution_basis': basis}
+                    if target_type == 'storyboard_draft':
+                        snapshot.update({key: basis[key] for key in ('model_id', 'model_name', 'provider_key')})
             await require_storyboard_tools(self.db, snapshot['model_execution_basis']['model_id'])
         mode = TaskExecutionMode(execution_mode)
         if mode is TaskExecutionMode.remote and kind not in MEDIA_KINDS:

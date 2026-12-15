@@ -240,6 +240,13 @@ async def editing_db(x_storyboard_window: UUID | None = Header(default=None),
     return db
 
 
+async def model_retry_db(x_storyboard_model: str | None = Header(default=None, max_length=64),
+                         db: AsyncSession = Depends(editing_db)) -> AsyncSession:
+    """换模确认只传递给当前请求，不写进草稿或默认设置。"""
+    db.info['storyboard_model'] = x_storyboard_model
+    return db
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/editor', operation_id='storyboard_editor')
 async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.EditorCommand,
                             x_storyboard_window: UUID = Header(),
@@ -314,7 +321,7 @@ async def stop_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UU
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,
-                                      db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                      db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
     """为已确认的场次启动可恢复的分镜任务。"""
     return success_response(await storyboard_generation.generate(db, project_id, chapter_id, draft_id, body))
 
@@ -366,7 +373,7 @@ async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id:
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
 async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboards.DivisionEdit, db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
     """受理本次草稿的智能划分。"""
     return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
 
@@ -412,7 +419,7 @@ async def storyboard_note_analysis(chapter_id: str, project_id: str, draft_id: U
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='analyze_storyboard_notes')
 async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
-        revision: int, db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+        revision: int, db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
     """分析本草稿采用的整章原文。"""
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage != 'configure' or row.revision != revision:
@@ -423,7 +430,7 @@ async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: U
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction', operation_id='extract_storyboard_notes')
 async def extract_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
         body: storyboard_note_extraction.ExtractionSelection,
-        db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+        db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
     """按指定说明单独提炼拍摄解释。"""
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     return success_response(await storyboard_note_extraction.submit_extraction(
@@ -449,7 +456,7 @@ async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
 async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
         discard_candidate_revision: int | None = Query(default=None, ge=0),
-        db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+        db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
     """提取当前场次的对象候选。"""
     return success_response(await storyboard_generation.extract_objects(
         db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
@@ -483,7 +490,7 @@ async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
              operation_id='retry_storyboard_object_organization')
 async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
-                                               db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                               db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
     """仅重试失败的对象整理，不重新提取对象。"""
     return success_response(await storyboard_generation.retry_organization(db, project_id, chapter_id, draft_id, task_id))
 
@@ -491,7 +498,7 @@ async def retry_storyboard_object_organization(chapter_id: str, project_id: str,
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
 async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draft_id: UUID,
                                           body: storyboard_objects.ObjectBatch,
-                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                          db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
     """按选定的场次分别提取对象，不替换已采用的对象。"""
     return success_response(await storyboard_generation.extract_batch(db, project_id, chapter_id, draft_id, body))
 

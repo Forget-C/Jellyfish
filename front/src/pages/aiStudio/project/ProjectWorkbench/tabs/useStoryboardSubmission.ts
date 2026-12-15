@@ -12,11 +12,11 @@ export function useStoryboardSubmission(projectId: string, chapterId: string, dr
     setUnknown(undefined)
     try { sessionStorage.removeItem(key) } catch { /* 存储不可用时只在本页保留。 */ }
   }
-  const send = async (requestBody: GenerationRequest) => {
+  const send = async (requestBody: GenerationRequest, xStoryboardModel?: string) => {
     try { sessionStorage.setItem(key, JSON.stringify(requestBody)) } catch { /* 不阻断发起。 */ }
     try {
       const response = await StudioChaptersService.generateChapterStoryboard({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody,
+        projectId, chapterId, draftId, xStoryboardWindow, xStoryboardModel, requestBody,
       })
       if (response.data) clear()
       else setUnknown(requestBody)

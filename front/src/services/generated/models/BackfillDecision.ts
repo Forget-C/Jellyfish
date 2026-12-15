@@ -7,6 +7,7 @@
  */
 export type BackfillDecision = {
     missed_id: string;
+    appearance?: (string | null);
     member_id: (string | null);
     name: string;
     excerpt: string;

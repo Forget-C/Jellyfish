@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { Alert, Button, Space } from 'antd'
-import { LlmService } from '../../../services/generated'
+import { Alert, Button, Modal, Space } from 'antd'
+import { ApiError, LlmService } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
 const Blocked = createContext(true)
@@ -14,10 +14,29 @@ async function admissionReason() {
   const features = model?.effective_capabilities
   if (!features?.text_inputs || !features.text_outputs || !features.tool_calling || !features.tool_results)
     return '默认文本模型需支持文本输入输出、工具调用和工具结果回传'
-  const history = await LlmService.getModelCapabilityVerificationsApiV1LlmModelsModelIdCapabilityVerificationsGet({ modelId })
-  const check = history.data?.find(item => item.current && item.capability === 'tool_calling'
-    && ['verified', 'tool_not_called', 'tool_result_not_used'].includes(item.reason))
+  const history = await LlmService.getModelCapabilityVerificationsApiV1LlmModelsModelIdCapabilityVerificationsGet({ modelId, currentToolOnly: true })
+  const check = history.data?.[0]
   return check?.outcome === 'failed' ? '当前接入未通过工具调用和工具结果回传验证' : ''
+}
+
+// 服务端只接受对应执行依据的确认。弹窗期间设置再次变化时，不自动批准新配置。
+export function useModelConfirmation() {
+  const uiText = useUiText()
+  return async <T,>(submit: (confirmation?: string) => Promise<T>) => {
+    try { return await submit() }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'CONFIRM_STORYBOARD_MODEL') throw error
+      const { previous, next, provider, confirmation } = error.body.data.target
+      const confirmed = await new Promise<boolean>(resolve => Modal.confirm({
+        zIndex: 2200, title: uiText("更换文本模型"),
+        content: uiText("原任务使用 {{previous}}。改用 {{provider}} 的 {{next}} 继续处理并可能产生新费用？", { previous, next, provider }),
+        okText: uiText("确认更换模型"), cancelText: uiText("取消"),
+        onOk: () => resolve(true), onCancel: () => resolve(false),
+      }))
+      if (confirmed) return submit(confirmation)
+      return undefined
+    }
+  }
 }
 
 export function StoryboardToolAdmission({ children }: { children: ReactNode }) {

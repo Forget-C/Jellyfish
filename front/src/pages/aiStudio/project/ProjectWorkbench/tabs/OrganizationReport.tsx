@@ -72,6 +72,9 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
         onChange={event => setChoices({ ...choices, [item.anchor!]: event.target.checked })}>
         {uiText("归入{{name}}", { name: draft.story_names?.[item.target] ?? report.entries.find(row => row.id === item.anchor)?.name })}
       </Checkbox></div>}
+      {item.detail_of && !item.stale && <Button disabled={disabled} onClick={() => resolve(item)}>
+        {uiText("收回到{{name}}的描述", { name: report.entries.find(row => row.id === item.detail_of)?.name })}
+      </Button>}
       {item.duplicate_of && !item.stale && <Button disabled={disabled} onClick={() => resolve(item)}>{uiText("核对重复对象")}</Button>}
       <details><summary>{uiText("归组依据")}</summary>
         {item.evidence && <p>{uiText("智能判断")} · {item.evidence}</p>}

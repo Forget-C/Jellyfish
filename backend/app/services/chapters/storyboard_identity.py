@@ -98,6 +98,7 @@ class CrossSceneItem(Contract):
 
 
 class OrganizationEntry(Contract):
+    detail_of: str | None = None
     duplicate_of: str | None = None
     anchor: str | None = None
     target: str | None = None

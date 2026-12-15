@@ -36,14 +36,20 @@ async def resolve(db, project_id, row, body):
     if row.revision != body.revision or not report or report.id != body.report_id:
         raise HTTPException(409, '请重新核对重复对象')
     entry = next((item for item in report.entries if item.id == body.member), None)
-    if not entry or not entry.duplicate_of or entry.stale:
+    if not entry or not (entry.duplicate_of or entry.detail_of) or entry.stale:
         raise HTTPException(409, '请重新核对重复对象')
-    keys = {entry.id, entry.duplicate_of}
+    keys = {entry.id, entry.duplicate_of or entry.detail_of}
     pair = {item.candidate.id: item for item in review.items if item.candidate.id in keys and not item.read_only}
     if set(pair) != keys or body.primary not in keys or any(item.scene_id != entry.scene for item in pair.values()):
         raise HTTPException(409, '请重新核对重复对象')
     keep = pair[body.primary]
     extra = pair[next(iter(keys - {body.primary}))]
+    if entry.detail_of:
+        if body.primary != entry.detail_of or body.action == 'appearance':
+            raise HTTPException(409, '请重新核对所属描述')
+        expected = body.primary if keep.image_file_id else None
+        if body.action == 'combine' and (not body.description.strip() or body.reference != expected):
+            raise HTTPException(409, '请重新核对所属描述')
     context = draft.contexts.get(entry.scene, SceneContext())
     if sorted(keys) in context.independent_pairs:
         raise HTTPException(409, '请重新核对重复对象')
@@ -59,7 +65,7 @@ async def resolve(db, project_id, row, body):
         if body.action == 'appearance':
             _separate(row, draft, context, keep, extra, body.appearance.strip())
         else:
-            _combine(row, context, review, keep, extra, pair.get(body.reference), body)
+            _combine(row, context, review, keep, extra, pair.get(body.reference), body, entry.detail_of)
         validate_appearances(context.objects)
     context.manual_memberships = sorted(set(context.manual_memberships) | keys)
     row.contexts = {**(row.contexts or {}), entry.scene: context.model_dump(mode='json')}
@@ -98,7 +104,7 @@ def _separate(row, draft, context, keep, extra, label):
         _stage(row, extra, story_id=story, appearance_id=look)
 
 
-def _combine(row, context, review, keep, extra, reference, body):
+def _combine(row, context, review, keep, extra, reference, body, detail):
     if body.reference and (not reference or not reference.image_file_id or reference.reason_code == 'image_changed'):
         raise HTTPException(409, '请更新失效的项目参考')
     primary, removed = keep.candidate.id, extra.candidate.id
@@ -115,4 +121,7 @@ def _combine(row, context, review, keep, extra, reference, body):
     else:
         candidates = [item.candidate for item in review.items if not item.adopted and item.scene_id == extra.scene_id]
         record_adoption(context, extra.task_id, candidates, {removed})
-    context.merge_evidence(primary, keep.candidate.name, removed, extra.candidate.name, extra.candidate.excerpt)
+    if detail:
+        context.rejected_objects[removed] = extra.candidate.name
+        context.merged_aliases.pop(removed, None)
+    context.merge_evidence(primary, keep.candidate.name, removed, None if detail else extra.candidate.name, extra.candidate.excerpt)

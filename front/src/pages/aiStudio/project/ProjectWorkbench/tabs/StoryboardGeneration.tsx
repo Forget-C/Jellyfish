@@ -1,4 +1,4 @@
-import { useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
+import { useModelConfirmation, useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { useSceneContinuity } from '../../../directing/useSceneContinuity'
@@ -209,12 +209,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }, 1000)
     return () => { active = false; clearTimeout(timer) }
   }, [projectId, chapterId, draftId, draft, running, busy, referencePanel])
-  const update = async (send: () => Promise<{ data?: DraftRead | null }>, started = false) => {
+  const withModel = useModelConfirmation()
+  const update = async (send: (confirmation?: string) => Promise<{ data?: DraftRead | null }>, started = false) => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      const { data } = await send()
+      const { data } = await withModel(send) ?? {}
       if (data) {
         if (started && continuityScene && data.runs?.some(item => item.scene_id === continuityScene.id)) setNotes({})
         onUpdate(data, started)
@@ -230,7 +231,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       task_id: taskId, revision: draft.revision, action: 'backfill', missed_id: id, backfill_choice: choice,
     } }), choice === 'repair')
   const loss = useCandidateLoss(draft)
-  const extract = (ids: string[]) => update(() => StudioChaptersService.extractStoryboardObjectBatch({
+  const extract = (ids: string[]) => update(xStoryboardModel => StudioChaptersService.extractStoryboardObjectBatch({ xStoryboardModel,
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
       discard_candidate_scenes: loss(ids).ids,
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
@@ -257,7 +258,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const authorized = waiting.filter(scene => draft.waiting_scene_ids?.includes(scene.id))
   const joining = waiting.filter(scene => !authorized.includes(scene))
   const starting = [...pending, ...joining]
-  const submit = (body: GenerationRequest) => void update(() => send(body), true)
+  const submit = (body: GenerationRequest) => void update(confirmation => send(body, confirmation), true)
   const generate = (sceneId?: string, retryTaskId?: string, continuity?: GenerationRequest['continuity']) => {
     if (toolsBlocked || unknown || detailChanged || (continuityScene && !continuity)) return
     submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: sceneId,
@@ -609,7 +610,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </div>
   const organization = <>
     {clueStatus === 'failed' && <Button size="small" disabled={toolsBlocked || busy || browsing}
-      onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
+      onClick={() => void update(xStoryboardModel => StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel,
         ...location, taskId: clueTask,
       }))}>{uiText("全章线索分析未完成 · 重试")}</Button>}
     {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
@@ -617,8 +618,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {organizing && <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>}
     {completion && <small role="status">{completion}</small>}
     {failedOrganization && <BudgetRetry key={failedOrganization} taskId={failedOrganization}
-      disabled={toolsBlocked || busy || browsing || organizing} onRetry={() => void update(() =>
-        StudioChaptersService.retryStoryboardObjectOrganization({ ...location, taskId: failedOrganization }))} />}
+      disabled={toolsBlocked || busy || browsing || organizing} onRetry={() => void update(xStoryboardModel =>
+        StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel, ...location, taskId: failedOrganization }))} />}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && createPortal(organization, actions)}
@@ -1171,12 +1172,14 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
 function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
+  const [modelError, setModelError] = useState('')
   const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
   const [error, setError] = useState('')
   useEffect(() => {
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     void request.then(({ data }) => {
       const result = data?.result
+      setModelError(result?.model_changed || (data?.error_code === 'chapter_model_changed' && data.error) || '')
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
         issues: (result.review ?? result.review_repair?.report)?.issues?.map((issue: { requirements: string }) => issue.requirements) ?? [],
         done: scene ? (result.review_draft ?? result.storyboard_structure?.draft)?.shots?.length ?? 0 : result.completed_batches,
@@ -1185,9 +1188,12 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
     return () => request.cancel()
   }, [taskId, scene])
   if (status === undefined) return error ? <small role="status">{error}</small> : null
-  if (!status) return <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
-    {scene ? uiText("重试本场") : uiText("重试失败范围")}
-  </Button>
+  if (!status) return <>
+    {modelError && !scene && <small role="status">{modelError}</small>}
+    <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
+      {scene ? uiText("重试本场") : uiText("重试失败范围")}
+    </Button>
+  </>
   return <>
     <Button size="small" onClick={() => setOpen(true)}>{scene ? uiText("查看本场限额") : uiText("整理达到限额")}</Button>
     <Modal open={open} title={scene ? uiText("本场达到限额") : uiText("整理达到限额")} onCancel={() => setOpen(false)}

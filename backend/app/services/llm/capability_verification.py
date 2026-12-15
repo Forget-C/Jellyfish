@@ -156,14 +156,17 @@ def _read(row: ModelCapabilityVerification, route: VerificationRoute) -> ModelCa
     )
 
 
-async def list_verifications(db: AsyncSession, model: Model) -> list[ModelCapabilityVerificationRead]:
+async def list_verifications(db: AsyncSession, model: Model, *, current_tool_only: bool = False) -> list[ModelCapabilityVerificationRead]:
     """Read verification history without contacting the provider."""
     provider = await db.get_one(Provider, model.provider_id)
     route = _verification_route(model, provider)
-    rows = await db.scalars(
-        select(ModelCapabilityVerification).where(ModelCapabilityVerification.model_id == model.id)
-        .order_by(ModelCapabilityVerification.created_at.desc(), ModelCapabilityVerification.id.desc()).limit(50)
-    )
+    table = ModelCapabilityVerification
+    query = select(table).where(table.model_id == model.id).order_by(table.created_at.desc(), table.id.desc())
+    if current_tool_only:
+        # 明确结论不受历史窗口和后续临时失败的影响。
+        query = query.where(table.configuration_hash == route.configuration_hash, table.capability == 'tool_calling',
+                            table.reason.in_(('verified', 'tool_not_called', 'tool_result_not_used')))
+    rows = await db.scalars(query.limit(1 if current_tool_only else 50))
     return [_read(row, route) for row in rows]
 
 

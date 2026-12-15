@@ -192,6 +192,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
+        retry_of_task_id=previous.id if previous and previous.error_code == 'chapter_model_changed' else None,
         snapshot_metadata={**clues, 'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
                            'prior_candidate_edits': carried, 'prior_object_names': prior, 'prior_members': origins,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},

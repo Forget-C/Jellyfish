@@ -1,4 +1,4 @@
-import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
+import { useModelConfirmation, useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { Button, Checkbox, Popover, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
@@ -13,6 +13,7 @@ export function StoryboardNoteExtraction({ draft, projectId, chapterId, disabled
   save: (items: DraftShootingNote[]) => Promise<boolean>
 }) {
   const uiText = useUiText()
+  const withModel = useModelConfirmation()
   const toolsBlocked = useStoryboardToolsBlocked()
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
@@ -24,10 +25,12 @@ export function StoryboardNoteExtraction({ draft, projectId, chapterId, disabled
     setSending(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.extractStoryboardNotes({
+      const receipt = await withModel(xStoryboardModel => StudioChaptersService.extractStoryboardNotes({ xStoryboardModel,
         projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestId: crypto.randomUUID(),
         requestBody: { revision: draft.revision, source_note_ids: selected },
-      })
+      }))
+      if (!receipt) return
+      const { data } = receipt
       if (!data) throw new Error(uiText("提炼失败"))
       setTaskId(data.task_id)
     } catch (cause) { setError(apiErrorMessage(cause)) }

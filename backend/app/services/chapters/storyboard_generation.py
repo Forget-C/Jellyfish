@@ -785,11 +785,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             basis = link
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
-            if body.retry_task_id and previous.error_code == 'chapter_budget_exhausted':
+            if body.retry_task_id and (previous.error_code in ('chapter_budget_exhausted', 'chapter_model_changed')
+                                       or previous.input_snapshot.get('chapter_backfill')):
                 # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
                 task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
                 task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
-                                       'budget_extension': True}
+                                       'budget_extension': previous.error_code == 'chapter_budget_exhausted'}
                 task.result = {key: value for key, value in (previous.result or {}).items()
                                if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
                 if (task.result.get('repair_details') or {}).get('status') == 'attempted':
