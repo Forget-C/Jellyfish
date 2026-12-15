@@ -452,6 +452,10 @@ class ControlledModel:
                     {'index': 0, 'kind': 'assertion', 'assertions': [target]}]}))
             return SimpleNamespace(content=json.dumps({'assessments': [
                 {'index': i, 'kind': 'open', 'assertions': []} for i in range(len(args['pending_notes']))]}))
+        if control.get('local_review') and 'storyboard_draft' in args and 'repair_targets' not in args:
+            key = 'recheck' if 'recheck_shot_ids' in args else 'initial'
+            control.setdefault('local_checks', []).append(args.get('recheck_shot_ids', []))
+            return SimpleNamespace(content=json.dumps({'issues': control['local_review'][key]}, ensure_ascii=False))
         if 'repair_targets' in args and storyboard_recovery_fixture:
             control['storyboard_repair_calls'] += 1
             deadline = monotonic() + 45
@@ -944,7 +948,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('local_review', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1008,7 +1012,14 @@ class HarnessProvider(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
-            if storyboard_planning_fixture:
+            if control.get('local_review') and len(inputs['issues']) == 2 and not any(message.type == 'tool' for message in messages):
+                message = AIMessage(content='', tool_calls=[{'id': 'early-question', 'name': 'ask_storyboard_question',
+                    'args': {'issue': 1, 'question': '保留全景吗？', 'suggestion': '保留全景'}}])
+            elif control.get('local_review') and not any(
+                    message.type == 'tool' and message.tool_call_id == 'local-review' for message in messages):
+                message = AIMessage(content='', tool_calls=[{'id': 'local-review', 'name': 'repair_storyboard_issue',
+                    'args': {'issue': 0, 'approach': '保持原地，固定机位切近'}}])
+            elif storyboard_planning_fixture:
                 if inputs.get('production_conflicts') and not inputs.get('answer') and not any(
                         message.type == 'tool' for message in messages):
                     message = AIMessage(content='', tool_calls=[{'id': 'capability-question', 'name': 'ask_storyboard_question',
