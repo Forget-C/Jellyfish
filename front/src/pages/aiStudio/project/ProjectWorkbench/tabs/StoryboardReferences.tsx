@@ -353,7 +353,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
       <span role="status">{uiText(empty)}</span>
       {!skipped && (!task || taskStatus === 'failed' || taskStatus === 'cancelled') &&
         <Button type="link" disabled={disabled} onClick={skip}>{uiText("跳过对象参考")}</Button>}
-    </div> : uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
+    </div> : uiText(pending && !review ? "待确认对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
       {!adopt && (filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
       {adopt && !saved && !browsing && <div className="storyboard-object-tools">
         {controls}

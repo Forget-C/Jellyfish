@@ -404,7 +404,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     setFailedStage(undefined)
     setMerge(undefined)
   }, [browsing, retained, retain, failedStage, discardText])
-  // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
+  // 已确认对象按实际修改提交，勾选只决定新增采用的范围。
   const edits = modified.filter(row => inUse(row) && (!adjusted.includes(row) || id(row) in assets || id(row) in formal))
   const adoptedChanges = !!adjustment || edits.length > 0 || !!shared.length
   const submission = adoptedChanges ? edits : additions
@@ -1316,7 +1316,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")}>
       <Button onClick={onReturn}>{uiText("返回本场提取")}</Button>
     </Empty>}
-    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: name(duplicate) })}
+    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已使用该身份", { name: name(duplicate) })}
       action={<Button onClick={() => clear(id(duplicate))}>
         {uiText("定位{{name}}", { name: name(duplicate) })}
       </Button>} />}
@@ -1445,7 +1445,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               }}>{uiText("核对主图")}</Button>
             : unresolved(item) ? <Tag color="warning">{uiText(!changed ? item.reason! : !projectAsset
               ? "项目资源已删除" : !projectAsset.main_image_file_id ? "主图已移除" : "参考图已变化")}</Tag>
-            : edits.includes(item) ? <span title={uiText("已采用对象有未提交修改，不能暂存。")}>{uiText("已采用对象有未提交修改，不能暂存。")}</span>
+            : edits.includes(item) ? <span title={uiText("已确认对象有未提交修改，不能暂存。")}>{uiText("已确认对象有未提交修改，不能暂存。")}</span>
               : <span title={reference?.name}>{reference?.name ?? uiText("纯文字")}</span>}
         </div>
         {confirming ? <footer>
