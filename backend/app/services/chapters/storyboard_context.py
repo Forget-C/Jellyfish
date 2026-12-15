@@ -10,7 +10,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import SourceSpan
-from app.services.chapters.storyboard_appearances import AppearanceChoice
+from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, object_options, record_adoption, validate_assets
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -43,6 +43,7 @@ class SceneContextEdit(AppearanceChoice):
     object_kind: Literal['character', 'scene', 'prop'] | None = None
     object_span: SourceSpan | None = None
     object_name: Text | None = Field(default=None, max_length=255)
+    appearance_description: str | None = Field(default=None, max_length=2000)
     object_description: str | None = Field(default=None, max_length=2000)
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
@@ -140,8 +141,16 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.batch_model = previous.batch_model and not context.individual_model
         if edit.shooting_notes is not None:
             update_notes(row, draft, edit.shooting_notes)
+    affected = set()
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
-        invalidate_runs(row, draft.scenes, {scene.id}, edit.expected_impact)
+        affected.add(scene.id)
+    if edit.appearance_description is not None:
+        if edit.scope != 'object' or edit.object_action not in ('refresh', 'add') or edit.expected_impact is None:
+            raise HTTPException(422, '请通过正式对象保存共享描述')
+        obj = context.objects[-1] if edit.object_action == 'add' else next(o for o in context.objects if o.id == edit.object_id)
+        affected.update(set_description(draft, obj.story_id or obj.id, obj.appearance_id, edit.appearance_description))
+    if affected:
+        invalidate_runs(row, draft.scenes, affected, edit.expected_impact)
     if edit.object_action in ('add', 'adopt', 'refresh'):
         names = {obj.story_id or obj.id: obj.name for obj in context.objects}
         row.story_names = names | draft.story_names

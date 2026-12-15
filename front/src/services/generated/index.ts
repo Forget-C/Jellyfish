@@ -570,6 +570,7 @@ export type { SequenceCreate } from './models/SequenceCreate';
 export type { SequenceOverview } from './models/SequenceOverview';
 export type { SequenceRead } from './models/SequenceRead';
 export type { SequenceUpdate } from './models/SequenceUpdate';
+export type { SharedAppearanceEdit } from './models/SharedAppearanceEdit';
 export type { ShootingCheckRead } from './models/ShootingCheckRead';
 export type { ShootingCheckReport } from './models/ShootingCheckReport';
 export type { ShootingCheckRequest } from './models/ShootingCheckRequest';

@@ -3,7 +3,7 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, ArrowRightOutlined, ReloadOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
+import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -13,7 +13,7 @@ import { ObjectResourceControls, objectKinds } from '../../../directing/Storyboa
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead, type SharedAppearanceEdit } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -68,6 +68,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
   const [selected, select] = useState<string[]>([])
+  const [shared, setShared] = useState<SharedAppearanceEdit[]>([])
+  const sharedScenes = shared.flatMap(edit => formalAppearanceScenes(draft, edit.story_id, edit.appearance_id))
   const [formal, setFormal] = useState<Record<string, MemberText>>({})
   const [stories, setStories] = useState<Record<string, string>>({})
   // 保留用户选用时的主图，刷新项目资源后仍需按原图核对和提交。
@@ -372,7 +374,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   for (const { row, text: value } of text.unsaved) inputs.push(retainedInput(row, value))
   useEffect(() => { editing.current = inputs }, [inputs])
   const unsavedName = naming && naming.value.trim() !== current?.name ? naming.value : undefined
-  const retained = browsing && [...inputs.map(row => row.input), unsavedName].filter(Boolean).join('\n')
+  const retained = browsing && [...inputs.map(row => row.input), ...shared.map(row => row.description), unsavedName].filter(Boolean).join('\n')
   useEffect(() => {
     if (!browsing) return
     setAwaitingTakeover(true)
@@ -380,6 +382,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       retain(retained)
       discardText()
       setFormal({})
+      setShared([])
       resetMembership()
       setAssets({})
     }
@@ -392,7 +395,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   }, [browsing, retained, retain, failedStage, discardText])
   // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
   const edits = modified.filter(row => inUse(row) && (!adjusted.includes(row) || id(row) in assets || id(row) in formal))
-  const adoptedChanges = !!adjustment || edits.length > 0
+  const adoptedChanges = !!adjustment || edits.length > 0 || !!shared.length
   const submission = adoptedChanges ? edits : additions
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
   const unavailableDraft = detailDirty || !!incomplete || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
@@ -561,13 +564,13 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     finally { setSaving(false) }
   }
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
+    name: uiText("全场对象管理"), busy: saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length || !!shared.length),
     saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
     retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
-      : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
+      : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length || shared.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
-    discard: () => { text.discard(); setFormal({}); resetMembership(); setAssets({}); setFailedStage(undefined) },
+    discard: () => { text.discard(); setFormal({}); setShared([]); resetMembership(); setAssets({}); setFailedStage(undefined) },
     save: () => save(edits, false),
     exitLabels: text.failed || failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
@@ -575,7 +578,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       save: uiText("保存修改"), description: uiText("保存已采用对象的修改后继续？不会采用已选候选。") },
   })
   const save = async (rows: CrossSceneItem[], safe: boolean) => {
-    if (disabled || !review || (!rows.length && !adjustment)) return false
+    if (disabled || !review || (!rows.length && !adjustment && !shared.length)) return false
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
       const fields = formal[id(item)]
@@ -602,9 +605,9 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         return !old || !value || value.name.trim() !== old.name || value.description.trim() !== old.description ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
-      if (!await confirmImpact([...changed, ...adjusted.filter(inUse)].map(item => item.scene_id))) return false
+      if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names },
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names, shared_descriptions: shared },
       })
       const { data } = await submit().catch(async cause => {
         const rejected = cause instanceof ApiError && cause.status < 500
@@ -633,6 +636,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         const remaining = <T,>(values: Record<string, T>) =>
           Object.fromEntries(Object.entries(values).filter(([key]) => !decisions[key]))
         setFormal(remaining)
+        setShared([])
         resetMembership()
         setAssets(remaining)
         select(current => current.filter(key => !decisions[key]))
@@ -646,10 +650,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   useEffect(() => {
     if (!adoptedChanges || disabled || browsing || error || duplicate || edits.some(unresolved) ||
       edits.some(row => previous(row) && formal[id(row)]) ||
-      storyboardImpact(draft, modified.filter(inUse).map(row => row.scene_id)).requiresReview) return
+      storyboardImpact(draft, [...sharedScenes, ...modified.filter(inUse).map(row => row.scene_id)]).requiresReview) return
     const timer = window.setTimeout(() => void save(edits, false), 800)
     return () => window.clearTimeout(timer)
-  }, [formal, assets, stories, names, draft, review, disabled, browsing, error, duplicate, adoptedChanges])
+  }, [formal, shared, assets, stories, names, draft, review, disabled, browsing, error, duplicate, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
@@ -1092,7 +1096,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         </StoryboardMenu>
       </Space.Compact>}
       <Space.Compact>
-        <Button type="primary" disabled={disabled || selecting || !!duplicate || submission.some(unresolved) || (!submission.length && !adjustment)}
+        <Button type="primary" disabled={disabled || selecting || !!duplicate || submission.some(unresolved) || (!submission.length && !adjustment && !shared.length)}
           onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
       </Space.Compact>
     </>, actions)}
@@ -1196,7 +1200,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       image_file_id: expectedImage(detail), story_id: story(detail), appearance_id: detail.appearance_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
-      onStaged={onUpdate}
+      shared={{ edits: shared, change: setShared }} onStaged={onUpdate}
       updateEditor={previous(detail) ? {
         value: formal[id(detail)], change: value => setFormal(current => ({ ...current, [id(detail)]: value })),
       } : undefined}

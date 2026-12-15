@@ -677,6 +677,29 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                     assert row['story_id'] == patch['story_id']
                 assert not row['adopted']
 
+            # 从候选编辑共享形象的同时，另一个窗口内请求修改该候选本场描述。
+            grouped = (await confirm_group(saved['revision'], changes)).raise_for_status().json()['data']
+            first = next(iter(changes['a']['items']))
+            adopted = await client.post(path + '/cross-scene-objects', params=query, headers=old, json={
+                'revision': grouped['revision'], 'decisions': {first: {
+                    'task_id': changes['a']['task_id'], 'story_id': first}}})
+            baseline = adopted.raise_for_status().json()['data']
+            shared = {'revision': baseline['revision'], 'decisions': {}, 'expected_impact': {},
+                      'shared_descriptions': [{'story_id': first, 'member_id': own, 'appearance_id': 'default',
+                                               'task_id': changes['b']['task_id'], 'description': '深色短发'}]}
+            local = {'b': {'task_id': changes['b']['task_id'], 'items': {own: {'description': '戴着帽子'}}}}
+            common, single = await asyncio.gather(
+                client.post(path + '/cross-scene-objects', params=query, headers=old, json=shared),
+                confirm_group(baseline['revision'], local))
+            assert sorted([common.status_code, single.status_code]) == [200, 409]
+            result = await read()
+            assert result['contexts'] == baseline['contexts']
+            assert result['revision'] == baseline['revision'] + 1
+            assert result['appearances'].get(first, {}).get('default', {}).get('description') == (
+                '深色短发' if common.is_success else None)
+            assert result['candidate_edits']['b']['items'][own].get('description') == (
+                '戴着帽子' if single.is_success else None)
+
             # 连续确认期间接管，迟到的旧窗口和回执重试均不能覆盖另一个分组的决定。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()

@@ -33,3 +33,26 @@ def validate_appearances(objects):
     """同一场内按类型、故事身份与具体形象校验唯一性。"""
     if len({(obj.kind, obj.story_id or obj.id, obj.appearance_id) for obj in objects}) != len(objects):
         raise HTTPException(409, '本场已有同一身份的相同形象，请选择其他形象')
+
+
+class SharedAppearanceEdit(Contract):
+    """通过指定成员修改共享描述，不改变该成员的确认状态。"""
+
+    member_id: Identity
+    task_id: Identity | None
+    story_id: Identity
+    appearance_id: Identity
+    description: str = Field(max_length=2000)
+
+
+def set_description(draft, story, appearance, description):
+    """按最终差异返回使用该形象的正式场次，不因候选自身的暂存撤下成果。"""
+    options = draft.appearances.setdefault(story, {})
+    if appearance != 'default' and appearance not in options:
+        raise HTTPException(409, '请重新核对所属分组和形象')
+    profile = options.setdefault(appearance, {})
+    if profile.get('description', '') == description.strip():
+        return set()
+    profile['description'] = description.strip()
+    return {scene for scene, context in draft.contexts.items()
+            if any((obj.story_id or obj.id, obj.appearance_id) == (story, appearance) for obj in context.objects)}
