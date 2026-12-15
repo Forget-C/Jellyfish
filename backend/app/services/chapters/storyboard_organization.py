@@ -127,8 +127,14 @@ def _place_group(entries, story, profiles, positions):
         key = item['appearance']
         if key == 'default' and len(existing) == 1:
             key = next(iter(existing))
+        elif key == 'default' and len(existing) > 1 and 'default' not in existing:
+            return None
         elif item['label']:
-            key = next((k for k, profile in profiles.items() if profile.get('name') == item['label']), key)
+            matches = [k for k, profile in profiles.items() if profile.get('name') == item['label']]
+            if len(matches) > 1 and key not in matches:
+                return None
+            if len(matches) == 1:
+                key = matches[0]
             profiles.setdefault(key, {'name': item['label']})
         slot = item['scene'], key
         if slot in used:
