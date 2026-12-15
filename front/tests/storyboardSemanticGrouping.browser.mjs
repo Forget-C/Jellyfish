@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-semantics-', port: 4821, apiPort: 8821, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
   const page = await device()
+  const controls = api + '/test/runtime-controls'
+  const { send: request } = storyboardRequests(page, controls)
   const project = 'canvas-project'
   const id = crypto.randomUUID()
   const path = studio + '/chapters/semantics/storyboard-drafts/' + id
@@ -69,6 +71,69 @@ try {
   assert.ok(people.every(row => !row.adopted && !row.image_file_id))
   const guards = items.filter(row => row.candidate.name === '保安')
   assert.equal(new Set(guards.map(row => row.story_id || row.candidate.id)).size, 2)
+  // 中间场首次失败，补提只重试这一场。两端已自动成组的成员仍可凭连续动作统一身份。
+  const parts = ['值班工程师拎着蓝箱赶到一号线。', '维修员在一号线开箱。', '江远工程师取出仪表，转向二号线。',
+    '师傅在二号线调试仪表。', '江工调试完成，提箱离开。', '工程师在外地远程开会。']
+  const names = ['值班工程师', '维修员', '江远工程师', '师傅', '江工', '工程师']
+  const source = parts.join('')
+  let retry = studio + '/chapters/retry/storyboard-drafts/' + crypto.randomUUID()
+  await request(controls, { organization_sources: Object.fromEntries(parts.map((part, i) => [part, [actor(names[i], part)]])),
+    fail_object_text: parts[2] })
+  await request(studio + '/chapters', { id: 'retry', project_id: project, title: '检修', index: 1, raw_text: source })
+  let offset = 0
+  const retryScenes = parts.map((part, i) => ({ id: 's' + i, title: '检修' + i, span: { start: offset, end: offset += part.length } }))
+  const create = () => request(retry + query, { revision: 0, stage: 'configure',
+    scenes: retryScenes,
+    source_version: createHash('sha256').update(source).digest('hex') }, 'PUT')
+  const extract = async targets => {
+    const prior = await request(retry + query)
+    const url = retry + '/cross-scene-objects' + query
+    const previous = (await request(url)).report?.id
+    await request(retry + '/object-batch' + query, { revision: prior.revision, request_id: crypto.randomUUID(), targets })
+    for (let i = 0; i < 100; i++) {
+      const result = await request(url)
+      if (result.report && result.report.id !== previous) return result.items
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.fail('未收到检修整理结果')
+  }
+  const initialTargets = { s0: null, s1: null, s2: null, s3: null, s4: null, s5: null }
+  await create()
+  const first = await extract(initialTargets)
+  const identities = rows => new Set(rows.map(row => row.story_id || row.candidate.id)).size
+  assert.equal(first.length, 5)
+  assert.equal(identities(first), 3)
+  const prior = await request(retry + query)
+  const before = (await calls()).note_objects.length
+  await request(controls, { fail_object_text: '' })
+  const after = await extract({ s2: prior.object_task_ids.s2 })
+  assert.equal((await calls()).note_objects.length, before + 1)
+  assert.deepEqual(after.map(row => row.candidate.name), names)
+  assert.equal(identities(after.slice(0, 5)), 1)
+  assert.equal(identities(after), 2)
+  assert.equal((await request(retry + query)).story_names[after[0].story_id], '江远')
+  for (const count of [1, 2]) {
+    retry = studio + '/chapters/retry/storyboard-drafts/' + crypto.randomUUID()
+    await create()
+    await request(controls, { fail_object_text: parts[2] })
+    const rows = await extract(initialTargets)
+    const story = rows[0].story_id
+    const chosen = [rows[0], rows[2]].slice(0, count)
+    const cross = retry + '/cross-scene-objects' + query
+    const saved = await request(cross, { revision: (await request(cross)).revision,
+      decisions: Object.fromEntries(chosen.map(row => [row.candidate.id, { story_id: row.story_id, task_id: row.task_id }])) })
+    await request(retry + '/story-names/' + story + query, { revision: saved.revision, name: '江主任' }, 'PATCH')
+    await request(controls, { fail_object_text: '' })
+    const updated = await extract({ s2: (await request(retry + query)).object_task_ids.s2 })
+    assert.equal((await request(retry + query)).story_names[story], '江主任')
+    assert.ok(!updated[2].adopted && !updated[2].image_file_id)
+    if (count === 1) assert.equal(updated[2].story_id, story)
+    else {
+      assert.equal(updated[3].story_id, rows[2].story_id)
+      assert.equal(updated[2].story_id, updated[2].candidate.id)
+      assert.ok((await request(cross)).report.entries.some(entry => entry.reason === 'suggestion'))
+    }
+  }
 } finally {
   await cleanup()
 }

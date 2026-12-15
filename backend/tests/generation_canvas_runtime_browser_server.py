@@ -284,6 +284,15 @@ class ControlledModel:
             if control.get('report_mode') == 'reject':
                 keys = [item['id'] for item in args['organization_members']]
                 return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '不在原文里'}]}))
+            if any(obj['name'] == '江工' for obj in args['organization_members']):
+                rows = [obj for obj in args['organization_members'] if obj['name'] != '工程师']
+                chains = [rows] if len(rows) == 5 else [rows[:2], rows[2:]]
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    {'members': [obj['id'] for obj in chain], 'formal_name': '江远' if len(chain) == 5 else None,
+                     'evidence': '拎箱到一号线后取出仪表并转到二号线调试',
+                     'links': [{'left': a['id'], 'right': b['id'], 'basis': 'action',
+                                'left_quote': a['excerpt'], 'right_quote': b['excerpt']} for a, b in zip(chain, chain[1:])]}
+                    for chain in chains]}))
             if any(obj['name'] == '桥客' for obj in args['organization_members']):
                 by_name = {o['name']: o['id'] for o in args['organization_members']}
                 chain = ['北客', '东客', '桥客', '南客', '西客']

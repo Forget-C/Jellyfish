@@ -25,6 +25,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         reviewed.extend(review.items)
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
+    automatic = (row.organization_state or {}).get('automatic_names', {})
     staged = dict(draft.candidate_edits)
     contexts = dict(draft.contexts)
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
@@ -61,6 +62,8 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
                               requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
+        if story in names and automatic.get(story) == names[story]:
+            result[obj.id]['automatic_name'] = True
         if scene in contexts and obj.id in contexts[scene].merged_sources:
             result[obj.id].update(aliases=contexts[scene].merged_aliases.get(obj.id, []),
                                   other_excerpts=contexts[scene].merged_sources[obj.id])
@@ -131,21 +134,28 @@ def _supported_parts(group, entries, redirects, originals):
         yield [item for key, item in members.items() if key in reached]
 
 
-def group_plan(group, entries):
-    """不得借本次提取合并既有身份，也不接受仅凭姓名、图片或职业的归组。"""
+def group_plan(group, entries, positions, manual):
+    """补提只扩展到同一证据链内的完整自动身份。未选成员、人工命名和确认身份保留原位。"""
     if len(entries) < 2 or len({item['kind'] for item in entries}) != 1:
         return None
-    anchors = {item['story'] for item in entries if not item['fresh'] or item['group_name']}
-    if len(anchors) > 1 or not any(item['fresh'] for item in entries):
+    if not any(item['fresh'] for item in entries):
+        return None
+    included = {item['id'] for item in entries}
+    outside = {story for key, (story, _, _) in positions.items() if key not in included}
+    anchors = {item['story'] for item in entries if item['adopted'] or (manual and not item['fresh'])
+               or (item['group_name'] and not item.get('automatic_name')) or item['story'] in outside}
+    if len(anchors) > 1:
         return None
     names = {item['name'] for item in entries}
     if len({item['scene'] for item in entries}) < 2:
         return None
     story = next(iter(anchors), entries[0]['story'])
+    if not manual:
+        entries = [dict(item, fresh=True) if item['story'] != story else item for item in entries]
     formal = group.formal_name if group.formal_name and any(
         group.formal_name in item['excerpt'] for item in entries) else None
     name = formal or (group.representative if group.representative in names else entries[0]['name'])
-    return story, name
+    return story, name, entries
 
 
 def _place_group(entries, story, profiles, positions):
@@ -182,10 +192,11 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
     confirmed = [item for item in entries if item['adopted']]
     if len({item['story'] for item in confirmed}) < 2:
         return False
-    anchors = [item for item in confirmed if not item['requested']]
+    manual = any(item['requested'] for item in entries)
+    anchors = [item for item in confirmed if manual and not item['requested']]
     anchor = next(iter(anchors), confirmed[0])
     target = anchor['story']
-    moves = [item for item in confirmed if item['requested'] and item['story'] != target]
+    moves = [item for item in confirmed if (not manual or item['requested']) and item['story'] != target]
     occupied = {scene for story, scene, look in positions.values() if story == target and look == anchor['appearance']}
     ambiguous = (len({item['story'] for item in anchors}) > 1 or len({item['kind'] for item in confirmed}) != 1
                  or len({look for story, _, look in positions.values() if story == target}) > 1)
@@ -321,6 +332,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     draft = read_draft(row)
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
+    automatic = dict((row.organization_state or {}).get('automatic_names', {}))
     for group in groups:
         keys = set(group.members)
         for key in keys - assignments.keys():
@@ -343,16 +355,18 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 assignments[key] = dict(story=item['story'], appearance=item['appearance'],
                                         description=item['description'], task=item['task'])
         for entries in _supported_parts(group, [item for item in valid if not item['protected']], redirects, original):
-            if targets and _suggestions(entries, positions, draft, reasons, suggestions):
+            if not any(item['requested'] if targets else item['fresh'] for item in entries):
+                continue
+            if _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
             # 无法追溯来源时仅允许上面的人工合并建议，不以该成员为自动归组依据。
             if decision or any(item['unknown'] for item in entries):
                 continue
-            plan = group_plan(group, entries)
+            plan = group_plan(group, entries, positions, targets)
             if not plan:
                 reasons.update((item['id'], 'ambiguous') for item in entries)
                 continue
-            story, name = plan
+            story, name, entries = plan
             profiles = dict(appearances.get(story, {}))
             planned = _place_group(entries, story, profiles, positions)
             if not planned:
@@ -361,8 +375,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reasons.update((item['id'], 'existing') for item in entries)
             positions.update(planned)
             appearances[story] = profiles
-            if story not in outside:
-                names.setdefault(story, name)
+            if story not in outside and (story not in names or names[story] == automatic.get(story)):
+                names[story] = automatic[story] = name
             shared = group.description.strip()
             if not all(item['fresh'] and not item['edited'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
                 shared = ''
@@ -380,7 +394,13 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
     if initial.keys() != positions.keys():
         row.contexts = {scene: value.model_dump(mode='json') for scene, value in dict(draft.contexts).items()}
-    if assignments or initial.keys() != positions.keys():
+    if assignments or initial.keys() != positions.keys() or names != draft.story_names:
+        retired = {owner for owner, _, _ in initial.values()} - {owner for owner, _, _ in positions.values()}
+        for owner in retired.intersection(automatic):
+            names.pop(owner, None)
+            automatic.pop(owner)
+            appearances.pop(owner, None)
+        row.organization_state = {**(row.organization_state or {}), 'automatic_names': automatic}
         row.story_names = names
         row.appearances = appearances
         row.revision += 1
