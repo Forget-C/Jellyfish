@@ -136,6 +136,71 @@ try {
       else assert.equal(report.entries.find(entry => entry.id === updated[2].candidate.id).reason, 'ambiguous')
     }
   }
+  const line = ['流水线A机停转，传送带卡住。', '工人重启流水线A机，传送带转动。']
+  const sources = Object.fromEntries(line.map((excerpt, i) => [excerpt, [
+    { kind: i ? 'prop' : 'scene', name: '流水线', excerpt, description: excerpt },
+  ]]))
+  const setupCase = async (chapter, index, sources, report_mode) => {
+    const parts = Object.keys(sources)
+    const raw_text = parts.join('')
+    await request(controls, { organization_sources: sources, report_mode })
+    await request(studio + '/chapters', { id: chapter, project_id: project, title: chapter, index, raw_text })
+    retry = studio + '/chapters/' + chapter + '/storyboard-drafts/' + crypto.randomUUID()
+    let start = 0
+    const scenes = parts.map((text, i) => ({ id: 's' + i, title: '车间' + i, span: { start, end: start += text.length } }))
+    await request(retry + query, { revision: 0, stage: 'configure', scenes,
+      source_version: createHash('sha256').update(raw_text).digest('hex') }, 'PUT')
+    return retry + '/cross-scene-objects' + query
+  }
+  const machines = await setupCase('line', 2, sources, 'machine')
+  const equipment = await extract({ s0: null, s1: null })
+  assert.deepEqual(equipment.map(row => row.candidate.kind), ['prop', 'prop'])
+  assert.equal(identities(equipment), 1)
+  assert.deepEqual(equipment.map(row => row.candidate.excerpt), line)
+  await request(machines, { revision: (await request(machines)).revision,
+    decisions: { [equipment[0].candidate.id]: { story_id: equipment[0].story_id, task_id: equipment[0].task_id } } })
+  assert.equal((await request(machines)).items[0].candidate.kind, 'prop')
+  const posts = ['红帽保安在东门交接。', '蓝帽保安在西门接班。', '红帽保安与蓝帽保安同时敬礼。']
+  const uniforms = Object.fromEntries(posts.map((part, i) => [part,
+    [actor(['红帽保安', '蓝帽保安', '两位保安'][i], part)]]))
+  for (const confirmed of [false, true]) {
+    const path = await setupCase('guards-' + Number(confirmed), confirmed ? 4 : 3, uniforms, 'posts')
+    const same = await extract({ s0: null, s1: null })
+    assert.equal(identities(same), 1)
+    if (confirmed) {
+      await request(path, { revision: (await request(path)).revision,
+        decisions: { [same[0].candidate.id]: { story_id: same[0].story_id, task_id: same[0].task_id } } })
+    }
+    const separated = (await extract({ s2: null })).slice(0, 2)
+    assert.equal(identities(separated), confirmed ? 1 : 2)
+    assert.equal(separated[0].adopted, confirmed)
+    assert.deepEqual(separated.map(item => [item.scene_id, item.candidate.description, item.candidate.excerpt, item.image_file_id]),
+      same.map(item => [item.scene_id, item.candidate.description, item.candidate.excerpt, item.image_file_id]))
+    if (confirmed) assert.ok((await request(path)).report.entries.some(entry => entry.reason === 'suggestion'))
+  }
+  const workshop = await setupCase('workshop', 5, {
+    '流水线车间全景。': [{ name: '流水线车间', kind: 'scene', excerpt: '流水线车间全景。', description: '巨大厂房' }],
+    [line[1]]: sources[line[1]],
+  }, 'workshop')
+  assert.equal(identities(await extract({ s0: null, s1: null })), 2)
+  const related = (await request(workshop)).report
+  assert.equal(related.entries.length, 2)
+  assert.ok(related.entries.every(entry => entry.reason === 'independent' && entry.evidence.includes('位于流水线车间')))
+  assert.deepEqual(related.preview[0].related, [related.entries[1].id])
+  const beforeReview = await request(workshop)
+  await request(controls, { report_mode: 'machine' })
+  await request(retry + '/object-organization' + query, {
+    revision: beforeReview.revision, request_id: crypto.randomUUID(), scope: 'custom',
+    visible: Object.fromEntries(beforeReview.items.map(item => [item.candidate.id, item.task_id])),
+    members: { [beforeReview.items[1].candidate.id]: beforeReview.items[1].task_id },
+  })
+  for (let i = 0; i < 100 && (await request(workshop)).report.id === related.id; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  const retained = await request(workshop)
+  assert.notEqual(retained.report.id, related.id)
+  assert.equal(retained.report.entries[0].reason, 'suggestion')
+  assert.deepEqual(retained.items, beforeReview.items)
 } finally {
   await cleanup()
 }

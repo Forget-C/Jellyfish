@@ -76,6 +76,9 @@ def combine(groups):
         keys = set(group.members)
         if len(keys) == len(group.members):
             for other in joined.copy():
+                # 分类与拆组需独立验证完整范围，不可拼接成更大的合并提案。
+                if group.split_members or other.split_members or group.corrected_kind or other.corrected_kind:
+                    continue
                 if not keys.intersection(other.members):
                     continue
                 if not (group.links and other.links) and (group.evidence != other.evidence or group.links or other.links):

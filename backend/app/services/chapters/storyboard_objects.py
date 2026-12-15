@@ -534,7 +534,9 @@ async def object_options(db, project_id, draft, scene_id):
             options._organized = await organized_items(db, [source])
             for candidate in options.candidates:
                 if candidate.id in options._organized:
-                    candidate.description = options._organized[candidate.id]['description']
+                    assignment = options._organized[candidate.id]
+                    candidate.kind = assignment.get('kind', candidate.kind)
+                    candidate.description = assignment['description']
             carry_candidate_edits(draft, scene_id, source, options.candidates)
             batch = draft.candidate_edits.get(scene_id)
             if batch and batch.task_id == options.candidate_task_id:
