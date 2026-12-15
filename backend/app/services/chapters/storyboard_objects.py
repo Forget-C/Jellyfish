@@ -186,6 +186,8 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
             appearance = edit.get('appearance_id') or assignment.get('appearance', 'default')
         profile = draft.appearances.get(story, {}).get(appearance, {})
         origins.append({'id': item.id, 'kind': item.kind, 'name': item.name, 'story': story,
+                        'aliases': context.merged_aliases.get(item.id, []) if context else [],
+                        'other_excerpts': context.merged_sources.get(item.id, []) if context else [],
                         'excerpt': item.excerpt, 'description': edit.get('description', item.description),
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
@@ -204,17 +206,29 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
 
 
 async def supplement_manual_sources(db, task, result):
-    """仅在成功事务内补齐无摘录的手动成员，不改写提取期间另行编辑的归属或名称。"""
+    """在成功事务内保留整合出处并补齐手动成员，不改写提取期间编辑的归属或名称。"""
+    from app.services.chapters.storyboard_context import SceneContext
+    from app.services.chapters.storyboards import read_draft
     snapshot = task.input_snapshot
     prior = {item['id']: item for item in snapshot.get('prior_members', []) if not item['span']}
     matches = {item['id']: item for item in result['objects'] if item['id'] in prior}
-    if not matches:
+    evidence = result.pop('merged_evidence', {})
+    if not matches and not evidence:
         return
     scene = snapshot['agent_input']['sequence_id']
     row = await db.get(StoryboardDraft, snapshot['task_public_metadata']['draft_id'], with_for_update=True)
     if not row or row.stage != 'configure':
         return
-    context = (row.contexts or {}).get(scene, {})
+    draft = read_draft(row)
+    if not any(item.id == scene and scene_key(draft, item) == task.target_id for item in draft.scenes):
+        return
+    current = dict(draft.contexts).get(scene, SceneContext())
+    for item in result['objects']:
+        if item['id'] in current.rejected_objects:
+            continue
+        for alias, excerpt in evidence.get(item['id'], []):
+            current.merge_evidence(item['id'], item['name'], None, alias, excerpt)
+    context = current.model_dump(mode='json')
     objects = []
     for obj in context.get('objects', []):
         match = matches.get(obj['id'])
@@ -224,8 +238,8 @@ async def supplement_manual_sources(db, task, result):
                     and obj.get('appearance_id', 'default') == old['appearance']):
                 obj = dict(obj, span=match['span'], excerpt=match['excerpt'])
         objects.append(obj)
-    if objects != context.get('objects', []):
-        row.contexts = {**row.contexts, scene: dict(context, objects=objects)}
+    if evidence or objects != context.get('objects', []):
+        row.contexts = {**(row.contexts or {}), scene: dict(context, objects=objects)}
 
 
 async def submit_organization(db, project_id, draft, body):
@@ -517,6 +531,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.matched_objects = previous.matched_objects
         context.independent_pairs = previous.independent_pairs
         context.merged_sources = previous.merged_sources
+        context.merged_aliases = previous.merged_aliases
         context.manual_memberships = previous.manual_memberships
     if edit.object_action == 'saved':
         validate_assets(options.assets, context.objects)

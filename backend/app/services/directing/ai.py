@@ -102,7 +102,7 @@ def generate_directing_result(kind: str, llm, args: dict):
         'directing_object_organize': (
             '综合 scene_context 中的全章剧情、动作延续、时空关系和适用解释，结合各场原文、别称和已有身份判断。'
             '仅整理 fresh 或 requested 成员与其他成员的关系。充分关联且无反证时按故事身份分组，保留各场称呼和局部出镜。'
-            '手动整理时，对同场同身份同形象且两个成员均 requested 的重复项，使用 basis=duplicate 明确连接两处原文。'
+            '对同场同身份同形象且两个成员均 fresh 或均 requested 的重复项，使用 basis=duplicate 明确连接两处原文。'
             '同名、相似描述或同一人物的不同形象不能作为重复依据。已确认成员间可靠的关系仅用于建议。'
             'evidence 简述依据。links 列出连接组内成员的关系，每条用 left/right 引用成员 ID，'
             'left_quote/right_quote 各自逐字引用对应成员的摘录或描述，不能只引用名称。两端不要求相同文字。'

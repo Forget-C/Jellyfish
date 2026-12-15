@@ -98,11 +98,22 @@ class SceneContext(Contract):
     partial_object_task: str | None = None
     rejected_objects: dict[Identity, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     independent_pairs: list[list[str]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    merged_aliases: dict[Identity, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     merged_sources: dict[Identity, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     division_clues: list[DivisionClue] = Field(default_factory=list, exclude_if=lambda value: not value)
     division_summary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     matched_objects: dict[Identity, Identity] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_object_ids: list[Identity] | None = None
+
+    def merge_evidence(self, primary, name, removed, alias, excerpt):
+        """整合多个重复项时，先前已核实的出处和称谓随保留成员转移。"""
+        def merge(records, value):
+            for item in (value, *records.pop(removed, [])):
+                if item and item not in records.setdefault(primary, []):
+                    records[primary].append(item)
+
+        merge(self.merged_sources, excerpt)
+        merge(self.merged_aliases, alias if name != alias else None)
 
 
 async def video_option(db, model_id):

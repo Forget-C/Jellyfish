@@ -180,6 +180,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': '怪手', 'excerpt': '那只手随即拉拽林渡。', 'description': '拉拽林渡', **match},
                 {'kind': 'character', 'name': '保安', 'excerpt': '远处保安惊叫。'},
+                {'kind': 'character', 'name': '女经理', 'excerpt': '女经理走近。', 'local_group': 'manager'},
+                {'kind': 'character', 'name': '女经理', 'excerpt': '接着女经理递出手机。', 'local_group': 'manager'},
             ]}))
         if args.get('script_text') in ('甲组。开机。', '乙组。关机。') and 'existing_assets' in args:
             control.setdefault('clue_inputs', []).append(args)
@@ -231,10 +233,11 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
-            if control.get('report_mode') == 'duplicates':
+            if control.get('report_mode') in ('duplicates', 'automatic_duplicates'):
+                automatic = control.get('report_mode') == 'automatic_duplicates'
                 rows = args['organization_members']
                 groups = []
-                for scene in ('a', 'c'):
+                for scene in (('d',) if automatic else ('a', 'c')):
                     pair = [item for item in rows if item['scene'] == scene]
                     if len(pair) != 2:
                         continue
@@ -242,10 +245,11 @@ class ControlledModel:
                     selected = [first, second]
                     links = [dict(left=first['id'], right=second['id'], basis='duplicate',
                                   left_quote=first['excerpt'], right_quote=second['excerpt'])]
-                    if scene == 'a' and (other := next((item for item in rows if item['scene'] == 'b'), None)):
+                    target = 'e' if automatic else 'b'
+                    if scene != 'c' and (other := next((item for item in rows if item['scene'] == target), None)):
                         selected.append(other)
-                        links.append(dict(left=first['id'], right=other['id'], basis='action',
-                                          left_quote=first['excerpt'], right_quote=other['excerpt']))
+                        links.append(dict(left=second['id'], right=other['id'], basis='action',
+                                          left_quote=second['excerpt'], right_quote=other['excerpt']))
                     groups.append(dict(members=[item['id'] for item in selected], evidence='动作延续', links=links))
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'numbered':

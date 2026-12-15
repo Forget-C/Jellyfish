@@ -115,7 +115,4 @@ def _combine(row, context, review, keep, extra, reference, body):
     else:
         candidates = [item.candidate for item in review.items if not item.adopted and item.scene_id == extra.scene_id]
         record_adoption(context, extra.task_id, candidates, {removed})
-    sources = context.merged_sources.setdefault(primary, [])
-    for excerpt in (extra.candidate.excerpt, *context.merged_sources.pop(removed, [])):
-        if excerpt and excerpt not in sources:
-            sources.append(excerpt)
+    context.merge_evidence(primary, keep.candidate.name, removed, extra.candidate.name, extra.candidate.excerpt)
