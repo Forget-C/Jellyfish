@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { TemporaryInputs } from './TemporaryInputs';
+import type { TemporaryInputs_Input } from './TemporaryInputs_Input';
 export type TemporarySave = {
     revision: number;
-    inputs: TemporaryInputs;
+    inputs: TemporaryInputs_Input;
 };

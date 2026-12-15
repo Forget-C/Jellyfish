@@ -45,7 +45,7 @@ async def answer_storyboard(db, session_id, turn_id, command):
     scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
         task.input_snapshot['chapter_id'], task.target_id, lock=True)
     current_scene = await storyboard_source_matches(db, task, scene, chapter)
-    cursor = await TaskService(db).answer_storyboard_question(task.id, command, current_scene=current_scene)
+    cursor, _ = await TaskService(db).answer_storyboard_question(task.id, command, current_scene=current_scene)
     return task.id, cursor
 
 
@@ -150,7 +150,7 @@ async def _handle_failed_feedback(db, task, scope, command, card, result):
 async def _handle_pending_feedback(db, task, command, result):
     service = TaskService(db)
     if result is None or result.intent == 'revise':
-        cursor = await service.answer_storyboard_question(task.id, command, current_scene=True)
+        cursor, _ = await service.answer_storyboard_question(task.id, command, current_scene=True)
         return task.id, cursor
     next_card = await _expanded_card(db, task, result.change) if result.intent == 'expand' and result.change else None
     reply = result.reply if result.intent != 'expand' else (

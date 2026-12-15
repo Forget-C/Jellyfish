@@ -1,6 +1,6 @@
 import { Alert, Button, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type DraftRead, type TemporaryInputs } from '../../../../../services/generated'
+import { StudioChaptersService, type DraftRead, type TemporaryInputs_Input as TemporaryInputs } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
