@@ -409,6 +409,128 @@ async def test_storyboard_first_delivery(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_late_organization_rechecks_each_member(monkeypatch):
+    """乱序完成后重试整理，保留手改，失败场补提时复用其余成员的归属。"""
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    import json
+    from threading import Event
+    from app import task_worker
+
+
+    release_first, release_group = Event(), Event()
+    calls = []
+    parts = ['林甲是林渡，左眉有疤。', '林乙是林渡，左眉有疤。', '林丙是林渡，左眉有疤。', '林丁见林乙林丙，左眉有疤。']
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'organization-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            args = json.loads(messages[1].content)
+            if members := args.get('organization_members'):
+                calls.append(members)
+                if len(calls) == 1:
+                    raise RuntimeError('整理失败')
+                assert release_group.wait(15)
+                result = {'groups': [{'members': [item['id'] for item in members if item['name'] != '林甲' or len(calls) == 2],
+                                      'formal_name': '林渡', 'evidence': '左眉有疤', 'description': '左眉有疤'}]}
+            else:
+                text = args['script_text']
+                if text == parts[0]:
+                    assert release_first.wait(15)
+                if text == parts[-1] and not calls:
+                    raise RuntimeError('第四场失败')
+                result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text,
+                                       'description': '左眉有疤，' + text[:2]}]}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result)))])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = ''.join(parts)
+            edges = [len(''.join(parts[:i])) for i in range(5)]
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '小雨',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': edges[i], 'end': edges[i + 1]}}
+                               for i, key in enumerate('abcd')]}
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+
+            client.headers['X-Storyboard-Window'] = str(uuid4())
+            (await client.post(path + '/editor', params=query, json={'action': 'open'})).raise_for_status()
+
+            async def read(suffix=''):
+                return (await client.get(path + suffix, params=query)).raise_for_status().json()['data']
+
+            async def until(done):
+                for _ in range(100):
+                    await worker.tick()
+                    state = await read()
+                    if done(state):
+                        return state
+                    await asyncio.sleep(.05)
+                pytest.fail(str((state['object_task_statuses'], state['organization_tasks'], len(calls))))
+
+            async def batch(targets):
+                body = {'revision': (await read())['revision'], 'request_id': str(uuid4()), 'targets': targets}
+                for _ in range(2):
+                    (await client.post(path + '/object-batch', params=query, json=body)).raise_for_status()
+
+            await batch(dict.fromkeys('abcd'))
+            early = await until(lambda r: r['object_task_statuses']['b'] == 'succeeded')
+            assert early['object_task_statuses']['a'] != 'succeeded' and not calls
+            release_first.set()
+            failed = await until(lambda r: 'failed' in r['organization_tasks'].values())
+            task, = failed['organization_tasks']
+            retry = path + '/object-organization/' + task + '/retry'
+            for response in await asyncio.gather(*(client.post(retry, params=query, json={}) for _ in range(2))):
+                response.raise_for_status()
+            pending = await until(lambda _: len(calls) == 2)
+            edited = next(item for item in calls[-1] if item['name'] == '林甲')
+            (await client.put(path + '/candidate-edits', params=query, json={
+                'revision': pending['revision'], 'changes': {'a': {'task_id': pending['object_task_ids']['a'],
+                    'items': {edited['id']: {'description': '人工保留'}}}}})).raise_for_status()
+            release_group.set()
+            grouped = await until(lambda r: not r['organization_tasks'])
+            rows = {item['scene_id']: item for item in (await read('/cross-scene-objects'))['items']}
+            assert rows['a']['candidate']['description'] == '人工保留'
+            story = rows['b']['story_id'] or rows['b']['candidate']['id']
+            assert story == rows['c']['story_id'] and story != rows['a']['story_id']
+            assert grouped['appearances'][story]['default']['description'] == '左眉有疤'
+            await batch({'d': failed['object_task_ids']['d']})
+            final = await until(lambda r: not r['organization_tasks'] and r['object_task_statuses']['d'] == 'succeeded')
+            assert len(calls) == 3
+            assert final['appearances'] == grouped['appearances']
+            assert final['story_names'] == grouped['story_names']
+            rows = {item['scene_id']: item for item in (await read('/cross-scene-objects'))['items']}
+            assert rows['a']['candidate']['description'] == '人工保留'
+            assert {rows[k]['story_id'] or rows[k]['candidate']['id'] for k in 'bcd'} == {story}
+    finally:
+        release_first.set()
+        release_group.set()
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch, image_storage):
     """候选暂存不提前采用，过期窗口、修订或批次均不能覆盖已确认内容。"""
     from langchain_core.language_models.chat_models import BaseChatModel
