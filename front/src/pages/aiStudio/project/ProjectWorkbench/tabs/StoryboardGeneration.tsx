@@ -24,7 +24,7 @@ import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Too
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
-import { SceneEvidence, SceneHistory, useSceneProgress } from './StoryboardProgress'
+import { SceneEvidence, SceneHistory, SceneRecord, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -618,7 +618,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
     {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
     {organizing && <>
-      <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>
+      <small role="status"><LoadingOutlined /> {uiText("核对对象身份")}</small>
       <Button size="small" disabled={busy || browsing || (cancelState?.task === organizing && cancelState.requested)}
         onClick={() => void cancelExtraction(organizing)}>{uiText("取消整理")}</Button>
     </>}
@@ -964,6 +964,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </section>})}
       {progress && <>
         {run && <section key={run.task_id} id={"storyboard-run-" + run.scene_id} tabIndex={-1}>
+          <SceneRecord run={run} status={current.status} deliverable={!!ready && completed === selected.length} />
           {['running', 'queued'].includes(run.status) &&
             <Button disabled={busy || run.cancel_requested} onClick={() => stop(run.task_id)}>
               {run.cancel_requested ? uiText("取消中") : uiText("取消任务")}
@@ -976,7 +977,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   ...location, requestBody: { revision: draft.revision, task_id: run.task_id, action: 'restore' },
                 }))}>{uiText("沿用原候选")}</Button>}
             </>} />}
-          {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
               onRetry={() => generate(run.scene_id, run.task_id)} />}

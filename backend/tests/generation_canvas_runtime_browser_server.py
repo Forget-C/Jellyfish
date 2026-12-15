@@ -610,6 +610,9 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'shots': [
                 {'id': 'door', 'excerpt': SCRIPT, 'estimated_seconds': 15}]}))
         if 'organization_inputs' in args and control.get('group_production'):
+            deadline = monotonic() + 30
+            while control.get('hold_production') and monotonic() < deadline:
+                sleep(.03)
             return SimpleNamespace(content=json.dumps({'shots': control['group_production']}, ensure_ascii=False))
         if args.get('organization_inputs', [{}])[0].get('excerpt') == SCRIPT:
             state = {'position': '门边', 'facing': '门', 'held_objects': '无', 'motion': '手搭在门把上', 'sound': '室内底噪'}
@@ -1039,7 +1042,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

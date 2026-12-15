@@ -38,7 +38,7 @@ try {
   await page.reload()
   await extracting.waitFor()
   await send(control, { hold_reference_update: false })
-  const organizing = page.getByText('正在整理对象', { exact: true })
+  const organizing = page.getByText('核对对象身份', { exact: true })
   await organizing.waitFor()
   assert.equal(await extracting.count(), 0)
   await page.reload()

@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-production-timing-', port: 5855, apiPort: 9855,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4' },
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4' },
 })
 try {
   const page = await device()
@@ -40,11 +40,23 @@ try {
     await press('生成分镜（1 场）')
     return path + query
   }
+  await send(controls, { hold_production: true, storyboard_review_release: 0 })
   const endpoint = await generate()
+  await page.getByText('规划制作片段', { exact: true }).first().waitFor({ timeout: 8000 })
+  const record = page.getByRole('region', { name: '本场处理记录' })
+  assert.equal(await record.isVisible(), false)
+  await page.getByText('处理记录', { exact: true }).click({ timeout: 4000 })
+  await record.getByText('规划制作片段', { exact: true }).waitFor()
+  await send(controls, { hold_production: false })
+  await record.getByText('最终检查', { exact: true }).waitFor({ timeout: 8000 })
+  await send(controls, { storyboard_review_release: 100 })
   await page.getByText('1 镜 · 预计 13 秒 · 2 个制作片段', { exact: true }).waitFor().catch(async error => {
     console.log(await page.locator('body').innerText())
     throw error
   })
+  await record.getByText('已生成 1 镜 · 2 个制作片段', { exact: true }).waitFor({ timeout: 3000 })
+  await record.getByText('核对镜头后可创建画布', { exact: true }).waitFor()
+  assert.doesNotMatch(await record.innerText(), /assembling_storyboard|%/)
   const result = await send(endpoint)
   assert.deepEqual(result.runs[0].shot_timings, [{ estimated_seconds: 13, segment_seconds: [7, 6] }])
   await press('创建画布')
