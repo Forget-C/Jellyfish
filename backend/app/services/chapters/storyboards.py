@@ -16,7 +16,7 @@ from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
-from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs
+from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs, note_basis
 from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -360,6 +360,30 @@ def _division_contexts(row, scenes, previous, choices):
     return contexts
 
 
+def _restore_notes(row, retained, notes):
+    """保留核对前的人工范围信息，丢失排除决定时暂停采用，不能自动扩大范围。"""
+    titles = {scene['id']: scene['title'] for scene in row.scenes}
+    sources = {item['id']: item['span'] for item in row.source_notes or []}
+    kept = {item['id'] for item in notes if sources.get(item['id']) == item['span']}
+    restored = []
+    for original in row.shooting_notes:
+        note = DraftShootingNote.model_validate(original)
+        if not set(note.source_note_ids) <= kept:
+            note.source_note_ids = [key for key in note.source_note_ids if key in kept]
+            note.explicit = False
+            note.choice = 'review'
+        if note.scene_ids and not set(note.scene_ids) <= retained:
+            note.removed_scenes.extend(titles[key] for key in note.scene_ids if key not in retained and key in titles)
+            note.scene_ids = [key for key in note.scene_ids if key in retained] or None
+            note.choice = 'review'
+        if not set(note.excluded) <= retained:
+            note.removed_exclusions.extend(titles[key] for key in note.excluded if key not in retained and key in titles)
+            note.excluded = [key for key in note.excluded if key in retained]
+            note.choice = 'review'
+        restored.append(note.model_dump(mode='json'))
+    row.shooting_notes = restored
+
+
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                         edit: DivisionEdit, *, analyzing: bool = False) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
@@ -469,19 +493,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         await load_object_statuses(db, project_id, before)
         confirm_loss(before, lost, edit.discard_candidate_scenes)
         row.candidate_edits = {key: batch for key, batch in row.candidate_edits.items() if key in retained}
-    if row.shooting_notes:
-        row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
-                              for note in row.shooting_notes]
-        previous_sources = {item['id']: item['span'] for item in row.source_notes or []}
-        retained_sources = {item['id'] for item in notes if previous_sources.get(item['id']) == item['span']}
-        for note in row.shooting_notes:
-            if not set(note.get('source_note_ids', [])) <= retained_sources:
-                note['source_note_ids'] = [key for key in note['source_note_ids'] if key in retained_sources]
-                note['explicit'] = False
-                note['choice'] = 'review'
-            if note.get('scene_ids') and not set(note['scene_ids']) <= retained:
-                note['choice'] = 'review'
-                note['scene_ids'] = [key for key in note['scene_ids'] if key in retained] or None
+    prior_notes = [DraftShootingNote.model_validate(item) for item in row.shooting_notes or []]
+    if prior_notes:
+        _restore_notes(row, retained, notes)
     contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())
     if stage == 'configure' and not analyzing and row.initial_video_model is None:
         # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
@@ -500,6 +514,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                         old[item.predecessor_id].selected != (item.predecessor_id in chosen))}
         row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
         affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
+        restored = [DraftShootingNote.model_validate(item) for item in row.shooting_notes or []]
+        affected.update(scene.id for scene in scenes if scene.id in retained
+                        and note_basis(prior_notes, scene) != note_basis(restored, scene))
         invalidate_runs(row, scenes, affected)
         suspended = missing_continuity(content)
         row.waiting_authorizations = {key: value for key, value in row.waiting_by_scene.items() if key not in suspended}

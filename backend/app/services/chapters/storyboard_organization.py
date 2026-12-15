@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.models.task import Task
 from app.models.directing import StoryboardDraft
+from app.services.chapters import storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.explanations import object_notes, scene_explanations, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
@@ -243,6 +244,7 @@ async def deliver(db, task, original, groups, result, context):
         return
     initial = positions.copy()
     targets = task.input_snapshot.get('manual_targets')
+    snapshot = storyboard_undo.capture(row) if targets else None
     outside = {value[0] for key, value in initial.items() if targets and key not in targets}
     duplicates = {}
     suggestions = {}
@@ -295,6 +297,8 @@ async def deliver(db, task, original, groups, result, context):
                     continue
                 key = planned[item['id']][2]
                 local = item['description'].replace(shared, '', 1).strip(' ，,。；;') if shared else item['description']
+                if targets and initial[item['id']] == positions[item['id']] and local == item['description']:
+                    continue
                 assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
     if initial.keys() != positions.keys():
         row.contexts = {scene: value.model_dump(mode='json') for scene, value in dict(draft.contexts).items()}
@@ -303,6 +307,8 @@ async def deliver(db, task, original, groups, result, context):
         row.appearances = appearances
         row.revision += 1
 
+    if targets:
+        storyboard_undo.remember(row, snapshot, task.id, assignments)
     entries = []
     omitted = set(result.get('omitted', []))
     for key, item in original.items():

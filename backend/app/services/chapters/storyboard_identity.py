@@ -122,7 +122,15 @@ class OrganizationReport(Contract):
     entries: list[OrganizationEntry]
 
 
+class OrganizationUndo(Contract):
+    id: str
+    count: int
+    skipped: int
+    scenes: list[str]
+
+
 class CrossSceneOverview(Contract):
+    undo: OrganizationUndo | None = None
     report: OrganizationReport | None = None
     revision: int
     items: list[CrossSceneItem]

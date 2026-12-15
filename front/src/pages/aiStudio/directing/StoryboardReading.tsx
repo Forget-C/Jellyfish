@@ -283,10 +283,13 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
           const current = editing && value ? value : note
           const exclusions = current.excluded ?? []
           const excluded = exclusions.includes(scene.id)
-          const applies = draft.scenes.filter(item => intersects(current, item) && !exclusions.includes(item.id))
+          const unassigned = !!current.removed_scenes?.length && !current.scene_ids && !current.scope
+          const applies = unassigned ? [] : draft.scenes.filter(item => intersects(current, item) && !exclusions.includes(item.id))
           return <article key={note.id} data-excluded={!!excluded}>
-            <small>{uiText(current.explicit ? "原文明示" : current.source === 'check' ? "AI 建议" : "用户填写")} · {uiText(current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
+            <small>{uiText(current.explicit ? "原文明示" : current.source === 'check' ? "AI 建议" : "用户填写")} · {uiText(unassigned ? "解释范围需核对" : current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
               : current.choice === 'skip' ? "已忽略" : current.choice === 'review' ? "待核对" : "采用解释")}</small>
+            {!!current.removed_scenes?.length && <small>{uiText("原指定场次")} · {current.removed_scenes.join('、')}</small>}
+            {!!current.removed_exclusions?.length && <small>{uiText("原排除场次")} · {current.removed_exclusions.join('、')}</small>}
             {excluded && <small>{uiText("本场已排除")}</small>}
             {!editing && <p>{note.text}</p>}
             {current.scope && <button type="button" aria-label={uiText("定位原文") + ' · ' + note.text}
@@ -319,9 +322,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
                   <Button disabled={disabled} onClick={event => choose(event.currentTarget)}>{uiText("调整范围")}</Button>
                   {!value.scene_ids && <Button disabled={disabled || selecting}
                     onClick={() => update({ scope: null, scene_ids: [scene.id] })}>{uiText("指定场次")}</Button>}
-                  {(value.scope || value.scene_ids) && <Button disabled={disabled || selecting} onClick={() => update({ scope: null, scene_ids: null })}>{uiText("适用全章")}</Button>}
+                  {(unassigned || value.scope || value.scene_ids) && <Button disabled={disabled || selecting} onClick={() => update({ scope: null, scene_ids: null, removed_scenes: [] })}>{uiText("适用全章")}</Button>}
                   {(['adopt', 'delegate', 'skip'] as const).map(choice =>
-                    <Button key={choice} aria-label={choice === 'skip' ? uiText("忽略") : undefined} disabled={disabled} aria-pressed={value.choice === choice}
+                    <Button key={choice} aria-label={choice === 'skip' ? uiText("忽略") : undefined} disabled={disabled || (unassigned && choice !== 'skip')} aria-pressed={value.choice === choice}
                       type={value.choice === choice ? 'primary' : 'default'} onClick={() => update({ choice })}>
                       {{ adopt: uiText("采用解释"), delegate: uiText("交由生成设计"), skip: uiText("忽略") }[choice]}
                     </Button>)}

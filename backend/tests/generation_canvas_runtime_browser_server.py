@@ -247,6 +247,10 @@ class ControlledModel:
                 {'text': '终端不动', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'explicit'},
                 {'text': '仰拍工位', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'suggestion'},
             ]}, ensure_ascii=False))
+        if args.get('script_text') == '甲组。开机。乙组。关机。甲组。待机。' and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': title, 'excerpt': text, 'purpose': '工位操作'} for title, text in [
+                    ('开机', '甲组。开机。'), ('关机', '乙组。关机。'), ('待机', '甲组。待机。')]]}))
         if args.get('script_text', '').startswith('甲组。开机。乙组。关机。') and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({
                 'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作，前后场为同一台终端'}

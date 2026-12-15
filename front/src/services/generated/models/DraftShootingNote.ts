@@ -16,6 +16,8 @@ export type DraftShootingNote = {
     choice?: 'adopt' | 'delegate' | 'skip' | 'review';
     source?: 'user' | 'check';
     scene_ids?: (Array<string> | null);
+    removed_scenes?: Array<string>;
+    removed_exclusions?: Array<string>;
     excluded?: Array<string>;
     /**
      * 本版原文的说明出处，独立于解释适用范围。

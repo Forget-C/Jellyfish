@@ -14,7 +14,7 @@ from app.dependencies import get_db
 from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import storyboard_duplicates
+from app.services.chapters import storyboard_duplicates, storyboard_undo
 from app.services.chapters.explanations import validate_explanations, lock_explanation_update
 from app.services.common import (
     create_and_refresh,
@@ -453,6 +453,15 @@ async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id:
     """提取当前场次的对象候选。"""
     return success_response(await storyboard_generation.extract_objects(
         db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/undo-organization', operation_id='undo_storyboard_organization')
+async def undo_storyboard_organization(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_undo.UndoOrganization, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """仅恢复最近一次实际改变当前草稿的手动整理。 """
+    row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
+    await storyboard_undo.restore(db, project_id, row, body)
+    return success_response(await storyboard_generation.progress(db, row, project_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/resolve-duplicate', operation_id='resolve_storyboard_duplicate')
