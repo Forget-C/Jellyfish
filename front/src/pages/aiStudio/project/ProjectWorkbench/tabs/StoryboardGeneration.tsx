@@ -241,7 +241,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (progress || cross || !configured) return
     try { localStorage.setItem(sceneKey, configured.id) } catch { /* 不影响切场。 */ }
   }, [progress, cross, configured?.id, sceneKey])
-  const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
+  const { current, blocker, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
   const basis = run ?? (current && draft.comparison_evidence?.[current.scene.id])
   const affected = new Set(run ? [run.scene_id] : [])
@@ -839,6 +839,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 <h4>{uiText("场次承接")}</h4>
                 {continuityScene === scene && <p role="status">{uiText("切换前请确认承接说明。")}</p>}
                 {continuityEditor(scene, previous)}
+                {blocker && <Button style={{ maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' }} onClick={() => onScene(blocker.scene.id)}>
+                  {uiText("前往「{{scene}}」处理{{status}}", { scene: blocker.scene.title, status: blocker.status })}
+                </Button>}
               </section>}
             </div>}
             {progress && <>
@@ -1004,7 +1007,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   decisions: { ...choices, [card.id]: { action, opinion } },
                 } },
               })
-              return <div key={card.id} style={{ overflowWrap: 'anywhere' }}>
+              return <div key={card.id} id={"storyboard-question-" + card.id} tabIndex={-1} style={{ overflowWrap: 'anywhere' }}>
                 <h4>{card.question}</h4>
                 <p>{uiText("影响范围")} · {card.impact}</p>
                 <p>{uiText("判断依据")} · {card.evidence}</p>
@@ -1024,7 +1027,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 requestBody: { ...reply(run.question!), independent: run.question!.independent!.map(reply) },
               }))}>{uiText("提交全部答复")}</Button>
           </section>}
-          {run.question && deferred !== run.question.id && !run.question.independent?.length && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
+          {run.question && deferred !== run.question.id && !run.question.independent?.length && <section id={"storyboard-question-" + run.question.id} tabIndex={-1} aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
             <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
             <h4>{run.question.question}</h4>
             <p>{uiText("影响范围")} · {run.question.impact}</p>

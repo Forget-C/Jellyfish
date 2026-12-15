@@ -39,7 +39,7 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
     if (objectScene && !question && (!scene || scene === objectScene) && (!context || context === objectScene)) {
       return { step: 'configure', context: objectScene }
     }
-    const run = draft.runs?.find(item => (!task || item.task_id === task) && (!question || item.question?.id === question)
+    const run = draft.runs?.find(item => (!task || item.task_id === task) && (!question || item.question?.id === question || item.question?.independent?.some(card => card.id === question))
       && (!scene || scene === item.scene_id))
     if (!context && run) return { step: 'progress', scene: run.scene_id }
     if (task && !context && !question) {
@@ -72,6 +72,7 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
   const scene = view?.scene
   const context = view?.context
   const cross = view?.cross
+  const question = params.get('question')
   const wasDetail = useRef(false)
   const persisted = !!draft?.revision
   useLayoutEffect(() => {
@@ -87,9 +88,12 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     }
     const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
     if (!panel) return
-    const scrollKey = JSON.stringify([key, step, context, cross])
-    const target = scene && (document.getElementById('storyboard-run-' + scene) ?? document.getElementById('storyboard-scene-' + scene))
-    if (target && !wasDetail.current) {
+    const taskId = draft?.runs?.find(run => run.scene_id === scene)?.task_id
+    const scrollKey = JSON.stringify([key, step, context, cross, scene, taskId])
+    const reopen = step === 'progress' && !params.has('scene') && !params.has('task') && !question
+    const target = question ? document.getElementById('storyboard-question-' + question)
+      : scene && (document.getElementById('storyboard-run-' + scene) ?? document.getElementById('storyboard-scene-' + scene))
+    if (target && !wasDetail.current && !reopen) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'nearest' })
     } else {
@@ -100,7 +104,7 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     }
     panel.addEventListener('scroll', remember)
     return () => panel.removeEventListener('scroll', remember)
-  }, [key, step, context, scene, cross])
+  }, [key, step, context, scene, cross, question])
   useLayoutEffect(() => {
     // 从详情返回时保留原阅读位置；主动换场时才滚动到选中项。
     const returning = wasDetail.current

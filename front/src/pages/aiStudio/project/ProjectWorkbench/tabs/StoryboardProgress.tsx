@@ -33,7 +33,7 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
     const waiting = !run && scene.predecessor_id && !scene.continuity_text
     const issue = draft.video_model_issues?.[scene.id]
     const missing = issue === 'missing'
-    const done = !missing && run?.status === 'succeeded' && !review && !expired && !stale
+    const done = !missing && !run?.question && run?.status === 'succeeded' && !review && !expired && !stale
     const status = missing ? uiText("模型已删除") : run?.cancel_requested ? uiText("取消中") : expired ? uiText("参考已失效")
       : stale && draft.blocked_scenes?.[scene.id] && scene.predecessor_id ? uiText("待核对承接") : stale ? uiText("需重新生成")
       : run?.question ? uiText("待答复") : run?.review_status === 'blocked' ? uiText("待修正") : review ? uiText("待核对")
@@ -42,16 +42,23 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
             : run ? uiText(runningStages[run.stage ?? ''] ?? "生成中") : draft.blocked_scenes?.[scene.id] ? uiText("配置受阻")
             : draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status !== 'passed'
               ? uiText("已授权等待") : waiting ? uiText("待承接") : uiText("待生成")
-    const todo = !!(missing || expired || run?.question || review || failed ||
+    const todo = !!(missing || expired || stale || run?.question || review || failed ||
       (waiting && draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status === 'passed'))
     const count = run?.shots?.length || run?.history.failure?.shot_count
     const shots = count ? uiText("{{count}} 镜", { count }) : '—'
     return { scene, number: draft.scenes.indexOf(scene) + 1, run, status, shots, done, todo, failed, issue }
   })
+  const byScene = new Map(rows.map(row => [row.scene.id, row]))
+  const current = byScene.get(sceneId ?? '') ?? rows[0]
+  let source = current
+  while (source && !source.run && source.scene.predecessor_id && !source.scene.continuity_text) {
+    const prior = byScene.get(source.scene.predecessor_id)
+    if (!prior || prior.number >= source.number || prior.done) break
+    source = prior
+  }
   const todos = rows.filter(row => row.todo)
-  const current = rows.find(row => row.scene.id === sceneId)
-    ?? rows[0]
-  const nextTodo = todos[(todos.indexOf(current) + 1) % todos.length]
+  const blocker = source && source !== current && (source.todo || draft.blocked_scenes?.[source.scene.id]) ? source : undefined
+  const nextTodo = todos.find(row => row.number > current.number) ?? todos[0]
   const completed = rows.filter(row => row.done).length
   const summary = <>
     <span role="status">{uiText("已完成")} <strong>{completed}/{rows.length}</strong></span>
@@ -68,7 +75,7 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
     <Select className="storyboard-scene-picker" aria-label={uiText("查看场次")} value={current?.scene.id}
       onChange={choose} options={rows.map(row => ({ value: row.scene.id, label: [row.number, row.status, row.shots, row.scene.title].join(' · ') }))} />
   </nav>
-  return { current, summary, navigation, completed, nextTodo, todoCount: todos.length }
+  return { current, blocker, summary, navigation, completed, nextTodo, todoCount: todos.length }
 }
 
 type Locate = (id: string, label: string) => React.ReactNode
