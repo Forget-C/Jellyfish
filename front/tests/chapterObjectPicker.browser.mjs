@@ -64,6 +64,7 @@ try {
   await checks.nth(8).waitFor()
   assert.equal(await scroll(), top)
   await checks.nth(8).press('Escape')
+  await picker.waitFor({ state: 'hidden', timeout: 3500 })
   await switcher.and(page.locator(':focus')).waitFor({ timeout: 3500 })
   await globalButton('确认（7）').waitFor()
   await switcher.tap()

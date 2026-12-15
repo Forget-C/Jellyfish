@@ -1135,10 +1135,12 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         })}
       </nav>
   return <>
-    {mobile && <div style={{ display: 'contents' }} onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
+    {mobile && <div style={{ display: 'contents' }} onKeyDownCapture={event => {
+      if (switching && !showFilters && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
         event.stopPropagation()
         setSwitching(false)
+        // 展开动画被打断时也要回焦。
+        requestAnimationFrame(() => switchButton.current?.focus({ preventScroll: true }))
       }
     }}>
       <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
