@@ -92,7 +92,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [replaced, setReplaced] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const candidates = useCandidateEdits(projectId, chapterId, draft)
   const text = useCandidateText(candidates.save, data => { onUpdate(data); setStaging('saved') }, blocked || saving || awaitingTakeover, setError)
   const discardText = text.discard
   const [refresh, retry] = useState(0)

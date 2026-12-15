@@ -1,8 +1,8 @@
-import { candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
+import { candidateConfirmation, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
-import { StoryboardObjectCards } from './StoryboardObjectCards'
+import { StoryboardObjectCards, type SceneBatch } from './StoryboardObjectCards'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Checkbox, Modal, Space } from 'antd'
+import { Alert, Button, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
@@ -13,13 +13,15 @@ import { useUiText } from '../../../uiText'
 
 type Props = { focusId?: string; onCross: (id: string) => void; onDirty: (value: boolean) => void; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
 
-/** 仅核对本场对象，保存候选编辑与确认采用分别处理。 */
+/** 仅核对本场对象，候选编辑独立于临时批量确认。 */
 export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
   const [error, setError] = useState('')
-  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const candidates = useCandidateEdits(projectId, chapterId, draft)
+  const [batch, setBatch] = useState<SceneBatch>()
+  useEffect(() => { if (readOnly) setBatch(undefined) }, [readOnly])
   const [saving, setSaving] = useState(false)
   const [references, setReferences] = useState<ObjectOptions>()
   const [loading, setLoading] = useState(false)
@@ -76,10 +78,10 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
           if (!active) return
           const items = result.data?.items.filter(item => item.scene_id === scene.id && !item.adopted && item.task_id === data.candidate_task_id) || []
           if (items.length !== data.candidates.length) throw new Error(uiText("请刷新并核对最新对象候选"))
-          const safe = items.filter(item => !item.reason_code && item.story_id && !initial?.objects?.some(obj => obj.id === item.candidate.id))
+          const safe = items.filter(item => !initial?.objects?.some(obj => obj.id === item.candidate.id))
           setReview(items)
-          setStoryIds(Object.fromEntries(safe.flatMap(item => item.story_id === item.candidate.id ? [] : [[item.candidate.id, item.story_id!]])))
-          setChoices(Object.fromEntries(safe.filter(item => item.selected !== false).map(item => [item.candidate.id, item.asset_id ?? null])))
+          setStoryIds(Object.fromEntries(safe.flatMap(item => !item.story_id || item.story_id === item.candidate.id ? [] : [[item.candidate.id, item.story_id!]])))
+          setChoices(Object.fromEntries(safe.map(item => [item.candidate.id, item.asset_id ?? null])))
         }
         setReferences(data)
         if (running) timer = setTimeout(poll, 1000)
@@ -153,7 +155,8 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     content: uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
     onOk: () => save(id),
   })
-  const save = async (removeId?: string, continuing = false) => {
+  const save = async (removeId?: string, continuing = false, selected?: CrossSceneItem[]) => {
+    if (readOnly || saving || (!removeId && action === 'adopt' && !selected?.length)) return false
     setSaving(true)
     setError('')
     const expectedImages = Object.fromEntries(Object.entries(choices).flatMap(([id, asset]) => {
@@ -162,7 +165,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     }))
     try {
       const affected = draft.scenes.filter(item => {
-        if (removeId) return item.id === scene.id
+        if (removeId || selected) return item.id === scene.id
         if (item.id !== scene.id) return false
         const old = initial?.objects || []
         if (action === 'saved' || action === 'discard') return false
@@ -177,7 +180,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
       })
       if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return false }
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
-        requestBody: removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
+        requestBody: selected ? candidateConfirmation(draft, selected) : removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
           : { revision: draft.revision, scene_id: scene.id, scope: 'references',
           object_action: action, object_task: references?.candidate_task_id, choices, expected_images: expectedImages,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
@@ -232,14 +235,14 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     save: readOnly ? undefined : () => changes.length ? stage() : save(undefined, true),
   })
   const extractionLabel = extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")
-  const saveLabel = accepting ? uiText("确认采用") : uiText("保存对象参考")
+  const saveLabel = uiText("保存对象参考")
   return <WorkspaceScrollPanel>
     <section aria-label={uiText("管理本场对象")}>
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
         <strong>{scene.title} · {uiText("对象参考")}</strong>
-        <Button type="primary" disabled={readOnly || !action || (action === 'adopt' && !Object.keys(choices).length) || loading || (action === 'saved' && expired)}
-          aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>
+        {!batch && action !== 'adopt' && <Button type="primary" disabled={readOnly || !action || loading || (action === 'saved' && expired)}
+          aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>}
       </Space>
       {error && <Alert type="error" message={error} />}
       {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
@@ -249,34 +252,34 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
         {references?.status === 'succeeded' && !pending && !initial?.objects?.length && references.candidate_task_id &&
           <p>{uiText("未识别到对象，可直接生成分镜")}</p>}
         {references?.error && <Alert type="error" message={references.error} />}
-        {initial?.objects?.map(item => <p key={item.id}>{uiText("已采用")} · {item.name} · {item.excerpt}
+        {initial?.objects?.map(item => <p key={item.id}>{uiText("已确认")} · {item.name} · {item.excerpt}
           <Button type="link" danger aria-label={uiText("移除对象 · {{name}}", { name: item.name })}
-            disabled={readOnly || saving || dirty}
+            disabled={!!batch || readOnly || saving || dirty}
             onClick={() => remove(item.id, item.name)}>{uiText("移除对象")}</Button>
         </p>)}
         <Space wrap>
-          <Button aria-label={extractionLabel} loading={loading} disabled={dirty || extracting || !references} onClick={() => void extract()}>
+          <Button aria-label={extractionLabel} loading={loading} disabled={!!batch || dirty || extracting || !references} onClick={() => void extract()}>
             {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
-          {!!initial?.objects?.length && <Button ref={repair} disabled={dirty || !references} onClick={editSaved}>
-            {expired ? uiText("更新参考图") : uiText("改选已采用参考")}
+          {!!initial?.objects?.length && <Button ref={repair} disabled={!!batch || dirty || !references} onClick={editSaved}>
+            {expired ? uiText("更新参考图") : uiText("改选已确认参考")}
           </Button>}
-          {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={dirty || expired}
+          {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={!!batch || dirty || expired}
             onClick={() => { setEditingSaved(false); setAction('saved') }}>{uiText("沿用已保存参考")}</Button>}
-          <Button type={action === 'skip' ? 'primary' : 'default'} disabled={dirty} onClick={skip}>{uiText("跳过对象参考")}</Button>
+          <Button type={action === 'skip' ? 'primary' : 'default'} disabled={!!batch || dirty} onClick={skip}>{uiText("跳过对象参考")}</Button>
         </Space>
         {extracting && !editingSaved && !!references?.candidates?.length && <>
           <p>{uiText("正在重新提取，上一批候选暂时只读")}</p>
-          {references.candidates.map(item => <p key={item.id}><Checkbox disabled>{item.name}</Checkbox> · {item.description}</p>)}
+          {references.candidates.map(item => <p key={item.id}>{item.name} · {item.description}</p>)}
         </>}
         {references && (editingSaved || (!extracting && pending)) && <>
           {pending && !editingSaved && (!!initial?.objects?.length || draft.runs?.some(run => run.scene_id === scene.id)) &&
-            <Alert type="warning" message={uiText("只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
+            <Alert type="warning" message={uiText("只确认所选对象，其余候选保留。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
-            {uiText("待采用对象")}
+            {uiText("待确认对象")}
             {!!changes.length && !!error && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("重试暂存")}</Button>}
-            <Button disabled={dirty} onClick={discard}>
+            <Button disabled={!!batch || dirty} onClick={discard}>
               {uiText("放弃候选")}
             </Button>
           </Space>}
@@ -285,9 +288,10 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
             review={editingSaved ? undefined : review} adopted={editingSaved ? undefined : initial?.objects}
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
-            onChoices={(value, edit) => {
-              if (!edit && !editingSaved) candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)
-              if (edit && !editingSaved) void stage(candidateChoices(review, storyIds, value, references.assets ?? []))
+            batch={batch} setBatch={setBatch} disabled={saving || readOnly || (!editingSaved && dirty)}
+            confirm={rows => save(undefined, false, rows)}
+            onChoices={value => {
+              if (!editingSaved) void stage(candidateChoices(review, storyIds, value, references.assets ?? []))
               setChoices(value)
               setAction(editingSaved ? 'refresh' : 'adopt')
             }}

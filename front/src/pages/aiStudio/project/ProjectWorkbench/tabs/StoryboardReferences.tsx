@@ -1,7 +1,7 @@
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Checkbox, Drawer, Grid, Popover, Tabs, Tooltip } from 'antd'
+import { Alert, Button, Drawer, Grid, Popover, Tabs, Tooltip } from 'antd'
 import { EditOutlined, EyeOutlined, FilterOutlined, EnvironmentOutlined, InboxOutlined, LockOutlined, UserOutlined } from '@ant-design/icons'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -11,7 +11,7 @@ import { ResourceImage } from '../../../assets/components/ResourceImage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useCardPageSize } from '../../../../../components/layout/useCardPageSize'
 import { CardListPagination } from '../../../../../components/layout/CardListPagination'
-import { defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize as reviewPageSize, readFilters } from '../../../directing/StoryboardObjectCards'
+import { sceneBatchControls, type SceneBatch, defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize as reviewPageSize, readFilters } from '../../../directing/StoryboardObjectCards'
 
 const statusLabels = {
   image_changed: '参考图失效', updated: '描述有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
@@ -34,6 +34,7 @@ export function ReferencePreview({ item, confirmed }: { item: AdoptedObject; con
 export type ReferenceTarget = {
   item: AdoptedObject
   adding?: boolean
+  previewOnly?: boolean
   saved: boolean
   review?: CrossSceneItem
   trigger: HTMLElement | null
@@ -58,7 +59,7 @@ type Props = {
   tools: (compact: false | 'menu' | 'narrow', candidateTask?: string) => ReactNode
   remove?: (item: AdoptedObject) => void
   skip?: () => void
-  adopt?: (items: CrossSceneItem[]) => void
+  adopt?: (items: CrossSceneItem[], batch?: boolean) => Promise<boolean>
   edit: (target: ReferenceTarget) => void
 }
 
@@ -77,7 +78,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   const pending = draft.object_review_states?.[sceneId] === 'pending'
   const [review, setReview] = useState<CrossSceneItem[]>()
   const [error, setError] = useState('')
-  const edits = useCandidateEdits(projectId, chapterId, draft, setError)
+  const edits = useCandidateEdits(projectId, chapterId, draft)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const location = { projectId, chapterId, draftId: draft.id, sceneId }
@@ -101,14 +102,16 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   const mobile = !Grid.useBreakpoint().md || window.matchMedia('(pointer: coarse)').matches
   const filterTrigger = useRef<HTMLButtonElement>(null)
   const [view, setView] = useState(() => readFilters(browseKey))
+  const [batch, setBatch] = useState<SceneBatch>()
   const [tab, setTab] = useState(() => {
     if (!pending && adopted.length) return 'adopted'
     try { return localStorage.getItem(browseKey + ':tab') === 'adopted' ? 'adopted' : 'pending' } catch { return 'pending' }
   })
   const expired = draft.expired_reference_ids?.includes(sceneId)
   useEffect(() => {
+    if (batch) return
     try { localStorage.setItem(browseKey, JSON.stringify(view)) } catch { /* 禁用存储时仍可筛选。 */ }
-  }, [view, browseKey])
+  }, [view, browseKey, batch])
   useEffect(() => {
     setError('')
     if (!pending && !expired) { setReview(undefined); return }
@@ -151,13 +154,6 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
       setError(apiErrorMessage(cause))
       return false
     } finally { setBusy(false) }
-  }
-  const safe = review?.filter(row => !row.adopted && !row.reason_code && !row.read_only && row.story_id &&
-    !adopted.some(obj => obj.id === row.candidate.id)) ?? []
-  const selected = safe.filter(row => row.selected !== false)
-  const select = (items: CrossSceneItem[], checked: boolean) => {
-    setReview(current => current?.map(item => items.includes(item) ? { ...item, selected: checked } : item))
-    edits.select(items, () => checked)
   }
   const reasons = new Map(review?.filter(row => row.adopted === saved).map(row => [row.candidate.id, row]))
   const { panel, measureGrid, measureCard, pageSize: capacity } = useCardPageSize(editable && !!objects.length)
@@ -202,16 +198,6 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     <ObjectFilters view={view} setView={setView} count={rows.length} showCount showEmpty={false} />
     <Button type="link" disabled={!filterCount} onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>
   </div>
-  const matches = new Set(rows.map(row => row.item.id))
-  const eligible = safe.filter(row => matches.has(row.candidate.id))
-  const hidden = selected.filter(row => !matches.has(row.candidate.id))
-  const marked = selected.length - hidden.length
-  const revealSelection = () => {
-    const id = hidden[0].candidate.id
-    const position = objects.findIndex(item => item.id === id)
-    setView({ ...defaultObjectFilters, page: Math.floor(position / pageSize) + 1 })
-    requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
-  }
   useLayoutEffect(() => {
     if (temporary || !objects.length || (editable && !capacity)) return
     previous.current = { size: pageSize, first: visible[0]?.item.id }
@@ -227,6 +213,13 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     control?.focus()
   }, [adopted, disabled])
   const section = useRef<HTMLElement>(null)
+  const { controls, checkbox, endBatch } = sceneBatchControls({
+    uiText, section, batch, setBatch, view, setView, review, adopted, objects, rows, pageSize,
+    disabled: disabled || extracting, confirm: items => adopt!(items, true),
+  })
+  useEffect(() => {
+    if (batch && (browsing || !pending || extracting)) endBatch()
+  }, [browsing, pending, extracting])
   useLayoutEffect(() => {
     const panel = section.current!
     const measure = () => {
@@ -321,6 +314,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length}</span></Tooltip> },
         { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已确认对象")}><span>{uiText("已确认")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
+        if (batch) endBatch()
         setTab(key)
         setView(defaultObjectFilters)
         try { localStorage.setItem(browseKey + ':tab', key) } catch { /* 本次切换仍然生效。 */ }
@@ -349,7 +343,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         {!!filterCount && rows.length > 0 && <Button type="link"
           onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>}
       </>)}
-      <div className="storyboard-object-actions">{tools(compact, pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}</div>
+      {!batch && <div className="storyboard-object-actions">{tools(compact, pending ? review?.find(row => !row.adopted)?.task_id ?? undefined : undefined)}</div>}
     </div>
     {!objects.length ? skip ? <div className="storyboard-object-empty">
       <span role="status">{uiText(empty)}</span>
@@ -357,19 +351,8 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         <Button type="link" disabled={disabled} onClick={skip}>{uiText("跳过对象参考")}</Button>}
     </div> : uiText(pending && !review ? "待采用对象" : context?.skipped_objects ? "已跳过" : "未指定") : <>
       {!adopt && (filtering || !rows.length) && <ObjectFilters view={view} setView={setView} count={rows.length} />}
-      {adopt && !saved && <div className="storyboard-object-tools">
-        <Checkbox disabled={disabled || extracting || !eligible.length} checked={!!marked && marked === eligible.length}
-          indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
-          {uiText(filterCount ? "全选匹配项" : "全选")}
-        </Checkbox>
-        <span role="status">{uiText("已选 {{count}}", { count: selected.length })}</span>
-        {!!hidden.length && <Button type="link" onClick={revealSelection}>
-          {uiText("筛选外 {{count}}", { count: hidden.length })}
-        </Button>}
-        <Button type="primary" aria-label={uiText("确认采用")} disabled={disabled || extracting || !selected.length}
-          onClick={() => adopt(selected)}>
-          {selected.length ? uiText("确认采用（{{count}}）", { count: selected.length }) : uiText("确认采用")}
-        </Button>
+      {adopt && !saved && !browsing && <div className="storyboard-object-tools">
+        {controls}
       </div>}
       <div ref={panel} className={adopt ? 'storyboard-object-viewport' : undefined}>
         {adopt && <div ref={measureGrid} aria-hidden="true" className="storyboard-reference-grid app-card-list-measure">
@@ -383,10 +366,10 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
           {visible.map(({ item, reason, code, image }, index) => {
             const candidate = reasons.get(item.id)
             const status = saved ? uiText("已确认") : uiText("待确认")
-            const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
+            const open = (trigger: HTMLElement) => edit({ item, saved, trigger, previewOnly: !!batch,
               review: saved ? undefined : candidate })
             return <article key={item.id} aria-current={temporary === item.id || undefined} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
-              if (temporary) return
+              if (temporary || batch) return
               lastCard.current = { sceneId, index, control: event.target.id || 'view-object-' + item.id,
                 top: event.currentTarget.closest('.app-workspace-scroll')?.scrollTop ?? 0 }
               try {
@@ -394,9 +377,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                 localStorage.setItem(browseKey + ':control', lastCard.current.control)
               } catch { /* 仍可继续浏览。 */ }
             }}>
-              {adopt && !saved && candidate && <Checkbox aria-label={uiText("选择{{name}}", { name: item.name })}
-                disabled={disabled || extracting || !safe.includes(candidate)} checked={selected.includes(candidate)}
-                onChange={event => select([candidate], event.target.checked)} />}
+              {!saved && candidate && checkbox(candidate)}
               <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
               <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={!browsing && disabled}
                 aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
@@ -408,9 +389,9 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                 <span className="storyboard-reference-description">{item.description?.trim() || item.excerpt?.trim() || uiText("暂无描述")}</span>
               </button>
               <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="text"
-                aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
+                aria-label={uiText(browsing || batch ? "查看" : "编辑")} icon={browsing || batch ? <EyeOutlined /> : <EditOutlined />}
                 disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
-              {adopt && !browsing && <div className="storyboard-card-assets">
+              {adopt && !browsing && <div className="storyboard-card-assets" style={batch ? { visibility: 'hidden' } : undefined}>
                 {!saved && candidate && !adopted.some(row => row.id === item.id) &&
                   <Button size="small" type="link" aria-label={uiText("确认")}
                     title={!item.name.trim() ? uiText("请填写本场名称") : undefined}
@@ -431,7 +412,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
     </>}
     {(adopt || rows.length > pageSize) && <CardListPagination label={uiText("本场对象分页")} compact disabled={locating}
         page={page} pageSize={pageSize} total={rows.length} onChange={page => {
-          try { localStorage.removeItem(browseKey + ':card') } catch { /* 仍可翻页。 */ }
+          if (!batch) try { localStorage.removeItem(browseKey + ':card') } catch { /* 仍可翻页。 */ }
           setView({ ...view, page })
         }} />}
   </section>
