@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_identity, storyboard_objects, storyboards
-from app.services.chapters.explanations import scene_explanations, storyboard_explanations
+from app.services.chapters.explanations import explanation_digest, scene_explanations, storyboard_explanations
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft, revision_created_at
@@ -102,6 +102,50 @@ async def get_progress(db, project_id, chapter_id, draft_id):
             Task.project_id == project_id, Task.target_type == 'storyboard_division',
             Task.target_id == f'{row.id}:{row.analysis_revision}'))
     return draft
+
+
+class ExplanationSync(Contract):
+    """确认采用预览过的解释版本，成果范围须与核对时一致。"""
+
+    revision: int = Field(ge=0)
+    version: Identity
+    expected_impact: dict[str, str | None]
+
+
+def explanation_update(draft, chapter):
+    """只比较本场有效的解释内容及定位，忽略顺序和条目 ID 的变化。"""
+    if chapter.raw_text != draft.raw_text:
+        return None
+    latest = storyboard_explanations(chapter)
+    if latest == [note.model_dump(mode='json') for note in draft.current_explanations]:
+        return None
+    preview = storyboards.ExplanationUpdate(version=explanation_digest(latest), notes=latest, scene_ids=[])
+    proposed = draft.model_copy(update={'current_explanations': preview.notes})
+
+    def basis(value, scene):
+        return {(note.get('start'), note.get('end'), note['excerpt'], note['text'].strip())
+                for note in scene_explanations(value, scene)}
+
+    preview.scene_ids = [scene.id for scene in draft.scenes if basis(draft, scene) != basis(proposed, scene)]
+    return preview
+
+
+async def sync_explanations(db, project_id, chapter_id, draft_id, body: ExplanationSync):
+    """仅替换草稿的同版解释快照，历史任务、原文划分及人工对象资料保持独立。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    chapter = await db.get(Chapter, chapter_id, with_for_update=True, populate_existing=True)
+    draft = read_draft(row)
+    preview = explanation_update(draft, chapter)
+    if (row.stage not in ('division', 'configure') or row.revision != body.revision
+            or not preview or preview.version != body.version):
+        raise HTTPException(409, '原文、解释或草稿已变化，请刷新后重新核对')
+    if preview.scene_ids:
+        invalidate_runs(row, draft.scenes, set(preview.scene_ids), body.expected_impact)
+    row.source_explanations = [note.model_dump(mode='json') for note in preview.notes]
+    row.record_action()
+    row.revision += 1
+    await db.flush()
+    return await progress(db, row, project_id)
 
 
 async def save_division(db, project_id, chapter_id, draft_id, body):
@@ -389,8 +433,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     if draft.delivered:
         return draft
     chapter = await db.get(Chapter, row.chapter_id)
-    if chapter.raw_text == draft.raw_text:
-        draft.explanations_updated = storyboard_explanations(chapter) != (row.source_explanations or [])
+    draft.explanation_update = explanation_update(draft, chapter)
+    draft.explanations_updated = draft.explanation_update is not None
     await check_scene_inputs(db, project_id, draft, row.task_ids or {})
     runs = []
     suspended = storyboards.missing_continuity(row.scenes)

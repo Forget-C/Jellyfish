@@ -1,3 +1,5 @@
+import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
+import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { rememberCanvas } from '../recentCanvas'
 import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
@@ -30,6 +32,43 @@ type Props = {
   onEdit: (mode: string) => void
   onClose: () => void
   onDeleted: () => void
+}
+
+/** 预览的解释与提交时重新核对的版本一致，关闭提示不改动当前依据。 */
+function SourceExplanationUpdate({ draft, projectId, chapterId, disabled, onUpdate }: {
+  draft: DraftRead; projectId: string; chapterId: string; disabled: boolean; onUpdate: (value: DraftRead) => void
+}) {
+  const uiText = useUiText()
+  const confirmImpact = useStoryboardImpact(draft)
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const preview = draft.explanation_update
+  if (!preview) return null
+  const sync = async () => {
+    if (disabled || saving || !await confirmImpact(preview.scene_ids)) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.syncStoryboardExplanations({
+        xStoryboardWindow, projectId, chapterId, draftId: draft.id, requestBody: {
+          version: preview.version, revision: draft.revision, expected_impact: draft.object_impact ?? {},
+        },
+      })
+      if (data) onUpdate(data)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
+  return <Popover trigger="click" open={open} onOpenChange={setOpen} content={<div className="storyboard-status-details">
+    <p>{uiText("当前方案仍沿用原版解释")}</p>
+    <strong>{uiText("最新原文补充解释（{{count}}）", { count: preview.notes.length })}</strong>
+    {preview.notes.map(note => <p key={note.id}>{note.excerpt && <q>{note.excerpt}</q>} {note.text}</p>)}
+    {error && <p role="alert">{error}</p>}
+    <Button type="text" onClick={() => setOpen(false)}>{uiText("继续沿用")}</Button>
+    <Button type="primary" loading={saving} disabled={disabled} onClick={() => void sync()}>{uiText("同步原文解释")}</Button>
+  </div>}>
+    <Button type="link">{uiText("原文解释有更新")}</Button>
+  </Popover>
 }
 
 /** 创建身份先于请求保存，响应未知时只能核实同一次创建。 */
@@ -260,9 +299,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             copyable={{ text: retained, tooltips: [uiText("复制未保存输入"), uiText("正文已复制")] }}>{retained}</Typography.Paragraph>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}
-          {draft?.explanations_updated && <Popover trigger="click" content={uiText("当前方案仍沿用原版解释")}>
-            <Button type="link">{uiText("原文解释有更新")}</Button>
-          </Popover>}
+          {draft?.explanations_updated && <SourceExplanationUpdate key={draft.id} draft={draft} projectId={projectId}
+            chapterId={chapter.id} disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty}
+            onUpdate={updateDraft} />}
           {editor.takeover}
         </span>
       </>}

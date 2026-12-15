@@ -5,6 +5,7 @@
 import type { CandidateBatch } from './CandidateBatch';
 import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
+import type { ExplanationUpdate } from './ExplanationUpdate';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 import type { SceneTaskEvidence } from './SceneTaskEvidence';
@@ -46,6 +47,7 @@ export type DraftRead = {
      * 本草稿已采用的同版原文补充解释。
      */
     current_explanations?: Array<SourceExplanation>;
+    explanation_update?: (ExplanationUpdate | null);
     /**
      * 同版正文的有效解释与草稿已采用的版本不同。
      */
