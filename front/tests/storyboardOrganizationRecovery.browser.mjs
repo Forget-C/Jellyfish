@@ -92,6 +92,20 @@ try {
   assert.equal(final.organization_calls.length, 2)
   assert.deepEqual(final.repairs[1], final.repairs[0])
   assert.match(final.budget_calls.at(-1), /模型请求 2\/12/)
+  await control({ report_mode: 'fail-repair' })
+  const current = await send(path + '/cross-scene-objects' + query)
+  const again = await send(organize + query, { ...request, revision: current.revision, request_id: crypto.randomUUID() })
+  const retryable = Object.keys(again.organization_tasks)[0]
+  await until(async () => (await result(retryable)).status === 'succeeded')
+  const receipt = await result(retryable)
+  const omitted = items.find(row => row.candidate.name === '外卖员')
+  assert.ok(receipt.result.failed_batches?.flat().includes(omitted.candidate.id))
+  await control({ report_mode: 'empty' })
+  await send(organize + '/' + retryable + '/retry' + query, {})
+  await until(async () => (await calls()).organization_calls.length === 4)
+  const retried = (await calls()).organization_calls.at(-1).organization_members
+  assert.ok(retried.length < items.length)
+  assert.ok(retried.some(row => row.id === omitted.candidate.id))
 } finally {
   await cleanup()
 }

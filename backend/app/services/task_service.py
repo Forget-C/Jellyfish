@@ -176,8 +176,9 @@ class TaskService:
             # 只有显式重试才可继续未决请求。累计额度沿用，原任务的阶段回执不再计入新任务。
             state = source.storyboard_interaction or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            used = state.get('used_seconds', 0)
             child.storyboard_interaction = dict(organization=state.get('organization'), budget_usage=usage,
-                                                used_seconds=state.get('used_seconds', 0))
+                                                used_seconds=used, previous_task_seconds=used)
         return child, False
 
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:

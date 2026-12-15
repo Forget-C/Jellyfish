@@ -100,7 +100,7 @@ def _pending(inputs, omitted):
     current = {item['id']: item for item in items}
     for batch in inputs['retry']:
         rows = [current[key] for key in batch if key in current]
-        if len(rows) < 2:
+        if not rows:
             continue
         scenes = {row['scene'] for row in rows}
         context = [scene for scene in inputs['context'] if scene['scene'] in scenes]
@@ -236,8 +236,10 @@ def _repair(llm, inputs, groups, result, saved):
             result.update(model_changed=str(error), failed_batches=[sorted(allowed or members)])
             break
         except (HTTPError, APIError, RuntimeError, ValueError) as error:
+            result['failed_batches'] = [sorted(allowed or members)]
             if isinstance(error, BudgetExceeded):
-                result['stop_reason'] = str(error)
+                result.update(stop_reason=str(error), completed_batches=len(inputs['finished']),
+                              request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
             break
         additions = [group for group in patch.groups if targets.intersection(group.members)
                      and allowed.issuperset(group.members) and all(
