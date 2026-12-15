@@ -1152,6 +1152,7 @@ class HarnessProvider(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
+            control['harness_invocations'] = control.get('harness_invocations', 0) + 1
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
             if (control.get('local_review') or {}).get('batch'):
                 if any(message.type == 'tool' for message in messages):
