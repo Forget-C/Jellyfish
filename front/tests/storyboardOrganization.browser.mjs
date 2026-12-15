@@ -227,7 +227,18 @@ try {
   assert.deepEqual(payload.map(item => item.scene).sort(), ['s0', 's1', 's10', 's10', 's11', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'])
   const incoming = result.find(row => row.scene_id === 's2')
   assert.equal(incoming.story_id, boy.id)
-  assert.equal(incoming.appearance_id, 'default')
+  assert.equal(incoming.reason_code, 'match_required')
+  assert.deepEqual(new Set(incoming.match_ids), new Set([boy.id, plain.id]))
+  assert.equal(incoming.image_file_id, null)
+  await page.reload()
+  await button('全场对象管理').click()
+  await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: /待匹配/ }).first().click({ timeout: 4000 })
+  await page.getByRole('group', { name: '待匹配' }).getByRole('button', { name: /少年/ }).click({ timeout: 4000 })
+  await until(async () => {
+    const rows = (await send(evidence + '/cross-scene-objects' + query)).items
+    const chosen = rows.find(row => row.scene_id === 's2')
+    return !chosen.match_ids.length && !chosen.adopted && chosen.appearance_id === boy.appearance_id && chosen.story_id === boy.id
+  })
   assert.equal(result.find(row => row.scene_id === 's0').appearance_id, boy.appearance_id)
   const pupils = result.filter(row => row.candidate.name.includes('明'))
   assert.equal(new Set(pupils.map(row => row.story_id || row.candidate.id)).size, 3)
