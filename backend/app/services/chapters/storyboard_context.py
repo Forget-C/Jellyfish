@@ -94,6 +94,7 @@ class SceneContext(Contract):
     manual_memberships: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     reviewed_task: str | None = None
     partial_object_task: str | None = None
+    merged_sources: dict[Identity, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     division_summary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     matched_objects: dict[Identity, Identity] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_object_ids: list[Identity] | None = None

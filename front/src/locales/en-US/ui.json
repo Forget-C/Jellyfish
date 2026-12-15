@@ -5813,5 +5813,6 @@
   "对象范围已变化，请重新核对": "Objects have changed. Review the scope again.",
   "应用建议（{{count}}）": "Apply suggestions ({{count}})",
   "归入{{name}}": "Assign to {{name}}",
-  "请重新核对整理建议": "Review the organization suggestions again."
+  "请重新核对整理建议": "Review the organization suggestions again.",
+  "已整合": "Consolidated"
 }
