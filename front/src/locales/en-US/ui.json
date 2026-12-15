@@ -5908,5 +5908,15 @@
   "参考图已失效": "Reference no longer available",
   "删除或换批": "Deleted or replaced",
   "沿用已确认的所属分组": "Keep the confirmed group",
+  "查看{{name}}补漏详情": "View missing object {{name}}",
+  "必要引用待解决": "Required reference unresolved",
+  "已确认对象，草案尚未更新": "Object confirmed. Draft unchanged.",
+  "不作为独立对象处理": "Do not track separately",
+  "仅确认对象": "Confirm object only",
+  "继续修复": "Continue repair",
+  "确认并继续修复": "Confirm and continue repair",
+  "已更新镜头引用": "Shot references updated",
+  "请在全场对象中核对补漏成员": "Review this missing member in All objects.",
+  "续修会调用文本模型，仅更新所列镜头的引用并复查。": "Continuing uses the text model to update references and review only the listed shots.",
   "确定": "OK"
 }
