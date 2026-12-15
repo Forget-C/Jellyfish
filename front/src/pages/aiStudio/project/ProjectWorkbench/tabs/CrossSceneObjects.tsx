@@ -282,7 +282,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     setError('')
     setConfirmationScope(undefined)
   }
-  useEffect(() => { if (browsing && confirming) exitConfirmation() }, [browsing])
+  useEffect(() => { if (browsing && confirming) exitConfirmation() })
   const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason_code && item.story_id && !previous(item))
   const allSafe = ready.length === additions.length && ready.every(item => additions.includes(item) &&
     !stories[id(item)] && !(id(item) in assets))
@@ -666,10 +666,13 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       setFormalSave(state => state === 'saving' ? undefined : state)
     }
   }
+  // 轮询刷新回调时继续既有计时，保存时取最新的编辑内容。
+  const savePending = useRef(() => save(edits, false))
+  useLayoutEffect(() => { savePending.current = () => save(edits, false) })
   useEffect(() => {
     if (!adoptedChanges) setFormalSave(undefined)
     if (!autoSaving) return
-    const timer = window.setTimeout(() => void save(edits, false), 800)
+    const timer = window.setTimeout(() => void savePending.current(), 800)
     return () => window.clearTimeout(timer)
   }, [formal, shared, assets, stories, moves, names, draft, review, autoSaving, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)

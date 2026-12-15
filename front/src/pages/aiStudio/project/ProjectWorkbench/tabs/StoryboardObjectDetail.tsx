@@ -359,9 +359,11 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     !!previous && !updateEditor && updateIncomplete(previous, item, review?.extracted_appearance_id, localUpdate)
   const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
     !storyboardImpact(draft, affected).requiresReview
+  const savePending = useRef(save)
+  useLayoutEffect(() => { savePending.current = save })
   useEffect(() => {
     if (!autoSaving) return
-    const timer = window.setTimeout(() => void save('auto'), 800)
+    const timer = window.setTimeout(() => void savePending.current('auto'), 800)
     return () => window.clearTimeout(timer)
   }, [name, description, profile, identity, choice, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
