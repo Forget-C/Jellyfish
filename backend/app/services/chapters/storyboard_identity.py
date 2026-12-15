@@ -19,6 +19,7 @@ from app.services.chapters.storyboard_appearances import (
 )
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
+    organized_items,
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
 )
 from app.services.directing.workspace import WorkspaceService
@@ -101,6 +102,7 @@ async def overview(db, project_id, draft):
     tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(sources.values())))}
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
+    organized = await organized_items(db, tasks.values())
     confirmed = defaultdict(set)
     prior = defaultdict(set)
     updates = set()
@@ -134,6 +136,9 @@ async def overview(db, project_id, draft):
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
             assigned = task.result.get('assignments', {}).get(candidate.id) if task and not old else None
+            if not old and candidate.id in organized:
+                assigned = organized[candidate.id]
+                item.candidate.description = assigned['description']
             if assigned:
                 item.story_id = assigned['story']
                 item.appearance_id = assigned['appearance']

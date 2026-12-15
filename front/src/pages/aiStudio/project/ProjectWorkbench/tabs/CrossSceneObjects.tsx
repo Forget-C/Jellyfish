@@ -44,7 +44,7 @@ function MemberSource({ draft, item }: { draft: DraftRead; item: CrossSceneItem 
   </div>
 }
 
-/** 入口按整份草稿计算，不能从当前场次或生成范围推断待核对组数。 */
+/** 入口按整份草稿计算，不能从当前场次或生成范围推断待确认组数。 */
 export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'projectId' | 'chapterId' | 'draft'>) {
   const uiText = useUiText()
   const [items, setItems] = useState<CrossSceneItem[]>([])
@@ -56,7 +56,7 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
     return () => request.cancel()
   }, [projectId, chapterId, draft.id, draft.revision, tasks])
   const count = objectGroups(items, draft).filter(group => group.pending).length
-  return <Badge size="small" count={count} overflowCount={Infinity} title={uiText("待核对 {{count}}", { count })}>
+  return <Badge size="small" count={count} overflowCount={Infinity} title={uiText("待确认 {{count}}", { count })}>
     <AppstoreOutlined />
   </Badge>
 }
@@ -203,7 +203,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     const value = formal[id(item)]
     return !!old && (!value || (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key]))
   }
-  const needsReview = (item: CrossSceneItem) => previous(item) ? pendingUpdate(item) || imageConflict(item) : !!unresolved(item)
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
   const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
   const appearance = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ? id(row)
@@ -211,15 +210,15 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const appearanceName = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ||
     draft.appearances?.[story(row)]?.[appearance(row)]?.name || undefined
   const {
-    allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal, matches, filtering,
+    allGroups, groups, outside, current, groupMembers, pending, pendingTotal, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     opened, setDetail, parents, selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
-  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, inUse, imageState, pendingUpdate, appearanceName })
+  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, inUse, imageState, pendingUpdate, appearanceName })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
   const detail = single ?? groupMembers.find(row => opened && id(row) === id(opened))
   const members = groupMembers
-  const pendingMembers = current?.confirmed ? members.filter(row => affected.has(row)).length : 0
+  const pendingMembers = members.filter(row => !inUse(row)).length
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
   const identity = current?.confirmed ? story(current.members[0]) : undefined
   const validReference = (item: CrossSceneItem) => {
@@ -700,7 +699,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const canSplit = canAdjust && groupMembers.length > 1
   const compareGroup = (group: typeof current) => <section>
     <strong>{group.name} · {uiText(objectKinds[group.kind])} · {uiText("{{count}} 场", { count: group.count })}</strong>
-    {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(inUse(row) ? "已采用" : "待采用")}</div>)}
+    {group.members.map(row => <div key={id(row)}>{name(row)} · {uiText(inUse(row) ? "已确认" : "待确认")}</div>)}
   </section>
   const switchMember = (action: () => void) => {
     text.flush()
@@ -749,20 +748,17 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     requestAnimationFrame(() => {
       list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
       if (panel.current) panel.current.scrollTop = 0
-      if (multiple || !!pendingUpdate(first) === !!imageConflict(first)) return
-      const section = panel.current?.querySelector<HTMLElement>(pendingUpdate(first)
-        ? '.storyboard-member-text' : '.storyboard-member-reference')
-      section?.focus({ preventScroll: true })
-      section?.scrollIntoView({ block: 'nearest' })
     })
   })
-  const navigable = pending.filter(group => group.members.some(row => matches.has(row) && affected.has(row) && !row.read_only))
+  const navigable = pending.filter(group => readyRows(group).some(row => matches.has(row)))
   const after = groups.indexOf(current) + 1
-  const next = [...groups.slice(after), ...groups.slice(0, after)].find(group => navigable.includes(group) &&
-    (group !== current || !!detail && !single))
-  const nextButton = <Tooltip title={pending.length && !navigable.length
-    ? uiText("待核对对象正在重新提取，请稍后再试") : uiText("跳转至下一个待核对分组")}>
-    <Button disabled={!next || !!splitting || saving} onClick={() => next && openReviewGroup(next)}>{uiText("下一组")}<ArrowRightOutlined aria-hidden /></Button>
+  const next = [...groups.slice(after), ...groups.slice(0, after)].find(group => group !== current && navigable.includes(group))
+  const nextHint = !pendingTotal ? uiText("没有待确认分组") : !pending.length ? uiText("当前筛选没有待确认分组")
+    : !navigable.length ? uiText("待确认成员暂不可操作") : !next ? uiText("没有其他可确认的分组")
+    : uiText("跳转至下一个待确认分组")
+  const nextButton = <Tooltip title={nextHint}>
+    <Button disabled={!next || !!splitting || saving} aria-description={nextHint}
+      onClick={() => next && openReviewGroup(next)}>{uiText("下一组")}<ArrowRightOutlined aria-hidden /></Button>
   </Tooltip>
   const selecting = !!batch || !!splitting
   const changeFilter = (set: (value: string) => void) => (value: string) => {
@@ -862,7 +858,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const canStart = !disabled && !browsing && !batch && !splitting && !!confirmable.length
   const pendingStats = <>
     <span className="storyboard-cross-count" data-pending={pending.length > 0}>
-      {uiText("待核对 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
+      {uiText("待确认 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
     </span>
     {nextButton}
   </>
@@ -1253,7 +1249,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       <strong title={current.name}>{current.name}</strong>
       <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}
         {' · '}{uiText("{{count}} 种形象", { count: new Set(members.map(appearance)).size })}
-        {pendingMembers > 0 && <> · <span>{uiText("{{count}} 个对象待核对", { count: pendingMembers })}</span></>}
+        {pendingMembers > 0 && <> · <span>{uiText("{{count}} 个对象待确认", { count: pendingMembers })}</span></>}
       </small>
     </div>
     <StoryboardReferenceSummary
@@ -1334,7 +1330,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             checked={selectedHere} onChange={event => toggle(event.target.checked)} />}
           <h3 title={heading}>{heading}</h3>
           {filtering && matches.has(item) && <Tag color="processing">{uiText(selectedOnly ? "已选" : "匹配筛选")}</Tag>}
-          <Tag color={inUse(item) ? 'success' : undefined}>{uiText(inUse(item) ? "已采用" : "待采用")}</Tag>
+          <Tag color={inUse(item) ? 'success' : undefined}>{uiText(inUse(item) ? "已确认" : "待确认")}</Tag>
           {old && <Tag color="warning">{uiText("有更新")}</Tag>}
         </header>
         <div className="storyboard-member-body">
