@@ -661,7 +661,19 @@ class TaskWorker:
             context = organization.scene_context(row) if row else []
             def preview(groups, result):
                 return organization.preview(row, task, original, groups, result, context, positions, reviewed)
-            payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens, preview=preview,
+            loop = asyncio.get_running_loop()
+
+            async def save_batch(saved):
+                async with self.sessions.begin() as db:
+                    await TaskService(db).record_chapter_request(budget, self.worker_id, False, organization=saved)
+
+            def checkpoint_batch(saved):
+                asyncio.run_coroutine_threadsafe(save_batch(saved), loop).result()
+
+            payload = dict(candidates=candidates, context=context,
+                           checkpoint=checkpoint_batch if budget else None,
+                           saved=(task.storyboard_interaction or {}).get('organization'),
+                           guards={key: item['guard'] for key, item in original.items()}, max_tokens=capability.max_input_tokens, preview=preview,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             try:
                 async with asyncio.timeout(budget.remaining_seconds if budget else None):

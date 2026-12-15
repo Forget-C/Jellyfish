@@ -173,14 +173,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const extractions = Object.values(draft.object_task_statuses ?? {}).filter(status => ['running', 'queued'].includes(status)).length
   const [clueTask, clueStatus] = Object.entries(draft.clue_tasks ?? {})[0] ?? []
   const organizations = Object.entries(draft.organization_tasks ?? {})
-  const organizing = organizations.some(([, status]) => status === 'running')
+  const organizing = organizations.find(([, status]) => status === 'running')?.[0]
+  const cancelledOrganization = organizations.some(([, status]) => status === 'cancelled')
   const failedOrganization = organizations.find(([, status]) => status === 'failed')?.[0]
   const lastExtraction = useRef(draft)
   const [completion, setCompletion] = useState('')
   useEffect(() => {
     const previous = lastExtraction.current
     lastExtraction.current = draft
-    if (previous.id !== draft.id || clueStatus || extractions || organizing || failedOrganization) {
+    if (previous.id !== draft.id || clueStatus || extractions || organizing || cancelledOrganization || failedOrganization) {
       setCompletion('')
       return
     }
@@ -191,13 +192,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const finished = draft.scenes.filter(({ id }) => draft.object_task_statuses?.[id] === 'succeeded' &&
       (previous.object_task_ids?.[id] !== draft.object_task_ids?.[id] || previous.object_task_statuses?.[id] !== 'succeeded'))
     if (finished.length) setCompletion((finished.length === 1 ? finished[0].title + ' · ' : '') + uiText("对象提取完成"))
-  }, [draft, clueStatus, extractions, organizing, failedOrganization, uiText])
+  }, [draft, clueStatus, extractions, organizing, cancelledOrganization, failedOrganization, uiText])
   useEffect(() => {
     if (!completion) return
     const timer = setTimeout(() => setCompletion(''), 3000)
     return () => clearTimeout(timer)
   }, [completion])
-  const running = clueStatus === 'running' || organizing || extractions > 0
+  const running = clueStatus === 'running' || !!organizing || extractions > 0
     || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy || referencePanel) return
@@ -609,10 +610,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       }))}>{uiText("全章线索分析未完成 · 重试")}</Button>}
     {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
     {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
-    {organizing && <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>}
+    {organizing && <>
+      <small role="status"><LoadingOutlined /> {uiText("正在整理对象")}</small>
+      <Button size="small" disabled={busy || browsing || (cancelState?.task === organizing && cancelState.requested)}
+        onClick={() => void cancelExtraction(organizing)}>{uiText("取消整理")}</Button>
+    </>}
+    {cancelledOrganization && <small role="status">{uiText("整理已取消")}</small>}
     {completion && <small role="status">{completion}</small>}
     {failedOrganization && <BudgetRetry key={failedOrganization} taskId={failedOrganization}
-      disabled={toolsBlocked || busy || browsing || organizing} onRetry={() => void update(() =>
+      disabled={toolsBlocked || busy || browsing || !!organizing} onRetry={() => void update(() =>
         StudioChaptersService.retryStoryboardObjectOrganization({ ...location, taskId: failedOrganization }))} />}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
@@ -1134,11 +1140,13 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
 function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
+  const [unknown, setUnknown] = useState(false)
   const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
   const [error, setError] = useState('')
   useEffect(() => {
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     void request.then(({ data }) => {
+      setUnknown(!scene && data?.error_code === 'chapter_request_unknown')
       const result = data?.result
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
         issues: (result.review ?? result.review_repair?.report)?.issues?.map((issue: { requirements: string }) => issue.requirements) ?? [],
@@ -1148,9 +1156,12 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
     return () => request.cancel()
   }, [taskId, scene])
   if (status === undefined) return error ? <small role="status">{error}</small> : null
-  if (!status) return <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
-    {scene ? uiText("重试本场") : uiText("重试失败范围")}
-  </Button>
+  if (!status) return <>
+    {unknown && <small role="status">{uiText("整理结果未核实，重试可能重复计费")}</small>}
+    <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
+      {scene ? uiText("重试本场") : uiText("重试失败范围")}
+    </Button>
+  </>
   return <>
     <Button size="small" onClick={() => setOpen(true)}>{scene ? uiText("查看本场限额") : uiText("整理达到限额")}</Button>
     <Modal open={open} title={scene ? uiText("本场达到限额") : uiText("整理达到限额")} onCancel={() => setOpen(false)}

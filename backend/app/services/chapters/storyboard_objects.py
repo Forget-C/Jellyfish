@@ -370,15 +370,19 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
     storyboard_candidates.restore(draft, pending)
     if pending or draft.contexts:
         retry = aliased(Task)
+        latest = select(retry.id).where(retry.target_type == 'storyboard_organization',
+            retry.target_id == draft.id, retry.project_id == project_id).order_by(retry.created_at.desc(), retry.id.desc()).limit(1)
         rows = await db.execute(select(Task.id, Task.status, Task.input_snapshot['organization_sources'],
             Task.result, Task.input_snapshot['manual_targets']).where(Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
             Task.project_id == project_id, Task.stage != WAITING_EXTRACTIONS,
+            or_(Task.status != 'cancelled', Task.id == latest.scalar_subquery()),
             or_(Task.status != 'succeeded', Task.result['failed_batches'][0][0].as_string().is_not(None)),
             ~select(retry.id).where(retry.retry_of_task_id == Task.id).exists()))
         for key, status, retry_sources, completed, manual in rows:
             relevant = retry_sources or (completed or {}).get('sources') or completed or {}
             if manual or any(pending.get(scene) == task for scene, task in relevant.items()):
-                draft.organization_tasks[key] = 'running' if status in ('queued', 'running') else 'failed'
+                draft.organization_tasks[key] = {'queued': 'running', 'running': 'running',
+                                                 'cancelled': 'cancelled'}.get(status, 'failed')
     return pending
 
 
