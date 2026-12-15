@@ -1,6 +1,6 @@
 """批量提取终态后，只归组仍有效的候选。"""
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 
 from fastapi import HTTPException
@@ -13,6 +13,7 @@ from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.explanations import division_evidence, identity_basis, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
+from app.services.directing.storyboard_scope import source_span
 
 
 async def members(db, task, *, lock=False, positions=None, reviewed=None):
@@ -166,14 +167,29 @@ def _split(group, entries, positions, names, automatic, assignments, reasons):
         assignments[key] = dict(story=target, appearance='default', kind=item['kind'], description=item['description'], task=item['task'])
 
 
-def _supported_parts(group, entries, redirects, originals):
+def _supported_parts(group, entries, redirects, originals, sources=None):
     """移除失效关系后，只保留可独立核实的连通分量，并按原场次顺序选择组名。"""
     members = {item['id']: item for item in entries}
     names = {item['name'] for item in entries}
 
     def quoted(item, text):
-        return (text.strip() != item['name'] and text.strip() not in names
-                and (text in item['excerpt'] or text in item['description'] or text in item.get('other_excerpts', [])))
+        quote = text.strip()
+        if not quote or quote in names or quote == item['name']:
+            return False
+        if quote in item['excerpt'] or quote in item['description'] or quote in item.get('other_excerpts', []):
+            return True
+        if not sources or not group.links:
+            return False
+        # 补引只能指向本场唯一同名成员，并在未变更的原文里唯一定位。其他场内文本不能代作证据。
+        scenes, counts = sources
+        scene, name = item['scene'], item['name']
+        if not name or name not in quote or counts[scene, name] != 1 or not any(c.isalnum() for c in quote.replace(name, '')):
+            return False
+        try:
+            source_span(scenes[scene]['text'], quote)
+        except ValueError:
+            return False
+        return True
 
     if not group.links:
         sources = [item for item in entries if quoted(item, group.evidence)]
@@ -453,6 +469,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     # 补分析属于本次任务的冻结输入，草稿本身只保存划分时确认的线索。
     before = {item['scene']: dict(item, clues=[clue for clue in item['clues'] if not clue['id'].startswith('supplement:')])
               for item in context}
+    sources = before, Counter((item['scene'], item['name']) for item in original.values())
     unchanged = {item['scene'] for item in draft_scene_context(read_draft(row)) if before.get(item['scene']) == item}
     basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
     assignments = result['assignments']
@@ -531,7 +548,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             if item['description'] != original[key]['description']:
                 assignments[key] = dict(story=item['story'], appearance=item['appearance'], kind=item['kind'],
                                         description=item['description'], task=item['task'])
-        for entries in _supported_parts(group, [item for item in valid if not item['protected']], redirects, original):
+        for entries in _supported_parts(group, [item for item in valid if not item['protected']], redirects, original, sources):
             if not any(item['requested'] if targets else item['fresh'] for item in entries):
                 continue
             if _suggestions(entries, positions, draft, reasons, suggestions):

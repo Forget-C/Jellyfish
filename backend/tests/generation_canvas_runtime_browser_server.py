@@ -255,7 +255,10 @@ class ControlledModel:
             return AIMessage(content='{"groups":[]}')
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
-            if control.get('fail_props') and all(row['kind'] == 'prop' for row in args['organization_members']):
+            if control.get('fail_props') == 'timeout' and len(control['organization_calls']) == 2:
+                from httpx import ReadTimeout
+                raise ReadTimeout('controlled timeout')
+            if control.get('fail_props') is True and all(row['kind'] == 'prop' for row in args['organization_members']):
                 raise RuntimeError('controlled prop failure')
             if os.getenv('CANVAS_TEST_LEGACY_COPY') or control.get('report_mode') == 'complex':
                 groups = []
@@ -365,7 +368,10 @@ class ControlledModel:
                 return SimpleNamespace(content=json.dumps({'groups': [dict(
                     members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
                     links=[dict(left=rows[0]['id'], right=item['id'], basis='action',
-                                left_quote='负责调试设备', right_quote='不存在的动作' if item['scene'] == 'd' else '负责调试设备')
+                                left_quote='负责调试设备', right_quote=(
+                                    {'b': '工程师核查终端。', 'd': '旁人核查终端。'}.get(item['scene'], '负责调试设备')
+                                    if control['report_mode'] == 'engineers' else
+                                    '不存在的动作' if item['scene'] == 'd' else '负责调试设备'))
                            for item in rows[1:]])]}))
             if control.get('report_mode') in ('pairs', 'more-pairs'):
                 groups = []
