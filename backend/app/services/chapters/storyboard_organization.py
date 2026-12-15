@@ -22,6 +22,7 @@ async def members(db, task, *, lock=False, positions=None):
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
     confirmed = {obj.id for context in dict(draft.contexts).values() for obj in context.objects}
+    targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
     result = {}
     for item in review.items:
@@ -31,16 +32,22 @@ async def members(db, task, *, lock=False, positions=None):
         if positions is not None:
             positions[obj.id] = (story, scene, item.appearance_id)
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
-        if scene in batch and not fresh:
+        if targets:
+            fresh = obj.id in targets and targets[obj.id] == item.task_id and not item.adopted
+        elif scene in batch and not fresh:
             continue
         if item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
+        protected = False
         if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
-            continue
+            if not targets:
+                continue
+            fresh = False
+            protected = True
         profile = appearances.get(story, {}).get(item.appearance_id, {})
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
-                              adopted=item.adopted, story=story, appearance=item.appearance_id, label=profile.get('name'),
+                              adopted=item.adopted, protected=protected, story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
     return row, result
@@ -169,7 +176,7 @@ async def deliver(db, task, original, groups, result, context):
             reasons[key] = 'invalid'
         if len(keys) != len(group.members):
             continue
-        valid = [item for key, item in original.items() if key in keys and key not in assignments
+        valid = [item for key, item in original.items() if key in keys and key not in assignments and not item['protected']
                  and item['scene'] in unchanged and item == current.get(key)]
         for entries in _supported_parts(group, valid):
             plan = group_plan(group, entries)
@@ -212,7 +219,7 @@ async def deliver(db, task, original, groups, result, context):
             reason = 'invalid'
         elif scene not in unchanged:
             reason = 'expired'
-        elif current.get(key) != item:
+        elif item['protected'] or current.get(key) != item:
             reason = 'protected'
         elif initial[key] != positions[key]:
             reason = 'changed'
@@ -223,14 +230,14 @@ async def deliver(db, task, original, groups, result, context):
         stories[story].add(scene)
     result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
                             reused=sum(len(scenes) > 1 for scenes in stories.values()),
-                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope='batch')
+                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope='all' if task.input_snapshot.get('manual_targets') else 'batch')
 
 
 async def latest_report(db, row, items):
     """报告只读取最近一次完成的快照，逐成员与当前关系比较。 """
     task = await db.scalar(select(Task).where(
         Task.target_type == 'storyboard_organization', Task.target_id == row.id,
-        Task.status.in_(['succeeded', 'failed'])).order_by(Task.finished_at.desc(), Task.id.desc()).limit(1))
+        Task.status.in_(['succeeded', 'failed'])).order_by(Task.finished_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()).limit(1))
     if not task:
         return None
     data = (task.result or {}).get('report')

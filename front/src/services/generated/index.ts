@@ -492,6 +492,7 @@ export type { ObjectOptions } from './models/ObjectOptions';
 export type { ObjectReferencePayload } from './models/ObjectReferencePayload';
 export type { OrganizationEntry } from './models/OrganizationEntry';
 export type { OrganizationReport } from './models/OrganizationReport';
+export type { OrganizationRequest } from './models/OrganizationRequest';
 export type { OutputIdentity } from './models/OutputIdentity';
 export type { PaginatedData_Any_ } from './models/PaginatedData_Any_';
 export type { PaginatedData_CanvasSummary_ } from './models/PaginatedData_CanvasSummary_';
