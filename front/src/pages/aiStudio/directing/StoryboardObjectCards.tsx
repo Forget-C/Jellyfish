@@ -25,12 +25,11 @@ type Props = {
   identities: { kind: string; label: string; value: string }[]
   storyIds: Record<string, string>
   choices: Record<string, string | null>
-  onChoices: (value: Props['choices']) => void
+  onChange: (choices: Props['choices'], storyIds: Props['storyIds']) => void
   batch?: SceneBatch
   setBatch: (batch?: SceneBatch) => void
   disabled: boolean
   confirm: (rows: CrossSceneItem[]) => Promise<boolean>
-  onStoryIds: (value: Props['storyIds']) => void
   reloadAssets: () => Promise<AssetSummary[]>
 }
 
@@ -179,8 +178,8 @@ export function sceneBatchControls({ uiText, section, batch, setBatch, view, set
   return { controls, checkbox, endBatch }
 }
 
-export function StoryboardObjectCards({ focusId, onCross, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChoices,
-  onStoryIds, browseKey, reloadAssets, batch, setBatch, disabled, confirm }: Props) {
+export function StoryboardObjectCards({ focusId, onCross, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChange,
+  browseKey, reloadAssets, batch, setBatch, disabled, confirm }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
   const [view, setView] = useState(() => {
@@ -245,7 +244,8 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
             <Button type="link" aria-label={uiText("在全场核对{{name}}", { name: item.name })}
               onClick={() => onCross(item.id)}>{uiText("在全场核对")}</Button>
             <Button disabled={disabled || !!batch} id={'review-' + item.id} aria-label={item.name + resolveLabel}
-              onClick={() => onStoryIds({ ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
+              onClick={() => onChange(conflict.reason_code === 'image_changed' ? { ...choices, [item.id]: null } : choices,
+                { ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
           </Space>
         } />}
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
@@ -254,9 +254,9 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
             <Select allowClear disabled={disabled || !!batch} aria-label={uiText("{{name}}的所属分组", { name: item.name })}
               placeholder={uiText("沿用已确认的所属分组")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
               options={identities.filter(option => option.kind === item.kind)}
-              onChange={value => onStoryIds({ ...storyIds, [item.id]: value ?? item.id })} />}
+              onChange={value => onChange(choices, { ...storyIds, [item.id]: value ?? item.id })} />}
           <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={choices[item.id]}
-            disabled={disabled || !!batch || !!previous} onChoose={id => onChoices({ ...choices, [item.id]: id })} reloadAssets={reloadAssets} />
+            disabled={disabled || !!batch || !!previous} onChoose={id => onChange({ ...choices, [item.id]: id }, storyIds)} reloadAssets={reloadAssets} />
         </Space>
       </Card>
     })}

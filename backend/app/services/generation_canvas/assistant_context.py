@@ -1,5 +1,6 @@
 """Restrict send-time draft context to the requested cards and adopted inputs."""
 
+from collections import Counter
 import json
 import re
 from typing import Annotated, Literal
@@ -79,6 +80,8 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             if source.canvas_id == canvas.id and source.card_id in cards and source.card_id not in adopted:
                 adopted[source.card_id] = None
                 pending.append(source.card_id)
+    appearances, excluded = _appearance_scope(draft, cards, adopted, selection, intent)
+    targets = [key for key in targets if key not in excluded]
     visible = [cards[card_id].model_dump(mode='json') for card_id in adopted]
     for item in visible:
         item.pop('legacy_criterion', None)
@@ -87,7 +90,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             item['text'] = scoped_original(item['text'], info)
     return CanvasAssistantReadContext(
         revision=request.revision, scope=scope, target_card_ids=targets, production_context=production,
-        cards=visible,
+        cards=visible, appearances=appearances,
         display_titles={card_id: title for card_id in adopted
                         if (title := draft.display_titles.get(f'card:{card_id}'))},
         edges=[edge.model_dump(mode='json', exclude_none=True) for edge in draft.edges
@@ -95,6 +98,44 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
+
+
+def _appearance_scope(draft, cards, adopted, selection, intent):
+    """按稳定身份提供关系。可读其他形象的正文，不表示可一起改写。"""
+    if not draft.storyboard:
+        return {}, set()
+    profiles = {item.description_card_id: item for item in draft.storyboard.objects if item.story_id and item.appearance_id}
+    siblings = {}
+    for item in profiles.values():
+        siblings.setdefault(item.story_id, set()).add(item.appearance_id)
+    # 只对正向指定的形象开放编辑，例如「只改少年，不要改老年」。
+    positive = re.sub(r"(?:参考|不要|别改|不改|不动|保持|don't|\bnot\b|except|based on)[^，,。；;\n]*", '', intent, flags=re.I).casefold()
+    all_shapes = re.search(r'(?:全部|所有|各个|每个|两种|两个)的?(?:形象|造型)|(?:all|both) appearances', positive)
+    stories = {item.story_id for item in profiles.values() if item.story_name and item.story_name.casefold() in positive}
+    visible, named, selected = {}, set(), set()
+    for key in adopted:
+        source = getattr(cards[key], 'name_binding', None)
+        item = profiles.get(source.card_id if source else key)
+        if not item:
+            continue
+        visible[key] = item
+        if key in selection:
+            selected.add(item.description_card_id)
+        label = (item.appearance_name or '默认形象').casefold()
+        title = draft.display_titles.get(f'card:{key}') or cards[key].name
+        by_title = title and title != item.story_name and title.casefold() in positive
+        by_label = label in positive and (not stories or item.story_id in stories)
+        if key.casefold() in positive or by_title or by_label or item.story_id in stories and all_shapes:
+            named.add(item.description_card_id)
+    # 仅提及多个形象（对照、举例或同名）不授予跨形象写入范围。
+    if not all_shapes and not re.search(r'和|与|、|以及|同时|一起|\band\b', positive):
+        counts = Counter(profiles[key].story_id for key in named)
+        named = {key for key in named if counts[profiles[key].story_id] == 1}
+    chosen = named or selected
+    excluded = {key for key, item in visible.items()
+                if len(siblings[item.story_id]) > 1 and item.description_card_id not in chosen}
+    return {key: item.model_dump(include={'story_id', 'story_name', 'appearance_id', 'appearance_name'})
+            for key, item in visible.items()}, excluded
 
 
 def card_read_details(canvas_id, cards, display_titles):
@@ -133,7 +174,9 @@ def names_card(intent, card, display_title=None) -> bool:
 
 CANVAS_PAGE_SIZE = 20
 CANVAS_READ_DESCRIPTION = ('分页读取本轮可见的卡片。可组合类型、ID 和显示名称筛选；翻页时保留筛选和视图。'
-                           'summary 用于找卡，修改已有卡片前用 detail 阅读正文。')
+                           'summary 用于找卡，修改已有卡片前用 detail 阅读正文。'
+                           'appearances 按卡片 ID 标记故事身份和形象。同身份的不同形象独立，只能改 target_card_ids 内的卡。'
+                           '跨形象修改需要用户明确指定范围，否则请询问。')
 _READ_FILTER_FIELDS = {'card_type', 'card_ids', 'query'}
 
 
@@ -213,6 +256,8 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
             payload['cards'] = [{'id': card['id'], 'type': card['type'],
                                  'name': visible_card_name(card, context.display_titles.get(card['id']))} for card in page]
             return payload
+    if context.appearances:
+        payload['appearances'] = {key: value for key, value in context.appearances.items() if key in ids}
     if context.production_context:
         payload['production_context'] = {key: value for key, value in context.production_context.items() if key in ids}
     if context.layout_positions is not None:
