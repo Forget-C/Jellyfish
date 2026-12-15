@@ -20,7 +20,7 @@ import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
-import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
   blocked: boolean; browsing: boolean; retain: (input: string) => void
@@ -506,7 +506,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       if (!data) throw new Error(uiText("草稿保存失败"))
       apply(data)
     }).catch(async cause => {
-      if (!(cause instanceof ApiError) || cause.status === 409 || cause.status >= 500) {
+      if (!storyboardWriteRejected(cause) || cause.status === 409) {
         // 不重放旧分组。刷新后只允许用户针对眼前的完整范围重新确认。
         const latest = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId }).catch(() => null)
         if (latest?.data) {
@@ -619,7 +619,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names, shared_descriptions: shared },
       })
       const { data } = await submit().catch(async cause => {
-        const rejected = cause instanceof ApiError && cause.status < 500
+        const rejected = storyboardWriteRejected(cause)
         if (rejected && cause.status !== 409) throw cause
         const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
         // 仅核实原提交，不把旧决定套到新的修订或提取批次。

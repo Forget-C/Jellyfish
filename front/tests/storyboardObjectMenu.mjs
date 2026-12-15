@@ -25,3 +25,16 @@ export async function chooseMemberReference(page, member, name) {
   await picker.getByRole('button', { name: '确认选用' }).click()
   await picker.waitFor({ state: 'hidden' })
 }
+
+// 让真实写入先完成，仅在浏览器收到回执前模拟网关超时。
+export async function timeoutAfterWrite(page, endpoint) {
+  const url = '**/' + endpoint + '?*'
+  let sent = false
+  await page.route(url, async route => {
+    if (sent || route.request().method() === 'GET') return route.continue()
+    sent = true
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    await route.fulfill({ status: 408, json: { detail: '写入回执超时' } })
+  })
+}

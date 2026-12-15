@@ -1,3 +1,4 @@
+import { timeoutAfterWrite } from './storyboardObjectMenu.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -71,6 +72,7 @@ try {
   await saved('蓝衣')
   await page.unroute(writes)
   await button('全场对象管理').click()
+  await timeoutAfterWrite(page, 'cross-scene-objects')
   await description.fill('刚输入的蓝衣')
   await button('返回').click()
   await button('全场对象管理').waitFor({ timeout: 4000 })

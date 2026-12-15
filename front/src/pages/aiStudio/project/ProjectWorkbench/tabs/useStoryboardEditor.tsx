@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioChaptersService, type DeliveryRequest, type DraftRead, type EditorAccess, type EditorCommand } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
-import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 /** 只有打开空闲草稿或明确接管可以取得编辑权，轮询只核实原窗口的身份。 */
 export function useStoryboardEditor(projectId: string, chapterId: string, draftId: string | null,
@@ -43,7 +43,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       if (latestDraft.current?.id === draftId) update(data ? { ...draft, delivered: true, canvas_id: data.canvas_id }
         : { ...draft, delivering: true, delivery_failed: false })
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
+      if (storyboardWriteRejected(cause)) {
         clear()
         if (cause.status === 409 && latestDraft.current?.id === draftId) {
           const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })

@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useUiText } from '../../../uiText'
-import { ApiError, StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
-import { xStoryboardWindow } from './storyboardWindow'
+import { StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
+import { storyboardWriteRejected, xStoryboardWindow } from './storyboardWindow'
 
 export const candidateChanged = (item?: CandidateEdit) =>
   !!item && (typeof item.name === 'string' || typeof item.description === 'string' || !!item.story_id || !!item.appearance_id || !!item.reference_changed)
@@ -44,7 +44,7 @@ export async function confirmCandidates(projectId: string, chapterId: string, dr
   const requestBody = candidateConfirmation(draft, rows)
   const send = () => StudioChaptersService.saveStoryboardContext({ ...location, xStoryboardWindow, requestBody })
   try { return await send() } catch (cause) {
-    const rejected = cause instanceof ApiError && cause.status < 500
+    const rejected = storyboardWriteRejected(cause)
     if (rejected && cause.status !== 409) throw cause
     const { data } = await StudioChaptersService.storyboardDraft(location)
     if (data) {

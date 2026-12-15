@@ -1,3 +1,4 @@
+import { timeoutAfterWrite } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -112,9 +113,11 @@ try {
   assert.ok(rediscovered.every(row => !row.adopted && row.candidate.description !== '红色外套'))
   await button('返回').click()
   const undo = button('撤销')
+  await timeoutAfterWrite(page, 'context')
   await remove('更多操作：小张')
   await undo.waitFor({ timeout: 3000 })
   assert.equal((await send(cross)).items.length, 1)
+  await timeoutAfterWrite(page, 'context')
   await undo.click()
   await button('查看小张详情').waitFor()
   assert.deepEqual((await send(cross)).items, rediscovered)

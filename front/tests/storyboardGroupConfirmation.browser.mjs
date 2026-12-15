@@ -1,3 +1,4 @@
+import { timeoutAfterWrite } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -60,6 +61,7 @@ try {
   await button('画布').click()
   await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
   const refs = page.getByRole('region', { name: '对象参考' })
+  await timeoutAfterWrite(page, 'context')
   await refs.getByRole('article', { name: '小张 · 待确认' }).getByRole('button', { name: '确认', exact: true }).click()
   await refs.getByRole('article', { name: '小张 · 已确认' }).waitFor()
   await send(control, { pause_worker: true })
@@ -74,6 +76,7 @@ try {
   const remaining = action('小张', '确认剩余')
   await remaining.waitFor({ timeout: 5000 })
   assert.match(await remaining.getAttribute('aria-description'), /可确认 2 个.*已确认 1 个.*重提中 1 个/)
+  await timeoutAfterWrite(page, 'cross-scene-objects')
   await remaining.press('Enter')
   await button('已确认 3/12').waitFor({ timeout: 5000 })
   assert.equal((await read()).contexts.b.objects[0].image_file_id, 'object-browser-image')

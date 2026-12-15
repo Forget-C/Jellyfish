@@ -1,9 +1,9 @@
 import { Button, message } from 'antd'
 import { useEffect, useId, useRef } from 'react'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type CrossSceneItem, type DraftRead } from '../../../services/generated'
+import { StudioChaptersService, type CrossSceneItem, type DraftRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
-import { xStoryboardWindow } from './storyboardWindow'
+import { storyboardWriteRejected, xStoryboardWindow } from './storyboardWindow'
 import { candidateChanged } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 
@@ -43,7 +43,7 @@ export function useStoryboardObjectDeletion(projectId: string, chapterId: string
         },
       })
       return send().catch(async cause => {
-        if (cause instanceof ApiError && cause.status < 500) throw cause
+        if (storyboardWriteRejected(cause)) throw cause
         const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects(location)
         if (latest?.revision !== version + 1) throw cause
         return send()

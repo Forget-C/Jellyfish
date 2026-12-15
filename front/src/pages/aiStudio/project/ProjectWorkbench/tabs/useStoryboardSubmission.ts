@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ApiError, StudioChaptersService, type GenerationRequest } from '../../../../../services/generated'
-import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { StudioChaptersService, type GenerationRequest } from '../../../../../services/generated'
+import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 /** 超时或页面被关闭时保留原始请求，核实不能扩大到后来才就绪的场次。 */
 export function useStoryboardSubmission(projectId: string, chapterId: string, draftId: string) {
@@ -22,7 +22,7 @@ export function useStoryboardSubmission(projectId: string, chapterId: string, dr
       else setUnknown(requestBody)
       return response
     } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) clear()
+      if (storyboardWriteRejected(error)) clear()
       else setUnknown(requestBody)
       throw error
     }
