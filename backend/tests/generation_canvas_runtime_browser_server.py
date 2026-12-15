@@ -259,6 +259,13 @@ class ControlledModel:
                     keys = [item['id'] for item in args['organization_members'] if item['excerpt'] == text]
                     groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
+            if control.get('report_mode') == 'engineers':
+                rows = args['organization_members']
+                return SimpleNamespace(content=json.dumps({'groups': [dict(
+                    members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
+                    links=[dict(left=rows[0]['id'], right=item['id'], basis='action',
+                                left_quote='负责调试设备', right_quote='不存在的动作' if item['scene'] == 'd' else '负责调试设备')
+                           for item in rows[1:]])]}))
             if control.get('report_mode') == 'pairs':
                 groups = []
                 for evidence in ('左眉有疤', '手持金色奖杯'):

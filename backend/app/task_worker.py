@@ -636,13 +636,15 @@ class TaskWorker:
         if task.kind == 'directing_object_organize':
             from app.services.chapters import storyboard_batches, storyboard_organization as organization
             async with self.sessions() as db:
-                row, original = await organization.members(db, task)
+                positions, reviewed = {}, []
+                row, original = await organization.members(db, task, positions=positions, reviewed=reviewed)
             candidates = organization.proposals(original)
             context = organization.scene_context(row) if row else []
             payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             groups, result = await self._run_script(task, llm, payload, stopped, execute=storyboard_batches.organize)
 
+            result['preview'] = organization.preview(row, task, original, groups, result, context, positions, reviewed)
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
