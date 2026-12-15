@@ -189,6 +189,7 @@ class StoryboardDecision:
         self.attempted = set(harness.budget.usage['scopes']) if isinstance(harness.budget, ChapterBudget) else set()
         self.tool_lock = asyncio.Lock()
         self.parked = False
+        self.deferred_questions = set()
 
     def _finding(self, index):
         if 0 <= index < len(self.review.issues) and self.review.issues[index].kind != 'suggestion':
@@ -352,6 +353,15 @@ class StoryboardDecision:
         if finding is None or not question or not suggestion or max(len(question), len(suggestion)) > 1200:
             raise ToolException('请选择当前问题并提供完整的问题和一项建议')
         scope = _issue_scope(finding)
+        # 首次提问先提示独立的定向修复。仍需创作取舍时允许再次提问，避免互相等待。
+        if self.task.target_type == 'storyboard_draft' and scope not in self.deferred_questions:
+            independent = [index for index, other in enumerate(self.review.issues)
+                           if other.kind == 'conflict' and (other.repair_targets or other.prompt_unit_ids)
+                           and not set(other.shot_ids).intersection(finding.shot_ids)
+                           and _issue_scope(other) not in self.attempted]
+            if independent:
+                self.deferred_questions.add(scope)
+                raise ToolException(f'请先检查独立问题 {independent}，完成不改变明确要求的局部修复。若均需创作者取舍，再次提问。')
         revision = self._draft_revision()
         answers = self.state.get('answers', {}).values()
         proposal = None

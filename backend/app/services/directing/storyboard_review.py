@@ -52,6 +52,9 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         instruction += ('结合已确认的拍摄依据。若角色身份、剧情含义、镜头结构或必要参考有多种合理解读，'
                         '不同取舍会实质影响结果时，标为 insufficient_basis，说明受影响镜头和需要用户确认的决定。'
                         '普通拍摄细节保留待定即可。仅改善表达且不影响执行的可选建议标为 suggestion，不得将冲突或依据不足降级。')
+    if inputs.get('local_changes'):
+        instruction += ('逐项对照 local_changes 的原文与修订正文，检查修订前后动作、方向、因果、表达与明确拍摄要求。'
+                        '未经同意改变结构、拍法、指定时长、关键参考，或丢失有效内容，一律报告 conflict。')
     if inputs.get('rejected_approaches'):
         instruction += '复查还须核对用户已拒绝的 rejected_approaches；若草案或提示词仍采用等价处理，标为 conflict。'
     if inputs.get('reviewed_creative_decision'):
