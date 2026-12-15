@@ -561,6 +561,7 @@ export type { ReferenceImageBinding } from './models/ReferenceImageBinding';
 export type { ReferenceNameEdit } from './models/ReferenceNameEdit';
 export type { ReleaseBindingEdit } from './models/ReleaseBindingEdit';
 export type { RenderedPromptSnapshot } from './models/RenderedPromptSnapshot';
+export type { RepairImpact } from './models/RepairImpact';
 export type { ReplyUpdate } from './models/ReplyUpdate';
 export type { SceneCanvasCreate } from './models/SceneCanvasCreate';
 export type { SceneCanvasesRead } from './models/SceneCanvasesRead';

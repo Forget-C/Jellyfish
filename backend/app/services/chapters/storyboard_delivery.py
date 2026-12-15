@@ -313,6 +313,11 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
             raise SceneDeliveryError(scene, task.id, message) from exc
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
+    # 不改后场任务的受理依据。只将已核实等价的旧承接指向本次实际交付的前场。
+    for key, link in links.items():
+        if link and (previous := tasks.get(active.get(link['scene_id']))):
+            if link['task_id'] in previous.result.get('equivalent_endings', []):
+                links[key] = {**link, 'task_id': previous.id}
     document = assemble_scenes(draft, candidates, links)
     append_notes(document, draft, tasks)
     document.name = draft.name

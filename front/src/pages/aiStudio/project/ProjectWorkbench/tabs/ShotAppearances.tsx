@@ -5,10 +5,11 @@ import { useUiText } from '../../../../../uiText'
 
 const story = (object: AdoptedObject) => object.story_id || object.id
 
-export function ShotAppearances({ draft, run, index, disabled, onRevise }: {
+export function ShotAppearances({ draft, run, index, downstream, disabled, onRevise }: {
   draft: DraftRead
   run: SceneRun
   index: number
+  downstream: string[]
   disabled: boolean
   onRevise: (change: Omit<CandidateRevision, 'revision' | 'task_id'>) => void
 }) {
@@ -40,6 +41,7 @@ export function ShotAppearances({ draft, run, index, disabled, onRevise }: {
         setChoice(undefined)
       }}>
       <p>{uiText("镜头 {{index}}", { index: index + 1 })} · {uiText("{{count}} 个制作片段", { count: segments.length })}</p>
+      {!!downstream.length && <p>{uiText("末态变化时须重新核对")} · {downstream.join('、')}</p>}
       <p>{source.name} · {label(source)}</p>
       <Radio.Group value={choice?.target} onChange={event => setChoice({ source: source.id, target: event.target.value })}>
         <Space direction="vertical">

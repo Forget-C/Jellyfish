@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-repair-links-', port: 5735, apiPort: 9735,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const newPath = () => studio + '/chapters/chain/storyboard-drafts/' + crypto.randomUUID()
+  let path
+  const query = '?project_id=canvas-project'
+  const wait = async check => {
+    let draft
+    for (let i = 0; i < 100; i++) {
+      draft = await send(path + query)
+      if (check(draft)) return draft
+      await page.waitForTimeout(200)
+    }
+    assert.fail(JSON.stringify(draft.runs.map(r => [r.scene_id, r.status, r.review_status, r.error, r.backfill])))
+  }
+  const first = '甲组。怀表落地。'
+  const last = '小陈拿起铜匣。'
+  const raw = first + last
+  const raw_text = raw + '转身。站定。'
+  const scenes = [raw, '转身。', '站定。'].map((text, i) => ({
+    id: String(i+1), title: '第' + (i+1) + '场', predecessor_id: i === 1 ? '1' : null,
+    span: { start: raw_text.indexOf(text), end: raw_text.indexOf(text) + text.length },
+  }))
+  await send(studio + '/chapters', { id: 'chain', project_id: 'canvas-project', title: '承接', index: 1, raw_text })
+  const start = async (title, required) => {
+    path = newPath()
+    await send(path + query, { revision: 0, name: title, stage: 'configure', scenes,
+      source_version: createHash('sha256').update(raw_text).digest('hex') }, 'PUT')
+    const actor = await send(path + '/context' + query, { revision: (await send(path + query)).revision, scope: 'object', scene_id: '1',
+      object_action: 'add', object_id: 'chen', object_kind: 'character', object_name: '小陈', appearance_name: '成年', choices: { chen: null } }, 'PUT')
+    const id = actor.contexts['1'].objects[0].id
+    if (required === 0) {
+      await send(path + '/context' + query, { revision: actor.revision, scope: 'object', scene_id: '1',
+        object_action: 'add', object_id: 'chen', object_kind: 'character', object_name: '小陈',
+        appearance_name: '少年', story_ids: { chen: id }, choices: { chen: null } }, 'PUT')
+    }
+    await send(controls, { storyboard_recheck_release: true,
+      group_missed: { [raw]: ['怀表', '铜匣'].map((name, i) => ({ id: 'prop' + i, name, kind: 'prop',
+        excerpt: i ? last : '怀表落地。', importance: i === required ? 'required' : 'optional' })) },
+      group_shots: { [raw]: [first, last].map((excerpt, i) => ({
+        id: 'shot' + i, excerpt, estimated_seconds: 5, object_ids: ['prop' + i, id],
+        visible_result: { state: 'fact', text: excerpt, excerpt },
+      })) },
+    })
+    await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+    await button('画布').click()
+    await page.getByRole('region', { name: '创建中' }).getByText(title).click({ timeout: 3000 })
+    await button('生成分镜（3 场）').click()
+  }
+  await start('承接修复')
+  const initial = await wait(d => d.runs.filter(r => r.status === 'succeeded').length === 3)
+  const repair = async (name, prior) => {
+    await page.reload()
+    await page.getByRole('navigation', { name: '场次进度' }).getByRole('button').filter({ hasText: '第1场' }).click({ timeout: 7000 })
+    await button('查看' + name + '补漏详情').click({ timeout: 5000 })
+    await button('确认并继续修复').click()
+    return wait(d => d.runs[0]?.task_id !== prior.task_id && d.runs[0]?.status === 'succeeded')
+  }
+  const unchanged = await repair('怀表', initial.runs[0])
+  assert.deepEqual(unchanged.runs.slice(1), initial.runs.slice(1))
+  assert.deepEqual((await send(path + query)).runs[0].repair_impact, { unchanged: true, scenes: ['第2场'] })
+  const changed = await repair('铜匣', unchanged.runs[0])
+  assert.deepEqual(changed.runs.map(r => r.scene_id), ['1', '3'])
+  assert.equal(changed.runs[1].task_id, initial.runs[2].task_id)
+  await page.reload()
+  await page.getByRole('navigation', { name: '场次进度' }).getByRole('button').filter({ hasText: '第1场' }).click()
+  await page.getByText('承接依据有变化或无法核实，请重新核对 · 第2场').waitFor({ timeout: 5000 })
+  await start('承接交付')
+  const next = await wait(d => d.runs.filter(r => r.status === 'succeeded').length === 3)
+  const ready = await repair('怀表', next.runs[0])
+  await send(path + '/deliver' + query, { revision: ready.revision, canvas_id: ready.canvas_id,
+    task_ids: ready.runs.map(r => r.task_id) })
+  await start('保留等待', 0)
+  const blocked = await wait(d => d.runs[0]?.review_status === 'blocked')
+  assert.deepEqual(blocked.waiting_scene_ids, ['2'])
+  await repair('怀表', blocked.runs[0])
+  const resumed = await wait(d => d.runs.filter(r => r.status === 'succeeded').length === 3)
+  assert.equal(resumed.runs[1].continuity.task_id, resumed.runs[0].task_id)
+  const [member, young] = resumed.contexts['1'].objects
+  const corrected = await send(path + '/revise' + query, { revision: resumed.revision, task_id: resumed.runs[0].task_id,
+    action: 'appearance', number: 2, shot_id: 'shot1', source_object_id: member.id, target_object_id: young.id })
+  assert.deepEqual(corrected.runs.map(r => r.scene_id), ['1', '3'])
+  await start('撤销等待', 1)
+  const stale = await wait(d => d.runs[0]?.review_status === 'blocked')
+  assert.deepEqual(stale.waiting_scene_ids, ['2'])
+  const removed = await repair('铜匣', stale.runs[0])
+  assert.deepEqual(removed.waiting_scene_ids, [])
+  assert.deepEqual(removed.runs.map(r => r.scene_id), ['1', '3'])
+} finally { await cleanup() }
