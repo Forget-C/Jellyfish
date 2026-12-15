@@ -612,7 +612,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {failedOrganization && <Button size="small" disabled={busy || browsing}
     onClick={() => void update(() => StudioChaptersService.retryStoryboardObjectOrganization({
       ...location, taskId: failedOrganization,
-    }))}>{uiText("重新整理")}</Button>}
+    }))}>{uiText("重试失败范围")}</Button>}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && createPortal(organization, actions)}

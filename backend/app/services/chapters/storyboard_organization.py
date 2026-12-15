@@ -311,6 +311,8 @@ async def deliver(db, task, original, groups, result, context):
         storyboard_undo.remember(row, snapshot, task.id, assignments)
     entries = []
     omitted = set(result.get('omitted', []))
+    failed = {key for batch in result.get('failed_batches', []) for key in batch}
+    retried = {key for batch in task.input_snapshot.get('retry_batches', []) for key in batch}
     for key, item in original.items():
         if targets and key not in targets:
             continue
@@ -326,6 +328,10 @@ async def deliver(db, task, original, groups, result, context):
             reason = 'changed'
         if key in duplicates:
             reason = 'conflict'
+        if key in failed and reason not in ('protected', 'expired', 'invalid'):
+            reason = 'failed'
+        elif retried and key not in retried and reason == 'unrelated':
+            reason = 'existing'
         if key in omitted:
             reason = 'capacity'
         entries.append(dict(duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,

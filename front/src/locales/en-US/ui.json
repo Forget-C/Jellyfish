@@ -1,4 +1,6 @@
 {
+  "重试失败范围": "Retry failed items",
+  "整理失败，可重试": "Grouping failed, retry available",
   "容量不足，未处理": "Capacity exceeded, not processed",
   "全章线索分析未完成 · 重试": "Chapter analysis incomplete · Retry",
   "分析章节线索": "Analyzing chapter clues",

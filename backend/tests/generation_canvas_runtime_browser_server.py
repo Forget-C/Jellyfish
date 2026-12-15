@@ -148,6 +148,8 @@ class ControlledModel:
             deadline = monotonic() + 45
             while control.get('hold_organization') and monotonic() < deadline:
                 sleep(.03)
+            if control.get('fail_props') and all(row['kind'] == 'prop' for row in args['organization_members']):
+                raise RuntimeError('controlled prop failure')
             if control.get('fail_organization'):
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
@@ -827,7 +829,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

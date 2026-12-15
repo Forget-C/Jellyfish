@@ -3,6 +3,9 @@ from collections import defaultdict
 from itertools import combinations
 from json import dumps
 
+from httpx import HTTPError
+from openai import APIError
+
 
 def _size(value):
     return len(dumps(value, ensure_ascii=False)) + 2
@@ -83,16 +86,45 @@ def combine(groups):
     return joined
 
 
+def _pending(inputs, omitted):
+    items = inputs['candidates']
+    if not inputs['retry']:
+        yield from requests(items, inputs['context'], inputs['max_tokens'], omitted)
+        return
+    # 只重新发送失败组合中当前仍有效的成员，不把成功范围加入新的分批。
+    current = {item['id']: item for item in items}
+    for batch in inputs['retry']:
+        rows = [current[key] for key in batch if key in current]
+        if len(rows) < 2:
+            continue
+        scenes = {row['scene'] for row in rows}
+        context = [scene for scene in inputs['context'] if scene['scene'] in scenes]
+        yield from requests(rows, context, inputs['max_tokens'], omitted)
+
+
 def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
     groups = []
+    failed = []
     count = 0
-    for batch in requests(inputs['candidates'], inputs['context'], inputs['max_tokens'], omitted):
+    failure = None
+    for batch in _pending(inputs, omitted):
         if inputs['stopped'].is_set():
             raise TimeoutError('整理已取消')
-        response = inputs['invoke'](llm, batch)
-        keys = {item['id'] for item in batch['organization_members']}
-        groups.extend(group for group in response.groups if keys.issuperset(group.members))
+        keys = [item['id'] for item in batch['organization_members']]
+        try:
+            response = inputs['invoke'](llm, batch)
+        except (HTTPError, APIError, RuntimeError, ValueError) as error:
+            failed.append(keys)
+            failure = error
+            continue
+        allowed = set(keys)
+        groups.extend(group for group in response.groups if allowed.issuperset(group.members))
         count += 1
-    return (combine(groups) if count > 1 else groups), {'assignments': {}, 'omitted': sorted(omitted)}
+    if failure and not count:
+        raise failure
+    result = {'assignments': {}, 'omitted': sorted(omitted)}
+    if failed:
+        result['failed_batches'] = failed
+    return (combine(groups) if count > 1 else groups), result
