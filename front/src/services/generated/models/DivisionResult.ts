@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { DivisionExplanation } from './DivisionExplanation';
 import type { DivisionNoteSuggestion } from './DivisionNoteSuggestion';
 import type { DivisionSuggestion } from './DivisionSuggestion';
 /**
@@ -10,4 +11,5 @@ import type { DivisionSuggestion } from './DivisionSuggestion';
 export type DivisionResult = {
     scenes: Array<DivisionSuggestion>;
     source_notes?: Array<DivisionNoteSuggestion>;
+    shooting_notes?: Array<DivisionExplanation>;
 };

@@ -9,7 +9,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters import storyboard_context, storyboard_identity, storyboard_objects, storyboards
+from app.services.chapters import draft_analysis, storyboard_context, storyboard_identity, storyboard_objects, storyboards
 from app.services.chapters.explanations import explanation_digest, scene_explanations, storyboard_explanations
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
@@ -150,7 +150,34 @@ async def sync_explanations(db, project_id, chapter_id, draft_id, body: Explanat
 
 async def save_division(db, project_id, chapter_id, draft_id, body):
     """确认范围后重新计算有效任务。"""
+    analysis = None
+    if body.confirmed_analysis_id:
+        analysis = await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id)
+        if analysis and (analysis.task_id != body.confirmed_analysis_id or analysis.status != 'succeeded'):
+            raise HTTPException(409, '请重新核对当前划分候选')
     saved = await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    if analysis and analysis.shooting_notes:
+        # 只接受服务端核实的同批提炼结果。手动增删范围后不能把旧要求扩大到其他场次。
+        sources = {item.id: item.span for item in saved.source_notes}
+        kept = {item.id for item in analysis.source_notes if sources.get(item.id) == item.span}
+        scenes = {item.id: item.span for item in saved.scenes}
+        retained = {item.id for item in analysis.candidates if scenes.get(item.id) == item.span}
+        notes = list(saved.shooting_notes)
+        for note in analysis.shooting_notes:
+            if not set(note.source_note_ids) <= kept or any(
+                    old.text == note.text and set(old.source_note_ids) == set(note.source_note_ids) for old in notes):
+                continue
+            if note.scene_ids and not set(note.scene_ids) <= retained:
+                note.choice = 'review'
+                note.scene_ids = [key for key in note.scene_ids if key in retained] or None
+            notes.append(note)
+        if len(notes) > 100:
+            raise HTTPException(422, '拍摄解释过多，请核对已有解释')
+        if len(notes) != len(saved.shooting_notes):
+            row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+            storyboard_context.update_notes(row, saved, notes)
+            saved.waiting_scene_ids = row.waiting_authorizations or []
+            await db.flush()
     if saved.stage == 'configure' and saved.waiting_scene_ids:
         # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
         await start_waiting(db, project_id, await storyboards.load_draft(db, project_id, chapter_id, draft_id))

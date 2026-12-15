@@ -13,6 +13,7 @@ import { StoryboardReferences, type CardPosition, type ReferenceTarget } from '.
 import { StoryboardMenu, StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
+import { StoryboardNoteExtraction } from '../../../directing/StoryboardNoteExtraction'
 import { appliedNotes, notesChanged, pendingSuggestions, StoryboardNotes, useStoryboardAnalysis } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
@@ -853,6 +854,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   </div>
                 </> : undefined}
               actions={<>
+                {!!draft.source_notes?.length && <StoryboardNoteExtraction key={draft.revision} draft={draft} projectId={projectId}
+                  chapterId={chapterId} disabled={busy || browsing || supplement !== undefined || !!editingNote}
+                  save={saveNote} saveError={noteError} />}
                 <Button loading={report.busy} disabled={busy || supplement !== undefined || !!editingNote}
                   onClick={() => void report.analyze()}>{report.analysis?.report ? uiText("重新分析") : uiText("智能分析")}</Button>
                 {report.analysis?.report && <Button type="link" aria-label={uiText("查看建议")} ref={manageTrigger} disabled={(busy && !browsing) || supplement !== undefined || !!editingNote}

@@ -1,6 +1,6 @@
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { useObjectSummary } from './objectSummary'
-import { objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
+import { identitySuggestions, objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
@@ -425,6 +425,9 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
   const unavailableDraft = detailDirty || !!incomplete || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
+  const suggestions = detail && !(id(detail) in stories) ? identitySuggestions(draft, detail) : []
+  const chooseIdentity = (row: CrossSceneItem, story_id: string, appearance_id?: string) =>
+    stage([row], () => candidates.save([[row, { story_id, appearance_id }]]))
   const configureReferences = <Button aria-label={uiText("批量配置参考")} disabled={disabled} size="small" onClick={!groupReferences.length ? () => openBatch() : undefined}>
     {uiText(mobile ? "参考" : "批量配置参考")}{!!groupReferences.length && <DownOutlined aria-hidden />}
   </Button>
@@ -860,7 +863,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <Select aria-label={uiText("所属场次")} value={scene} onChange={changeFilter(setScene)}
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
       <Select aria-label={uiText("确认状态")} value={status} onChange={changeFilter(setStatus)}
-        options={['', '已确认', '待确认'].map(value => ({ value, label: uiText(value || "确认状态") }))} />
+        options={['', '已确认', '待确认', '有归属建议'].map(value => ({ value, label: uiText(value || "确认状态") }))} />
       <Select aria-label={uiText("参考图片状态")} value={image} onChange={changeFilter(setImage)}
         options={['', '未绑定', '已绑定', '参考失效'].map(value => ({ value, label: uiText(value || "全部图片状态") }))} />
       <Select aria-label={uiText("更新状态")} value={update} onChange={changeFilter(setUpdate)}
@@ -1349,6 +1352,24 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       setConfirmationScope(range.snapshot())
     }} />}
     {detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
+        suggestions: !!suggestions.length && <section role="group" aria-label={uiText("归属建议")}>
+          <Space wrap>
+            <strong>{uiText("归属建议")}</strong>
+            <Button size="small" disabled={disabled || confirming} onClick={() => void chooseIdentity(detail, id(detail))}>
+              {uiText("保持独立")}
+            </Button>
+          </Space>
+          {suggestions.map(({ key, story, appearance, scene, obj }) => <div key={key}>
+            <Button type="link" disabled={disabled || confirming} style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'start' }}
+              onClick={() => void chooseIdentity(detail, story, appearance)}>
+              {[scene.title, draft.story_names?.[story] || obj.name, draft.appearances?.[story]?.[appearance]?.name,
+                obj.description].filter(Boolean).join(' · ')}
+            </Button>
+            <Button size="small" disabled={disabled} onClick={() => { clear(obj.id); setDetail(items.find(item => id(item) === obj.id)) }}>
+              {uiText("查看依据")}
+            </Button>
+          </div>)}
+        </section>,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {!confirming && mobile && current && moveButton(detail, current)}
           {detailActions}

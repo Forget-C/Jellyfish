@@ -82,7 +82,7 @@ class ExtractedSceneObject(Contract):
     story_id: Identity | None = None
     local_group: Text | None = Field(default=None, max_length=64)
     appearance_id: Identity | None = None
-    appearance_kind: Literal['age', 'costume', 'condition', 'form'] | None = None
+    appearance_kind: Literal['age', 'costume', 'condition', 'form', 'temporary'] | None = None
     appearance_name: Text | None = Field(default=None, max_length=32)
 
 

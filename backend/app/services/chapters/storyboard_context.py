@@ -32,6 +32,8 @@ class DraftShootingNote(SceneShootingNote):
 
     excluded: list[Identity] = Field(default_factory=list)
     source_note_ids: list[Identity] = Field(default_factory=list, description='本版原文的说明出处，独立于解释适用范围。')
+    extracted_text: str | None = Field(default=None, max_length=10000, exclude_if=lambda value: value is None,
+                                       description='初次提炼内容，用于识别经人工改写后的同源条目。')
     explicit: bool = Field(default=False, description='可追溯的原文明示要求。')
 
 
@@ -243,7 +245,7 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
 
 def applicable_notes(notes, scene):
     """逐场投影，调整其他场次的适用范围不影响本场既有成果。"""
-    return [SceneShootingNote(**note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit'}),
+    return [SceneShootingNote(**note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit', 'extracted_text'}),
                               scene_ids=[scene.id] if note.scene_ids else None) for note in notes
             if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
             and (note.scene_ids is None or scene.id in note.scene_ids)
@@ -292,7 +294,7 @@ def _stage_notes(row, draft, notes):
 
 async def analyze_notes(db, project_id, draft, request_id):
     """全章检查使用本份草稿的固定原文和已确认解释。"""
-    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit'}))
+    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit', 'extracted_text'}))
                                             for note in draft.shooting_notes if note.choice in ('adopt', 'delegate')])
     return await submit_one_shot_task(db, operation=CHAPTER_SHOOTING_CHECK, request_id=request_id.hex,
         inputs=ShootingCheckInput(script_text=draft.raw_text, shooting_preparation=preparation),

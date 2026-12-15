@@ -137,6 +137,17 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if any(obj['name'] == '桥客' for obj in args['organization_members']):
+                by_name = {o['name']: o['id'] for o in args['organization_members']}
+                chain = ['北客', '东客', '桥客', '南客', '西客']
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    {'members': [by_name[name] for name in chain], 'evidence': '同一运送任务',
+                     'links': [{'left': by_name[a], 'right': by_name[b], 'basis': 'action',
+                                'left_quote': a + '交接', 'right_quote': b + '交接'}
+                               for a, b in zip(chain, chain[1:])]},
+                    {'members': [by_name[name] for name in ('学徒', '小工', '工人')], 'evidence': '同一枚银章'},
+                    {'members': [by_name[name] for name in ('老张', '张师傅')], 'evidence': '左手金表'},
+                ]}))
             if any(obj['name'] == '快递员' for obj in args['organization_members']):
                 actors = [o for o in args['organization_members'] if o['name'] != '保安']
                 guards = [o['id'] for o in args['organization_members'] if o['name'] == '保安']
@@ -165,6 +176,27 @@ class ControlledModel:
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
                 'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
+        if 'selected_notes' in args:
+            calls = control.setdefault('note_extractions', [])
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError('controlled note extraction failure')
+            return SimpleNamespace(content=json.dumps({'shooting_notes': [
+                {'text': '终端不动', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'explicit'},
+                {'text': '仰拍工位', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'suggestion'},
+            ]}, ensure_ascii=False))
+        if args.get('script_text', '').startswith('甲组。开机。乙组。关机。') and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({
+                'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作'}
+                           for title, text in [('开机', '甲组。开机。'), ('关机', '乙组。关机。')]],
+                'source_notes': [{'excerpt': '场记：终端全程留在工位。', 'category': 'continuity'},
+                                 {'excerpt': '制作版本 2。', 'category': 'production'}],
+                'shooting_notes': [
+                    {'text': '终端全程留在工位', 'source_numbers': [1], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+                    {'text': '低机位跟拍', 'source_numbers': [1], 'scene_numbers': 'chapter', 'kind': 'suggestion'},
+                    {'text': '制作版本 2', 'source_numbers': [2], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+                ],
+            }, ensure_ascii=False))
         if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
             *scenes, note = args['script_text'].splitlines()
             return SimpleNamespace(content=json.dumps({

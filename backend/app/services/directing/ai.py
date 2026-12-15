@@ -18,7 +18,7 @@ from app.core.contracts.directing.scene_storyboard import SceneStoryboard, Story
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
-from app.core.contracts.directing.workspace import AIRequest, DivisionResult
+from app.core.contracts.directing.workspace import AIRequest, DivisionResult, NoteExtractionResult
 from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
@@ -39,6 +39,7 @@ RESULT_CONTRACTS = {
     OBJECT_EXTRACTION_KIND: SceneObjectExtraction,
     'directing_chapter_clues': ChapterClues,
     'directing_object_organize': OrganizationResult,
+    'directing_note_extract': NoteExtractionResult,
     'directing_divide': DivisionResult,
     'directing_design': SceneDesign,
     'directing_review': ReviewPacket,
@@ -84,6 +85,12 @@ def generate_directing_result(kind: str, llm, args: dict):
             "根据已验证的生产模型能力填写支持的 ratio 和整秒 seconds。总时长已知时各段相加须保持原值。"
             "时长未知保留待配置。不得生成资产、媒体、镜头或模型 ID。"
         ),
+        'directing_note_extract': (
+            '仅从 selected_notes 提炼拍摄解释，忽略制作版本和无关信息。source_numbers 是所选说明的序号列表，'
+            'scene_numbers 为适用场次在 scene_titles 中的序号列表或 chapter，均从 1 开始。'
+            '逐字摘自说明、确切且无冲突的要求标 explicit。推断或新增拍法标 suggestion，'
+            '不确定事项标 pending，矛盾标 conflict。未确定依据不得视作事实。不要重新划分场次。'
+        ),
         'directing_chapter_clues': (
             '在既定场次内概括有助于识别关键对象的跨场线索：主要称谓和身份、空间、道具变化、关键事件和连续性。'
             '结合说明识别后场交互道具在前场的首次出现，如后场被举起的椅子。逐条列出涉及场次的 scene_id 与本场逐字摘录。'
@@ -125,6 +132,8 @@ def generate_directing_result(kind: str, llm, args: dict):
             "人物、场所和道具的同一身份可在同一摘录同时出现多种形象，例如镜中少年和镜外老人。"
             "同一身份多形象逐项列出并使用相同的场内临时 local_group；同一身份同一形象只列一次。"
             "优先沿用 known_appearances 中该 story_id 下的 appearance_id，保留其名称。"
+            "姿态、局部出镜、普通光照、大屏雪花或黑屏等短暂变化保留在本场描述，复用原形象。"
+            "如需分列状态，标 temporary 并沿用原 local_group 和已有形象 ID。持续换装、明显伤势或屏幕玻璃破裂才区分形象。"
             "仅为可独立复用的年龄 age、服装 costume、完损 condition、形态 form 填写 appearance_kind "
             "及简短 appearance_name，如少年、老年、制服、便装、正常、受损；不使用场次号或描述长句。"
             "动作、表情、角度、别称和普通光照不区分形象。无明确差异留空使用默认形象。"
