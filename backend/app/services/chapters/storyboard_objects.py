@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.explanations import explanation_digest, object_notes, scene_explanations, scene_narrative
+from app.services.chapters.explanations import camera_note, explanation_digest, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
@@ -84,7 +84,7 @@ def clue_input(draft):
         chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
                          'text': scene_narrative(draft, item)} for item in draft.scenes],
         source_notes=[{'scene_id': scene.id, 'text': text} for scene in draft.scenes for text in object_notes(draft, scene)],
-        source_explanations=draft.current_explanations)
+        source_explanations=[item for item in draft.current_explanations if not camera_note(item.text)])
 
 
 async def current_clue_task(db, project_id, draft, key, lock=False):
@@ -121,7 +121,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     if assets is None:
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
     known = {obj.story_id or obj.id: obj for context in draft.contexts.values() for obj in context.objects}
-    explanations = scene_explanations(draft, scene)
+    explanations = object_explanations(draft, scene)
     if not (narrative := scene_narrative(draft, scene)).strip():
         raise HTTPException(422, '场次只有说明，请先核对正文范围')
     context = draft.contexts.get(scene.id)

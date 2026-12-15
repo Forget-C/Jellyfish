@@ -8,7 +8,7 @@ from app.models.task import Task
 from app.models.directing import StoryboardDraft
 from app.services.chapters import storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
-from app.services.chapters.explanations import object_notes, scene_explanations, scene_narrative
+from app.services.chapters.explanations import identity_basis, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
@@ -62,7 +62,7 @@ def scene_context(row):
     draft = read_draft(row)
     return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
                  text=scene_narrative(draft, scene), source_start=scene.span.start,
-                 explanations=scene_explanations(draft, scene),
+                 explanations=object_explanations(draft, scene),
                  notes=object_notes(draft, scene))
             for scene in draft.scenes]
 
@@ -339,6 +339,7 @@ async def deliver(db, task, original, groups, result, context):
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
         stories[story].add(scene)
+    result['identity_basis'] = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
     result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
                             reused=sum(len(scenes) > 1 for scenes in stories.values()),
                             independent=sum(len(scenes) == 1 for scenes in stories.values()), scope=task.input_snapshot.get('manual_scope', 'batch'))
@@ -359,12 +360,16 @@ async def latest_report(db, row, items):
         data = dict(scope='failed', before=size, after=size, reused=0, independent=size, entries=[])
     report = OrganizationReport(id=task.id, finished=task.finished_at.isoformat() + 'Z', **data)
     latest = {item.candidate.id: item for item in items}
+    previous = (task.result or {}).get('identity_basis', {})
+    current = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in scene_context(row)}
     for entry in report.entries:
         item = latest.get(entry.id)
         if entry.reason == 'merged':
             entry.stale = item is not None
             continue
-        entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
+        if item and entry.task == item.task_id and entry.scene in previous:
+            item.basis_changed = previous[entry.scene] != current.get(entry.scene)
+        entry.stale = not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
         if entry.duplicate_of:

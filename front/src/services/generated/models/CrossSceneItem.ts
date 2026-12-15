@@ -5,6 +5,7 @@
 import type { AdoptedObject } from './AdoptedObject';
 import type { SceneObjectCandidate } from './SceneObjectCandidate';
 export type CrossSceneItem = {
+    basis_changed?: boolean;
     scene_id: string;
     task_id: (string | null);
     candidate: (SceneObjectCandidate | AdoptedObject);
