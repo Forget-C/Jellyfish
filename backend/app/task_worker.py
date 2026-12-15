@@ -600,12 +600,15 @@ class TaskWorker:
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
                 agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
+            known = []
             if clue_id := task.input_snapshot.get('clue_task'):
                 context = await db.get(Task, clue_id)
-                if context and context.status == 'succeeded':
-                    clues = [clue for clue in context.result['clues']
+                if context:
+                    known = context.result['clues'] if context.status == 'succeeded' else context.input_snapshot.get('retained_clues', [])
+                if 'sequence_id' in agent_input:
+                    clues = [clue for clue in known
                              if any(item['scene_id'] == agent_input['sequence_id'] for item in clue['evidence'])]
-                    agent_input = {**agent_input, 'chapter_clues': clues}
+                    agent_input = {**agent_input, 'chapter_clues': agent_input['chapter_clues'] + clues}
             if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
                 cfg = (await resolve_chapter_model(db, basis) if budget else
@@ -666,7 +669,10 @@ class TaskWorker:
                 positions, reviewed = {}, []
                 row, original = await organization.members(db, task, positions=positions, reviewed=reviewed)
             candidates = organization.proposals(original)
-            context = organization.scene_context(row) if row else []
+            context = [{**item, 'clues': list(item['clues'])} for item in task.input_snapshot['scene_context']]
+            for item in context:
+                item['clues'].extend(dict(id=f'supplement:{index}', **clue) for index, clue in enumerate(known)
+                                     if any(source['scene_id'] == item['scene'] for source in clue['evidence']))
             def preview(groups, result):
                 return organization.preview(row, task, original, groups, result, context, positions, reviewed)
             loop = asyncio.get_running_loop()
@@ -732,6 +738,8 @@ class TaskWorker:
             else:
                 generated = await self._run_script(task, llm, task.input_snapshot["run_args"], stopped)
             result = generated.model_dump()
+            if task.target_type == 'storyboard_clues':
+                result['clues'].extend(task.input_snapshot.get('retained_clues', []))
 
             deliver = None
             if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":

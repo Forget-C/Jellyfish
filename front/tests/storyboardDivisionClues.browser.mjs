@@ -66,7 +66,25 @@ try {
   const extraction = (await calls()).budget_calls.filter(call => call.includes('模型请求 0/5'))
   assert.equal(extraction.length, 3)
   for (const call of extraction) assert.match(call, /执行时间 .*\/120 秒/)
-  assert.equal((await read()).scenes.length, 2)
+  const draft = await read()
+  assert.equal(draft.scenes.length, 2)
+  const patch = await page.request.patch(studio + '/chapters/station', { data: { source_explanations: [{
+    id: 'terminal', policy_version: 2, kind: 'explanation', source_version: draft.source_version,
+    start: 0, end: 6, excerpt: '甲组。开机。', text: '开机的是备用终端',
+  }] } })
+  assert.ok(patch.ok(), await patch.text())
+  await page.reload()
+  await button('原文解释有更新').click()
+  await button('同步原文解释').click()
+  await button('原文解释有更新').waitFor({ state: 'hidden' })
+  assert.equal((await calls()).clue_calls?.length ?? 0, 0)
+  await button('重新提取').click()
+  for (let i = 0; i < 80 && (await calls()).clue_inputs.length < 4; i++) await delay(150)
+  const next = await calls()
+  assert.equal(next.clue_calls?.length ?? 0, 1)
+  assert.deepEqual(next.clue_calls[0].chapter_scenes.map(scene => scene.text), ['甲组。开机。'])
+  assert.deepEqual(next.clue_inputs.at(-1).chapter_clues, [])
+  assert.match((await read()).contexts[draft.scenes[1].id].division_summary, /同一台终端/)
 } finally {
   await cleanup()
 }

@@ -136,7 +136,7 @@ async function verify({ api, studio, origin, device, output }, unconfirmed) {
   assert.notEqual(separate.items[3].story_id, separate.items[4].story_id)
   await page.reload()
   await button('最近整理报告').click()
-  await report.getByText('已决定保持独立').waitFor()
+  await report.getByText('已决定保持独立', { exact: true }).waitFor()
   const submit = page.waitForRequest(req => req.url().includes('/cross-scene-objects') && req.method() === 'POST')
   await button('应用建议（2）').click()
   const applied = (await submit).postDataJSON()

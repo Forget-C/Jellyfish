@@ -10,7 +10,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import DivisionClue, SourceSpan
-from app.services.chapters.explanations import selected_notes
+from app.services.chapters.explanations import invalidate_division_evidence, selected_notes
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
@@ -163,6 +163,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
             else:
                 raise HTTPException(422, '请核对解释身份与数量')
         update_notes(row, draft, notes, edit.expected_impact)
+        invalidate_division_evidence(row, draft, shooting_notes=notes)
         row.revision += 1
         await db.flush()
         return
@@ -245,6 +246,8 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         row.story_names = names | draft.story_names
         row.appearances = draft.appearances
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
+    if edit.scope == 'context' and edit.shooting_notes is not None:
+        invalidate_division_evidence(row, draft, shooting_notes=edit.shooting_notes)
     row.revision += 1
     await db.flush()
 

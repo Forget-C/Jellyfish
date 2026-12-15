@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_identity, storyboard_objects, storyboards
-from app.services.chapters.explanations import explanation_digest, scene_explanations, scene_narrative, storyboard_explanations
+from app.services.chapters.explanations import explanation_digest, invalidate_division_evidence, scene_explanations, scene_narrative, storyboard_explanations
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft, revision_created_at
@@ -146,6 +146,7 @@ async def sync_explanations(db, project_id, chapter_id, draft_id, body: Explanat
         raise HTTPException(409, '原文、解释或草稿已变化，请刷新后重新核对')
     if preview.scene_ids:
         invalidate_runs(row, draft.scenes, set(preview.scene_ids), body.expected_impact)
+    invalidate_division_evidence(row, draft, current_explanations=preview.notes)
     row.source_explanations = [note.model_dump(mode='json') for note in preview.notes]
     row.record_action()
     row.revision += 1

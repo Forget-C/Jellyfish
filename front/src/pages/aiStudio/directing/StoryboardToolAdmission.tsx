@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { Alert, Button, Modal, Space } from 'antd'
+import { createPortal } from 'react-dom'
+import { Button, Modal, Popover, Space } from 'antd'
 import { ApiError, LlmService } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
@@ -39,7 +40,7 @@ export function useModelConfirmation() {
   }
 }
 
-export function StoryboardToolAdmission({ children }: { children: ReactNode }) {
+export function StoryboardToolAdmission({ children, statusArea }: { children: ReactNode; statusArea: HTMLSpanElement | null }) {
   const uiText = useUiText()
   const [reason, setReason] = useState<string>()
   const [reload, setReload] = useState(0)
@@ -52,11 +53,21 @@ export function StoryboardToolAdmission({ children }: { children: ReactNode }) {
     window.addEventListener('focus', refresh)
     return () => { active = false; window.removeEventListener('focus', refresh) }
   }, [reload])
+  const label = reason === '默认文本模型需支持文本输入输出、工具调用和工具结果回传'
+    ? uiText("需工具结果回传") : reason === '当前接入未通过工具调用和工具结果回传验证'
+      ? uiText("未通过工具调用验证") : uiText("模型不可用")
   return <Blocked.Provider value={reason !== ''}>
-    {reason && <Alert type="warning" message={uiText(reason)} action={<Space>
-      <Button onClick={() => setReload(value => value + 1)}>{uiText("重试")}</Button>
-      <Button href="/models" target="_blank" rel="noopener noreferrer">{uiText("模型管理")}</Button>
-    </Space>} />}
+    {statusArea && reason && createPortal(<Popover trigger="click" placement="bottomRight" content={
+      <div className="storyboard-status-details">
+        <p>{uiText(reason)}</p>
+        <Space wrap>
+          <Button aria-label={uiText("重试")} onClick={() => setReload(value => value + 1)}>{uiText("重试")}</Button>
+          <Button href="/models" target="_blank" rel="noopener noreferrer">{uiText("模型管理")}</Button>
+        </Space>
+      </div>
+    }>
+      <Button type="link">{label}</Button>
+    </Popover>, statusArea)}
     {children}
   </Blocked.Provider>
 }

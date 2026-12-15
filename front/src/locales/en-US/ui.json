@@ -1,4 +1,6 @@
 {
+  "需工具结果回传": "Tool results required",
+  "未通过工具调用验证": "Tool check failed",
   "分镜补漏": "Found during storyboarding",
   "归属有歧义": "Ambiguous identity",
   "未完成判断": "Not assessed",
