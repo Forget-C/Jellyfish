@@ -125,6 +125,7 @@ class OrganizationPreview(Contract):
 
 
 class OrganizationReport(Contract):
+    unchecked_clues: dict[str, list[str]] = Field(default_factory=dict)
     preview: list[OrganizationPreview] = Field(default_factory=list)
     id: str
     finished: str

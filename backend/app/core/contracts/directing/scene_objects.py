@@ -230,7 +230,17 @@ class StoryGroup(Contract):
     description: str = Field(default='', max_length=2000)
 
 
+class MemberDecision(Contract):
+    """未提出归组关系的成员也需要独立判断及依据。"""
+
+    member: Identity
+    outcome: Literal['independent', 'ambiguity', 'ambiguous']
+    evidence: Text
+
+
 class OrganizationResult(Contract):
-    """未列出的对象保持原归属。"""
+    """未列出的对象保持原归属，并标记未完成判断。"""
 
     groups: list[StoryGroup]
+    checked_clues: list[str] = Field(default_factory=list)
+    decisions: list[MemberDecision] = Field(default_factory=list)

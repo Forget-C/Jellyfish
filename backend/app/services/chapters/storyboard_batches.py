@@ -106,6 +106,9 @@ def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
     groups = []
+    decisions = {}
+    participants = set()
+    checked = set()
     failed = []
     count = 0
     failure = None
@@ -126,11 +129,21 @@ def organize(llm, inputs):
                 break
             continue
         allowed = set(keys)
+        participants.update(keys)
+        checked.update(clue['id'] for scene in batch['scene_context'] for clue in scene.get('clues', [])
+                       if clue['id'] in response.checked_clues)
+        for decision in response.decisions:
+            if decision.member in allowed:
+                value = decision.model_dump()
+                if decisions.get(decision.member, value)['outcome'] != value['outcome']:
+                    value = dict(outcome='ambiguity', evidence=decision.evidence)
+                decisions[decision.member] = value
         groups.extend(group for group in response.groups if allowed.issuperset(group.members))
         count += 1
     if failure and not count:
         raise failure
-    result = {'assignments': {}, 'omitted': sorted(omitted)}
+    result = dict(assignments={}, omitted=sorted(omitted), participants=sorted(participants),
+                  decisions=decisions, checked_clues=sorted(checked))
     if failed:
         result['failed_batches'] = failed
         if isinstance(failure, BudgetExceeded):

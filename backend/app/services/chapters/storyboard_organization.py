@@ -9,7 +9,7 @@ from app.models.task import Task
 from app.models.directing import StoryboardDraft
 from app.services.chapters import storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
-from app.services.chapters.explanations import identity_basis, object_explanations, object_notes, scene_narrative
+from app.services.chapters.explanations import division_evidence, identity_basis, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
@@ -73,11 +73,17 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
 def scene_context(row):
     """每场原文和有效解释只传一份，不按对象重复。"""
     draft = read_draft(row)
-    return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
-                 text=scene_narrative(draft, scene), source_start=scene.span.start,
-                 explanations=object_explanations(draft, scene),
-                 notes=object_notes(draft, scene))
-            for scene in draft.scenes]
+    saved = dict(draft.contexts)
+    contexts = []
+    for scene in draft.scenes:
+        text = scene_narrative(draft, scene)
+        explanations = object_explanations(draft, scene)
+        clues = division_evidence(saved.get(scene.id), text, explanations, scene)
+        contexts.append(dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
+                             text=text, source_start=scene.span.start, explanations=explanations,
+                             clues=[dict(id=f'{scene.id}:{index}', **clue) for index, clue in enumerate(clues)],
+                             notes=object_notes(draft, scene)))
+    return contexts
 
 
 def proposals(inputs):
@@ -323,8 +329,10 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     outside = {value[0] for key, value in initial.items() if targets and key not in targets}
     duplicates = {}
     suggestions = {}
-    evidence = {}
-    reasons = {}
+    participants = set(result.get('participants', []))
+    decisions = result.get('decisions', {})
+    evidence = {key: value['evidence'][:500] for key, value in decisions.items()}
+    reasons = {key: value['outcome'] for key, value in decisions.items()}
     before = {item['scene']: item for item in context}
     unchanged = {item['scene'] for item in scene_context(row) if before.get(item['scene']) == item}
     basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
@@ -429,7 +437,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
         if targets and key not in targets:
             continue
         story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
-        reason = reasons.get(key, 'existing' if not item['fresh'] else 'unrelated')
+        reason = reasons.get(key, 'unfinished' if key in participants and (item['fresh'] or item['requested']) else
+                             'existing' if not item['fresh'] else 'unrelated')
         if key not in positions:
             reason = 'merged' if key in initial else 'invalid'
         elif scene not in unchanged:
@@ -452,24 +461,31 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     for story, scene, _ in positions.values():
         stories[story].add(scene)
     result['identity_basis'] = basis
-    result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
+    unchecked = defaultdict(list)
+    checked = set(result.get('checked_clues', []))
+    scenes_in_scope = {entry['scene'] for entry in entries if entry['id'] in participants}
+    for scene in context:
+        if scene['scene'] in scenes_in_scope:
+            unchecked[scene['scene']].extend(clue['summary'] for clue in scene['clues'] if clue['id'] not in checked)
+    result['report'] = dict(unchecked_clues={k: v for k, v in unchecked.items() if v}, entries=entries,
+                            before=len({p[0] for p in initial.values()}), after=len(stories),
                             reused=sum(len(scenes) > 1 for scenes in stories.values()),
-                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope=task.input_snapshot.get('manual_scope', 'batch'))
+                            independent=sum(entry['reason'] == 'independent' for entry in entries), scope=task.input_snapshot.get('manual_scope', 'batch'))
 
 
 async def latest_report(db, row, items):
     """报告只读取最近一次完成的快照，逐成员与当前关系比较。 """
     task = await db.scalar(select(Task).where(
         Task.target_type == 'storyboard_organization', Task.target_id == row.id,
-        Task.status.in_(['succeeded', 'failed'])).order_by(Task.finished_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()).limit(1))
+        Task.status.in_(['succeeded', 'failed', 'cancelled'])).order_by(Task.finished_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()).limit(1))
     if not task:
         return None
     data = (task.result or {}).get('report')
     if not data:
-        if task.status != 'failed':
+        if task.status not in ('failed', 'cancelled'):
             return None
         size = len({item.story_id or item.candidate.id for item in items})
-        data = dict(scope='failed', before=size, after=size, reused=0, independent=size, entries=[])
+        data = dict(scope=task.status, before=size, after=size, reused=0, independent=0, entries=[])
     report = OrganizationReport(id=task.id, finished=task.finished_at.isoformat() + 'Z', **data)
     latest = {item.candidate.id: item for item in items}
     previous = (task.result or {}).get('identity_basis', {})
@@ -498,6 +514,7 @@ async def latest_report(db, row, items):
             for entry in chain:
                 entry.reason = 'independent'
                 entry.anchor = entry.target = entry.look = None
+    report.independent = sum(entry.reason == 'independent' for entry in report.entries)
     return report
 
 
