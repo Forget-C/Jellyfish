@@ -61,6 +61,7 @@ export type DraftRead = {
     organization_tasks?: Record<string, 'running' | 'failed'>;
     object_task_ids?: Record<string, string>;
     object_review_states?: Record<string, 'empty' | 'pending' | 'reviewed'>;
+    clue_tasks?: Record<string, 'failed' | 'running'>;
     object_task_statuses?: Record<string, string>;
     waiting_scene_ids?: Array<string>;
     video_model_issues?: Record<string, 'unavailable' | 'missing'>;
