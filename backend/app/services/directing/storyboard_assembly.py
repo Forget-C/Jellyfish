@@ -76,7 +76,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     source = args['script_text']
     complete = args['mode'] == 'complete'
     objects = {item['id']: item['kind'] for item in args['objects']}
-    object_sources = {(item['kind'], item['name'], item['excerpt']) for item in args['objects']}
+    object_sources = {(item['kind'], item['name'], item['excerpt'], None) for item in args['objects']}
     errors = []
 
     def report(path, error):
@@ -95,7 +95,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
             item.excerpt = source[slice(*source_span(source, item.excerpt))]
         except ValueError as error:
             report(('missed_objects', index, 'excerpt'), error)
-        source_key = (item.kind, item.name, item.excerpt)
+        source_key = (item.kind, item.name, item.excerpt, item.appearance)
         if source_key in object_sources:
             raise ValueError('同名同类型对象出处已存在，必须使用现有对象身份')
         if item.id in objects:

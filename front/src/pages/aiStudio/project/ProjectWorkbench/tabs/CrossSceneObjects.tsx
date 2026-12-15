@@ -44,6 +44,7 @@ function MemberSource({ draft, item }: { draft: DraftRead; item: CrossSceneItem 
   const start = scene.span.start + span.start
   const end = scene.span.start + span.end
   return <div className="storyboard-member-context" role="region" aria-label={uiText("对象依据原文")}>
+    {item.candidate.backfill_task_id && <strong>{uiText("分镜补漏")} · </strong>}
     {sourceSlice(draft.raw_text, { start: Math.max(scene.span.start, start - 80), end: start })}
     <mark>{excerpt}</mark>
     {sourceSlice(draft.raw_text, { start: end, end: Math.min(scene.span.end, end + 80) })}

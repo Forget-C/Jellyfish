@@ -113,6 +113,8 @@ def review_status(task):
     if task.status != 'succeeded':
         return None
     result = task.result or {}
+    if any(item['required'] for item in result.get('backfill_decisions', [])):
+        return 'blocked'
     if (result.get('review_state') not in ('passed', 'warning', 'conflict') or result.get('unresolved_replan')
             or result.get('structure_issues') or result.get('production_conflicts') or not result.get('document')):
         return 'blocked'
