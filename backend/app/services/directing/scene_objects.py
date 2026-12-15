@@ -1,6 +1,7 @@
 """前置对象提取交付与场次参考选择，不读取或更新旧场次版本。"""
 
 from app.services.chapters.explanations import explanation_basis, source_version
+from collections import Counter
 from hashlib import sha256
 
 from fastapi import HTTPException
@@ -58,29 +59,54 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
     return objects
 
 
-def match_reextraction(result, prior):
-    """形象变化仅在新旧同一来源各有一个可辨认成员时沿用 ID，共享摘录只接受原形象 ID。"""
-    def unique(rows):
-        slots = {}
-        for row in rows:
-            key = (row['kind'], row['span']['start'], row['span']['end'])
-            slots[key] = None if key in slots else row
-        return slots
+def _matching_source(current, old):
+    """容许摘录边界调整，交集须覆盖短段八成以上，且至少占长段一半。"""
+    if current['kind'] != old['kind']:
+        return False
+    hint = current['suggested_story_id']
+    if (hint and hint != old['story']) or (not hint and current['name'] != old['name']):
+        return False
+    a, b = current['span'], old['span']
+    if not b:
+        return bool(hint and old['name'] in current['excerpt'])
+    overlap = min(a['end'], b['end']) - max(a['start'], b['start'])
+    short, long = sorted((a['end'] - a['start'], b['end'] - b['start']))
+    return overlap * 5 >= short * 4 and overlap * 2 >= long
 
-    previous = unique(prior)
+
+def match_reextraction(result, prior):
+    """保留稳定 ID，再只沿用新旧双向唯一的同场成员，避免多个摘录抢占同一身份。"""
     assignments = result['assignments']
-    for key, current in unique(result['objects']).items():
-        old = previous.get(key)
-        if not current or not old or old['id'] == current['id']:
+    members = result['objects']
+    stable = {item['id'] for item in members} & {old['id'] for old in prior}
+    choices = {}
+    for item in members:
+        if item['id'] in stable:
             continue
-        if current['suggested_story_id']:
-            if current['suggested_story_id'] != old['story']:
-                continue
-        elif current['name'] != old['name']:
+        matches = [old for old in prior if _matching_source(item, old)]
+        assignment = assignments.get(item['id'], {})
+        appearance = assignment.get('appearance', 'default')
+        if appearance != 'default':
+            exact = [old for old in matches if old.get('appearance') == appearance]
+            if exact:
+                matches = exact
+            elif assignment.get('name') and not item['suggested_story_id']:
+                labelled = [old for old in matches if old.get('label') == assignment['name']]
+                if labelled:
+                    matches = labelled
+        if not any(old['id'] in stable for old in matches):
+            choices[item['id']] = matches
+    counts = Counter(old['id'] for matches in choices.values() for old in matches)
+    for current in members:
+        matches = choices.get(current['id'], [])
+        if len(matches) != 1 or counts[matches[0]['id']] != 1:
             continue
+        old = matches[0]
         assignment = assignments.pop(current['id'], None)
         current['id'] = old['id']
         if assignment:
+            if not current['suggested_story_id'] and assignment['name'] and assignment['name'] == old.get('label'):
+                assignment.update(story=old['story'], appearance=old['appearance'])
             assignments[old['id']] = assignment
 
 
