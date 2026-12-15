@@ -1480,13 +1480,13 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         } catch (cause) { showReport(false); setError(apiErrorMessage(cause)); retry(value => value + 1) }
         finally { setSaving(false) }
       } : undefined}
-      apply={async entries => {
-        if (!await confirmImpact(entries.map(entry => entry.scene))) return
+      apply={async (entries, separate) => {
+        if (!separate && !await confirmImpact(entries.map(entry => entry.scene))) return
         setSaving(true)
         try {
           const { data } = await StudioChaptersService.adoptCrossSceneObjects({
             projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
-              revision: review.revision, report_id: review.report?.id, expected_impact: draft.object_impact ?? {}, decisions: {},
+              keep_separate: separate, revision: review.revision, report_id: review.report?.id, expected_impact: draft.object_impact ?? {}, decisions: {},
               group_changes: Object.fromEntries(entries.map(entry => [entry.id,
                 { task_id: entry.task, story_id: entry.target!, appearance_id: entry.look }])),
             },

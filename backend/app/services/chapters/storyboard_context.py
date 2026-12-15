@@ -62,7 +62,7 @@ class SceneContextEdit(AppearanceChoice):
 
     revision: int
     scene_id: Identity
-    scope: Literal['context', 'references', 'note', 'remove_object', 'shared_notes', 'object'] = 'context'
+    scope: Literal['context', 'references', 'note', 'allow_rediscovery', 'remove_object', 'shared_notes', 'object'] = 'context'
     object_id: Identity | None = None
     object_kind: Literal['character', 'scene', 'prop'] | None = None
     object_span: SourceSpan | None = None
@@ -96,6 +96,7 @@ class SceneContext(Contract):
     manual_memberships: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     reviewed_task: str | None = None
     partial_object_task: str | None = None
+    rejected_objects: dict[Identity, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     independent_pairs: list[list[str]] = Field(default_factory=list, exclude_if=lambda value: not value)
     merged_sources: dict[Identity, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     division_clues: list[DivisionClue] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -156,7 +157,14 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         return
     previous = draft.contexts.get(scene.id, SceneContext())
     affected = set()
-    if edit.scope == 'note':
+    if edit.scope == 'allow_rediscovery':
+        options = await object_options(db, project_id, draft, scene.id)
+        if not previous.rejected_objects or options.status in ('queued', 'running'):
+            raise HTTPException(409, '请刷新后核对已删除对象')
+        context = previous.model_copy(update={'rejected_objects': {}})
+        if options.candidate_task_id:
+            record_adoption(context, options.candidate_task_id, options.candidates, {})
+    elif edit.scope == 'note':
         context = previous.model_copy(update={'note': edit.note.strip()})
     elif edit.scope == 'references':
         context = SceneContext(**previous.model_dump(include={'note', 'model_id', 'model_name', 'individual_model', 'batch_model'}))
@@ -195,6 +203,10 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.batch_model = previous.batch_model and not context.individual_model
         if edit.shooting_notes is not None:
             affected.update(_stage_notes(row, draft, edit.shooting_notes))
+    if edit.scope != 'allow_rediscovery':
+        context.rejected_objects = {**previous.rejected_objects, **context.rejected_objects}
+    if edit.object_action == 'undo_discard':
+        context.rejected_objects.pop(edit.object_id, None)
     context.division_summary = previous.division_summary
     context.division_clues = previous.division_clues
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
@@ -207,6 +219,9 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     if affected:
         invalidate_runs(row, draft.scenes, affected, edit.expected_impact)
     if edit.scope == 'remove_object' or (edit.scope == 'object' and edit.object_action == 'discard'):
+        removed = next((item for item in previous.objects if item.id == edit.object_id), None)
+        if removed and not removed.manual_scene_id:
+            context.rejected_objects[removed.id] = removed.name
         context.skipped_objects = False
         batch = draft.candidate_edits.get(scene.id)
         if batch and edit.object_id in batch.items:

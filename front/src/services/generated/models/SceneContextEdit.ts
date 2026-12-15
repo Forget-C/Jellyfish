@@ -12,7 +12,7 @@ export type SceneContextEdit = {
     appearance_name?: (string | null);
     revision: number;
     scene_id: string;
-    scope?: 'context' | 'references' | 'note' | 'remove_object' | 'shared_notes' | 'object';
+    scope?: 'context' | 'references' | 'note' | 'allow_rediscovery' | 'remove_object' | 'shared_notes' | 'object';
     object_id?: (string | null);
     object_kind?: ('character' | 'scene' | 'prop' | null);
     object_span?: (SourceSpan | null);

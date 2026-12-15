@@ -64,6 +64,7 @@ class StoryGroupDeletion(Contract):
 
 
 class CrossSceneAdoption(Contract):
+    keep_separate: bool = False
     report_id: Identity | None = None
     revision: int
     expected_impact: dict[str, str | None] | None = Field(
@@ -434,6 +435,9 @@ def _delete_group(row, draft, review, body):
         if len(objects) != len(context.objects):
             affected.add(scene)
         context = context.model_copy(update={'objects': objects, 'skipped_objects': False})
+        for member in members:
+            if member.scene_id == scene and not getattr(member.candidate, 'manual_scene_id', None):
+                context.rejected_objects[member.candidate.id] = member.candidate.name
         if task:
             record_adoption(context, task, pending[scene], deletion.members)
         contexts[scene] = context.model_dump(mode='json')
