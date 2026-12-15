@@ -387,7 +387,7 @@ try {
       assert.equal(saved.items[0].selected, false)
       await detail.getByRole('textbox', { name: '本场描述' }).fill('白色外套')
       await button('保存修改').click()
-      await button('已确认 1/3').waitFor()
+      await page.getByText('已确认 1/3', { exact: true }).filter({ visible: true }).first().waitFor()
       await button('定位场景2 · 爸爸').click()
       await button('确认对象').click()
       await button('已确认 2/3').waitFor()

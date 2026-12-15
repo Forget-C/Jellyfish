@@ -351,6 +351,10 @@ try {
   await touch.setViewportSize({ width: 1280, height: 900 })
   const detail = touch.getByRole('region', { name: '对象详情' })
   const local = detail.getByRole('textbox', { name: '本场描述' })
+  if (!await detail.isVisible()) {
+    if (await expand.count()) await expand.first().tap()
+    await tree.getByRole('button', { name: /^定位/ }).first().tap()
+  }
   await local.fill('保留正在编辑的场景说明')
   for (const width of [767, 768, 683, 1440]) {
     await touch.setViewportSize({ width, height: width === 683 ? 384 : 800 })
