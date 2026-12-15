@@ -20,28 +20,41 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
   const pending = suggested.filter(item => selected(item.anchor!))
   const labels: Record<string, string> = {
     independent: uiText("已决定保持独立"),
+    ambiguity: uiText("归属有歧义"), unfinished: uiText("未完成判断"),
     failed: uiText("整理失败，可重试"),
     capacity: uiText("容量不足，未处理"),
     merged: uiText("已整合"), protected: uiText("人工保护"), invalid: uiText("来源失效"), expired: uiText("已过期"),
-    ambiguous: uiText("待匹配"), conflict: uiText("归属冲突"), unrelated: uiText("无可靠关联"),
-    existing: uiText("关系完整"), changed: uiText("自动调整"), suggestion: uiText("建议"),
+    ambiguous: uiText("待匹配"), conflict: uiText("归属冲突"), unrelated: uiText("无可比较关系"),
+    existing: uiText("已归组"), changed: uiText("自动调整"), suggestion: uiText("建议"),
   }
   const scenes = new Map(draft.scenes.map(scene => [scene.id, scene.title]))
   const count = (key: string) => report.entries.filter(item => item.reason === key).length
+  const unchecked = Object.entries(report.unchecked_clues ?? {})
+  const unfinished = count('unfinished') + count('failed') + count('capacity')
+  const review = report.entries.some(item => item.stale ||
+    ['ambiguous', 'ambiguity', 'suggestion', 'invalid', 'conflict', 'expired'].includes(item.reason))
+  const status = report.scope === 'cancelled' ? uiText("已取消") : report.scope === 'failed' ? labels.failed :
+    unfinished || unchecked.length ? uiText("部分完成") : review ? uiText("已完成，有待核对项") :
+      count('changed') || count('merged') ? uiText("已完成") : uiText("已检查，无需调整")
   const options = [['all', uiText("全部")], ['changed', uiText("本次变化")], ['suggestion', uiText("建议")],
-    ['ambiguous', uiText("待匹配")], ['skipped', uiText("未能应用")]]
+    ['ambiguous', uiText("待匹配")], ['unfinished', uiText("未完成判断")], ['skipped', uiText("未能应用")]]
   const rows = report.entries.filter(item => filter === 'all' || item.reason === filter ||
-    (filter === 'skipped' && (item.stale || !['existing', 'changed', 'merged'].includes(item.reason))))
+    (filter === 'skipped' && (item.stale || !['existing', 'changed', 'merged', 'independent'].includes(item.reason))))
   return <section className="app-workspace-scroll storyboard-cross-scene" aria-label={uiText("最近整理报告")}
     style={{ overflowWrap: 'anywhere', paddingBlock: 16 }}>
     <Space wrap><strong>{uiText("最近整理报告")}</strong><Button autoFocus onClick={close}>{uiText("返回对象")}</Button>
       {undo && <Button disabled={disabled} onClick={undo}>{uiText("撤销上次整理")}</Button>}
     </Space>
-    <p>{new Date(report.finished).toLocaleString()} · {uiText(report.scope === 'failed' ? "模型异常" : report.scope === 'filtered' ? "当前筛选" : report.scope === 'custom' ? "自选对象" : report.scope === 'all' ? "全场对象" : "批量提取")}</p>
+    <p role="status"><strong>{status}</strong></p>
+    {unchecked.map(([scene, clues]) => <p key={scene}>{scenes.get(scene)} · {uiText("未核对线索")} · {clues.join('、')}</p>)}
+    <p>{new Date(report.finished).toLocaleString()} · {uiText(report.scope === 'cancelled' ? "任务已取消" : report.scope === 'failed' ? "模型异常" : report.scope === 'filtered' ? "当前筛选" : report.scope === 'custom' ? "自选对象" : report.scope === 'all' ? "全场对象" : "批量提取")}</p>
     <p>{[...new Set(report.entries.map(item => scenes.get(item.scene)))].join('、')}</p>
     <p>{uiText("参与对象")} {report.entries.length} · {uiText("{{before}} 组 → {{after}} 组", { before: report.before, after: report.after })}</p>
     <p>{uiText("跨场复用")} {report.reused} · {uiText("独立保留")} {report.independent} · {labels.changed} {count('changed')}
       {' · '}{labels.suggestion} {count('suggestion')} · {labels.ambiguous} {count('ambiguous')}</p>
+    {!!report.entries.length && !count('changed') && !count('merged') && <p>{uiText("本次无新增归组")} · {
+      [...new Set(report.entries.map(item => item.reason))].map(key => labels[key] + ' ' + count(key)).join(' · ')
+    }</p>}
     {!!count('failed') && <p role="status">{labels.failed} {count('failed')}</p>}
     {!!count('capacity') && <p role="status">{labels.capacity} {count('capacity')}</p>}
     <Space wrap>{options.map(([key, label]) => <Button key={key} size="small" aria-pressed={filter === key}

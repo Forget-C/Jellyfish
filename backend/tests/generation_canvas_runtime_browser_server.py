@@ -185,7 +185,8 @@ class ControlledModel:
             ]}))
         if args.get('script_text') in ('甲组。开机。', '乙组。关机。') and 'existing_assets' in args:
             control.setdefault('clue_inputs', []).append(args)
-            return SimpleNamespace(content='{"objects":[]}')
+            return SimpleNamespace(content=json.dumps({'objects': [
+                dict(kind='prop', name='终端', excerpt=args['script_text'], description='工位终端')]}))
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
             if control.get('fail_clues'):
@@ -283,11 +284,31 @@ class ControlledModel:
                 return AIMessage(content='{"groups":[]}')
             if control.get('budget_usage'):
                 return AIMessage(content='{"groups":[]}', usage_metadata=control['budget_usage'])
+            if control.get('report_mode') == 'single-group':
+                keys = [item['id'] for item in args['organization_members'] if item['name'] in ('北客', '东客')]
+                return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '交接包裹'}]}))
+            if control.get('report_mode') == 'coverage':
+                rows = args['organization_members']
+                return SimpleNamespace(content=json.dumps({'groups': [], 'decisions': [
+                    dict(member=rows[0]['id'], outcome='independent', evidence='北客只在此场出现'),
+                    dict(member=rows[1]['id'], outcome='ambiguity', evidence='银章也可能是制服配饰'),
+                ]}))
             if control.get('report_mode') == 'empty':
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':
                 keys = [item['id'] for item in args['organization_members']]
                 return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '不在原文里'}]}))
+            if any(obj['name'] == '江工' for obj in args['organization_members']):
+                rows = [obj for obj in args['organization_members'] if obj['name'] != '工程师']
+                chains = [rows] if len(rows) == 5 else [rows[:2], rows[2:]]
+                if control.get('report_mode') == 'overlap':
+                    chains = [rows[:3], rows[2:]]
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    {'members': [obj['id'] for obj in chain], 'formal_name': '江远' if len(chain) == 5 else None,
+                     'evidence': '拎箱到一号线后取出仪表并转到二号线调试',
+                     'links': [{'left': a['id'], 'right': b['id'], 'basis': 'action',
+                                'left_quote': a['excerpt'], 'right_quote': b['excerpt']} for a, b in zip(chain, chain[1:])]}
+                    for chain in chains]}))
             if any(obj['name'] == '桥客' for obj in args['organization_members']):
                 by_name = {o['name']: o['id'] for o in args['organization_members']}
                 chain = ['北客', '东客', '桥客', '南客', '西客']

@@ -94,7 +94,7 @@ try {
   await button('最近整理报告').click()
   await report.getByRole('article').filter({ hasText: '东客' }).getByText('已过期').waitFor()
   assert.equal((await calls()).model_invocations, count)
-  for (const mode of ['empty', 'reject']) {
+  for (const mode of ['empty', 'reject', 'coverage', 'single-group']) {
     await page.request.post(api + '/test/runtime-controls', { data: { report_mode: mode } })
     const other = path.replace(id, crypto.randomUUID())
     const fresh = await send(other + query, { revision: 0, stage: 'configure', scenes,
@@ -102,9 +102,23 @@ try {
     await send(other + '/object-batch' + query, { revision: fresh.revision, request_id: crypto.randomUUID(), targets: { a: null, b: null } })
     let latest
     await until(async () => (latest = (await send(other + '/cross-scene-objects' + query)).report))
+    if (mode === 'single-group') {
+      assert.equal(latest.before - latest.after, 1)
+      assert.deepEqual(latest.preview.filter(item => item.reason === 'unfinished').map(item => item.id),
+        latest.entries.filter(item => ['学徒', '小工', '工人'].includes(item.name)).map(item => item.id))
+      assert.equal(latest.independent, 0)
+      continue
+    }
     assert.equal(latest.before, latest.after)
     assert.equal(latest.entries.length, 5)
-    assert.ok(latest.entries.every(row => row.reason === (mode === 'empty' ? 'unrelated' : 'invalid')))
+    if (mode === 'coverage') {
+      assert.deepEqual(latest.entries.map(row => row.reason), ['independent', 'ambiguity', 'unfinished', 'unfinished', 'unfinished'])
+      assert.equal(latest.independent, 1)
+      assert.equal(latest.entries[1].evidence, '银章也可能是制服配饰')
+    } else {
+      assert.ok(latest.entries.every(row => row.reason === (mode === 'empty' ? 'unfinished' : 'invalid')))
+      assert.equal(latest.independent, 0)
+    }
   }
 } finally {
   await cleanup()

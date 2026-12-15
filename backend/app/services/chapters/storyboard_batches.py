@@ -102,26 +102,46 @@ def _pending(inputs, omitted):
         yield from requests(rows, context, inputs['max_tokens'], omitted)
 
 
+def _summary(finished, omitted, failed):
+    """正常结束和耗时截止时采用相同的成员、证据与歧义核对。"""
+    groups = []
+    decisions = {}
+    participants = set()
+    checked = set()
+    for allowed, clues, response in finished.values():
+        participants.update(allowed)
+        checked.update(clues)
+        for decision in response.decisions:
+            if decision.member in allowed:
+                value = decision.model_dump()
+                if decisions.get(decision.member, value)['outcome'] != value['outcome']:
+                    value = dict(outcome='ambiguity', evidence=decision.evidence)
+                decisions[decision.member] = value
+        groups.extend(group for group in response.groups if allowed.issuperset(group.members))
+    result = dict(assignments={}, omitted=sorted(omitted), participants=sorted(participants),
+                  decisions=decisions, checked_clues=sorted(checked))
+    if failed:
+        result['failed_batches'] = failed
+    return (combine(groups) if len(finished) > 1 else groups), result
+
+
 def timeout_result(inputs, budget):
     """只复用截止前完整返回的批次，正在等待的调用仍需用户明确同意再试。"""
     finished = dict(inputs.get('finished', {}))
     omitted = set()
     failed = [[item['id'] for item in batch['organization_members']]
               for index, batch in enumerate(_pending(inputs, omitted)) if index not in finished]
-    groups = [group for batch in finished.values() for group in batch]
-    result = {'assignments': {}, 'omitted': sorted(omitted)}
+    groups, result = _summary(finished, omitted, failed)
     if failed:
-        result.update(failed_batches=failed, stop_reason='任务执行时间已达上限', pending_request=True,
+        result.update(stop_reason='任务执行时间已达上限', pending_request=True,
                       completed_batches=len(finished), request_limit=budget.requests, seconds_limit=budget.limit_seconds)
-    return (combine(groups) if len(finished) > 1 else groups), result
+    return groups, result
 
 
 def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
-    groups = []
     failed = []
-    count = 0
     failure = None
     pending = _pending(inputs, omitted)
     finished = inputs['finished'] = {}
@@ -130,7 +150,7 @@ def organize(llm, inputs):
             raise TimeoutError('整理已取消')
         keys = [item['id'] for item in batch['organization_members']]
         if isinstance(llm, BudgetedModel):
-            llm.budget.progress = f'已完成 {count} 批，当前待核对 {len(keys)} 个成员，另有 {len(failed)} 批未完成。'
+            llm.budget.progress = f'已完成 {len(finished)} 批，当前待核对 {len(keys)} 个成员，另有 {len(failed)} 批未完成。'
         try:
             response = inputs['invoke'](llm, batch)
         except (HTTPError, APIError, RuntimeError, ValueError) as error:
@@ -140,18 +160,13 @@ def organize(llm, inputs):
                 failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
                 break
             continue
-        allowed = set(keys)
-        finished[index] = [group for group in response.groups if allowed.issuperset(group.members)]
-        groups.extend(finished[index])
-        count += 1
-    if failure and not count and not isinstance(failure, BudgetExceeded):
+        clues = [clue['id'] for scene in batch['scene_context'] for clue in scene.get('clues', [])
+                 if clue['id'] in response.checked_clues]
+        finished[index] = set(keys), clues, response
+    if failure and not finished and not isinstance(failure, BudgetExceeded):
         raise failure
-    result = {'assignments': {}, 'omitted': sorted(omitted)}
-    if failed:
-        result['failed_batches'] = failed
-        if isinstance(failure, BudgetExceeded):
-            result['stop_reason'] = str(failure)
-            result['completed_batches'] = count
-            result['request_limit'] = llm.budget.requests
-            result['seconds_limit'] = llm.budget.limit_seconds
-    return (combine(groups) if count > 1 else groups), result
+    groups, result = _summary(finished, omitted, failed)
+    if isinstance(failure, BudgetExceeded):
+        result.update(stop_reason=str(failure), completed_batches=len(finished),
+                      request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
+    return groups, result

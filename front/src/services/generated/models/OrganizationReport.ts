@@ -5,6 +5,7 @@
 import type { OrganizationEntry } from './OrganizationEntry';
 import type { OrganizationPreview } from './OrganizationPreview';
 export type OrganizationReport = {
+    unchecked_clues?: Record<string, Array<string>>;
     preview?: Array<OrganizationPreview>;
     id: string;
     finished: string;

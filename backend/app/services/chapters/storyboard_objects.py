@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.explanations import camera_note, explanation_digest, object_explanations, object_notes, scene_narrative
+from app.services.chapters.explanations import camera_note, division_evidence, explanation_digest, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
@@ -125,20 +125,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     if not (narrative := scene_narrative(draft, scene)).strip():
         raise HTTPException(422, '场次只有说明，请先核对正文范围')
     context = draft.contexts.get(scene.id)
-    clues_for_scene = []
-    if context and context.division_clues:
-        labels = {'fact': '原文明示', 'explanation': '有效解释', 'inference': '推断，需核实'}
-        for clue in context.division_clues:
-            if clue.kind == 'question' or clue.excerpt not in narrative:
-                continue
-            if clue.kind == 'explanation' and not any(
-                    note['id'] == clue.explanation_id and clue.summary in note['text'] for note in explanations):
-                continue
-            clues_for_scene.append({'summary': f'{labels[clue.kind]}：{clue.summary}',
-                                    'evidence': [{'scene_id': scene.id, 'excerpt': clue.excerpt}]})
-    elif context and context.division_summary:
-        clues_for_scene.append({'summary': context.division_summary,
-                                'evidence': [{'scene_id': scene.id, 'excerpt': narrative.strip()}]})
+    clues_for_scene = division_evidence(context, narrative, explanations, scene)
     inputs = SceneObjectExtractionInput(
         chapter_clues=clues_for_scene,
         sequence_id=scene.id, script_text=narrative,
