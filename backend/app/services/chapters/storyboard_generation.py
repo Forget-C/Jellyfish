@@ -28,9 +28,10 @@ from app.services.chapters import storyboard_candidates, storyboard_corrections
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
 from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
+from app.services.directing.storyboard_production import StoryboardProductionPlanner
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
-from app.services.generation_canvas.model_options import get_video_planning_option
+from app.services.generation_canvas.model_options import get_video_planning_option, list_canvas_model_options
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -522,11 +523,17 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         candidate = task.result if task.status == 'succeeded' else None
         production = {plan['id']: [segment.get('seconds') for segment in plan['segments']]
                       for plan in candidate.get('review_production', [])} if candidate else {}
+        retime = {item['shot_id']: item['retime_seconds'] for item in (candidate or {}).get('production_conflicts', [])
+                  if item.get('retime_seconds')}
         runs.append(SceneRun(
+            retime_options={i: retime[shot['id']] for i, shot in enumerate(candidate['review_draft']['shots'], 1)
+                            if shot['id'] in retime} if retime else {},
             **_task_evidence(task_id, task.input_snapshot), status=task.status, error=task.error_message,
             stage=task.stage if task.status == 'running' else None,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
+            production_alternatives=(candidate or {}).get('production_alternatives', {}),
+            production_blocked=bool((candidate or {}).get('production_conflicts')),
             backfill=(candidate or {}).get('backfill_decisions', []),
             candidate_revision=storyboards.candidate_revision(task) if candidate else None,
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
@@ -909,8 +916,25 @@ async def start_waiting(db, project_id, row):
     await db.flush()
 
 
+async def _production_alternatives(db, task, result):
+    """只列出能够按原镜头直接制作的其他模型。实际生成视频另行授权。"""
+    args = task.input_snapshot['run_args']
+    prior = SceneStoryboard.model_validate(result['review_draft'])
+    options = await list_canvas_model_options(db, category=ModelCategoryKey.video, purpose=None,
+                                               q='', cursor=None, page_size=12, video_planning=True)
+    models = {}
+    for option in options.items:
+        if option.id != args.get('production_model_id') and not option.disabled:
+            detail = await get_video_planning_option(db, option.id, selecting=True)
+            if detail.capability and StoryboardProductionPlanner.supports_original_shots(detail.capability, prior, args):
+                models[option.id] = option.name
+    return models
+
+
 async def finish_draft_task(db, task, result):
     """完成与撤权都按草稿、任务的顺序加锁，取消或旧任务不触发后场。"""
+    if result.get('production_conflicts'):
+        result['production_alternatives'] = await _production_alternatives(db, task, result)
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(update(StoryboardDraft).where(StoryboardDraft.id == task.target_id)
                          .values(updated_at=StoryboardDraft.updated_at))
@@ -1018,7 +1042,9 @@ class CandidateRevision(Contract):
     revision: int
     task_id: Identity
     number: int = Field(default=1, ge=1, le=30)
-    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore', 'appearance', 'backfill']
+    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore', 'appearance', 'backfill',
+                    'design_only', 'retime', 'change_model']
+    video_model_id: Identity | None = None
     missed_id: Identity | None = None
     backfill_choice: Literal['confirm', 'reject', 'repair'] | None = None
     shot_id: Identity | None = None
@@ -1045,7 +1071,18 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
         raise HTTPException(422, '请核对修改范围及输入')
     descriptions = dict(task.input_snapshot.get('chapter_descriptions', {}))
     try:
-        if body.action == 'describe':
+        if body.action in ('design_only', 'change_model'):
+            if not task.result.get('production_conflicts'):
+                raise HTTPException(409, '请重新核对制作条件')
+        elif body.action == 'retime':
+            seconds = next((row.get('retime_seconds') for row in task.result.get('production_conflicts', [])
+                            if row['shot_id'] == shot.id), None)
+            if not seconds:
+                raise HTTPException(409, '当前镜头没有可用的时长调整方案')
+            shot.estimated_seconds = seconds
+            shot.estimated_duration.text = f'{seconds} 秒'
+            shot.estimated_duration.reason = '用户确认按自然接点调整时长'
+        elif body.action == 'describe':
             shot.visible_result = StoryboardField(state='proposal', text=body.description, excerpt=shot.excerpt)
             descriptions[shot.id] = body.description
             if len(prior.shots) > 1:
@@ -1162,7 +1199,28 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     continuity = SceneContinuity.model_validate(args['continuity']) if args.get('continuity') else None
     canvas = await generation_target(db, project_id, chapter_id, row, draft)
     previous = row.task_ids
-    invalidate_runs(row, draft.scenes, {scene.id})
+    if body.action == 'retime' and args['production_capability'] != (
+            await execution_inputs(db, project_id, draft, scene, draft.contexts[scene.id]))['production_capability']:
+        raise HTTPException(409, '制作条件已变化，请重新核对')
+    if body.action in ('design_only', 'change_model'):
+        # 仅变更本场制作条件，保留原镜头和等待这些镜头的后场授权。
+        context = draft.contexts[scene.id]
+        if body.action == 'change_model':
+            if body.video_model_id not in task.result.get('production_alternatives', {}):
+                raise HTTPException(409, '请重新核对可用视频模型')
+            option = await storyboard_context.video_option(db, body.video_model_id)
+            prior = SceneStoryboard.model_validate(revision['chapter_candidate'])
+            if (option.name != task.result['production_alternatives'][option.id]
+                    or not StoryboardProductionPlanner.supports_original_shots(option.capability, prior, args)):
+                raise HTTPException(409, '制作条件已变化，请重新核对')
+            context.model_id, context.model_name = option.id, option.name
+        else:
+            context.model_id = context.model_name = None
+        context.individual_model = True
+        context.batch_model = False
+        row.contexts = {**row.contexts, scene.id: context.model_dump(mode='json')}
+    else:
+        invalidate_runs(row, draft.scenes, {scene.id})
     if storyboards.review_status(task) == 'passed':
         dependents = {key: value for key, value in previous.items() if key != scene.id and key not in row.task_ids}
         basis = {item.id: _dependent_basis(draft, item) for item in draft.scenes if item.id in dependents}

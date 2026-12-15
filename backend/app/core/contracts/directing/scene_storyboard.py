@@ -155,6 +155,7 @@ class StoryboardProductionConflict(Contract):
     requirements: Text
     modes: list[VideoOperationMode] = Field(default_factory=list)
     available_options: list[StoryboardProductionOption] = Field(default_factory=list)
+    retime_seconds: int | None = Field(default=None, gt=0, le=600, exclude_if=lambda value: value is None)
     attempted_segments: list[StoryboardProductionSegment] = Field(default_factory=list)
 
 

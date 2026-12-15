@@ -5946,5 +5946,13 @@
   "已更新镜头引用": "Shot references updated",
   "请在全场对象中核对补漏成员": "Review this missing member in All objects.",
   "续修会调用文本模型，仅更新所列镜头的引用并复查。": "Continuing uses the text model to update references and review only the listed shots.",
+  "仅完成分镜设计": "Finish storyboard only",
+  "保留本场原镜头和时长，调用文本模型复查。暂不规划视频制作，可稍后在画布中设置。": "Keep this scene’s shots and timing and review them with the text model. Set up video production later on the canvas.",
+  "镜头 {{number}} 调整为 {{seconds}} 秒": "Adjust shot {{number}} to {{seconds}} seconds",
+  "覆盖指定时长并调用文本模型复查，依赖的后场需重新核对。": "Override the specified timing and review with the text model. Dependent scenes will need another check.",
+  "取消调整": "Cancel adjustment",
+  "确认调整时长并复查": "Confirm timing and review",
+  "更换本场视频模型，保留镜头和时长，调用文本模型复查，不生成视频。": "Change this scene’s video model and review the same shots and timing with the text model. No video will be generated.",
+  "改用 {{model}} 并复查": "Switch to {{model}} and review",
   "确定": "OK"
 }

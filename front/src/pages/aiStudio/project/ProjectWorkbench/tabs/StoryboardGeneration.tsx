@@ -74,6 +74,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (progress || cross || focusId) return
     try { localStorage.setItem(readingKey, reading ? fullSource ? 'chapter' : 'scene' : '') } catch { /* 本次浏览仍可切换。 */ }
   }, [progress, draft.id, reading, readingDraft, readingKey, fullSource, cross, focusId])
+  const [retime, setRetime] = useState<{ task: string; number: number }>()
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [submitting, setBusy] = useState(false)
@@ -1087,7 +1088,36 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               onClick={() => void update(() => StudioChaptersService.confirmStoryboardReview({
                 ...location, taskId: run.task_id, candidate: run.candidate_revision!,
               }))}>{uiText("确认本场警告")}</Button>}
-            {run.review_status === 'blocked' && <p><strong>{uiText("必须解决")}</strong> · {uiText("请先修正结构错误或重做本场")}</p>}
+            {run.production_blocked ? <section>
+              {Object.entries(run.retime_options ?? {}).map(([key, seconds]) => {
+                const number = Number(key)
+                const label = uiText("镜头 {{number}} 调整为 {{seconds}} 秒", { number, seconds })
+                return retime?.task === run.task_id && retime.number === number ? <div key={key}>
+                  <p>{label} · {uiText("覆盖指定时长并调用文本模型复查，依赖的后场需重新核对。")}</p>
+                  <Space wrap>
+                    <Button disabled={busy} onClick={() => setRetime(undefined)}>{uiText("取消调整")}</Button>
+                    <Button disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                      StudioChaptersService.reviseChapterStoryboard({ ...location,
+                        requestBody: { task_id: run.task_id, revision: draft.revision, action: 'retime', number },
+                      }))}>{uiText("确认调整时长并复查")}</Button>
+                  </Space>
+                </div> : <Button key={key} disabled={busy || localChanged || toolsBlocked}
+                  onClick={() => setRetime({ task: run.task_id, number })}>{label}</Button>
+              })}
+              {!!Object.keys(run.production_alternatives ?? {}).length && <>
+                <p>{uiText("更换本场视频模型，保留镜头和时长，调用文本模型复查，不生成视频。")}</p>
+                <Space wrap>{Object.entries(run.production_alternatives ?? {}).map(([id, model]) =>
+                  <Button key={id} disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                    StudioChaptersService.reviseChapterStoryboard({ ...location,
+                      requestBody: { task_id: run.task_id, revision: draft.revision, action: 'change_model', video_model_id: id },
+                    }))}>{uiText("改用 {{model}} 并复查", { model })}</Button>)}</Space>
+              </>}
+              <p>{uiText("保留本场原镜头和时长，调用文本模型复查。暂不规划视频制作，可稍后在画布中设置。")}</p>
+              <Button disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                StudioChaptersService.reviseChapterStoryboard({ ...location,
+                  requestBody: { task_id: run.task_id, revision: draft.revision, action: 'design_only' },
+                }))}>{uiText("仅完成分镜设计")}</Button>
+            </section> : run.review_status === 'blocked' && <p><strong>{uiText("必须解决")}</strong> · {uiText("请先修正结构错误或重做本场")}</p>}
             {run.review_status === 'passed' && run.issues?.some(issue => issue.kind !== 'suggestion') && <p>{uiText("本场警告已确认")}</p>}
             <h4>{uiText("镜头草案")}</h4>
             <CandidateShots draft={draft} downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
