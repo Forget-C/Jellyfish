@@ -27,6 +27,7 @@ type Props = {
   projectId: string; chapterId: string; draft: DraftRead
   focusId?: string
   onReturn: () => void
+  onAdd?: () => void
   onScene: (scene: string, member: string) => void
   actions: HTMLDivElement | null; onUpdate: (draft: DraftRead) => void
 }
@@ -64,7 +65,7 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
 }
 
 /** 候选身份与参考自动暂存，已确认对象仅在影响成果或等待授权时集中核对。 */
-export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
+export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
@@ -1154,7 +1155,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               </button> : file && !imageConflict(item) ?
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name}{showLook && <> · {look}</>} · {title(item)}<br />
+              <Tooltip placement="right" styles={{ root: { pointerEvents: 'none' } }} trigger={['hover', 'focus']}
+                title={<>{item.candidate.name}{showLook && <> · {look}</>} · {title(item)}<br />
                 {number} · {states.join(' · ')}{unsaved && ' · ' + uiText("未保存修改")}</>}>
                 <Button type="text" disabled={saving} aria-label={uiText("定位{{name}}", { name: name(item) })}
                   aria-pressed={!!detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
@@ -1376,7 +1378,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     {replaced && <Alert type="warning" closable message={uiText("已显示最新提取结果，请核对未保存输入。")} />}
     {!review && !error && <Spin />}
     {review && !items.length && <Empty description={uiText("当前草稿暂无对象，请先提取或添加对象")}>
-      <Button onClick={onReturn}>{uiText("返回本场提取")}</Button>
+      <Space wrap>
+        <Button onClick={onReturn}>{uiText("返回本场提取")}</Button>
+        {onAdd && !browsing && <Button type="primary" disabled={disabled} onClick={onAdd}>{uiText("添加对象")}</Button>}
+      </Space>
     </Empty>}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已使用该身份", { name: name(duplicate) })}
       action={<Button onClick={() => clear(id(duplicate))}>

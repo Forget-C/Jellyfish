@@ -529,7 +529,14 @@
   background: var(--app-surface, #fff);
   border-radius: 12px;
 }
-.storyboard-cross-scene:not(:has(.storyboard-object-detail)) { padding-inline: 16px; }
+.storyboard-cross-scene:not(:has(.storyboard-object-detail)) { padding-inline: 16px; scroll-padding-top: 68px; }
+@media (max-width: 767px) and (max-height: 500px) {
+  .storyboard-cross-scene:not(:has(.storyboard-object-detail)) { scroll-padding-top: 52px; }
+}
+@media (min-width: 768px) and (pointer: fine) {
+  #storyboard-config:has(.storyboard-cross-scene) .resource-editor-page-actions .storyboard-actions { --operation-height: 28px; }
+  #storyboard-config .storyboard-summary-heading .ant-btn { min-height: 28px; height: 28px; font-size: 13px; }
+}
 .storyboard-cross-sidebar {
   display: grid;
   grid-template-rows: 56px minmax(0, 1fr) 52px;
@@ -656,7 +663,7 @@
 .storyboard-member-grid > article {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  --action-height: 24px;
+  --action-height: 28px;
   grid-template-rows: var(--action-height) 100px repeat(2, var(--action-height));
   font-size: 13px;
   gap: 8px;
@@ -673,7 +680,7 @@
 }
 .storyboard-member-grid :is(header, footer, .storyboard-member-info, .storyboard-member-body) {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 .storyboard-member-grid .storyboard-resource-actions { flex: 0 1 144px; justify-content: flex-end; }
@@ -714,7 +721,7 @@ button.storyboard-member-placeholder:enabled { cursor: pointer; }
 #storyboard-config .storyboard-member-grid :is(.ant-btn, .ant-select) {
   height: var(--action-height);
   min-height: var(--action-height);
-  font-size: 12px;
+  font-size: 13px;
 }
 #storyboard-config .storyboard-member-grid .ant-btn { padding-inline: 4px; }
 #storyboard-config .storyboard-member-grid .ant-btn-icon-only { width: var(--action-height); }
@@ -724,7 +731,7 @@ button.storyboard-member-placeholder:enabled { cursor: pointer; }
   #storyboard-config :is(.storyboard-cross-stats, .storyboard-summary-heading) button,
   .storyboard-summary-list button { min-height: 36px; min-width: 36px; }
   #storyboard-config :is(.storyboard-cross-stats, .storyboard-cross-filters) .ant-btn { height: 36px; }
-  .storyboard-member-grid .ant-checkbox-wrapper { width: 36px; height: 36px; justify-content: center; align-items: center; }
+  .storyboard-member-grid .ant-checkbox-wrapper { min-width: 36px; min-height: 36px; align-items: center; }
 }
 
 @media (min-width: 768px) {
@@ -947,17 +954,18 @@ button.storyboard-member-placeholder:enabled { cursor: pointer; }
   .storyboard-member-reference .storyboard-reference-frame { max-height: 22dvh; }
 }
 @media (max-height: 500px) {
-  #storyboard-config:has(.storyboard-object-detail) > .ant-drawer-body { padding-block: 4px; }
-  #storyboard-config:has(.storyboard-object-detail) > .app-page-toolbar { min-height: 44px; padding-block: 4px; }
+  #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) > .ant-drawer-body { padding-block: 4px; }
+  #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) > .app-page-toolbar { min-height: 44px; padding-block: 4px; }
   @container (min-width: 600px) and (max-width: 799px) {
-    #storyboard-config:has(.storyboard-object-detail) > .app-page-toolbar { flex-wrap: nowrap; }
-    #storyboard-config:has(.storyboard-object-detail) .resource-editor-page-heading { flex: 1; }
-    #storyboard-config:has(.storyboard-object-detail) .resource-editor-page-actions { flex: none; }
-    #storyboard-config:has(.storyboard-object-detail) .storyboard-step-title { display: none; }
+    #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) > .app-page-toolbar { flex-wrap: nowrap; }
+    #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) .resource-editor-page-heading { flex: 1; }
+    #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) .resource-editor-page-actions { flex: none; }
+    #storyboard-config:has(.storyboard-object-detail, .storyboard-cross-scene) .storyboard-step-title { display: none; }
   }
   .app-workspace-scroll:has(> .storyboard-object-detail) { scroll-padding-block-start: 40px; padding-bottom: 0; }
   .storyboard-generation .app-workspace-scroll > .storyboard-object-detail { gap: 8px; padding-bottom: 8px; }
   .storyboard-object-detail > header { height: 40px; }
+  .storyboard-cross-scene > .ant-empty .ant-empty-image { height: 32px; }
   .storyboard-member-fields { gap: 8px; }
   .storyboard-member-text textarea.ant-input { min-height: 80px; }
   .storyboard-scene-reading { min-height: 124px; }

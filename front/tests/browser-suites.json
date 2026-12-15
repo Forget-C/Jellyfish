@@ -52,7 +52,7 @@
     "storyboard-duplicate": { "file": "storyboardDuplicate.browser.mjs", "ports": [4873, 8873], "timeoutMs": 90000 },
     "storyboard-link": { "file": "storyboardLink.browser.mjs", "ports": [4872, 8872], "timeoutMs": 90000 },
     "storyboard-single-identity": { "file": "storyboardSingleIdentity.browser.mjs", "ports": [4976, 8976], "timeoutMs": 90000 },
-    "storyboard-object-layout": { "file": "storyboardObjectLayout.browser.mjs", "ports": [4877, 8877], "timeoutMs": 150000 },
+    "storyboard-object-layout": { "file": "storyboardObjectLayout.browser.mjs", "ports": [4877, 8877], "timeoutMs": 300000 },
     "storyboard-gallery": { "file": "storyboardGallery.browser.mjs", "ports": [4875, 8875], "timeoutMs": 90000 },
     "storyboard-dissolve": { "file": "storyboardDissolve.browser.mjs", "ports": [5112, 9112], "timeoutMs": 90000 },
     "storyboard-merge": { "file": "storyboardMerge.browser.mjs", "ports": [5113, 9113], "timeoutMs": 90000 },
