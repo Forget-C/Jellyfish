@@ -121,6 +121,7 @@ class ControlledModel:
             control.setdefault('budget_output_caps', []).append(options.get('max_tokens'))
             control.setdefault('budget_calls', []).append(messages[0].content.split('任务预算：')[-1].splitlines()[0])
         control['model_invocations'] = control.get('model_invocations', 0) + 1
+        control.setdefault('model_names', []).append(self.params.get('model'))
         if response := video_prompt_response(messages):
             control.setdefault('note_prompts', []).append(json.loads(messages[1].content))
             unit = json.loads(messages[1].content)['prompt_unit']
@@ -418,6 +419,10 @@ class ControlledModel:
             }, ensure_ascii=False))
         if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
             deadline = monotonic() + 75
+            if control.get('division_failure') == 'invalid':
+                while control.get('hold_division') and monotonic() < deadline:
+                    sleep(.03)
+                return SimpleNamespace(content='invalid')
             if failure := control.get('division_failure'):
                 import httpx
                 if failure == 'timeout':
@@ -991,6 +996,9 @@ async def import_failed_storyboard_fixture(task_id: str):
 async def incomplete_tool_provider(body: dict = Body(...)):
     """受控接入能发起工具调用，但不会使用工具回传的令牌。"""
     control['tool_probes'] = control.get('tool_probes', 0) + 1
+    if control.get('probe_unavailable'):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=429, content={})
     if body['messages'][-1]['role'] == 'tool':
         return {'choices': [{'message': {'role': 'assistant', 'content': 'unused'}}]}
     call = {'id': 'probe', 'type': 'function', 'function': {'name': 'verify_capability', 'arguments': '{}'}}
@@ -1019,7 +1027,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

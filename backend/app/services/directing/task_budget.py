@@ -39,6 +39,7 @@ LIMITS = {
     'directing_divide': (6, 180),
     'directing_chapter_clues': (6, 180),
     'directing_note_extract': (5, 120),
+    'directing_shooting_check': (6, 180),
     'directing_object_extract': (5, 120),
 }
 
@@ -80,6 +81,7 @@ class ChapterBudget(ExecutionBudget):
         self.plan_id = None
         self.base_stage = 'initial'
         self.correction = None
+        self.verify = None
         self.persist = None
         self.stage = {}
         self.local = None
@@ -101,6 +103,8 @@ class ChapterBudget(ExecutionBudget):
         async def account(request, handler):
             system = self.model_system_message(request.system_message)
             tools = [convert_to_openai_tool(tool) for tool in request.tools]
+            if self.verify:
+                await self.verify()
             with self.request([system, *request.messages], tools) as (estimate, options):
                 if self.persist:
                     await self.persist(True)
@@ -228,6 +232,8 @@ class BudgetedModel:
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
+        if self.budget.verify:
+            asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:
                 asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()

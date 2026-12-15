@@ -1,6 +1,8 @@
 """任务提交时固定执行依据，调用供应商时读取当前凭据。"""
 
 from dataclasses import replace
+from hashlib import sha256
+from json import dumps
 from typing import Any
 
 import httpx
@@ -93,6 +95,50 @@ async def resolve_task_model_execution(
         auth_headers = {key: value for key, value in headers.items() if key.lower() in _AUTH_FIELDS}
         return replace(config, auth_headers=auth_headers)
     return config
+
+
+class ChapterModelChanged(Exception):
+    """章节 Agent 必须停止，不允许把模型失效当作普通格式错误再次尝试。"""
+
+
+async def resolve_chapter_model(db: AsyncSession, basis: ModelExecutionBasis) -> ResolvedProviderConfig:
+    """每次发送前检查原路由和当前工具能力，绝不改用新的默认模型。"""
+    from app.services.llm.model_capabilities import require_storyboard_tools
+    try:
+        config = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+        model = await db.get_one(Model, basis.model_id)
+        if bool((model.params or {}).get('use_responses_api')) != bool(basis.model_params.get('use_responses_api')):
+            raise ChapterModelChanged('原文本模型请求地址已变化')
+        await require_storyboard_tools(db, basis.model_id)
+    except ProviderDataError as error:
+        reason = {
+            'task_provider_endpoint_changed': '原文本模型地址已变化',
+            'task_model_name_changed': '原文本模型型号已变化',
+            'task_provider_unavailable': '原文本模型服务商已停用或不可用',
+        }.get(str(error), '原文本模型已删除或接入已变化')
+        raise ChapterModelChanged(reason) from error
+    except HTTPException as error:
+        raise ChapterModelChanged(error.detail) from error
+    return config
+
+
+async def chapter_retry_basis(db, source):
+    """换模仅认可当前执行快照的确认，确认期间再变化则重新核对。"""
+    from app.services.generation_canvas.errors import diagnostic
+    from app.services.llm.resolver import get_model_by_category
+
+    model = await get_model_by_category(db, ModelCategoryKey.text)
+    provider = await db.get_one(Provider, model.provider_id)
+    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    basis = freeze_model_execution(model, provider, config).model_dump(mode='json')
+    previous = source.input_snapshot['model_execution_basis']
+    if basis != previous:
+        token = sha256(dumps(basis, sort_keys=True).encode()).hexdigest()
+        if db.info.get('storyboard_model') != token:
+            raise diagnostic('CONFIRM_STORYBOARD_MODEL', '请确认更换文本模型后继续',
+                             {'previous': previous['model_name'], 'next': model.name, 'provider': provider.name,
+                              'confirmation': token}, status=409, blocks=['retry'])
+    return basis
 
 
 def frozen_model_basis(frozen: FrozenGenerationConfig) -> ModelExecutionBasis:

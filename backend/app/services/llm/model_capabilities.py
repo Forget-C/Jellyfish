@@ -33,10 +33,6 @@ async def require_storyboard_tools(db: AsyncSession, model_id: str) -> None:
     features = model_operation_capabilities(model, provider, 'chat').features
     if not (features.text_inputs and features.text_outputs and features.tool_calling and features.tool_results):
         raise HTTPException(400, '文本模型需支持文本输入输出、工具调用和工具结果回传')
-    for check in await list_verifications(db, model):
-        if not check.current or check.capability != 'tool_calling':
-            continue
-        if check.reason == 'verified':
-            break
-        if check.reason in ('tool_not_called', 'tool_result_not_used'):
-            raise HTTPException(400, '当前接入未通过工具调用和工具结果回传验证')
+    checks = await list_verifications(db, model, current_tool_only=True)
+    if checks and checks[0].outcome == 'failed':
+        raise HTTPException(400, '当前接入未通过工具调用和工具结果回传验证')

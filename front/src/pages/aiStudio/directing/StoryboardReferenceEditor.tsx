@@ -1,4 +1,4 @@
-import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
+import { useModelConfirmation, useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { useStoryboardObjectDeletion } from './useStoryboardObjectDeletion'
 import { confirmCandidates, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
@@ -18,6 +18,7 @@ type Props = { focusId?: string; onCross: (id: string) => void; onDirty: (value:
 /** 仅核对本场对象，候选编辑独立于临时批量确认。 */
 export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
+  const withModel = useModelConfirmation()
   const toolsBlocked = useStoryboardToolsBlocked()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
@@ -123,10 +124,11 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     setEditingSaved(false)
     setLoading(true)
     try {
-      await StudioChaptersService.extractStoryboardObjects({
+      const receipt = await withModel(xStoryboardModel => StudioChaptersService.extractStoryboardObjects({ xStoryboardModel,
         xStoryboardWindow, discardCandidateRevision,
         projectId, chapterId, draftId: draft.id, sceneId: scene.id, requestId: crypto.randomUUID(),
-      })
+      }))
+      if (!receipt) return
       setReferences(undefined)
       setAction(undefined)
       setReload(value => value + 1)

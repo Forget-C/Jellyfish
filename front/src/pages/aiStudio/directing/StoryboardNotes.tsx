@@ -4,6 +4,7 @@ import { StudioChaptersService, type SourceSpan, type DraftAnalysis, type DraftR
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 import { selectionSpan, sourceSlice, textareaSpan } from './sourceSelection'
+import { useModelConfirmation } from './StoryboardToolAdmission'
 import { xStoryboardWindow } from './storyboardWindow'
 
 export function intersects(note: Pick<DraftShootingNote, 'scope' | 'scene_ids'>, scene: DraftScene) {
@@ -23,6 +24,7 @@ export function notesChanged(before: DraftShootingNote[], after: DraftShootingNo
 }
 
 export function useStoryboardAnalysis(projectId: string, chapterId: string, draft: DraftRead, enabled: boolean) {
+  const withModel = useModelConfirmation()
   const [reload, setReload] = useState(0)
   const [analysis, setAnalysis] = useState<DraftAnalysis>()
   const [error, setError] = useState('')
@@ -45,8 +47,8 @@ export function useStoryboardAnalysis(projectId: string, chapterId: string, draf
     setError('')
     setAnalysis({ status: 'queued' })
     try {
-      await StudioChaptersService.analyzeStoryboardNotes({ projectId, chapterId, draftId: draft.id,
-        revision: draft.revision, requestId: crypto.randomUUID(), xStoryboardWindow })
+      await withModel(xStoryboardModel => StudioChaptersService.analyzeStoryboardNotes({ xStoryboardModel, projectId, chapterId, draftId: draft.id,
+        revision: draft.revision, requestId: crypto.randomUUID(), xStoryboardWindow }))
       setReload(value => value + 1)
     } catch (cause) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
   }

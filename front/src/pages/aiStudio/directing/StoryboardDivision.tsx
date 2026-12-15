@@ -1,4 +1,4 @@
-import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
+import { useModelConfirmation, useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { useSceneContinuity } from './useSceneContinuity'
 import { candidateChanged, useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
@@ -99,12 +99,15 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     onSaved(id, stage)
   }
   const [analysis, setAnalysis] = useState<DivisionAnalysis>()
+  const withModel = useModelConfirmation()
+  const [modelError, setModelError] = useState('')
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [checking, setChecking] = useState(!!initial.analysis_task_id)
   const running = checking
   const failed = !!analysis && !checking && analysis.status !== 'succeeded'
   const candidate = analysis?.status === 'succeeded'
   useEffect(() => {
+    setModelError('')
     setUnconfirmed(false)
     setChecking(!!initial.analysis_task_id)
     setAnalysis(undefined)
@@ -129,6 +132,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         } else if (data.status === 'failed') {
           const receipt = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: data.task_id })
           if (!active) return
+          if (receipt.data?.error_code === 'chapter_model_changed') setModelError(receipt.data.error ?? '')
           setUnconfirmed(receipt.data?.error_code === 'chapter_request_unknown')
         }
       } catch (cause) {
@@ -145,13 +149,16 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
       requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, source_notes: notes, stage: 'division' as const } }
     try {
-      try {
-        await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
-      } catch (cause) {
-        if (cause instanceof ApiError && cause.status < 500) throw cause
-        // 提交结果未知时只重放同一草稿、同一修订的请求。
-        await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
-      }
+      const receipt = await withModel(async xStoryboardModel => {
+        try {
+          return await StudioChaptersService.submitStoryboardDivisionAnalysis({ ...request, xStoryboardModel })
+        } catch (cause) {
+          if (cause instanceof ApiError && cause.status < 500) throw cause
+          // 提交结果未知时只重放同一草稿、同一修订的请求。
+          return StudioChaptersService.submitStoryboardDivisionAnalysis({ ...request, xStoryboardModel })
+        }
+      })
+      if (!receipt) return
       onUpdate(await openDivision(projectId, chapterId, initial.id))
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
@@ -434,6 +441,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   }
   const summary = () => {
     if (running) return uiText("正在分析原文…")
+    if (failed && modelError) return modelError
     if (failed && unconfirmed) return uiText("划分结果未核实，重试可能重复计费")
     if (failed) return uiText("智能划分失败，请重试或手动划分")
     const count = scenes.length
