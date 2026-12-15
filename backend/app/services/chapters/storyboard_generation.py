@@ -330,6 +330,9 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
                              .order_by(model.id).with_for_update())
     draft = read_draft(row)
     review = await storyboard_identity.overview(db, project_id, draft)
+    if body.report_id:
+        from app.services.chapters.storyboard_organization import check_suggestions
+        await check_suggestions(db, row, draft, review, body)
     storyboard_identity.adopt(row, draft, review, body)
     row.adoption_receipt = receipt
     await db.flush()

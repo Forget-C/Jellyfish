@@ -63,6 +63,7 @@ class StoryGroupDeletion(Contract):
 
 
 class CrossSceneAdoption(Contract):
+    report_id: Identity | None = None
     revision: int
     expected_impact: dict[str, str | None] | None = Field(
         default=None, description='各场保留的任务 ID 或等待授权，与本场对象编辑使用相同的影响核对。')
@@ -93,6 +94,9 @@ class CrossSceneItem(Contract):
 
 
 class OrganizationEntry(Contract):
+    anchor: str | None = None
+    target: str | None = None
+    look: str | None = None
     id: str
     name: str
     scene: str
@@ -343,6 +347,8 @@ def _apply_membership(row, draft, items, body, decisions, assets):
                 item.appearance_id = created[link]
             if member:
                 if (member.story_id or key) != story:
+                    if key not in context.manual_memberships:
+                        context.manual_memberships.append(key)
                     member.story_id = story if story != key else None
                     member.appearance_id = item.appearance_id
                     affected.add(item.scene_id)
@@ -491,6 +497,10 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                     value.description = choice.description.strip()
             value.appearance_id = choose_appearance(draft, choice.story_id, choice, entry.appearance_id)
             names.setdefault(choice.story_id, source.name)
+            batch = draft.candidate_edits.get(scene.id)
+            patch = batch.items.get(obj.id) if batch else None
+            if (patch and patch.story_id or choice.story_id != (entry.story_id or obj.id)) and obj.id not in context.manual_memberships:
+                context.manual_memberships.append(obj.id)
             objects[obj.id] = value
         context.objects = list(objects.values())
         context.skipped_objects = False

@@ -5793,5 +5793,8 @@
   "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged.",
   "当前筛选": "Current filter",
   "自选对象": "Custom selection",
-  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again."
+  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again.",
+  "应用建议（{{count}}）": "Apply suggestions ({{count}})",
+  "归入{{name}}": "Assign to {{name}}",
+  "请重新核对整理建议": "Review the organization suggestions again."
 }
