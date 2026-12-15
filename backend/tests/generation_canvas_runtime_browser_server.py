@@ -110,6 +110,10 @@ class ControlledModel:
     def __init__(self, **params):
         self.params = params
 
+    def bind_tools(self, tools):
+        self.tools = tools
+        return self
+
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
@@ -202,6 +206,25 @@ class ControlledModel:
             if args.get('chapter_clues'):
                 objects.append({'kind': 'prop', 'name': '旧椅子', 'excerpt': '旧椅子', 'description': '木椅'})
             return SimpleNamespace(content=json.dumps({'objects': objects}))
+        if 'organization_repair' in args:
+            data = args['organization_repair']
+            if messages[-1].type == 'tool':
+                control.setdefault('organization_evidence', []).append(json.loads(messages[-1].content))
+            else:
+                control.setdefault('repairs', []).append(data)
+                if control.get('report_mode') == 'repair':
+                    control['repair_tools'] = [tool['function']['name'] for tool in getattr(self, 'tools', [])]
+                    return AIMessage(content='', tool_calls=[dict(id='lookup', name='read_organization_scene',
+                        args={'scene': next(m['scene'] for m in data['members'] if m['id'] == data['issues'][0]['id'])})])
+            if control.get('report_mode') == 'repair':
+                issue = data['issues'][0]
+                if issue['reason'] == 'invalid_evidence':
+                    left, right = issue['related'][0], issue['id']
+                    return AIMessage(content=json.dumps({'groups': [dict(members=[left, right], evidence='调试',
+                        links=[dict(left=left, right=right, basis='action', left_quote='负责调试设备', right_quote='负责调试设备')])]}))
+                return AIMessage(content=json.dumps({'groups': [], 'decisions': [dict(
+                    member=issue['id'], outcome='ambiguity', evidence='无可靠身份线索')]}))
+            return AIMessage(content='{"groups":[]}')
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
             if os.getenv('CANVAS_TEST_LEGACY_COPY'):
@@ -264,8 +287,10 @@ class ControlledModel:
                     keys = [item['id'] for item in args['organization_members'] if item['excerpt'] == text]
                     groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
-            if control.get('report_mode') == 'engineers':
+            if control.get('report_mode') in ('engineers', 'repair'):
                 rows = args['organization_members']
+                if control['report_mode'] == 'repair':
+                    rows = rows[:4]
                 return SimpleNamespace(content=json.dumps({'groups': [dict(
                     members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
                     links=[dict(left=rows[0]['id'], right=item['id'], basis='action',

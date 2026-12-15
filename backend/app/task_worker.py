@@ -659,7 +659,9 @@ class TaskWorker:
                 row, original = await organization.members(db, task, positions=positions, reviewed=reviewed)
             candidates = organization.proposals(original)
             context = organization.scene_context(row) if row else []
-            payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens,
+            def preview(groups, result):
+                return organization.preview(row, task, original, groups, result, context, positions, reviewed)
+            payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens, preview=preview,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             try:
                 async with asyncio.timeout(budget.remaining_seconds if budget else None):
@@ -669,7 +671,6 @@ class TaskWorker:
                     raise
                 groups, result = storyboard_batches.timeout_result(payload, budget)
 
-            result['preview'] = organization.preview(row, task, original, groups, result, context, positions, reviewed)
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 

@@ -112,6 +112,8 @@ def match_reextraction(result, prior):
         if item['id'] in stable:
             continue
         assignment = assignments.get(item['id'], {})
+        if assignment.get('match_required'):
+            continue
         appearance = assignment.get('appearance', 'default')
         # 同形象多处出场可能仅后一个摘录能与旧成员可靠对应，逐处定位后再选主出处。
         sources = [(item, links.get(item['id'])), *item.get('additional_evidence', [])]
@@ -196,17 +198,17 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
         known = (args.get('known_appearances') or {}).get(story, {})
         name = row.appearance_name.strip() if row.appearance_kind not in (None, 'temporary') and row.appearance_name else ''
         appearance = row.appearance_id
+        pending = not appearance and not name and len(known) > 1
         if appearance and appearance != 'default' and appearance not in known:
             raise ValueError('形象必须来自对应故事身份')
         if not appearance and name:
             matches = [key for key, label in known.items() if label == name]
             if len(matches) > 1:
-                # 同名形象尚无唯一归属，保留独立候选供用户核对。
-                story = candidate.id
-                candidate.suggested_story_id = None
+                # 已有身份内的同名形象无法唯一匹配，不能另造一个同名形象。
+                pending = True
             elif matches:
                 appearance = matches[0]
-            if not appearance:
+            if not appearance and not pending:
                 appearance = sha256(f'{story}:{name}'.encode()).hexdigest()[:32]
         appearance = appearance or 'default'
         slot = row.kind, story, appearance
@@ -229,8 +231,10 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
         members[candidate.id] = candidate.model_dump(mode='json')
         if row.previous_id:
             links[candidate.id] = row
-        if row.local_group or appearance != 'default':
+        if pending or row.local_group or appearance != 'default':
             assignments[candidate.id] = {'story': story, 'appearance': appearance, 'name': known.get(appearance, name)}
+            if pending:
+                assignments[candidate.id]['match_required'] = True
     return {'objects': list(members.values()), 'assignments': assignments, 'reextraction_links': links}
 
 

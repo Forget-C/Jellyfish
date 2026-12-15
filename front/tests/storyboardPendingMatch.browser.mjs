@@ -41,7 +41,8 @@ async function verify(action) {
     const parent = await add('a', '少年')
     const target = await add('a', '老年', parent)
     const control = await page.request.post(api + '/test/runtime-controls', { data: { group_members: [
-      { name: '林渡', kind: 'character', excerpt: '林渡挥手。', description: '挥手' },
+      { name: '林渡', kind: 'character', excerpt: '林渡看见镜中少年和老年的自己。', description: '看见自己',
+        ...(action === 'protect' ? { story_id: parent.id, local_group: '镜中人' } : {}) },
       ...(action === 'protect' ? [{ name: '镜框', kind: 'prop', excerpt: '镜框落地。' }] : []),
     ], group_shots: { [raw]: [{ id: 'mirror', excerpt: raw, object_ids: [parent.id, target.id], estimated_seconds: 5 }] } } })
     assert.ok(control.ok())
@@ -62,6 +63,10 @@ async function verify(action) {
     if (action === 'protect') {
       const review = await send(path + '/cross-scene-objects' + query)
       assert.equal(review.items.filter(item => item.reason_code === 'match_required').length, 1)
+      const unresolved = review.items.find(row => row.reason_code === 'match_required')
+      assert.equal(unresolved.story_id, parent.id)
+      assert.deepEqual(new Set(unresolved.match_ids), new Set([parent.id, target.id]))
+      assert.equal(unresolved.image_file_id, null)
       const frame = review.items.find(item => item.candidate.name === '镜框')
       await send(path + '/candidate-edits' + query, { revision: review.revision, changes: { a: {
         task_id: frame.task_id, items: { [frame.candidate.id]: { description: '人工修改镜框' } },
