@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
+import type { SourceNote } from './SourceNote';
 /**
  * 仅提供当前修订的任务及其可编辑候选。
  */
@@ -11,4 +12,6 @@ export type DivisionAnalysis = {
     status: string;
     candidates: Array<DraftScene>;
     review_scene_ids: Array<string>;
+    source_notes: Array<SourceNote>;
+    uncertain_scene_ids: Array<string>;
 };

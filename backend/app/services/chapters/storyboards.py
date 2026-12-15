@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract, Identity, Text
-from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.directing.workspace import SourceNoteCategory, SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
@@ -77,7 +77,7 @@ class SourceNote(Contract):
 
     id: Identity
     span: SourceSpan
-    category: Literal['production', 'background', 'shooting', 'continuity', 'cross_episode', 'pending', 'other'] = 'other'
+    category: SourceNoteCategory = 'other'
     manual: bool = True
     needs_review: bool = False
 
@@ -435,7 +435,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.revision != edit.revision:
         same_name = edit.name is None or row.name == edit.name
         same_analysis = not analyzing or row.analysis_revision == row.revision
-        if (row.revision == edit.revision + 1 and row.scenes == content and notes == (row.source_notes or [])
+        same_division = row.scenes == content and notes == (row.source_notes or [])
+        if (row.revision == edit.revision + 1 and same_division
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')

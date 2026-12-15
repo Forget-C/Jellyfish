@@ -388,6 +388,7 @@ export type { DivisionHistoryPage } from './models/DivisionHistoryPage';
 export type { DivisionImpact } from './models/DivisionImpact';
 export type { DivisionLineage } from './models/DivisionLineage';
 export type { DivisionMember } from './models/DivisionMember';
+export type { DivisionNoteSuggestion } from './models/DivisionNoteSuggestion';
 export type { DivisionPreview } from './models/DivisionPreview';
 export type { DivisionResult } from './models/DivisionResult';
 export type { DivisionSave } from './models/DivisionSave';
