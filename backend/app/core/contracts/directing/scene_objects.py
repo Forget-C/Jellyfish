@@ -226,6 +226,7 @@ class StoryGroup(Contract):
     members: list[Identity] = Field(min_length=2)
     evidence: Text
     links: list[StoryLink] = Field(default_factory=list)
+    temporary_members: list[Identity] = Field(default_factory=list)
     formal_name: Text | None = Field(default=None, max_length=255)
     representative: Text | None = Field(default=None, max_length=255)
     description: str = Field(default='', max_length=2000)

@@ -84,6 +84,8 @@ def combine(groups):
                 group = group.model_copy(update={
                     'members': list(dict.fromkeys(other.members + group.members)),
                     'links': other.links + group.links,
+                    'temporary_members': [key for part in (other, group) for key in part.temporary_members if key in part.members],
+                    'description': group.description if group.description == other.description else '',
                     'formal_name': other.formal_name or group.formal_name,
                 })
                 keys.update(other.members)
