@@ -318,14 +318,14 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
           {adopted[index]?.name ?? uiText("对象已不存在")}
         </strong>
       </> : mixed ? <Tabs activeKey={tab} tabBarGutter={12} items={[
-        { key: 'pending', label: <Tooltip title={uiText("确认采用后才参与生成")}><span>{uiText("待采用")} {candidates.length}</span></Tooltip> },
-        { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已采用对象")}><span>{uiText("已采用")} {adopted.length}</span></Tooltip> },
+        { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length}</span></Tooltip> },
+        { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已确认对象")}><span>{uiText("已确认")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
         setTab(key)
         setView(defaultObjectFilters)
         try { localStorage.setItem(browseKey + ':tab', key) } catch { /* 本次切换仍然生效。 */ }
-      }} /> : objects.length > 0 ? <Tooltip title={uiText(saved ? "本次生成仅使用已采用对象" : "确认采用后才参与生成")}>
-        <strong tabIndex={0}>{uiText(saved ? "已采用" : "待采用")} {objects.length}</strong>
+      }} /> : objects.length > 0 ? <Tooltip title={uiText(saved ? "本次生成仅使用已确认对象" : "确认后才参与生成")}>
+        <strong tabIndex={0}>{uiText(saved ? "已确认" : "待确认")} {objects.length}</strong>
       </Tooltip> : <strong>{uiText("对象参考")}</strong>}
       {extracting && pending && <Popover trigger="click" content={uiText("正在重新提取，上一批候选暂时只读")}>
         <Button type="text" aria-label={uiText("候选只读")} icon={<LockOutlined />} />
@@ -382,7 +382,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         <div className="storyboard-reference-grid">
           {visible.map(({ item, reason, code, image }, index) => {
             const candidate = reasons.get(item.id)
-            const status = saved ? uiText("已采用") : uiText("待采用")
+            const status = saved ? uiText("已确认") : uiText("待确认")
             const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
               review: saved ? undefined : candidate })
             return <article key={item.id} aria-current={temporary === item.id || undefined} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
@@ -411,6 +411,11 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                 aria-label={uiText(browsing ? "查看" : "编辑")} icon={browsing ? <EyeOutlined /> : <EditOutlined />}
                 disabled={!browsing && (disabled || (!saved && extracting))} onClick={event => open(event.currentTarget)} />
               {adopt && !browsing && <div className="storyboard-card-assets">
+                {!saved && candidate && !adopted.some(row => row.id === item.id) &&
+                  <Button size="small" type="link" aria-label={uiText("确认")}
+                    title={!item.name.trim() ? uiText("请填写本场名称") : undefined}
+                    disabled={disabled || extracting || candidate.read_only || !item.name.trim()}
+                    onClick={() => adopt([candidate])}>{uiText("确认")}</Button>}
                 <ObjectResourceControls compact remove={saved && remove ? () => {
                   const position = (page - 1) * pageSize + index
                   removing.current = { id: item.id, neighbor: (rows[position + 1] ?? rows[position - 1])?.item.id }

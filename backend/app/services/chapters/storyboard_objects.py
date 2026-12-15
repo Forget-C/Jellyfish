@@ -371,6 +371,20 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             used.add(story_id)
             item.story_id = story_id
+        if not item.name.strip():
+            raise HTTPException(422, '请填写本场名称')
+        if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':
+            # 确认只沿用原批次的参考，主图变化后仍保留失效状态供生成前修复。
+            change = staged.get(identity)
+            if change and change.reference_changed:
+                original = change.asset_id, change.image_file_id
+            else:
+                source = await db.get(Task, options.candidate_task_id)
+                original = item.suggested_asset_id, source.input_snapshot.get('suggested_images', {}).get(asset_id)
+            if original == (asset_id, edit.expected_images.get(identity)):
+                item.asset_id, item.image_file_id = original
+                objects[identity] = item
+                continue
         if asset_id:
             asset = next((a for a in options.assets if a.id == asset_id and a.kind == item.kind), None)
             if not asset or not asset.main_image_file_id:
