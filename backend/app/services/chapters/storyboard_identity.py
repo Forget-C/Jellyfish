@@ -15,7 +15,7 @@ from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboard_appearances import (
-    AppearanceChoice, SharedAppearanceEdit, choose_appearance, set_description, validate_appearances,
+    AppearanceChoice, SharedAppearanceEdit, choose_appearance, copy_appearance, set_description, validate_appearances,
 )
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
@@ -241,6 +241,8 @@ def _adjust(row, draft, review, change, decisions):
     edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
     affected = set()
     for item in moved:
+        if not change.target_id:
+            copy_appearance(draft, change.source_id, target, item.appearance_id)
         key = item.candidate.id
         if key in decisions:
             if decisions[key].story_id != change.source_id:
@@ -252,7 +254,7 @@ def _adjust(row, draft, review, change, decisions):
             affected.add(item.scene_id)
         else:
             batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
-            batch['items'].setdefault(key, {})['story_id'] = target
+            batch['items'].setdefault(key, {}).update(story_id=target, appearance_id=item.appearance_id)
         item.story_id = target
     row.candidate_edits = edits
     return affected
@@ -297,7 +299,9 @@ def _apply_membership(row, draft, items, body, decisions, assets):
                 removed.add(story)
             source = story or key
             story = fresh.get(target, target)
-            if source != story:
+            if target in fresh and not change.appearance_id and not change.appearance_name:
+                copy_appearance(draft, source, story, item.appearance_id)
+            elif source != story:
                 item.appearance_id = choose_appearance(draft, story, change, item.appearance_id, source)
             if member:
                 if (member.story_id or key) != story:
@@ -320,6 +324,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
             used.add(slot)
     for key in removed - kinds.keys():
         draft.story_names.pop(key, None)
+        draft.appearances.pop(key, None)
     for key, name in body.group_names.items():
         if len(name.strip()) > 255:
             raise HTTPException(422, '请核对分组名称')

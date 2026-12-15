@@ -112,7 +112,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   const busy = submitting || locked || replaced
   const [error, setError] = useState('')
-  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const candidates = useCandidateEdits(projectId, chapterId, draft)
   const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
   const auto = review && !previous && !groupHeading && onStaged ? local.editor(review) : undefined
   const candidateText = sharedText ?? auto

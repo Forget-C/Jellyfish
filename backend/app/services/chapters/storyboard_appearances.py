@@ -37,6 +37,15 @@ def choose_appearance(draft, story, choice: AppearanceChoice, current='default',
     return key
 
 
+def copy_appearance(draft, source, target, appearance):
+    """拆分时形象 ID 只在新身份内复用，复制资料，避免共享可变描述。"""
+    profile = draft.appearances.get(source, {}).get(appearance)
+    if profile is not None:
+        draft.appearances.setdefault(target, {}).setdefault(appearance, profile.copy())
+    elif appearance != 'default':
+        raise HTTPException(409, '请重新核对所属分组和形象')
+
+
 def validate_appearances(objects):
     """同一场内按类型、故事身份与具体形象校验唯一性。"""
     if len({(obj.kind, obj.story_id or obj.id, obj.appearance_id) for obj in objects}) != len(objects):

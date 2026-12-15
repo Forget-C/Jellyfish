@@ -93,7 +93,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [replaced, setReplaced] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const candidates = useCandidateEdits(projectId, chapterId, draft)
   const text = useCandidateText(candidates.save, data => { onUpdate(data); setStaging('saved') }, blocked || saving || awaitingTakeover, setError)
   const discardText = text.discard
   const [refresh, retry] = useState(0)
@@ -695,6 +695,17 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       }), locate)
     }
   }
+  const dissolve = async (group: Group) => {
+    if (disabled || group.members.some(row => row.read_only)) return
+    if (!await confirmImpact([], undefined,
+      uiText("将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。", { count: group.members.length }),
+      undefined, { title: uiText("解散分组") + ' · ' + group.name, okText: uiText("确认解散") })) return
+    const independent = group.members.map(row => ({ row, key: 'new:' + crypto.randomUUID() }))
+    setNames(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [key, row.candidate.name])) }))
+    setStories(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [id(row), key])) }))
+    setMoves(values => ({ ...values, ...Object.fromEntries(independent.map(({ row }) => [id(row), undefined])) }))
+    setMember(id(group.members[0]))
+  }
   const canAdjust = !blocked && identity
   const canSplit = canAdjust && groupMembers.length > 1
   const compareGroup = (group: typeof current) => <section>
@@ -912,9 +923,11 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     { key: 'rename', label: uiText("修改故事身份名称") },
     ...(mergeable ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
     ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
+    ...(group.members.length > 1 ? [{ key: 'dissolve', label: uiText("解散分组"), disabled: group.members.some(row => row.read_only) }] : []),
   ]
   const runGroupAction = (group: Group, key: string) => {
     setSplitting(key === 'split' ? [] : undefined)
+    if (key === 'dissolve') void dissolve(group)
     if (key === 'merge') setMerge({ source: group.key })
     if (key === 'rename') setNaming({ id: story(group.members[0]), value: group.name })
   }
@@ -1280,6 +1293,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         onClick={() => setMerge({ source: current.key })}>{uiText("合并到其他对象")}</Button>}
       {canSplit && !splitting && groupMembers.length > 2 &&
         <Button disabled={disabled} onClick={() => setSplitting([])}>{uiText("选择拆分成员")}</Button>}
+      {canSplit && !splitting && <Button disabled={disabled || groupMembers.some(row => row.read_only)}
+        onClick={() => void dissolve(current)}>{uiText("解散分组")}</Button>}
       {canSplit && splitting && <>
         <Button disabled={disabled || splitting.length < 2 || splitting.length === groupMembers.length}
           onClick={() => void adjust(groupMembers.filter(row => splitting.includes(id(row))))}>{uiText("拆分为新组")}</Button>

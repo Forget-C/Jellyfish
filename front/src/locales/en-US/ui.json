@@ -1,4 +1,8 @@
 {
+  "只确认所选对象，其余候选保留。依据发生变化时，本场及依赖它的后场需要重新生成。": "Only selected objects are confirmed. Other candidates are kept. Changes require regenerating this scene and dependent scenes.",
+  "改选已确认参考": "Change confirmed references",
+  "待确认对象": "Pending objects",
+  "批量确认": "Bulk confirm",
   "跳转至下一个待确认分组": "Go to the next pending group",
   "没有其他可确认的分组": "No other groups available to confirm",
   "待确认成员暂不可操作": "Pending members are currently unavailable",
@@ -5574,6 +5578,9 @@
   "请先核对{{name}}": "Review {{name}} first",
   "移出此组": "Remove from this group",
   "选择拆分成员": "Select members to split",
+  "解散分组": "Dissolve group",
+  "确认解散": "Confirm dissolution",
+  "将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。": "Move each of the {{count}} members to a separate group, keeping their appearances, descriptions, references and confirmation status.",
   "拆分为新组": "Split into a new group",
   "拆分{{name}}": "Split {{name}}",
   "取消调整": "Cancel adjustment",

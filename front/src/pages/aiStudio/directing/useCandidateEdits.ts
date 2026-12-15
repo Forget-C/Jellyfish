@@ -1,7 +1,6 @@
 import { useRef } from 'react'
 import { useUiText } from '../../../uiText'
 import { StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
-import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { xStoryboardWindow } from './storyboardWindow'
 
 export const candidateChanged = (item?: CandidateEdit) =>
@@ -43,7 +42,7 @@ export function candidateChoices(rows: CrossSceneItem[], stories: Record<string,
     const id = row.candidate.id
     const edit: CandidateEdit = {}
     if (stories[id] && stories[id] !== row.story_id) edit.story_id = stories[id]
-    if (id in choices && (choices[id] !== (row.asset_id ?? null) || row.reason_code === 'image_changed')) {
+    if (id in choices && choices[id] !== (row.asset_id ?? null)) {
       edit.reference_changed = true
       edit.asset_id = choices[id]
       edit.image_file_id = assets.find(asset => asset.id === choices[id])?.main_image_file_id
@@ -53,8 +52,8 @@ export function candidateChoices(rows: CrossSceneItem[], stories: Record<string,
   return changes
 }
 
-/** 勾选随草稿恢复，按点击顺序写入，不占用编辑保护或生成操作。 */
-export function useCandidateEdits(projectId: string, chapterId: string, draft: DraftRead, onError: (error: string) => void) {
+/** 候选编辑按操作顺序写入。 */
+export function useCandidateEdits(projectId: string, chapterId: string, draft: DraftRead) {
   const pending = useRef(Promise.resolve())
   const save = (updates: [CrossSceneItem, CandidateEdit][]) => {
     const changes: Record<string, CandidateBatch> = {}
@@ -69,9 +68,5 @@ export function useCandidateEdits(projectId: string, chapterId: string, draft: D
     pending.current = request.then(() => {}, () => {})
     return request
   }
-  const select = (items: CrossSceneItem[], checked: (id: string) => boolean) => {
-    if (items.length) void save(items.map(item => [item, { selected: checked(item.candidate.id) }]))
-      .catch(error => onError(apiErrorMessage(error)))
-  }
-  return { save, select }
+  return { save }
 }
