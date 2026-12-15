@@ -254,6 +254,11 @@ async def test_storyboard_first_delivery(monkeypatch):
                 assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                 if index == 4:
                     obj = state['contexts']['rain']['objects'][0]
+                    organize = path + '/object-organization'
+                    request = {'revision': revision, 'request_id': str(uuid4()), 'members': {obj['id']: None}}
+                    submissions = await asyncio.gather(*(client.post(organize, params=query, json=request) for _ in range(2)))
+                    pending = [response.raise_for_status().json()['data']['organization_tasks'] for response in submissions]
+                    assert len(pending[0]) == 1 and pending[0] == pending[1]
                     rename = path + '/story-names/' + obj['id']
                     renamed = await client.patch(rename, params=query, json={'revision': revision, 'name': '旧伞'})
                     approved = renamed.raise_for_status().json()['data']
@@ -276,6 +281,19 @@ async def test_storyboard_first_delivery(monkeypatch):
                     doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
                     props = [card['name'] for card in doc['cards'] if card['type'] == 'content.prop']
                     assert props == ['新伞' if write.is_success else '旧伞']
+                    # 已交付后才执行整理。旧窗口不能重启编辑，交付回执及画布保持不变。
+                    status_url = 'http://test/api/v1/film/tasks/' + next(iter(pending[0])) + '/status'
+                    for _ in range(100):
+                        await worker.tick()
+                        status = (await client.get(status_url)).raise_for_status().json()['data']['status']
+                        if status in ('succeeded', 'cancelled', 'failed'):
+                            break
+                        await asyncio.sleep(.05)
+                    assert status == 'succeeded'
+                    assert (await client.post(organize, params=query, json=request)).status_code == 409
+                    assert (await client.post(target, params=query, json=payload)).raise_for_status().json()['data'] == receipt
+                    after = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']
+                    assert after['document'] == doc
                     total += 1
                     assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                     continue
@@ -1586,7 +1604,7 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
             query = {'project_id': project}
             scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 3, 'end': i * 3 + 3},
                        'selected': i != 1, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
-            for action in ('narrow', 'same', 'late', 'stop', 'replace', 'object', 'started', 'keep', 'sync'):
+            for action in ('legacy', 'narrow', 'same', 'late', 'stop', 'replace', 'object', 'started', 'keep', 'sync'):
                 path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
                 edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure', 'scenes': scenes}
                 draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
@@ -1634,6 +1652,13 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 calls.clear()
                 start = (await client.post(path + '/generate', params=query, json=body)).raise_for_status().json()['data']
                 assert start['waiting_scene_ids'] == ['2']
+                if action == 'legacy':
+                    # 仅布置历史数据，旧版本只保存等待 ID；所有行为观察均走公开 API。
+                    from sqlalchemy import text
+                    async with engine.begin() as historical:
+                        await historical.execute(text(
+                            "UPDATE storyboard_drafts SET waiting_authorizations=JSON_ARRAY('2') WHERE id=:id"
+                        ), {'id': draft['id']})
                 for _ in range(100):
                     await worker.tick()
                     if entered.is_set():
@@ -1725,6 +1750,18 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 replay = await asyncio.gather(*(client.post(path + '/generate', params=query, json=body) for _ in range(2)))
                 for response in replay:
                     assert response.raise_for_status().json()['data']['runs'] == state['runs']
+                if action == 'legacy':
+                    assert not state['waiting_scene_ids'] and not calls.count('挥手。')
+                    fresh = {**body, 'request_id': str(uuid4())}
+                    accepted = await client.post(path + '/generate', params=query, json=fresh)
+                    assert '2' in accepted.raise_for_status().json()['data']['retained_scene_ids']
+                    for _ in range(100):
+                        await worker.tick()
+                        latest = (await client.get(path, params=query)).raise_for_status().json()['data']
+                        if latest['runs'][-1]['review_status'] == 'passed':
+                            break
+                        await asyncio.sleep(.05)
+                    assert calls.count('挥手。') == 1
                 if action == 'started':
                     # 旧授权核对不能在首次交付前后改写已生效的后场。
                     payload = {'revision': state['revision'], 'task_ids': [run['task_id'] for run in state['runs']]}

@@ -148,7 +148,7 @@ def _name_key(name):
 
 async def overview(db, project_id, draft):
     """对象管理覆盖全部场次，勾选范围只约束批量提取和生成。"""
-    if draft.stage != 'configure':
+    if draft.delivered or draft.stage != 'configure':
         raise HTTPException(409, '请先确认场次划分')
     sources = await load_object_statuses(db, project_id, draft)
     tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(sources.values())))}

@@ -336,6 +336,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                 if card_id and any(card['id'] == card_id for card in task.result['document']['cards']):
                     raise SceneDeliveryError(scene, task.id, exc.detail['message']) from exc
         raise
+    row.organization_state = None
     row.waiting_authorizations = None
     row.authorization_receipts = None
     row.task_ids = active
