@@ -1,6 +1,7 @@
 """章节分镜从草稿提交任务，继续使用现有分镜 Worker 和检查流程。"""
 from hashlib import sha256
 from json import dumps
+from time import time_ns
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -658,6 +659,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
         snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
+                  'object_order': str(time_ns()), 'task_public_metadata': {'draft_id': draft.id},
                   'grouping_sources': await _grouping_sources(db, draft, context),
                   'description_ids': [item['id'] for item in design['objects'] if 'description' in item],
                   'prepared_reference_ids': design.get('prepared_reference_ids'), 'predecessor_title': previous,
@@ -875,7 +877,14 @@ async def finish_draft_task(db, task, result):
         await db.execute(update(StoryboardDraft).where(StoryboardDraft.id == task.target_id)
                          .values(updated_at=StoryboardDraft.updated_at))
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=True)
-    finished = await TaskService(db).finish(task.id, result=result)
+
+    async def publish(session, current):
+        if (row and row.stage == 'configure' and current.id == (row.task_ids or {}).get(current.input_snapshot['scene_id'])
+                and (result.get('review_draft') or {}).get('missed_objects')):
+            from app.services.chapters.storyboard_backfill import backfill
+            await backfill(session, row, current, result)
+
+    finished = await TaskService(db).finish(task.id, result=result, deliver=publish)
     if row and finished and finished.status == 'succeeded' and task.id in (row.task_ids or {}).values():
         await start_waiting(db, task.project_id, row)
 
