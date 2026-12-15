@@ -13,7 +13,7 @@ from app.core.contracts.directing.shooting_preparation import ShootingCheckRepor
 from app.core.contracts.directing.common import Source
 from app.core.contracts.directing.design import SceneDesign
 from app.core.contracts.directing.production import ReviewPacket
-from app.core.contracts.directing.scene_objects import OrganizationResult, SceneObjectExtraction
+from app.core.contracts.directing.scene_objects import ChapterClues, OrganizationResult, SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
@@ -37,6 +37,7 @@ RESULT_CONTRACTS = {
     STORYBOARD_KIND: SceneStoryboard,
     STORYBOARD_ORGANIZATION: StoryboardOrganization,
     OBJECT_EXTRACTION_KIND: SceneObjectExtraction,
+    'directing_chapter_clues': ChapterClues,
     'directing_object_organize': OrganizationResult,
     'directing_divide': DivisionResult,
     'directing_design': SceneDesign,
@@ -83,6 +84,11 @@ def generate_directing_result(kind: str, llm, args: dict):
             "根据已验证的生产模型能力填写支持的 ratio 和整秒 seconds。总时长已知时各段相加须保持原值。"
             "时长未知保留待配置。不得生成资产、媒体、镜头或模型 ID。"
         ),
+        'directing_chapter_clues': (
+            '在既定场次内概括有助于识别关键对象的跨场线索：主要称谓和身份、空间、道具变化、关键事件和连续性。'
+            '结合说明识别后场交互道具在前场的首次出现，如后场被举起的椅子。逐条列出涉及场次的 scene_id 与本场逐字摘录。'
+            '不要划分场次、编造出场或提前揭示后续情节，不确定时省略。没有跨场线索返回空 clues。'
+        ),
         'directing_object_organize': (
             '仅在原文与描述可靠指向同一故事身份时列出跨场成员 ID，evidence 必须原样引用能证明关系的摘录或描述。'
             '同名、职业相同、共图或相似称呼均不足以合并。不确定的保持独立，不能合并已有的不同身份。'
@@ -110,6 +116,8 @@ def generate_directing_result(kind: str, llm, args: dict):
     }[kind]
     if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is not None:
         instruction += (
+            "按独立叙事、交互、视觉连续性、构图和参考图价值提取对象。chapter_clues 只用于理解本场。"
+            "保留后场关键道具在本场首次出现的出处，但不得从其他场次或说明引入本场未出现的对象、状态或未来情节。"
             "人物、场所和道具的同一身份可在同一摘录同时出现多种形象，例如镜中少年和镜外老人。"
             "同一身份多形象逐项列出并使用相同的场内临时 local_group；同一身份同一形象只列一次。"
             "优先沿用 known_appearances 中该 story_id 下的 appearance_id，保留其名称。"
@@ -237,6 +245,10 @@ def generate_directing_result(kind: str, llm, args: dict):
                 if not issue.note_id or issue.note_id in updates:
                     raise ValueError('修改建议必须指向不同的已有解释')
                 updates.add(issue.note_id)
+    if kind == 'directing_chapter_clues':
+        texts = {item['scene_id']: item['text'] for item in args['chapter_scenes']}
+        if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
+            raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
         for entries in (result.scenes, result.source_notes):
             cursor = 0

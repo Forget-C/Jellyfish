@@ -86,7 +86,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatO
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
-    CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_EXTRACTIONS, TaskService, utcnow,
+    CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_TASK_STAGES, TaskService, utcnow,
 )
 
 logger = logging.getLogger(__name__)
@@ -259,7 +259,7 @@ class TaskWorker:
                     occupied.update(self.text_threads)
                 available = capacity - len(occupied)
                 for _ in range(max(0, available)):
-                    stmt = select(Task).where(Task.status == "queued", Task.stage != WAITING_EXTRACTIONS, Task.kind.in_(kinds),
+                    stmt = select(Task).where(Task.status == "queued", Task.stage.not_in(WAITING_TASK_STAGES), Task.kind.in_(kinds),
                         or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()), Task.cancel_requested_at.is_(None))
                     if occupied:
                         stmt = stmt.where(Task.id.not_in(occupied))
@@ -555,6 +555,13 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
+            agent_input = task.input_snapshot.get('agent_input', {})
+            if clue_id := task.input_snapshot.get('clue_task'):
+                context = await db.get(Task, clue_id)
+                if context and context.status == 'succeeded':
+                    clues = [clue for clue in context.result['clues']
+                             if any(item['scene_id'] == agent_input['sequence_id'] for item in clue['evidence'])]
+                    agent_input = {**agent_input, 'chapter_clues': clues}
             if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
                 cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
@@ -649,7 +656,7 @@ class TaskWorker:
                 if generated is None:
                     return
             elif operation:
-                generated = await self._run_script(task, llm, task.input_snapshot["agent_input"], stopped, execute=operation.invoke)
+                generated = await self._run_script(task, llm, agent_input, stopped, execute=operation.invoke)
             else:
                 generated = await self._run_script(task, llm, task.input_snapshot["run_args"], stopped)
             result = generated.model_dump()
