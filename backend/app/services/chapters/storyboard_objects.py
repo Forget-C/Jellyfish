@@ -76,22 +76,41 @@ def scene_key(draft, scene):
     return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
 
 
-async def chapter_clue_task(db, project_id, draft):
-    """按实际分析内容复用结果。锁定任务直至本批依赖写入，避免错过终态唤醒。"""
+def clue_input(draft):
+    """仅手动划分且需要理解跨场关系时补分析。"""
     if len(draft.scenes) < 2 or any(context.division_summary for context in draft.contexts.values()):
-        return {}
-    inputs = ChapterClueInput(
+        return None
+    return ChapterClueInput(
         chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
                          'text': scene_narrative(draft, item)} for item in draft.scenes],
         source_notes=[{'scene_id': scene.id, 'text': text} for scene in draft.scenes for text in object_notes(draft, scene)],
         source_explanations=draft.current_explanations)
+
+
+async def current_clue_task(db, project_id, draft, key, lock=False):
+    """同一份输入仅投影最新重试，不把历史失败带到新版划分。"""
+    retry = aliased(Task)
+    query = select(Task.id, Task.status).where(
+        Task.project_id == project_id, Task.target_type == 'storyboard_clues', Task.target_id == draft.id,
+        Task.input_snapshot['clue_key'].as_string() == key,
+        ~select(retry.id).where(retry.retry_of_task_id == Task.id).exists())
+    return (await db.execute(query.with_for_update() if lock else query)).first()
+
+
+async def chapter_clue_task(db, project_id, draft):
+    """锁定最新任务直至本批依赖写入，避免错过终态唤醒。"""
+    if not (inputs := clue_input(draft)):
+        return {}
     key = sha256(inputs.model_dump_json().encode()).hexdigest()
     receipt = await submit_one_shot_task(
         db, operation=CHAPTER_CLUES, request_id=key, inputs=inputs, target_type='storyboard_clues',
         target_id=draft.id, project_id=project_id, reject_active=False, title='分析章节线索',
-        metadata={'draft_id': draft.id})
-    status = await db.scalar(select(Task.status).where(Task.id == receipt.task_id).with_for_update())
-    return {'clue_task': receipt.task_id, 'await_clues': status in ('queued', 'running')}
+        metadata={'draft_id': draft.id}, snapshot_metadata={'clue_key': key})
+    current = await current_clue_task(db, project_id, draft, key, lock=True)
+    if not current:
+        current = (await db.execute(select(Task.id, Task.status).where(Task.id == receipt.task_id).with_for_update())).one()
+    task_id, status = current
+    return {'clue_task': task_id, 'await_clues': status in ('queued', 'running')}
 
 
 async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None,
@@ -291,6 +310,11 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             draft.object_task_ids[key] = task_id
             draft.object_task_statuses[key] = status
             sources[key] = task_id if status == 'succeeded' else fallback
+    draft.clue_tasks = {}
+    if sources and (inputs := clue_input(draft)):
+        current = await current_clue_task(db, project_id, draft, sha256(inputs.model_dump_json().encode()).hexdigest())
+        if current and current.status != 'succeeded':
+            draft.clue_tasks[current.id] = 'running' if current.status in ('queued', 'running') else 'failed'
     compare = {}
     for key, source in sources.items():
         context = draft.contexts.get(key)

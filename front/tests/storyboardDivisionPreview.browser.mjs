@@ -51,6 +51,19 @@ try {
   await button('说明 1 · 拍摄要求').click()
   await page.getByRole('article', { name: '说明 1' }).getByText(note).waitFor()
   assert.equal(await page.getByRole('article', { name: /^场次 \d+$/ }).count(), 5)
+  const id = new URL(page.url()).searchParams.get('draft')
+  const read = async () => (await (await page.request.get(studio + '/chapters/preview/storyboard-drafts/' + id +
+    '?project_id=canvas-project')).json()).data
+  const initial = await read()
+  await button('重新划分').click()
+  await button('放弃候选').waitFor()
+  assert.equal(await button('说明 1 · 拍摄要求').count(), 1)
+  await button('确认划分').click()
+  await button('查看场次 · 第1场').waitFor()
+  await page.reload()
+  const current = await read()
+  assert.deepEqual(current.source_notes, initial.source_notes)
+  assert.deepEqual(current.scenes, initial.scenes)
 } finally {
   await cleanup()
 }

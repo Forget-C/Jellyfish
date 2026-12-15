@@ -733,7 +733,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await button('场次列表').waitFor()
   await selectedText(4, 7)
-  for (const label of ['添加场次', '并入场次 1', '并入场次 2', '复制选区', '取消选区']) {
+  for (const label of ['添加场次', '标记为说明', '并入场次 1', '并入场次 2', '复制选区', '取消选区']) {
     const bounds = await button(label).boundingBox()
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390)
   }

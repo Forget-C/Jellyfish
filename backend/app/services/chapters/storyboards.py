@@ -242,6 +242,7 @@ class DraftRead(DivisionFields):
         default_factory=dict, description='仍有候选的整理任务，按任务 ID 提供进度或单独重试入口。')
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_review_states: dict[str, Literal['empty', 'pending', 'reviewed']] = Field(default_factory=dict)
+    clue_tasks: dict[str, Literal['failed', 'running']] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
     video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
@@ -450,8 +451,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
-    if edit.confirmed_analysis_id and (analyzing or row.analysis_revision != row.revision
-                                       or (stage != 'configure' and (scenes or not notes))):
+    accepting_notes = stage == 'division' and not scenes and bool(notes)
+    # 重命名会递增草稿修订，但不替换当前分析。范围写入或放弃候选会清除分析身份。
+    if edit.confirmed_analysis_id and (analyzing or not row.analysis_revision
+                                       or (stage != 'configure' and not accepting_notes)):
         raise HTTPException(409, '请重新核对当前划分候选')
     if stage == 'configure' and notes:
         body = list(raw)

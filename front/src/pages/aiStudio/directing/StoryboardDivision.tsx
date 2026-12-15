@@ -287,6 +287,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     } }] : [])
   const impact = (proposal: DraftRead['scenes']) => {
     const kept = new Set<string>()
+    const changedRanges: string[] = []
+    const removed: string[] = []
     const dependent: string[] = []
     const repeat: string[] = []
     const review = new Set<string>()
@@ -297,6 +299,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         reusable.push(old.title)
         kept.add(old.id)
       } else {
+        if (!match) {
+          const overlaps = proposal.some(item => old.span.start < item.span.end && item.span.start < old.span.end)
+          if (overlaps) changedRanges.push(old.title)
+          else removed.push(old.title)
+        }
         if (old.predecessor_id && !kept.has(old.predecessor_id)) dependent.push(old.title)
         review.add(old.title)
         if (initial.runs?.some(run => run.scene_id === old.id)) repeat.push(old.title)
@@ -306,6 +313,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     const { message } = lostCandidates(proposal)
     return <div className="storyboard-impact">
       {message && <p>{message}</p>}
+      {!!removed.length && <p>{uiText("移除场次")} · {removed.join('、')}</p>}
+      {!!changedRanges.length && <p>{uiText("范围变化")} · {changedRanges.join('、')}</p>}
       <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
       <p>{uiText("需重新核对")} · {[...review].join('、') || uiText("无")}</p>
       <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>
@@ -451,7 +460,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </div>
             {!span ? <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
-              : <div className="chapter-selection-actions">
+              : <><div className="chapter-selection-actions">
                 <Button disabled={locked || !!conflict || !chars.slice(span.start, span.end).join('').trim()}
                   onClick={() => {
                     const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
@@ -473,10 +482,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                   <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
                     {uiText("并入场次 {{n}}", { n: index + 1 })}
                   </Button>)}
-                <Button aria-label={uiText("复制选区")} title={uiText("复制选区")} icon={<CopyOutlined />} onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
+              </div>
+                <Button className="selection-utility" aria-label={uiText("复制选区")} title={uiText("复制选区")} icon={<CopyOutlined />} onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
                   .catch(cause => setError(apiErrorMessage(cause)))} />
-                <Button aria-label={uiText("取消选区")} title={uiText("取消选区")} icon={<CloseOutlined />} onClick={() => select(undefined)} />
-              </div>}
+                <Button className="selection-utility" aria-label={uiText("取消选区")} title={uiText("取消选区")} icon={<CloseOutlined />} onClick={() => select(undefined)} />
+              </>}
           </>} />
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">
