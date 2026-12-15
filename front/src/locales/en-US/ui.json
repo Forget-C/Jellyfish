@@ -1,4 +1,8 @@
 {
+  "请设置默认文本模型": "Set a default text model",
+  "默认文本模型需支持文本输入输出、工具调用和工具结果回传": "The default text model must support text input and output, tool calls and tool results.",
+  "当前接入未通过工具调用和工具结果回传验证": "The current endpoint failed verification for tool calls and tool results.",
+  "默认文本模型能力读取失败": "Unable to load default text model capabilities",
   "重试失败范围": "Retry failed items",
   "整理失败，可重试": "Grouping failed, retry available",
   "容量不足，未处理": "Capacity exceeded, not processed",

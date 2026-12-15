@@ -1,3 +1,4 @@
+import { useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
 import type { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { Button, Checkbox, Dropdown, Modal, Radio, Select, Space, Tooltip } from 'antd'
@@ -21,6 +22,7 @@ export function StoryboardRange({ projectId, chapterId, draft, current, busy, co
   choose: (id: string) => void; select: (checked: boolean, scene?: string) => void
 }) {
   const uiText = useUiText()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const key = 'storyboard-range:' + draft.id
   const [expanded, setExpanded] = useState(() => {
     try { return localStorage.getItem(key) === 'open' } catch { return false }
@@ -94,7 +96,7 @@ export function StoryboardRange({ projectId, chapterId, draft, current, busy, co
             <Button id={'continuity-menu-' + scene.id} type="text" aria-label={uiText("场次 {{n}} 操作", { n: index + 1 })} icon={<MoreOutlined />} />
           </Dropdown>
         </div>
-        {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"
+        {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={toolsBlocked || busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => retry(scene)}>{uiText("重试")}</Button>}
       </div>})}
     </div>
@@ -120,6 +122,7 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
   draft: DraftRead; busy: boolean; error: string; extract: (ids: string[]) => Promise<boolean | undefined>
 }) {
   const uiText = useUiText()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const [mode, setMode] = useState<'unfinished' | 'all'>()
   const [includeSkipped, setIncludeSkipped] = useState(false)
   const submitting = useRef(false)
@@ -157,17 +160,17 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
   }
   const label = allRunning ? uiText("提取中") : uiText("提取对象")
   return <>
-    <Button disabled={disabled || allRunning} aria-label={uiText("批量提取对象")} onClick={open}>{label}</Button>
+    <Button disabled={toolsBlocked || disabled || allRunning} aria-label={uiText("批量提取对象")} onClick={open}>{label}</Button>
     <Button disabled={disabled} aria-label={uiText("目标视频模型")} onClick={changeModel}>{uiText("视频模型")}</Button>
     <StoryboardMenu menu={{ items: [
-      { key: 'objects', label, disabled: allRunning, onClick: open },
+      { key: 'objects', label, disabled: toolsBlocked || allRunning, onClick: open },
       { key: 'model', label: uiText("视频模型"), onClick: changeModel },
     ] }}>
       <Button disabled={disabled}>{uiText("批量操作")}</Button>
     </StoryboardMenu>
     <Modal open={!!mode} title={uiText("批量提取对象")}
       okText={uiText(repeat ? "重新提取（{{count}} 场）" : "提取所选（{{count}} 场）", { count })}
-      okButtonProps={{ disabled: !count || busy }} cancelText={uiText("取消")} onCancel={() => setMode(undefined)} onOk={confirm}>
+      okButtonProps={{ disabled: toolsBlocked || !count || busy }} cancelText={uiText("取消")} onCancel={() => setMode(undefined)} onOk={confirm}>
       {error && <p role="alert">{error}</p>}
       <p>{uiText("将为 {{count}} 场各创建一个提取任务。", { count })}</p>
       <p>{uiText("仅生成候选，确认前保留现有对象与分镜。")}</p>

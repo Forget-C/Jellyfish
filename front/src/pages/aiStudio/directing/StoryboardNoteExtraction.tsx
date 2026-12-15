@@ -1,3 +1,4 @@
+import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { Button, Checkbox, Popover, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
@@ -12,6 +13,7 @@ export function StoryboardNoteExtraction({ draft, projectId, chapterId, disabled
   save: (items: DraftShootingNote[]) => Promise<boolean>
 }) {
   const uiText = useUiText()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [taskId, setTaskId] = useState('')
@@ -78,12 +80,12 @@ export function StoryboardNoteExtraction({ draft, projectId, chapterId, disabled
         <Button onClick={close} disabled={busy || disabled}>{uiText(pending?.length ? "放弃建议" : "关闭")}</Button>
         {pending ? !!pending.length && <Button type="primary" disabled={disabled} onClick={() => void apply()}>
           {uiText("应用提炼结果")}
-        </Button> : <Button type="primary" loading={busy} disabled={disabled || !selected.length} onClick={() => void start()}>
+        </Button> : <Button type="primary" loading={busy} disabled={toolsBlocked || disabled || !selected.length} onClick={() => void start()}>
           {uiText(error ? "重试提炼" : "开始提炼")}
         </Button>}
       </Space>
     </div>
   }>
-    <Button disabled={disabled}>{uiText("提炼解释")}</Button>
+    <Button disabled={toolsBlocked || disabled}>{uiText("提炼解释")}</Button>
   </Popover>
 }

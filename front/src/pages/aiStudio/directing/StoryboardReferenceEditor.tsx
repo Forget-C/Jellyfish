@@ -1,3 +1,4 @@
+import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { useStoryboardObjectDeletion } from './useStoryboardObjectDeletion'
 import { confirmCandidates, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
@@ -17,6 +18,7 @@ type Props = { focusId?: string; onCross: (id: string) => void; onDirty: (value:
 /** 仅核对本场对象，候选编辑独立于临时批量确认。 */
 export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
   const [error, setError] = useState('')
@@ -259,7 +261,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
               adopted: !references?.candidates?.some(row => row.id === item.id) })}>{uiText("删除对象")}</Button>
         </p>)}
         <Space wrap>
-          <Button aria-label={extractionLabel} loading={loading} disabled={!!batch || dirty || extracting || !references} onClick={() => void extract()}>
+          <Button aria-label={extractionLabel} loading={loading} disabled={toolsBlocked || !!batch || dirty || extracting || !references} onClick={() => void extract()}>
             {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}

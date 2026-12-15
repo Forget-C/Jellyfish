@@ -54,6 +54,13 @@ try {
   await controls({ report_mode: '', hold_organization: true })
   await page.reload()
   await button('全场对象管理').click()
+  const model = api + '/api/v1/llm/models/canvas-runtime-text'
+  await send(model, { capability_profile: { tool_results: false } }, 'PATCH')
+  await page.reload()
+  await page.getByText(/工具结果回传/).waitFor()
+  assert.ok(await button('重新整理').isDisabled())
+  await send(model, { capability_profile: { tool_results: true } }, 'PATCH')
+  await page.getByRole('alert').getByRole('button', { name: /重.*试/ }).click()
   await button('重新整理').click({ timeout: 5000 })
   const modal = page.getByRole('dialog', { name: '重新整理' })
   await modal.getByText('全场对象 · 3').waitFor()

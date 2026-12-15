@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-division-preview-', port: 4892, apiPort: 8892,
 })
 try {
@@ -13,11 +13,65 @@ try {
     data: { id: 'preview', project_id: 'canvas-project', title: '雨夜', index: 1, raw_text: [...scenes, note].join('\n') },
   })
   assert.ok(response.ok(), await response.text())
+  const llm = api + '/api/v1/llm'
+  const settings = (await (await page.request.get(llm + '/model-settings')).json()).data
+  const setTools = async tool_results => {
+    const result = await page.request.patch(llm + '/models/' + settings.default_text_model_id, {
+      data: { capability_profile: { tool_calling: true, tool_results, parallel_tool_calls: false,
+        streaming_tool_arguments: false, json_schema: false } },
+    })
+    assert.ok(result.ok(), await result.text())
+  }
+  await setTools(false)
+  const source_version = Buffer.from(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode([...scenes, note].join('\n')))).toString('hex')
+  const submitDivision = () => page.request.post(studio + '/chapters/preview/storyboard-drafts/' + crypto.randomUUID()
+    + '/analysis?project_id=canvas-project', {
+    data: { revision: 0, source_version, scenes: [], stage: 'division' },
+  })
+  const rejected = await submitDivision()
+  assert.equal(rejected.status(), 400, await rejected.text())
+  assert.match(await rejected.text(), /工具结果回传/)
+  const waiting = studio + '/chapters/preview/storyboard-drafts/' + crypto.randomUUID()
+  const query = '?project_id=canvas-project'
+  const manual = await page.request.put(waiting + query, {
+    data: { revision: 0, source_version, stage: 'configure', scenes: [
+      { id: 'one', title: '开场', span: { start: 0, end: 3 } },
+      { id: 'two', title: '承接', predecessor_id: 'one', span: { start: 3, end: 8 } },
+    ] },
+  })
+  assert.ok(manual.ok(), await manual.text())
+  const queued = await page.request.post(waiting + '/generate' + query, {
+    data: { revision: (await manual.json()).data.revision, scene_ids: ['two'], request_id: crypto.randomUUID() },
+  })
+  assert.equal(queued.status(), 400, (await queued.text()).slice(0, 300))
+  assert.match(await queued.text(), /工具结果回传/)
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   const button = name => page.getByRole('button', { name, exact: true })
   await button('画布').click()
   await button('新建画布').click()
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await button('智能划分').waitFor()
+  assert.ok(await button('智能划分').isDisabled())
+  await page.getByText(/工具结果回传/).waitFor()
+  assert.ok(await button('手动划分').isEnabled())
+  await setTools(true)
+  await page.reload()
+  const controls = api + '/test/runtime-controls'
+  const fail = async division_failure => {
+    const response = await page.request.post(controls, { data: { division_failure } })
+    assert.ok(response.ok())
+  }
+  await fail('rate-limit')
+  await button('智能划分').click()
+  await button('重试划分').waitFor()
+  await fail('timeout')
+  await button('重试划分').click()
+  await page.getByText('正在分析原文…').waitFor()
+  await button('重试划分').waitFor()
+  await fail(null)
+  await button('重试划分').click()
+  await button('放弃候选').click()
   const reader = page.getByRole('region', { name: '完整章节原文' })
   const text = reader.getByText(/镜1 雨落/).first()
   await text.hover()
@@ -60,7 +114,40 @@ try {
   assert.equal(await button('说明 1 · 拍摄要求').count(), 1)
   await button('确认划分').click()
   await button('查看场次 · 第1场').waitFor()
+  await setTools(false)
   await page.reload()
+  await page.getByText(/工具结果回传/).waitFor()
+  for (const name of ['批量提取对象', '生成分镜（5 场）', '提取对象']) {
+    await button(name).waitFor()
+    assert.ok(await button(name).isDisabled(), name)
+  }
+  await page.setViewportSize({ width: 280, height: 812 })
+  await button('批量操作').click()
+  const extract = page.getByRole('menuitem', { name: '提取对象' })
+  await extract.waitFor()
+  assert.ok(await extract.isDisabled())
+  assert.ok(await page.getByRole('menuitem', { name: '视频模型' }).isEnabled())
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await button('原文与解释').click()
+  await button('提炼解释').waitFor()
+  assert.ok(await button('提炼解释').isDisabled())
+  await setTools(true)
+  const route = await page.request.patch(llm + '/providers/canvas-runtime-provider', {
+    data: { base_url: api + '/test/tools' },
+  })
+  assert.ok(route.ok(), await route.text())
+  const verify = llm + '/models/' + settings.default_text_model_id + '/capability-verifications'
+  assert.deepEqual((await (await page.request.get(verify)).json()).data, [])
+  const result = await page.request.post(verify, { data: { capability: 'tool_calling' } })
+  assert.equal((await result.json()).data.reason, 'tool_result_not_used')
+  const refused = await submitDivision()
+  assert.equal(refused.status(), 400, await refused.text())
+  assert.match(await refused.text(), /未通过工具调用/)
+  await page.reload()
+  await page.getByText(/未通过工具调用/).waitFor()
+  assert.ok(await button('批量提取对象').isDisabled())
+  assert.equal((await (await page.request.get(controls)).json()).tool_probes, 2)
   const current = await read()
   assert.deepEqual(current.source_notes, initial.source_notes)
   assert.deepEqual(current.scenes, initial.scenes)
