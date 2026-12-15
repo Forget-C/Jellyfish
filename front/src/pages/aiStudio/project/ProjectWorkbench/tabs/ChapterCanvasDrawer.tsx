@@ -343,7 +343,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 onCross={id => leave(() => openCross(context.id, id))}
                 focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />}
               referencesDirty={referencesDirty} detailBack={detailBack} progress={step === 'progress'} actions={editor.verifying ? null : actions}
-              cross={view.cross} onCross={openCross}
+              cross={view.cross} onCross={openCross} questionId={params.get('question')}
               focusId={params.get('member') ?? object.current} onContext={(id, objectId, triggerId) => leave(() => {
                 restore.current = triggerId
                 object.current = objectId
@@ -353,7 +353,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               onUpdate={(value, started) => {
                 setDraft(value)
                 const replaced = requestedTask && !value.runs?.some(run => run.task_id === requestedTask)
-                const answered = params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))
+                const answered = params.has('question') && !value.runs?.some(run =>
+                  run.question?.id === params.get('question') || run.question?.independent?.some(card => card.id === params.get('question')))
                 if (started || started !== undefined && (replaced || answered)) {
                   openDraft(draftId, 'progress', undefined, true, view.scene)
                 }

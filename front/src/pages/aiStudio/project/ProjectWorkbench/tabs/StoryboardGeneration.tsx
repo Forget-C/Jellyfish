@@ -23,7 +23,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer, type StoryboardQuestion, type TemporaryChoice } from '../../../../../services/generated'
 import { SceneEvidence, SceneHistory, SceneRecord, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -34,6 +34,7 @@ import type { SaveDraftScenes } from './useStoryboardAutosave'
 type Props = {
   temporary: ReturnType<typeof useStoryboardTemporary>
   sceneId?: string
+  questionId?: string | null
   browsing: boolean
   retain: (input: string) => void
   initialNotes?: boolean
@@ -58,7 +59,7 @@ type Props = {
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, browsing, retain, initialNotes, destination, readingDraft, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, referencePanel, referencesDirty, detailBack, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, questionId, browsing, retain, initialNotes, destination, readingDraft, onScene }: Props) {
   const uiText = useUiText()
   const toolsBlocked = useStoryboardToolsBlocked()
   const chapterScene = useRef<string>()
@@ -627,10 +628,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </>}
     </div>
   const organization = <>
-    {clueStatus === 'failed' && <Button size="small" disabled={toolsBlocked || busy || browsing}
-      onClick={() => void update(xStoryboardModel => StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel,
+    {clueStatus === 'failed' && <BudgetRetry clue key={clueTask} taskId={clueTask} disabled={toolsBlocked || busy || browsing}
+      onRetry={() => void update(xStoryboardModel => StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel,
         ...location, taskId: clueTask,
-      }))}>{uiText("全章线索分析未完成 · 重试")}</Button>}
+      }))} />}
     {clueStatus === 'running' && <small role="status">{uiText("分析章节线索")}</small>}
     {!!extractions && <small role="status">{uiText("提取中 {{count}} 场", { count: extractions })}</small>}
     {organizing && <>
@@ -1014,57 +1015,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             onClick={() => setDeferred(deferred === run.question!.id ? undefined : run.question!.id)}>
             {deferred === run.question.id ? uiText("继续答复") : uiText("暂时搁置")}
           </Button>}
-          {!!run.question?.independent?.length && deferred !== run.question.id && <section aria-label={uiText("创作取舍")}>
-            {[run.question, ...run.question.independent].map(card => {
-              const choice = choices[card.id]
-              const select = (action: StoryboardAnswer['action'], opinion?: string) => temporary.change({
-                opinions: { ...opinions, [run.task_id]: {
-                  question_id: run.question!.id, draft_revision: run.question!.draft_revision, text: '',
-                  decisions: { ...choices, [card.id]: { action, opinion } },
-                } },
-              })
-              return <div key={card.id} id={"storyboard-question-" + card.id} tabIndex={-1} style={{ overflowWrap: 'anywhere' }}>
-                <h4>{card.question}</h4>
-                <p>{uiText("影响范围")} · {card.impact}</p>
-                <p>{uiText("判断依据")} · {card.evidence}</p>
-                <p>{uiText("推荐方案")} · {card.suggestion}</p>
-                <Space wrap>
-                  <Button disabled={busy} type={choice?.action === 'agree' ? 'primary' : 'default'} aria-pressed={choice?.action === 'agree'} onClick={() => select('agree')}>{uiText("同意建议")}</Button>
-                  <Button disabled={busy} type={choice?.action === 'reject' ? 'primary' : 'default'} aria-pressed={choice?.action === 'reject'} onClick={() => select('reject')}>{uiText("拒绝建议")}</Button>
-                  <Input disabled={blocked} value={choice?.opinion ?? ''} maxLength={16000} aria-label={uiText("其他意见")}
-                    onChange={event => select('opinion', event.target.value)} />
-                </Space>
-              </div>
-            })}
-            <p>{uiText("同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。")}</p>
-            <Button disabled={busy || [run.question, ...run.question.independent].some(card =>
-              !choices[card.id] || (choices[card.id].action === 'opinion' && !choices[card.id].opinion?.trim()))}
-              onClick={() => void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
-                requestBody: { ...reply(run.question!), independent: run.question!.independent!.map(reply) },
-              }))}>{uiText("提交全部答复")}</Button>
-          </section>}
-          {run.question && deferred !== run.question.id && !run.question.independent?.length && <section id={"storyboard-question-" + run.question.id} tabIndex={-1} aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
-            <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
-            <h4>{run.question.question}</h4>
-            <p>{uiText("影响范围")} · {run.question.impact}</p>
-            {run.question.evidence && <p>{uiText("判断依据")} · {run.question.evidence}</p>}
-            <p>{uiText("推荐方案")} · {run.question.suggestion}</p>
-            <p>{uiText("同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。")}</p>
-            {run.question.alternatives?.map((label, index) => <p key={label}>{label}{' '}
-              <Button disabled={busy} onClick={() => answer(run, 'agree', index)}>
-                {uiText("采用备选方案 {{number}}", { number: index + 1 })}
-              </Button>
-            </p>)}
-            <Space wrap>
-              <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
-              <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
-              <Input disabled={blocked} value={opinions[run.task_id]?.text ?? ''} maxLength={16000} aria-label={uiText("其他意见")}
-                onChange={event => temporary.change({ opinions: { ...opinions, [run.task_id]: {
-                  question_id: run.question!.id, draft_revision: run.question!.draft_revision, text: event.target.value,
-                } } })} />
-              <Button disabled={busy || !opinions[run.task_id]?.text.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
-            </Space>
-          </section>}
+          {run.question && deferred !== run.question.id && <DecisionCards
+            key={JSON.stringify([run.question.id, questionId])} question={run.question} questionId={questionId}
+            title={draft.scenes.find(item => item.id === run.scene_id)?.title} choices={choices}
+            busy={busy} blocked={blocked} text={opinions[run.task_id]?.text ?? ''}
+            onSelect={(card, action, opinion) => temporary.change({ opinions: { ...opinions, [run.task_id]: {
+              question_id: run.question!.id, draft_revision: run.question!.draft_revision,
+              text: run.question!.independent?.length ? '' : opinion ?? '',
+              decisions: run.question!.independent?.length ? { ...choices, [card]: { action, opinion } } : {},
+            } } })}
+            onAnswer={(action, alternative) => answer(run, action, alternative)}
+            onSubmit={() => void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
+              requestBody: { ...reply(run.question!), independent: run.question!.independent!.map(reply) },
+            }))} />}
           {run.status === 'succeeded' && <>
             {run.backfill?.map(item => {
               const key = run.task_id + ':' + item.missed_id
@@ -1283,7 +1246,72 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
   </Space>
 }
 
-function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
+function DecisionCards({ question, questionId, title, choices, text, busy, blocked, onSelect, onAnswer, onSubmit }: {
+  question: StoryboardQuestion; questionId?: string | null; title?: string; choices: Record<string, TemporaryChoice>
+  text: string; busy: boolean; blocked: boolean
+  onSelect: (id: string, action: TemporaryChoice['action'], opinion?: string) => void
+  onAnswer: (action: StoryboardAnswer['action'], alternative?: number) => void
+  onSubmit: () => void
+}) {
+  const uiText = useUiText()
+  const cards = [question, ...question.independent ?? []]
+  const batch = cards.length > 1
+  const [index, setIndex] = useState(() => cards.findIndex(card => card.id === questionId))
+  const [expanded, setExpanded] = useState(false)
+  const active = batch && index >= 0
+  const entry = useRef<HTMLButtonElement>(null)
+  const activeId = active ? cards[index].id : undefined
+  const returning = useRef(false)
+  useLayoutEffect(() => {
+    if (activeId) document.getElementById('storyboard-question-' + activeId)?.focus()
+    else if (returning.current) entry.current?.focus()
+    returning.current = active
+  }, [active, activeId])
+  const selected = cards.filter(({ id }) => choices[id] &&
+    (choices[id].action !== 'opinion' || choices[id].opinion?.trim())).length
+  return <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
+    <strong>{uiText("创作取舍")} · {title} {active ? (index + 1) + '/' + cards.length : ''}</strong>
+    {batch && !active && <div><Space wrap>
+      <span>{uiText("已答复 {{done}} / {{total}} 项", { done: selected, total: cards.length })}</span>
+      <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? uiText("收起明细") : uiText("查看明细")}
+      </Button>
+      <Button ref={entry} onClick={() => setIndex(0)}>{uiText("逐项答复")}</Button>
+    </Space></div>}
+    {(active ? [cards[index]] : !batch || expanded ? cards : []).map(card => {
+      const choice = batch ? choices[card.id] : undefined
+      const decide = (action: 'agree' | 'reject') => batch ? onSelect(card.id, action) : onAnswer(action)
+      return <div key={card.id} id={"storyboard-question-" + card.id} tabIndex={-1}>
+        <h4>{card.question}</h4>
+        <p>{uiText("影响范围")} · {card.impact}</p>
+        {card.evidence && <p>{uiText("判断依据")} · {card.evidence}</p>}
+        <p>{uiText("推荐方案")} · {card.suggestion}</p>
+        {card.alternatives?.map((label, option) => <p key={label}>{label}{' '}
+          <Button disabled={busy} onClick={() => onAnswer('agree', option)}>
+            {uiText("采用备选方案 {{number}}", { number: option + 1 })}
+          </Button>
+        </p>)}
+        <Space wrap>
+          {(['agree', 'reject'] as const).map(action => <Button key={action} disabled={busy}
+            type={choice?.action === action ? 'primary' : 'default'} aria-pressed={batch ? choice?.action === action : undefined}
+            onClick={() => decide(action)}>{action === 'agree' ? uiText("同意建议") : uiText("拒绝建议")}</Button>)}
+          <Input disabled={blocked} value={batch ? choice?.opinion ?? '' : text} maxLength={16000} aria-label={uiText("其他意见")}
+            onChange={event => onSelect(card.id, 'opinion', event.target.value)} />
+          {!batch && <Button disabled={busy || !text.trim()} onClick={() => onAnswer('opinion')}>{uiText("提交意见")}</Button>}
+        </Space>
+      </div>
+    })}
+    {active && <Space wrap>
+      <Button disabled={!index} onClick={() => setIndex(index - 1)}>{uiText("上一项")}</Button>
+      <Button disabled={index === cards.length - 1} onClick={() => setIndex(index + 1)}>{uiText("下一项")}</Button>
+      <Button onClick={() => setIndex(-1)}>{uiText("返回总览")}</Button>
+    </Space>}
+    <p>{uiText("同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。")}</p>
+    {batch && <Button disabled={busy || selected !== cards.length} onClick={onSubmit}>{uiText("提交全部答复")}</Button>}
+  </section>
+}
+
+function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolean; scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [repair, setRepair] = useState(false)
@@ -1294,7 +1322,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   useEffect(() => {
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     void request.then(({ data }) => {
-      setUnknown(data?.error_code === 'chapter_request_unknown')
+      setUnknown(data?.error_code === 'chapter_request_unknown' || !!data?.result?.pending_request)
       const result = data?.result
       setRepair(!!result?.storyboard_structure?.draft)
       setModelError(result?.model_changed || (data?.error_code === 'chapter_model_changed' && data.error) || '')
@@ -1307,12 +1335,12 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   }, [taskId, scene])
   if (status === undefined) return error ? <small role="status">{error}</small> : null
   if (!status) return <>
-    {unknown && <small role="status">{scene ? uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试") : uiText("整理结果未核实，重试可能重复计费")}</small>}
+    {unknown && <small role="status">{scene || clue ? uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试") : uiText("整理结果未核实，重试可能重复计费")}</small>}
     {scene && <small>{repair ? uiText("沿用原生成依据和保留的草案，仅修复未解决的问题，可能产生费用。")
       : uiText("沿用原生成依据，重试失败步骤，可能产生费用。")}</small>}
     {modelError && !scene && <small role="status">{modelError}</small>}
     <Button type={scene && repair ? "primary" : "default"} size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
-      {scene ? repair ? uiText("继续修复") : uiText("重试本场") : uiText("重试失败范围")}
+      {scene ? repair ? uiText("继续修复") : uiText("重试本场") : clue ? uiText("全章线索分析未完成 · 重试") : uiText("重试失败范围")}
     </Button>
   </>
   return <>

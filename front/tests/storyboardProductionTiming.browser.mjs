@@ -26,13 +26,13 @@ try {
     { id: 'talk', excerpt: second, seconds: 6, start_state: state, cut_reason: '站定后停顿', ...config },
   ]
   const press = name => page.getByRole('button', { name, exact: true }).click()
-  async function generate(exact, separate = false) {
+  async function generate(exact, separate = false, note) {
     const id = crypto.randomUUID()
     const path = studio + '/chapters/door/storyboard-drafts/' + id
     const draft = await send(path + query, { revision: 0, stage: 'configure', source_version,
       scenes: [{ id: 'door', title: '门边', span: { start: 0, end: raw_text.length } }] }, 'PUT')
     await send(path + '/context' + query, { revision: draft.revision, scene_id: 'door', model_id,
-      note: separate ? '第1镜严格6秒。' : exact ? `全镜严格${exact}秒，不得延长。` : '' }, 'PUT')
+      note: note ?? (separate ? '第1镜严格6秒。' : exact ? `全镜严格${exact}秒，不得延长。` : '') }, 'PUT')
     const intro = separate ? [{ id: 'intro', excerpt: '甲组。', estimated_seconds: 6 }] : []
     const start = separate ? 3 : 0
     await send(controls, { group_shots: { [raw_text]: [...intro, { id: 'arrival', excerpt: raw_text.slice(start), estimated_seconds: exact || 12,
@@ -94,7 +94,7 @@ try {
   await press('改用 viduq2-pro 并复查')
   await page.getByText('1 镜 · 预计 9 秒 · 1 个制作片段', { exact: true }).waitFor()
   assert.equal((await send(switched)).contexts.door.model_id, 'alternate-vidu')
-  const authorized = await generate(12)
+  const authorized = await generate(12, false, '第1镜固定 12s')
   await page.getByRole('button', { name: '镜头 1 调整为 13 秒' }).waitFor({ timeout: 6500 })
   assert.equal(await page.getByRole('button', { name: '改用 viduq2-pro 并复查' }).count(), 0)
   await press('镜头 1 调整为 13 秒')

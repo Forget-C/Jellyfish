@@ -20,7 +20,7 @@ _TIMED_CUT = re.compile(
     r'|第\s*(?P<cue>\d+|[零一二两三四五六七八九十百]+)\s*秒[^。！？；\n]*(?:停下|停住|站定|结束|接点|切点)'
 )
 # 第 N 秒是动作接点，独立秒数则保守地视为创作者指定的时长。
-_DURATION = re.compile(r'(?<![第0-9零一二两三四五六七八九十百])[0-9零一二两三四五六七八九十百]+\s*秒')
+_DURATION = re.compile(r'(?<![第0-9零一二两三四五六七八九十百])[0-9零一二两三四五六七八九十百]+\s*(?:秒|s(?:ec(?:ond)?s?)?(?![a-z]))', re.IGNORECASE)
 _SENTENCE_END = re.compile(r'[。！？；.!?;\n]')
 _BOUNDARY_STATE_FIELDS = {'start_state', 'end_state', 'cut_reason'}
 _BOUNDARY_ISSUE = '自然接点缺少一致的起止状态或由原文支持的切分理由。'

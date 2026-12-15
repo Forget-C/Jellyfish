@@ -255,7 +255,11 @@ class ControlledModel:
             return AIMessage(content='{"groups":[]}')
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
-            if control.get('fail_props') and all(row['kind'] == 'prop' for row in args['organization_members']):
+            if control.get('fail_props') == 'timeout' and len(control['organization_calls']) == 2:
+                from httpx import ReadTimeout
+                sleep(1.1)
+                raise ReadTimeout('controlled timeout')
+            if control.get('fail_props') is True and all(row['kind'] == 'prop' for row in args['organization_members']):
                 raise RuntimeError('controlled prop failure')
             if os.getenv('CANVAS_TEST_LEGACY_COPY') or control.get('report_mode') == 'complex':
                 groups = []
@@ -310,6 +314,14 @@ class ControlledModel:
                             left_quote=left['excerpt'], right_quote=right['excerpt'])
                 return SimpleNamespace(content=json.dumps({'groups': [
                     dict(members=[left['id'], right['id']], evidence='A机位于流水线车间，各自需要制作', links=[link])]}))
+            if control.get('report_mode') == 'with-detail':
+                owner, other = [item for item in args['organization_members'] if item['name'] == '工程师']
+                detail = next((item for item in args['organization_members'] if item['name'] == '手表'), None)
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    dict(members=[owner['id'], item['id']], evidence='终端', links=[
+                        dict(left=owner['id'], right=item['id'], basis=basis,
+                             left_quote=owner['excerpt'], right_quote=item['excerpt'])])
+                    for item, basis in [(detail, 'detail'), (other, 'action')] if item]}))
             if control.get('report_mode') == 'machine':
                 left, right = args['organization_members']
                 link = dict(left=left['id'], right=right['id'], basis='continuity',
@@ -365,7 +377,10 @@ class ControlledModel:
                 return SimpleNamespace(content=json.dumps({'groups': [dict(
                     members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
                     links=[dict(left=rows[0]['id'], right=item['id'], basis='action',
-                                left_quote='负责调试设备', right_quote='不存在的动作' if item['scene'] == 'd' else '负责调试设备')
+                                left_quote='负责调试设备', right_quote=(
+                                    {'b': '工程师核查终端。', 'd': '旁人核查终端。'}.get(item['scene'], '负责调试设备')
+                                    if control['report_mode'] == 'engineers' else
+                                    '不存在的动作' if item['scene'] == 'd' else '负责调试设备'))
                            for item in rows[1:]])]}))
             if control.get('report_mode') in ('pairs', 'more-pairs'):
                 groups = []
@@ -409,7 +424,7 @@ class ControlledModel:
             if any(obj['name'] == '江工' for obj in args['organization_members']):
                 rows = [obj for obj in args['organization_members'] if obj['name'] != '工程师']
                 chains = [rows] if len(rows) == 5 else [rows[:2], rows[2:]]
-                if control.get('report_mode') == 'overlap':
+                if control.get('report_mode') in ('continuous', 'overlap') and len(rows) == 5:
                     chains = [rows[:3], rows[2:]]
                 return SimpleNamespace(content=json.dumps({'groups': [
                     {'members': [obj['id'] for obj in chain], 'formal_name': '江远' if len(chain) == 5 else None,

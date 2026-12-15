@@ -47,6 +47,8 @@ try {
   await page.reload()
   await button('全章线索分析未完成 · 重试').waitFor({ timeout: 4000 })
   assert.equal((await calls()).clue_inputs.length, 3)
+  await page.getByText('模型请求结果未核实，重试可能重复计费，请确认后再重试', { exact: true }).waitFor({ timeout: 3000 })
+  assert.equal((await calls()).clue_calls.length, 1)
   await control(false)
   await button('全章线索分析未完成 · 重试').click()
   await until(async () => (await calls()).clue_calls.length === 2)
