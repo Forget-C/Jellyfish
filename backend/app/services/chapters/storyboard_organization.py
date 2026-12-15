@@ -1,12 +1,13 @@
 """批量提取终态后，只归组仍有效的候选。"""
 from itertools import combinations
+import re
 
 from app.models.directing import StoryboardDraft
 from app.services.chapters.storyboard_identity import overview
 from app.services.chapters.storyboards import read_draft
 
 
-async def members(db, task, *, lock=False):
+async def members(db, task, *, lock=False, positions=None):
     """失败场次的回退候选不作为本轮成功结果。"""
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock)
     if not row or row.stage != 'configure':
@@ -22,6 +23,9 @@ async def members(db, task, *, lock=False):
     for item in review.items:
         obj = item.candidate
         scene = item.scene_id
+        story = item.story_id or obj.id
+        if positions is not None:
+            positions[obj.id] = (story, scene, item.appearance_id)
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
         if scene in batch and not fresh:
             continue
@@ -30,7 +34,6 @@ async def members(db, task, *, lock=False):
         edits = staged.get(scene)
         if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
             continue
-        story = item.story_id or obj.id
         profile = appearances.get(story, {}).get(item.appearance_id, {})
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
                               story=story, appearance=item.appearance_id, label=profile.get('name'),
@@ -45,12 +48,15 @@ def related(left, right):
         return False
     if not left['fresh'] and not right['fresh']:
         return False
-    if left['name'] != right['name'] and (
-            left['name'] in right['excerpt'] or right['name'] in left['excerpt']
-            or left['name'] in right['description'] or right['name'] in left['description']):
+
+    def clues(item):
+        text = item['excerpt'] + '\n' + item['description']
+        return text.replace(item['name'], '\n')
+
+    a, b = clues(left), clues(right)
+    if left['name'] in b or right['name'] in a:
         return True
-    a, b = left['description'], right['description']
-    return any(a[i:i+4] in b for i in range(len(a) - 3))
+    return any(word[i:i + 4] in b for word in re.findall(r'\w{4,}', a) for i in range(len(word) - 3))
 
 
 def proposals(inputs):
@@ -61,13 +67,21 @@ def proposals(inputs):
 
 def group_plan(group, entries):
     """不得借本次提取合并既有身份，也不接受仅凭姓名、图片或职业的归组。"""
-    if len({item['kind'] for item in entries}) != 1 or len({item['scene'] for item in entries}) != len(entries):
+    if len(entries) < 2 or len({item['kind'] for item in entries}) != 1:
         return None
     anchors = {item['story'] for item in entries if not item['fresh'] or item['group_name']}
     if len(anchors) > 1 or not any(item['fresh'] for item in entries):
         return None
     names = {item['name'] for item in entries}
-    if not all(any(related(a, b) for b in entries) for a in entries):
+    remaining = entries[1:]
+    pending = [entries[0]]
+    while pending and remaining:
+        member = pending.pop()
+        for other in remaining.copy():
+            if related(member, other):
+                remaining.remove(other)
+                pending.append(other)
+    if remaining:
         return None
     if group.evidence in names or not any(group.evidence in item['excerpt'] or group.evidence in item['description']
                                           for item in entries):
@@ -79,9 +93,33 @@ def group_plan(group, entries):
     return story, name
 
 
+def _place_group(entries, story, profiles, positions):
+    """以完整分组核对可沿用的形象，并在解析同名形象后检查同场重复。"""
+    fresh = {item['id'] for item in entries if item['fresh']}
+    used = {(scene, look) for key, (owner, scene, look) in positions.items() if owner == story and key not in fresh}
+    existing = {look for _, look in used}
+    planned = {}
+    for item in entries:
+        if not item['fresh']:
+            continue
+        key = item['appearance']
+        if key == 'default' and len(existing) == 1:
+            key = next(iter(existing))
+        elif item['label']:
+            key = next((k for k, profile in profiles.items() if profile.get('name') == item['label']), key)
+            profiles.setdefault(key, {'name': item['label']})
+        slot = item['scene'], key
+        if slot in used:
+            return None
+        used.add(slot)
+        planned[item['id']] = (story, *slot)
+    return planned
+
+
 async def deliver(db, task, original, groups, result):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
-    row, current = await members(db, task, lock=True)
+    positions = {}
+    row, current = await members(db, task, lock=True, positions=positions)
     if not current:
         return
     assignments = result['assignments']
@@ -97,8 +135,13 @@ async def deliver(db, task, original, groups, result):
         if not plan:
             continue
         story, name = plan
+        profiles = dict(appearances.get(story, {}))
+        planned = _place_group(entries, story, profiles, positions)
+        if not planned:
+            continue
+        positions.update(planned)
+        appearances[story] = profiles
         names.setdefault(story, name)
-        profiles = appearances.setdefault(story, {})
         shared = group.description.strip()
         if not all(item['fresh'] and item['appearance'] == 'default' and shared in item['description'] for item in entries):
             shared = ''
@@ -106,16 +149,10 @@ async def deliver(db, task, original, groups, result):
             profiles['default'] = {'description': shared}
         else:
             shared = ''
-        known = {item['appearance'] for item in entries if not item['fresh']}
         for item in entries:
             if not item['fresh']:
                 continue
-            key = item['appearance']
-            if key == 'default' and len(known) == 1:
-                key = next(iter(known))
-            elif item['label']:
-                key = next((k for k, profile in profiles.items() if profile.get('name') == item['label']), key)
-                profiles.setdefault(key, {'name': item['label']})
+            key = planned[item['id']][2]
             local = item['description'].replace(shared, '', 1).strip(' ，,。；;') if shared else item['description']
             assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
     if assignments:

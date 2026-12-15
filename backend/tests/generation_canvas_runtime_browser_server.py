@@ -124,10 +124,19 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if any(obj['name'] == '丙客' for obj in args['organization_members']):
+                members = args['organization_members']
+                guests = [item['id'] for item in members if item['name'].endswith('客')]
+                doctor = [item['id'] for item in members if item['name'] in ('林渡', '林医生')]
+                pupils = [item['id'] for item in members if '明' in item['name']]
+                groups = [{'members': guests, 'evidence': '左眉有疤'}, {'members': pupils, 'evidence': '手持金色奖杯'}]
+                if len(doctor) == 2:
+                    groups.append({'members': doctor, 'evidence': 'X8192', 'formal_name': '林渡'})
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             incremental = any(obj['name'] == '小林' for obj in args['organization_members'])
             pair = ('林医生', '小林' if incremental else '林渡')
-            people = [obj for obj in args['organization_members'] if obj['name'] in pair and obj.get('label') != '老年']
-            assert len(people) == (2 if incremental else 3)
+            people = [obj for obj in args['organization_members'] if obj['name'] in pair]
+            assert len(people) == (2 if incremental else 3 + sum(obj.get('label') == '老年' for obj in people))
             return SimpleNamespace(content=json.dumps({'groups': [{
                 'members': [item['id'] for item in people], 'formal_name': '林渡',
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',

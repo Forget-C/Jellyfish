@@ -174,6 +174,65 @@ try {
   const replay = await send(request, {})
   assert.ok(first.task_id && first.task_id === replay.task_id)
   await verifyAlias(4)
+
+  // 既有同组有少年和默认形象，只有少年的选段及新增别名出现唯一工号。
+  const parts = ['林医生的工号是X8192。', '小林倚窗。', '林渡出示工号是X8192的卡片。',
+    '甲客转身。', '乙客回头。', '丙客进门。', '丁客出门。', '戊客坐下。', '医院保安。', '小区保安。', '阿明。小明。', '明仔。']
+    .map(text => '甲组。' + text)
+  const raw = parts.join('')
+  const evidence = studio + '/chapters/evidence/storyboard-drafts/' + crypto.randomUUID()
+  const inspect = () => send(evidence + query)
+  let offset = 0
+  await send(studio + '/chapters', { id: 'evidence', project_id: project, title: '证据', index: 1, raw_text: raw })
+  await send(evidence + query, { revision: 0, stage: 'configure', name: '证据场景',
+    source_version: createHash('sha256').update(raw).digest('hex'),
+    scenes: parts.map((part, i) => ({ id: 's' + i, title: '场景' + i, span: { start: offset, end: offset += part.length } })) }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=evidence&draft=' + evidence.split('/').at(-1))
+  await button('全场对象管理').waitFor()
+  const add = async (i, story) => {
+    const prior = await inspect()
+    const scene_id = 's' + i
+    const saved = await send(evidence + '/context' + query, { revision: prior.revision, scope: 'object',
+      scene_id, object_action: 'add', object_id: 'member', object_kind: 'character', object_name: i ? '小林' : '林医生',
+      object_description: '', object_span: { start: 3, end: parts[i].length }, expected_impact: prior.object_impact,
+      ...(story ? { story_ids: { member: story } } : { appearance_name: '少年' }), choices: { member: null },
+    }, 'PUT')
+    return saved.contexts[scene_id].objects[0]
+  }
+  const boy = await add(0)
+  const plain = await add(1, boy.id)
+  assert.equal(plain.appearance_id, 'default')
+  const descriptions = ['', '左眉有疤', '左眉有疤', '左眉有疤，右手断指', '右手断指', '右手断指', '保安', '保安']
+  const sourcesByText = Object.fromEntries(descriptions.map((description, i) => {
+    const part = parts[i + 2]
+    return [part, [person(i >= 6 ? '保安' : part.slice(3, 5), part.slice(3), description)]]
+  }))
+  // 同场两个原本独立的少年形象，归入同一身份后会发生冲突。
+  const pupil = name => ({ ...person(name, name + '。', '手持金色奖杯'), appearance_name: '少年', appearance_kind: 'age' })
+  sourcesByText[parts[10]] = [pupil('阿明'), pupil('小明')]
+  sourcesByText[parts[11]] = [pupil('明仔')]
+  await send(control, { hold_organization: true, organization_sources: sourcesByText })
+  await send(evidence + '/object-batch' + query, { revision: (await inspect()).revision,
+    request_id: crypto.randomUUID(), targets: Object.fromEntries(parts.slice(2).map((_, i) => ['s' + (i + 2), null])) })
+  await until(async () => (await calls()) === 5)
+  const payload = (await (await page.request.get(control)).json()).organization_calls.at(-1).organization_members
+  const bridge = payload.find(row => row.name === '丙客')
+  const pending = await inspect()
+  await send(evidence + '/candidate-edits' + query, { revision: pending.revision, changes: {
+    s5: { task_id: pending.object_task_ids.s5, items: { [bridge.id]: { description: '已人工修改' } } },
+  } }, 'PUT')
+  await send(control, { hold_organization: false })
+  await until(async () => !Object.keys((await inspect()).organization_tasks).length)
+  const result = (await send(evidence + '/cross-scene-objects' + query)).items
+  assert.deepEqual(payload.map(item => item.scene).sort(), ['s0', 's10', 's10', 's11', 's2', 's3', 's4', 's5', 's6', 's7'])
+  const incoming = result.find(row => row.scene_id === 's2')
+  assert.equal(incoming.story_id, boy.id)
+  assert.equal(incoming.appearance_id, 'default')
+  assert.equal(result.find(row => row.scene_id === 's0').appearance_id, boy.appearance_id)
+  const pupils = result.filter(row => row.candidate.name.includes('明'))
+  assert.equal(new Set(pupils.map(row => row.story_id || row.candidate.id)).size, 3)
+  const guests = result.filter(row => row.candidate.name.endsWith('客'))
+  assert.equal(new Set(guests.map(row => row.story_id || row.candidate.id)).size, 5)
 } finally {
   await cleanup()
 }
