@@ -26,6 +26,34 @@ class SceneObjectAssetEvidence(Contract):
     description: str = Field(description="资产描述摘要")
 
 
+class ChapterClueEvidence(Contract):
+    """线索与场次的关联须有该场可核实的原文。"""
+
+    scene_id: Identity
+    excerpt: Text
+
+
+class ChapterClue(Contract):
+    """供逐场提取理解物件、称谓、空间或动作连续性的辅助信息。"""
+
+    summary: Text = Field(max_length=500)
+    evidence: list[ChapterClueEvidence] = Field(min_length=1)
+
+
+class ChapterClues(Contract):
+    """可按场次定位的章节线索。"""
+
+    clues: list[ChapterClue]
+
+
+class ChapterClueInput(Contract):
+    """只分析当前版本的已划分内容，不能改变划分。"""
+
+    chapter_scenes: list[dict]
+    source_notes: list[dict]
+    source_explanations: list[SourceExplanation]
+
+
 class SceneObjectExtractionInput(Contract):
     """从冻结的场次原文与同一版本解释中提取对象。"""
 
@@ -37,6 +65,7 @@ class SceneObjectExtractionInput(Contract):
     source_explanations: list[SourceExplanation] = Field(description="同版本原文解释")
     explanation_version: str = Field(description="解释依据版本")
     preparation_revision: int = Field(description="提交时的对象准备修订")
+    chapter_clues: list[ChapterClue] = Field(default_factory=list)
     known_appearances: dict[str, dict[str, str]] | None = None
     confirmed_stories: list[SceneObjectAssetEvidence] = Field(default_factory=list, max_length=120)
     existing_assets: list[SceneObjectAssetEvidence] = Field(max_length=120, description="已核实的项目资产目录摘要")
