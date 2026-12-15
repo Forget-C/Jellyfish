@@ -7,6 +7,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -153,6 +154,7 @@ class TaskService:
             snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
         if source.target_type == 'storyboard_organization':
             snapshot.pop('await_extractions', None)
+            snapshot['object_order'] = str(time_ns())
             snapshot['budget_extension'] = bool((source.result or {}).get('stop_reason'))
             snapshot.setdefault('organization_root', source.id)
             if failed := (source.result or {}).get('failed_batches'):

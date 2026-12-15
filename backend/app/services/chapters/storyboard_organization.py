@@ -56,9 +56,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         edit = edits.items.get(obj.id) if edits and not item.adopted else None
         profile = appearances.get(story, {}).get(item.appearance_id, {})
         # 本场文字和参考随成员保留，只有明确的归属和形象决定限制跨场移动。
+        shared_anchor = not targets and not fresh and 'description' in profile
         protected = bool(scene in contexts and obj.id in contexts[scene].manual_memberships
                          or edit and (edit.story_id or edit.appearance_id)
-                         or not item.adopted and (story in destinations or 'description' in profile))
+                         or not item.adopted and (story in destinations or 'description' in profile and not shared_anchor))
         result[obj.id] = dict(id=obj.id, kind=obj.kind, scene=scene, task=item.task_id, fresh=fresh,
                               unknown=not item.task_id and not getattr(obj, 'manual_scene_id', None),
                               edited=bool(edit and edit.changed()), adopted=item.adopted, protected=protected,
@@ -69,6 +70,8 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         result[obj.id]['guard'] = (item.asset_id, item.image_file_id, item.reason_code == 'image_changed',
                                    appearances.get(story), (row.task_ids or {}).get(scene), waiting.get(scene),
                                    latest_tasks.get(scene))
+        if shared_anchor:
+            result[obj.id]['fixed_appearance'] = True
         if story in names and automatic.get(story) == names[story]:
             result[obj.id]['automatic_name'] = True
         if scene in contexts and obj.id in contexts[scene].merged_sources:
@@ -133,7 +136,7 @@ def _automatic(entries, positions, manual):
     included = {item['id'] for item in entries}
     if any(story in owners and key not in included for key, (story, _, _) in positions.items()):
         return False
-    return all(not (item['protected'] or item['unknown'] or item['adopted'] or item['edited'] or item['guard'][0]
+    return all(not (item['protected'] or item.get('fixed_appearance') or item['unknown'] or item['adopted'] or item['edited'] or item['guard'][0]
                     or item['group_name'] and not item.get('automatic_name'))
                and (item['fresh'] or not manual) for item in entries)
 
@@ -208,7 +211,7 @@ def group_plan(group, entries, positions, manual):
         return None
     included = {item['id'] for item in entries}
     outside = {story for key, (story, _, _) in positions.items() if key not in included}
-    anchors = {item['story'] for item in entries if item['adopted'] or (manual and not item['fresh'])
+    anchors = {item['story'] for item in entries if item['adopted'] or item.get('fixed_appearance') or (manual and not item['fresh'])
                or (item['group_name'] and not item.get('automatic_name')) or item['story'] in outside}
     if len(anchors) > 1:
         return None
@@ -270,6 +273,7 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
     anchors = [item for item in confirmed if manual and not item['requested']]
     anchor = next(iter(anchors), confirmed[0])
     target = anchor['story']
+    reasons[anchor['id']] = 'existing'
     moves = [item for item in confirmed if (not manual or item['requested']) and item['story'] != target]
     occupied = {scene for story, scene, look in positions.values() if story == target and look == anchor['appearance']}
     ambiguous = (len({item['story'] for item in anchors}) > 1 or len({item['kind'] for item in confirmed}) != 1

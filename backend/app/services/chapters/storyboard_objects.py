@@ -299,8 +299,9 @@ async def queue_organization(db, project_id, draft, request_id, scenes, payload,
         db, operation=OBJECT_ORGANIZATION, request_id=request_id.hex, request_payload=payload,
         inputs=OrganizationInput(scenes=scenes), target_type='storyboard_organization',
         target_id=draft.id, project_id=project_id, reject_active=False, title='整理全场对象',
-        metadata={'draft_id': draft.id}, snapshot_metadata={'await_extractions': True, 'clue_task': clues.get('clue_task'),
-                                                             'scene_context': draft_scene_context(draft)})
+        metadata={'draft_id': draft.id}, snapshot_metadata={
+            'await_extractions': True, 'clue_task': clues.get('clue_task'),
+            'scene_context': draft_scene_context(draft), 'object_order': str(time_ns())})
 
 
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
@@ -514,7 +515,7 @@ async def organized_items(db, tasks):
     results = await db.execute(select(Task.id, Task.result).where(
         Task.target_type == 'storyboard_organization', Task.target_id.in_(drafts), Task.status == 'succeeded',
         or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents),
-            Task.input_snapshot['object_order'].as_string().is_not(None)))
+            Task.input_snapshot['manual_scope'].as_string().is_not(None)))
         .order_by(Task.created_at, Task.input_snapshot['object_order'].as_string(), Task.id))
     return {key: assignment for operation, result in results for key, assignment in result.get('assignments', {}).items()
             if assignment['task'] in sources and key not in excluded.get(operation, [])}

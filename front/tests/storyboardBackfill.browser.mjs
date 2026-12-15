@@ -163,11 +163,22 @@ try {
   const before = await send(controls)
   const ready = await read()
   assert.equal(ready.stage, 'configure')
+  const create = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/deliver?'))
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + ready.canvas_id)
   await page.reload()
+  const submitted = await create
+  const receipts = await Promise.all(Array.from({ length: 2 }, () => send(submitted.url(), submitted.postDataJSON())))
+  assert.deepEqual(receipts[0], receipts[1])
+  assert.equal(receipts[0].canvas_id, ready.canvas_id)
+  assert.equal((await send(chapters + '/planning/canvases' + query)).pagination.total, 1)
   const { document } = await send(studio + '/generation-canvases/' + ready.canvas_id + query)
   const { objects, shots } = document.storyboard
+  const cards = new Set(document.cards.map(card => card.id))
+  for (const obj of objects) {
+    assert.ok(cards.has(obj.description_card_id))
+    assert.ok(cards.has(obj.reference_card_id))
+  }
   const elderly = after.backfill.find(row => row.missed_id === 'old').member_id
   assert.deepEqual(objects.map(item => item.object_id).sort(), [actor.candidate.id, watch, keys.candidate.id, elderly].sort())
   assert.deepEqual(shots[0].object_ids.toSorted(), [watch, keys.candidate.id].sort())

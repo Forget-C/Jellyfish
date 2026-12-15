@@ -86,7 +86,9 @@ try {
     }
     const initial = await receipt()
     assert.equal(initial.provider, 'openai')
-    assert.equal(initial.model, 'controlled-text')
+    const llm = api + '/api/v1/llm'
+    const active = (await send(llm + '/model-settings')).default_text_model_id
+    assert.equal(initial.model, (await send(llm + '/models/' + active)).name)
     assert.equal(initial.stages.initial.requests, 12)
     assert.ok(initial.stages.initial.estimated_input > 0)
     assert.ok(initial.elapsed_ms > 0)
