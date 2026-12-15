@@ -123,6 +123,7 @@ try {
   const second = page.locator('details').filter({ hasText: '镜头 2 ·' })
   await second.locator('summary').click()
   await second.getByRole('textbox').fill('两人举手')
+  await send(controls, { inspect_budget: true })
   const described = page.waitForResponse('**/revise?*')
   await button('保存镜头描述').click()
   assert.ok((await described).ok())
@@ -130,6 +131,7 @@ try {
     res.ok() && (await res.json()).data?.runs?.[0]?.descriptions?.[1] === '两人举手')
   await button('创建画布').waitFor()
   const revised = (await read()).runs[0]
+  assert.match((await send(controls)).budget_calls[0], /模型请求 0\/8.*执行时间 .*\/180 秒.*工具 0\/16.*自主修正 0\/2/)
   assert.notEqual(revised.task_id, original.task_id)
   assert.deepEqual(revised.shot_participation[0], run.shot_participation[0])
   await button('创建画布').click()

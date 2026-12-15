@@ -42,8 +42,11 @@ try {
     await choice.check()
     await button('开始提炼').click()
   }
+  await page.request.post(api + '/test/runtime-controls', { data: { inspect_budget: true } })
   await select()
   await button('重试提炼').click()
+  const { budget_calls } = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.match(budget_calls[0], /模型请求 0\/5.*执行时间 .*\/120 秒.*自主修正 0\/2/)
   await button('放弃建议').click()
   assert.deepEqual((await read()).shooting_notes, before.shooting_notes)
   await select()

@@ -383,7 +383,7 @@ class TaskService:
             await self.db.flush()
 
     async def pause_storyboard(self, task_id: str, worker_id: str, *, draft: dict, question: dict,
-                               question_scope: str, used_seconds: float, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
+                               question_scope: str, used_seconds: float, budget_usage: dict | None = None, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
         """Release the Worker slot and keep the current draft and question in one commit."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
@@ -396,7 +396,7 @@ class TaskService:
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
                                pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
-                               resume=None, repair=None, used_seconds=used_seconds, claim_start_used_seconds=None)
+                               resume=None, repair=None, budget_usage=budget_usage, used_seconds=used_seconds, claim_start_used_seconds=None)
         self._publish_status(row)
         await self.db.flush()
         return True

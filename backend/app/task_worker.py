@@ -44,6 +44,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetedModel, ChapterBudget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -338,6 +339,9 @@ class TaskWorker:
                     if task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self.sessions, task)
+                    elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
+                        async with budget.timeout():
+                            await self._text(task, budget)
                     else:
                         await self._text(task)
                     return
@@ -536,7 +540,7 @@ class TaskWorker:
             await TaskService(db).finish(task.id, deliver=deliver_media)
             await db.commit()
 
-    async def _text(self, task: Task) -> None:
+    async def _text(self, task: Task, budget=None) -> None:
         """先解析模型后释放事务；同步 Agent 在有界线程池执行，结果统一交付。"""
         if task.kind == "canvas_check":
             await self._canvas_check(task)
@@ -597,6 +601,10 @@ class TaskWorker:
                 profile or {},
             ), operation="chat").features
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
+            if budget:
+                budget.configure_output(params, capability)
+            if budget and not interactive:
+                llm = BudgetedModel(llm, budget)
             stage = {"directing_storyboard": "extracting_storyboard", STORYBOARD_CHECK_KIND: 'reviewing_storyboard',
                      "directing_object_extract": "extracting_objects"}.get(task.kind)
             if task.input_snapshot.get('review_retry_from'):
@@ -607,7 +615,7 @@ class TaskWorker:
                 await TaskService(db).report_progress(task.id, progress=None, stage=stage)
                 await db.commit()
         if task.kind == 'directing_storyboard':
-            harness = StoryboardHarness(llm, self.limits.execution_seconds,
+            harness = StoryboardHarness(llm, self.limits.execution_seconds, budget=budget,
                 used_seconds=(task.storyboard_interaction or {}).get('used_seconds', 0),
                 tools_available=capability.tool_results, max_input_tokens=capability.max_input_tokens) if interactive else None
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
@@ -1157,6 +1165,8 @@ class TaskWorker:
         event_lock = asyncio.Lock()
 
         async def observe(**values):
+            if values['state'] == 'started' and isinstance(harness.budget, ChapterBudget):
+                harness.budget.tool()
             call = ChatToolCall(**{**values, 'id': f"{phase}:{segment}:{values['id']}"})
             async with event_lock, self.sessions.begin() as db:
                 await TaskService(db).publish_storyboard_tool(task.id, self.worker_id,
@@ -1171,6 +1181,7 @@ class TaskWorker:
         async with self.sessions.begin() as db:
             await TaskService(db).pause_storyboard(task.id, self.worker_id, draft=draft,
                 question=pending['question'], question_scope=pending['scope'],
+                budget_usage=getattr(harness.budget, 'usage', None),
                 used_seconds=harness.budget.used_seconds, phase=phase, proposal=pending.get('proposal'), capability=pending.get('capability'))
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None):

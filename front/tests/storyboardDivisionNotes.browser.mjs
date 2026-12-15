@@ -49,6 +49,7 @@ try {
     ['终端全程留在工位', 'adopt'], ['低机位跟拍', 'review'],
   ])
   assert.deepEqual(initial.shooting_notes[0].source_note_ids, [initial.source_notes[0].id])
+  await page.request.post(api + '/test/runtime-controls', { data: { inspect_budget: true } })
   const calls = async count => {
     for (let i = 0; i < 150; i++) {
       const items = (await (await page.request.get(api + '/test/runtime-controls')).json()).group_designs ?? []
@@ -59,7 +60,8 @@ try {
   }
   await button('生成本场分镜').click()
   assert.deepEqual(await calls(1), [['终端全程留在工位']])
-  const { group_designs } = await (await page.request.get(api + '/test/runtime-controls')).json()
+  const { group_designs, budget_calls } = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.match(budget_calls[0], /模型请求 0\/30.*执行时间 .*\/600 秒/)
   assert.equal(group_designs[0].shooting_notes[0].continuity_fact, true)
   await button('分镜配置').click()
   await button('查看场次 · 关机').click()

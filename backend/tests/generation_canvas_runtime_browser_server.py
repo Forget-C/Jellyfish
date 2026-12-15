@@ -109,9 +109,12 @@ class ControlledModel:
     def __init__(self, **params):
         self.params = params
 
-    def invoke(self, messages):
+    def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
+        if control.get('inspect_budget'):
+            control.setdefault('budget_output_caps', []).append(options.get('max_tokens'))
+            control.setdefault('budget_calls', []).append(messages[0].content.split('任务预算：')[-1].splitlines()[0])
         control['model_invocations'] = control.get('model_invocations', 0) + 1
         if response := video_prompt_response(messages):
             control.setdefault('note_prompts', []).append(json.loads(messages[1].content))
@@ -250,6 +253,12 @@ class ControlledModel:
                     if len(keys) >= 2:
                         groups.append({'members': keys, 'evidence': evidence})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
+            if control.get('report_mode') == 'malformed' and len(messages) == 2:
+                return AIMessage(content='{"groups":42}')
+            if control.get('report_mode') == 'malformed':
+                return AIMessage(content='{"groups":[]}')
+            if control.get('budget_usage'):
+                return AIMessage(content='{"groups":[]}', usage_metadata=control['budget_usage'])
             if control.get('report_mode') == 'empty':
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':
@@ -905,7 +914,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('budget_usage', 'inspect_budget', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -997,7 +1006,7 @@ class HarnessProvider(BaseChatModel):
                 message = AIMessage(content='', tool_calls=[{'id': 'browser-question', 'name': 'ask_storyboard_question',
                     'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
             return ChatResult(generations=[ChatGeneration(message=message)])
-        response = self._controlled.invoke(messages)
+        response = self._controlled.invoke(messages, **kwargs)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content))])
 
 

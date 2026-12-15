@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from typing import Annotated
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardQuesti
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetExceeded, ChapterBudget
 from app.services.directing.storyboard_assembly import organize_design_fields, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_replan import StoryboardChangeProposal, approved_draft_revision, storyboard_run_args
 from app.services.directing.storyboard_review import invoke_storyboard_json
@@ -44,9 +46,9 @@ async def _draft_only(request, handler):
 class StoryboardHarness:
     """Adapt the shared asynchronous loop to existing bounded storyboard steps."""
 
-    def __init__(self, model, execution_seconds: int, *, used_seconds=0, tools_available=False, max_input_tokens=None):
+    def __init__(self, model, execution_seconds: int, *, budget=None, used_seconds=0, tools_available=False, max_input_tokens=None):
         self.model = model
-        self.budget = ExecutionBudget(execution_seconds, used_seconds=used_seconds)
+        self.budget = budget or ExecutionBudget(execution_seconds, used_seconds=used_seconds)
         self.tools_available = tools_available
         self.max_input_tokens = max_input_tokens
         self.loop = asyncio.get_running_loop()
@@ -142,6 +144,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
             if structure or 'format_feedback' in inputs or not isinstance(cause, ValidationError):
                 raise
             errors = ValidationError.errors(cause, include_input=False, include_context=False, include_url=False)
+            if isinstance(harness.budget, ChapterBudget):
+                harness.budget.correct()
             inputs['format_feedback'] = {'issues': errors[:8], 'response': error.diagnostics.output}
             instruction += '按 format_feedback 修复上一份响应的 JSON 结构，完整返回合法草案，保留拍摄要求和已有设计。'
     try:
@@ -178,7 +182,7 @@ class StoryboardDecision:
         self.state = task.storyboard_interaction or {}
         self.resume = self.state.get('resume')
         self.reason = '当前分镜仍有需要解决的问题，已保留草案。'
-        self.attempted = set()
+        self.attempted = set(harness.budget.usage['scopes']) if isinstance(harness.budget, ChapterBudget) else set()
         self.tool_lock = asyncio.Lock()
         self.parked = False
 
@@ -234,6 +238,9 @@ class StoryboardDecision:
             async with self.harness.budget.timeout():
                 state = await agent.ainvoke({'messages': [HumanMessage(content=json.dumps(evidence, ensure_ascii=False))]},
                     {'configurable': {'thread_id': self.task.id}, 'recursion_limit': 18})
+        except BudgetExceeded as error:
+            self.reason = f'{error}，已保留草案与复查结果。'
+            return None
         except GraphRecursionError:
             self.reason = '分镜修正达到工具调用轮次上限，已保留草案与复查结果。'
             return None
@@ -318,7 +325,9 @@ class StoryboardDecision:
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
                     if entry['scope'] == scope and entry['answer']['action'] == 'reject']
         selected = StoryboardReviewReport(issues=[finding])
-        checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
+        budget = self.harness.budget
+        async with budget.repair(scope) if isinstance(budget, ChapterBudget) else nullcontext():
+            checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
         if checkpoint is not None:
             self.checkpoint, self.review = checkpoint, review
         payload = self._repair_result()

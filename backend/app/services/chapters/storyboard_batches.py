@@ -6,6 +6,8 @@ from json import dumps
 from httpx import HTTPError
 from openai import APIError
 
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded
+
 
 def _size(value):
     return len(dumps(value, ensure_ascii=False)) + 2
@@ -107,15 +109,21 @@ def organize(llm, inputs):
     failed = []
     count = 0
     failure = None
-    for batch in _pending(inputs, omitted):
+    pending = _pending(inputs, omitted)
+    for batch in pending:
         if inputs['stopped'].is_set():
             raise TimeoutError('整理已取消')
         keys = [item['id'] for item in batch['organization_members']]
+        if isinstance(llm, BudgetedModel):
+            llm.budget.progress = f'已完成 {count} 批，当前待核对 {len(keys)} 个成员，另有 {len(failed)} 批未完成。'
         try:
             response = inputs['invoke'](llm, batch)
         except (HTTPError, APIError, RuntimeError, ValueError) as error:
             failed.append(keys)
             failure = error
+            if isinstance(error, BudgetExceeded):
+                failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
+                break
             continue
         allowed = set(keys)
         groups.extend(group for group in response.groups if allowed.issuperset(group.members))
@@ -125,4 +133,6 @@ def organize(llm, inputs):
     result = {'assignments': {}, 'omitted': sorted(omitted)}
     if failed:
         result['failed_batches'] = failed
+        if isinstance(failure, BudgetExceeded):
+            result['stop_reason'] = str(failure)
     return (combine(groups) if count > 1 else groups), result
