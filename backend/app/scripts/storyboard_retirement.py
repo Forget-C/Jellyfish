@@ -1,4 +1,5 @@
-"""章节分镜开发库副本只读预检。显式设置 JELLYFISH_STORYBOARD_COPY_URL，禁止使用应用库。"""
+"""章节分镜开发库副本默认只读预检。显式设置 JELLYFISH_STORYBOARD_COPY_URL，禁止使用应用库。"""
+import argparse
 import asyncio
 import json
 import os
@@ -15,7 +16,7 @@ from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
 from app.models.directing import StoryboardDraft
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.chapters.storyboards import DELIVERY_STAGES, read_draft
-from app.services.task_service import AWAITING_STORYBOARD_ANSWER
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN
 
 
 def copy_url():
@@ -40,6 +41,23 @@ def entries(value):
     return value if isinstance(value, list) else []
 
 
+def legacy_waits(row):
+    """仅移除缺少固定模型或生效依据的等待，混合记录逐场保留。"""
+    if isinstance(row.waiting_authorizations, list):
+        return [key for key in row.waiting_authorizations if isinstance(key, str)]
+    expired = []
+    for key, value in records(row.waiting_authorizations).items():
+        basis = records(value)
+        try:
+            ModelExecutionBasis.model_validate(basis.get('model_execution_basis'))
+        except ValueError:
+            expired.append(key)
+            continue
+        if not {'basis', 'shooting_notes', 'source_explanations'} <= basis.keys():
+            expired.append(key)
+    return expired
+
+
 def draft_summary(row):
     """沿用实际打开契约，不依据年龄、是否分析或人工来源作推断。"""
     try:
@@ -54,7 +72,7 @@ def draft_summary(row):
         blockers.append('delivery_unknown')
     if row.waiting_authorizations:
         blockers.append('waiting_authorization')
-    return dict(compatible=compatible, blockers=blockers, stage=row.stage, canvas_id=row.canvas_id, members=len(members),
+    return dict(compatible=compatible, blockers=blockers, legacy_waits=legacy_waits(row), stage=row.stage, canvas_id=row.canvas_id, members=len(members),
                 groups=len({item['story_id'] for item in members if isinstance(item.get('story_id'), str)}
                            | records(row.story_names).keys() | records(row.appearances).keys()),
                 appearances=sum(len(records(items)) for items in records(row.appearances).values()),
@@ -81,7 +99,8 @@ def task_summary(task):
         blockers.append('active_write')
     if task.stage == AWAITING_STORYBOARD_ANSWER or state.get('pending'):
         blockers.append('question')
-    if task.error_code == 'chapter_request_unknown' or state.get('request_state') == 'pending':
+    if (task.error_code in ('chapter_request_unknown', SUBMISSION_UNKNOWN) or state.get('request_state') == 'pending'
+            or task.stage in (SUBMISSION_UNKNOWN, SUBMISSION_IN_FLIGHT) or task.provider_task_id):
         blockers.append('request_unknown')
     draft_id = records(snapshot.get('task_public_metadata')).get('draft_id')
     return dict(compatible=compatible, blockers=blockers, target=task.target_type, status=task.status,
@@ -180,12 +199,69 @@ async def preflight(db):
                 counts={name: len(keys) for name, keys in candidates.items()})
 
 
+async def retire(db, task_ids, draft_ids):
+    """仅退役列明的旧执行。锁住副本中的草稿与任务，避免领取、重试与交付穿过复核窗口。"""
+    drafts = {row.id: row for row in await db.scalars(select(StoryboardDraft).with_for_update())}
+    rows = {row.id: row for row in await db.scalars(select(Task).with_for_update())}
+    report = await preflight(db)
+    blocked, revoked = {}, {}
+    for key in draft_ids:
+        item = report['drafts'].get(key)
+        if (not item or item['stage'] == 'delivered' or set(item['blockers']) - {'waiting_authorization'}
+                or set(item.get('unresolved_tasks', [])) - task_ids):
+            blocked[key] = 'draft_unresolved'
+            continue
+        draft = drafts[key]
+        if expired := item['legacy_waits']:
+            revoked[key] = expired
+            draft.waiting_authorizations = {k: v for k, v in records(draft.waiting_authorizations).items()
+                                            if k not in expired}
+        if task_ids.intersection(records(draft.task_ids).values()):
+            draft.task_ids = {k: v for k, v in draft.task_ids.items() if v not in task_ids}
+    if draft_ids:
+        await db.flush()
+        report = await preflight(db)
+    linked = {key for file in report['protected_files'].values() for key in file['tasks']}
+    for document in await db.scalars(select(GenerationCanvas.document).with_for_update()):
+        linked.update(task_ids.intersection(references(document)))
+    for row in rows.values():
+        if row.id not in task_ids:
+            linked.add(row.retry_of_task_id)
+            linked.update(task_ids.intersection(references([row.input_snapshot, row.storyboard_interaction, row.result])))
+    for key in task_ids:
+        item = report['tasks'].get(key)
+        if not item or item['compatible']:
+            blocked[key] = 'not_legacy'
+        elif 'request_unknown' in item['blockers']:
+            blocked[key] = 'request_unknown'
+        elif item['status'] == 'running' and item['stage'] != AWAITING_STORYBOARD_ANSWER:
+            blocked[key] = 'active_write'
+        elif (key in linked or item.get('protected_by_canvas') or item.get('draft_references')
+              or (item.get('protected_by_draft') and item['draft_id'] not in draft_ids)):
+            blocked[key] = 'reference'
+    if blocked:
+        await db.rollback()
+        return dict(blocked=blocked, retired=[], revoked={})
+    for key in task_ids:
+        await db.delete(rows[key])
+    return dict(blocked={}, retired=sorted(task_ids), revoked=revoked)
+
+
 async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--retire-tasks', nargs='+', help='一次性副本已核清的旧任务 ID')
+    parser.add_argument('--retire-waiting', nargs='+', help='已核清的草稿 ID，仅移除旧等待与指定的旧任务链接')
+    args = parser.parse_args()
     engine = create_async_engine(copy_url())
     try:
         async with async_sessionmaker(engine, autoflush=False)() as db:
-            await db.execute(text('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'))
-            print(json.dumps(await preflight(db), ensure_ascii=False, sort_keys=True))
+            if args.retire_tasks or args.retire_waiting:
+                async with db.begin():
+                    report = await retire(db, set(args.retire_tasks or ()), set(args.retire_waiting or ()))
+            else:
+                await db.execute(text('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'))
+                report = await preflight(db)
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     finally:
         await engine.dispose()
 
