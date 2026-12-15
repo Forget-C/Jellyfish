@@ -59,7 +59,7 @@ class StoryGroupDeletion(Contract):
     """完整分组的原故事身份，及逐成员核对的来源批次。"""
 
     story_id: Identity
-    members: dict[Identity, str | None] = Field(min_length=2)
+    members: dict[str, Identity | None] = Field(min_length=2)
 
 
 class CrossSceneAdoption(Contract):

@@ -7,6 +7,5 @@
  */
 export type StoryGroupDeletion = {
     story_id: string;
-    members: Record<string, any>;
+    members: Record<string, (string | null)>;
 };
-

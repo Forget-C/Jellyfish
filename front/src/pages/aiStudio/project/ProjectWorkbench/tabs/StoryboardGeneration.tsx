@@ -8,6 +8,7 @@ import { confirmCandidates, candidateChanged, hasCandidateChanges, useCandidateL
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
+import { ShotAppearances } from './ShotAppearances'
 import { StoryboardReferences, type CardPosition, type ReferenceTarget } from './StoryboardReferences'
 import { StoryboardMenu, StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
@@ -539,7 +540,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const clearReferences = async (scene: DraftScene, action: 'discard' | 'skip', task?: string) => {
     const count = action === 'skip' ? draft.contexts?.[scene.id]?.objects?.length ?? 0 : 0
     const { message } = loss([scene.id])
-    const warning = [message, count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
+    const warning = [message, count && uiText("将清除本场已确认的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
       .filter(Boolean).join(' ')
     if (!await confirmImpact(count ? [scene.id] : [], undefined, warning, undefined, {
       title: uiText(action === 'skip' ? "跳过本场对象参考" : "放弃剩余候选"),
@@ -948,7 +949,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {run.review_status === 'blocked' && <Alert type="error" message={uiText("请先修正结构错误或重做本场")} />}
             {run.review_status === 'passed' && !!run.issues?.length && <p>{uiText("本场警告已确认")}</p>}
             <h4>{uiText("镜头草案")}</h4>
-            <CandidateShots downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
+            <CandidateShots draft={draft} downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
               inputDisabled={submitting || blocked}
               run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
               onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
@@ -965,7 +966,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
 }
 
 
-function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, setEdited, downstream }: {
+function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edited, setEdited, downstream }: {
+  draft: DraftRead
   downstream: string[]
   inputDisabled: boolean
   edited: Record<number, string>
@@ -998,6 +1000,8 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
       {timing?.segment_seconds.map((seconds, index) => <p key={index}>
         {uiText("第 {{number}} 段", { number: index + 1 })} · {typeof seconds !== 'number' ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
       </p>)}
+      {run.review_status === 'passed' && <ShotAppearances draft={draft} run={run} index={i}
+        disabled={busy || inputDisabled || !!operation || redo} onRevise={onRevise} />}
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
         disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
         onChange={event => setEdited({ ...edited, [i]: event.target.value })} />

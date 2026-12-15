@@ -180,4 +180,16 @@ try {
   assert.deepEqual((await send(review)).items, checklist.items.filter(row => row.story_id !== target.story_id))
   assert.deepEqual(await send(studio + '/entities/character/object-browser-character'), referenceBefore)
   assert.ok(!afterDelete.story_names[target.story_id] && !afterDelete.appearances[target.story_id])
+  const [last, ...others] = (await send(review)).items
+  const lastGroup = await send(review, { revision: afterDelete.revision, decisions: {},
+    group_changes: Object.fromEntries(others.map(row => [row.candidate.id, {
+      task_id: row.task_id, story_id: last.story_id, appearance_id: last.appearance_id,
+    }])) })
+  await page.reload()
+  await button(lastGroup.story_names[last.story_id] + ' · 分组操作').click()
+  await page.getByRole('menuitem', { name: '删除分组' }).click()
+  await button('确认删除').click()
+  await page.getByText('当前草稿暂无对象，请先提取或添加对象').waitFor()
+  await page.getByRole('navigation', { name: '对象分组' }).waitFor()
+  assert.deepEqual((await send(review)).items, [])
 } finally { await cleanup() }

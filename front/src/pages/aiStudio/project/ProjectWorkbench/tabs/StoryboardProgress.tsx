@@ -141,7 +141,7 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
     <section className="storyboard-task-evidence" aria-label={uiText("任务受理依据")}>
       <h4>{uiText("文本模型")}</h4>
       <p>{basis.text_model || uiText("历史未记录")}</p>
-      <small>{uiText("分镜设计依据包含原文、适用解释与已采用对象。参考图片仅用于制作。")}</small>
+      <small>{uiText("分镜设计依据包含原文、适用解释与已确认对象。参考图片仅用于制作。")}</small>
       <h4>{uiText("场次原文")}</h4>
       <CanvasTextPreview lines={3} label={uiText("场次原文")} text={basis.source_text || uiText("历史未记录")} />
       <EvidenceExplanations notes={basis.source_explanations} />
