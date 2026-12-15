@@ -1101,7 +1101,7 @@
   "保存中": "Saving",
   "保存为图片": "Save as image",
   "保存供应商失败，请重试": "Could not save provider. Try again.",
-  "添加并采用": "Add and adopt",
+  "添加并确认": "Add and confirm",
   "请填写本场名称": "Enter a scene object name",
   "返回对象列表": "Back to objects",
   "其他场次（{{count}}）": "Other scenes ({{count}})",
