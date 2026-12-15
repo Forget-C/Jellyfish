@@ -176,6 +176,15 @@ class ControlledModel:
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
                 'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
+        if 'selected_notes' in args:
+            calls = control.setdefault('note_extractions', [])
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError('controlled note extraction failure')
+            return SimpleNamespace(content=json.dumps({'shooting_notes': [
+                {'text': '终端不动', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'explicit'},
+                {'text': '仰拍工位', 'source_numbers': [1], 'scene_numbers': [1], 'kind': 'suggestion'},
+            ]}, ensure_ascii=False))
         if args.get('script_text', '').startswith('甲组。开机。乙组。关机。') and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({
                 'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作'}

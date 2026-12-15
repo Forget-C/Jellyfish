@@ -32,7 +32,7 @@ from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved,
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
 from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
-from app.services.chapters import tasks as chapter_tasks, storyboard_identity
+from app.services.chapters import tasks as chapter_tasks, storyboard_identity, storyboard_note_extraction
 
 router = APIRouter()
 
@@ -417,6 +417,25 @@ async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: U
     if row.stage != 'configure' or row.revision != revision:
         raise HTTPException(409, '请刷新后核对当前划分')
     return success_response(await storyboard_context.analyze_notes(db, project_id, storyboards.read_draft(row), request_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction', operation_id='extract_storyboard_notes')
+async def extract_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
+        body: storyboard_note_extraction.ExtractionSelection,
+        db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+    """按指定说明单独提炼拍摄解释。"""
+    row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_note_extraction.submit_extraction(
+        db, project_id, storyboards.read_draft(row), body, request_id))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction', operation_id='storyboard_note_extraction_preview')
+async def storyboard_note_extraction_preview(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_note_extraction.ExtractionPreview]:
+    """读取同一修订的新增拍摄解释候选。"""
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_note_extraction.extraction_preview(
+        db, project_id, storyboards.read_draft(row), task_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='storyboard_object_options')

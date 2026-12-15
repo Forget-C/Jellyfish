@@ -10,6 +10,7 @@ import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_Cros
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
+import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
@@ -30,6 +31,7 @@ import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
+import type { ExtractionSelection } from '../models/ExtractionSelection';
 import type { GenerationRequest } from '../models/GenerationRequest';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
@@ -1194,6 +1196,81 @@ export class StudioChaptersService {
                 'project_id': projectId,
                 'request_id': requestId,
                 'revision': revision,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Extract Storyboard Notes
+     * 按指定说明单独提炼拍摄解释。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static extractStoryboardNotes({
+        chapterId,
+        draftId,
+        projectId,
+        requestId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestId: string,
+        requestBody: ExtractionSelection,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+                'request_id': requestId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Note Extraction Preview
+     * 读取同一修订的新增拍摄解释候选。
+     * @returns ApiResponse_ExtractionPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardNoteExtractionPreview({
+        chapterId,
+        draftId,
+        projectId,
+        taskId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        taskId: string,
+    }): CancelablePromise<ApiResponse_ExtractionPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+                'task_id': taskId,
             },
             errors: {
                 422: `Validation Error`,

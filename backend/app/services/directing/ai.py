@@ -18,7 +18,7 @@ from app.core.contracts.directing.scene_storyboard import SceneStoryboard, Story
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
-from app.core.contracts.directing.workspace import AIRequest, DivisionResult
+from app.core.contracts.directing.workspace import AIRequest, DivisionResult, NoteExtractionResult
 from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
@@ -39,6 +39,7 @@ RESULT_CONTRACTS = {
     OBJECT_EXTRACTION_KIND: SceneObjectExtraction,
     'directing_chapter_clues': ChapterClues,
     'directing_object_organize': OrganizationResult,
+    'directing_note_extract': NoteExtractionResult,
     'directing_divide': DivisionResult,
     'directing_design': SceneDesign,
     'directing_review': ReviewPacket,
@@ -83,6 +84,12 @@ def generate_directing_result(kind: str, llm, args: dict):
             "已有 occurrences 必须逐项原样复制 id 和 excerpt；否则按原文连续片段拆分，完整覆盖不重叠。"
             "根据已验证的生产模型能力填写支持的 ratio 和整秒 seconds。总时长已知时各段相加须保持原值。"
             "时长未知保留待配置。不得生成资产、媒体、镜头或模型 ID。"
+        ),
+        'directing_note_extract': (
+            '仅从 selected_notes 提炼拍摄解释，忽略制作版本和无关信息。source_numbers 是所选说明的序号列表，'
+            'scene_numbers 为适用场次在 scene_titles 中的序号列表或 chapter，均从 1 开始。'
+            '逐字摘自说明、确切且无冲突的要求标 explicit。推断或新增拍法标 suggestion，'
+            '不确定事项标 pending，矛盾标 conflict。未确定依据不得视作事实。不要重新划分场次。'
         ),
         'directing_chapter_clues': (
             '在既定场次内概括有助于识别关键对象的跨场线索：主要称谓和身份、空间、道具变化、关键事件和连续性。'
