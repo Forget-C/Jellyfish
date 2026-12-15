@@ -16,7 +16,7 @@ from app.services.chapters.storyboards import read_draft
 
 async def members(db, task, *, lock=False, positions=None, reviewed=None):
     """失败场次的回退候选不作为本轮成功结果。"""
-    row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock)
+    row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock, populate_existing=lock)
     if not row or row.stage != 'configure':
         return row, {}
     draft = read_draft(row)
@@ -28,6 +28,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     automatic = (row.organization_state or {}).get('automatic_names', {})
     staged = dict(draft.candidate_edits)
     contexts = dict(draft.contexts)
+    waiting = row.waiting_by_scene
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
@@ -62,6 +63,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
                               requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
+        # 只在 Worker 内比对，参考图和授权内容不交给文本模型。
+        result[obj.id]['guard'] = (item.asset_id, item.image_file_id, item.reason_code == 'image_changed',
+                                   appearances.get(story), (row.task_ids or {}).get(scene), waiting.get(scene),
+                                   draft.object_task_ids.get(scene))
         if story in names and automatic.get(story) == names[story]:
             result[obj.id]['automatic_name'] = True
         if scene in contexts and obj.id in contexts[scene].merged_sources:
@@ -100,7 +105,8 @@ def proposals(inputs):
               and any(not other['protected'] and item['story'] != other['story']
                       and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
                       for other in by_kind[item['kind']])}
-    return [item for item in candidates if item['kind'] in active]
+    return [{key: value for key, value in item.items() if key != 'guard'}
+            for item in candidates if item['kind'] in active]
 
 
 def _supported_parts(group, entries, redirects, originals):

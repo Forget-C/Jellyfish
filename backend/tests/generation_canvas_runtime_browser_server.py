@@ -212,6 +212,9 @@ class ControlledModel:
                 control.setdefault('organization_evidence', []).append(json.loads(messages[-1].content))
             else:
                 control.setdefault('repairs', []).append(data)
+                deadline = monotonic() + 45
+                while control.get('report_mode') == 'hold-repair' and monotonic() < deadline:
+                    sleep(.03)
                 if control.get('report_mode') == 'repair':
                     control['repair_tools'] = [tool['function']['name'] for tool in getattr(self, 'tools', [])]
                     return AIMessage(content='', tool_calls=[dict(id='lookup', name='read_organization_scene',
