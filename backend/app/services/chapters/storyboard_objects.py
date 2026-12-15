@@ -17,7 +17,7 @@ from app.services.chapters.storyboard_appearances import choose_appearance, copy
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
 from app.services.task_service import WAITING_EXTRACTIONS
-from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 
 
 class AdoptedObject(SceneObjectCandidate):
@@ -91,6 +91,13 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                            for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
                          for a in assets[:120]])
+    # 先命中原提取请求，避免其他场次后来有了对象时重放创建无人唤醒的整理任务。
+    replay = await find_one_shot_request(
+        db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex,
+        target_type='storyboard_objects', target_id=key,
+        request_payload=inputs.model_dump(mode='json') if payload is None else payload)
+    if replay:
+        return replay
     # 草稿锁内固定可回退的批次。失败和取消只沿用这个指针，不能越过放弃或跳过决定。
     previous = await last_extraction(db, project_id, draft, scene)
     fallback = candidate_task_id(previous, draft.contexts.get(scene_id))
@@ -108,13 +115,27 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     origins = [{'id': item.id, 'kind': item.kind, 'name': item.name, 'span': item.span.model_dump(),
                 'story': getattr(item, 'story_id', None) or item.suggested_story_id or item.id}
                for item in members.values()]
-    return await submit_one_shot_task(
+    if payload is None:
+        organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None)
+        organization_task = organization.task_id if organization else None
+    return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
         snapshot_metadata={'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
                            'prior_candidate_edits': carried, 'prior_object_names': prior, 'prior_members': origins,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
+
+
+async def queue_organization(db, project_id, draft, request_id, scenes, payload):
+    """单场及重试仅在其他场已有对象来源时创建增量整理任务。"""
+    if len(scenes) == 1 and not (draft.object_task_ids.keys() | draft.contexts.keys()) - set(scenes):
+        return None
+    return await submit_one_shot_task(
+        db, operation=OBJECT_ORGANIZATION, request_id=request_id.hex, request_payload=payload,
+        inputs=OrganizationInput(scenes=scenes), target_type='storyboard_organization',
+        target_id=draft.id, project_id=project_id, reject_active=False, title='整理全场对象',
+        metadata={'draft_id': draft.id}, snapshot_metadata={'await_extractions': True})
 
 
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
@@ -125,12 +146,6 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json', exclude_defaults=True)
     organization = None
-    if len(body.targets) > 1:
-        organization = await submit_one_shot_task(
-            db, operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=payload,
-            inputs=OrganizationInput(scenes=list(body.targets)), target_type='storyboard_organization',
-            target_id=draft.id, project_id=project_id, reject_active=False, title='整理全场对象',
-            metadata={'draft_id': draft.id}, snapshot_metadata={'await_extractions': True})
     for scene_id, previous in body.targets.items():
         scene = resolve_scene(draft, scene_id)
         if not scene.selected:
@@ -144,6 +159,8 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
                 continue
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
+        if not organization:
+            organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload)
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload,
                               organization_task=organization.task_id if organization else None)
 

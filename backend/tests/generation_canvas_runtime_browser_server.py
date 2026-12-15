@@ -123,11 +123,14 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
-            people = [obj for obj in args['organization_members'] if obj['name'] in ('林医生', '林渡')]
-            assert len(people) == 2
+            incremental = any(obj['name'] == '小林' for obj in args['organization_members'])
+            pair = ('林医生', '小林' if incremental else '林渡')
+            people = [obj for obj in args['organization_members'] if obj['name'] in pair]
+            assert len(people) == (2 if incremental else 3)
             return SimpleNamespace(content=json.dumps({'groups': [{
                 'members': [item['id'] for item in people], 'formal_name': '林渡',
-                'evidence': '林医生就是林渡', 'description': '左眉有疤',
+                'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
+                'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
         if args.get('script_text', '').startswith('阿青推门。') and 'division_baseline' in args:
             assert args['script_text'] == '阿青推门。十年前另一个阿青在家。接着跨进门。门仍开着。天亮。日落。星起。夜深。天明。'

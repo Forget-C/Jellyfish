@@ -39,7 +39,7 @@ try {
     const edited = name === '慢速交付' || name === '保存失败'
     const staged = await request(path + '/candidate-edits' + query, 'PUT', { revision: draft.revision,
       changes: { [scene]: { task_id: item.task_id, items: { [item.candidate.id]: edited
-        ? { name: '雨中人', description: '暂存风衣', story_id: item.candidate.id, reference_changed: true } : { selected: true } } } } })
+        ? { name: '雨中人', description: '暂存风衣', story_id: item.candidate.id, appearance_name: '雨天', reference_changed: true } : { selected: true } } } } })
     if (name === '保存失败') await request(path + '/temporary-edits' + query, 'PUT', { revision: staged.revision,
       inputs: { version: 0, opinions: {}, descriptions: { [state.runs[0].task_id]: { 0: '暂存镜头' } } } })
     const address = origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id
@@ -47,11 +47,11 @@ try {
     await page.getByText('待创建画布', { exact: true }).waitFor()
     await page.getByLabel('画布名称').and(page.locator(':enabled')).waitFor()
     assert.ok(await page.getByLabel('画布名称').isEditable())
-    const discard = page.getByRole('button', { name: '放弃未采用修改并创建画布' })
-    const confirmation = page.getByRole('dialog', { name: '尚未采用的修改' })
+    const discard = page.getByRole('button', { name: '放弃未确认修改并创建画布' })
+    const confirmation = page.getByRole('dialog', { name: '尚未确认的修改' })
     const confirm = async () => {
       await confirmation.getByRole('button', { name: (scene === 'other' ? '乙组' : '下雨') + ' · 雨中人' }).waitFor()
-      await confirmation.getByText('所属分组 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
+      await confirmation.getByText('所属分组 · 形象 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
       if (name === '保存失败') await confirmation.getByText('下雨 · 镜头 1').waitFor()
       await discard.click()
     }
@@ -156,14 +156,15 @@ try {
     if (edited) {
       await create.click()
       await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).waitFor({ timeout: 5000 })
-      await confirmation.getByText('所属分组 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
+      await confirmation.getByText('所属分组 · 形象 · 参考图 · 本场名称 · 描述', { exact: true }).waitFor({ timeout: 4000 })
       await confirmation.getByRole('button', { name: '乙组 · 雨中人' }).click()
-      await page.getByRole('article', { name: '乙组 · 雨中人' }).and(page.locator(':focus')).waitFor()
+      await page.getByRole('heading', { name: '雨中人 / 第 2 场 · 乙组' }).waitFor()
+      assert.equal(await page.getByLabel('本场描述').inputValue(), '暂存风衣')
       assert.deepEqual((await request(path + query)).candidate_edits, staged.candidate_edits)
       await page.getByRole('button', { name: '分镜生成', exact: true }).click()
       await create.click()
       await confirmation.getByRole('button', { name: '返回处理' }).click()
-      await page.getByRole('checkbox', { name: '雨中人', exact: true }).waitFor()
+      await page.getByRole('combobox', { name: '雨中人的项目参考' }).waitFor()
       await page.getByText('暂存风衣', { exact: true }).waitFor()
       await page.getByRole('button', { name: '返回分镜配置', exact: true }).click()
     }
