@@ -1,5 +1,6 @@
 """Restrict send-time draft context to the requested cards and adopted inputs."""
 
+from collections import Counter
 import json
 import re
 from typing import Annotated, Literal
@@ -108,7 +109,7 @@ def _appearance_scope(draft, cards, adopted, selection, intent):
     for item in profiles.values():
         siblings.setdefault(item.story_id, set()).add(item.appearance_id)
     # 只对正向指定的形象开放编辑，例如「只改少年，不要改老年」。
-    positive = re.sub(r"(?:不要|别改|不改|不动|保持|don't|do not|except)[^，,。；;\n]*", '', intent, flags=re.I).casefold()
+    positive = re.sub(r"(?:参考|不要|别改|不改|不动|保持|don't|\bnot\b|except|based on)[^，,。；;\n]*", '', intent, flags=re.I).casefold()
     all_shapes = re.search(r'(?:全部|所有|各个|每个|两种|两个)的?(?:形象|造型)|(?:all|both) appearances', positive)
     stories = {item.story_id for item in profiles.values() if item.story_name and item.story_name.casefold() in positive}
     visible, named, selected = {}, set(), set()
@@ -126,6 +127,10 @@ def _appearance_scope(draft, cards, adopted, selection, intent):
         by_label = label in positive and (not stories or item.story_id in stories)
         if key.casefold() in positive or by_title or by_label or item.story_id in stories and all_shapes:
             named.add(item.description_card_id)
+    # 仅提及多个形象（对照、举例或同名）不授予跨形象写入范围。
+    if not all_shapes and not re.search(r'和|与|、|以及|同时|一起|\band\b', positive):
+        counts = Counter(profiles[key].story_id for key in named)
+        named = {key for key in named if counts[profiles[key].story_id] == 1}
     chosen = named or selected
     excluded = {key for key, item in visible.items()
                 if len(siblings[item.story_id]) > 1 and item.description_card_id not in chosen}
