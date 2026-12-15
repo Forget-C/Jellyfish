@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_candidates import confirm_loss
+from app.services.chapters import storyboard_corrections
 from app.services.chapters.storyboard_consolidation import consolidate
 from app.core.contracts.directing.common import Contract
 from app.models.directing import StoryboardDraft
@@ -69,7 +70,7 @@ def _retain_confirmed(document, objects):
         shot.reference_overrides = {key: value for key, value in shot.reference_overrides.items() if key in objects}
 
 
-def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
+def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -> CanvasDocument:
     """以本次采用的整章版本定位场次，镜头与场次都引用同一张原文卡。"""
     snapshot, result = task.input_snapshot, task.result or {}
     start, end = scene.span.start, scene.span.end
@@ -98,6 +99,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDoc
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
     objects = {obj['id']: obj for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
+    storyboard_corrections.apply(document, task, overrides)
     _retain_confirmed(document, objects)
     descriptions = snapshot.get('chapter_descriptions', {})
     for card in document.cards:
@@ -296,7 +298,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     for scene in selected:
         task = tasks[active[scene.id]]
         try:
-            candidates[scene.id] = scene_document(draft, scene, task)
+            candidates[scene.id] = scene_document(draft, scene, task, (row.shot_corrections or {}).get(task.id))
         except (ValidationError, KeyError, HTTPException) as exc:
             message = exc.detail if isinstance(exc, HTTPException) else '分镜结构异常，请核对或重做本场'
             raise SceneDeliveryError(scene, task.id, message) from exc
@@ -335,6 +337,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     row.candidate_edits = None
     row.story_names = None
     row.appearances = None
+    row.shot_corrections = None
     row.delivery_request = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()

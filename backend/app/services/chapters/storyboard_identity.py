@@ -55,6 +55,13 @@ class MemberChange(AppearanceChoice):
     image_file_id: Identity | None = None
 
 
+class StoryGroupDeletion(Contract):
+    """完整分组的原故事身份，及逐成员核对的来源批次。"""
+
+    story_id: Identity
+    members: dict[str, Identity | None] = Field(min_length=2)
+
+
 class CrossSceneAdoption(Contract):
     revision: int
     expected_impact: dict[str, str | None] | None = Field(
@@ -63,6 +70,7 @@ class CrossSceneAdoption(Contract):
     safe_only: bool = False
     decisions: dict[Identity, CrossSceneDecision]
     adjustment: StoryAdjustment | None = None
+    delete_group: StoryGroupDeletion | None = None
     group_changes: dict[Identity, MemberChange] = Field(default_factory=dict)
     group_names: dict[Identity, Text] = Field(default_factory=dict)
 
@@ -340,8 +348,48 @@ def _apply_membership(row, draft, items, body, decisions, assets):
     return affected
 
 
+def _delete_group(row, draft, review, body):
+    """在草稿锁内复核未筛选的全组范围，只结清组内候选及更新。"""
+    deletion = body.delete_group
+    if body.expected_impact is None or any((body.decisions, body.adjustment, body.group_changes, body.group_names,
+                                            body.shared_descriptions, body.safe_only)):
+        raise HTTPException(422, '请单独提交删除分组及影响范围')
+    members = [item for item in review.items if (item.story_id or item.candidate.id) == deletion.story_id]
+    if (row.revision != body.revision or {item.candidate.id: item.task_id for item in members} != deletion.members
+            or any(item.read_only or draft.object_task_statuses.get(item.scene_id) in ('queued', 'running')
+                   for item in members)):
+        raise HTTPException(409, '分组成员已变化，请重新核对')
+    contexts = dict(row.contexts or {})
+    affected = set()
+    pending = defaultdict(list)
+    for item in review.items:
+        if not item.adopted:
+            pending[item.scene_id].append(item.candidate)
+    for scene, task in {item.scene_id: item.task_id for item in members}.items():
+        context = draft.contexts.get(scene, SceneContext())
+        objects = [obj for obj in context.objects if obj.id not in deletion.members]
+        if len(objects) != len(context.objects):
+            affected.add(scene)
+        context = context.model_copy(update={'objects': objects, 'skipped_objects': False})
+        if task:
+            record_adoption(context, task, pending[scene], deletion.members)
+        contexts[scene] = context.model_dump(mode='json')
+        if batch := draft.candidate_edits.get(scene):
+            batch.items = {key: edit for key, edit in batch.items.items() if key not in deletion.members}
+    invalidate_runs(row, draft.scenes, affected, body.expected_impact)
+    row.contexts = contexts
+    row.candidate_edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items() if batch.items}
+    row.story_names = {key: name for key, name in draft.story_names.items() if key != deletion.story_id}
+    row.appearances = {key: value for key, value in draft.appearances.items() if key != deletion.story_id}
+    row.revision += 1
+    row.record_action()
+
+
 def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
+    if body.delete_group:
+        _delete_group(row, draft, review, body)
+        return
     decisions = dict(body.decisions)
     if not decisions and not body.adjustment and not body.group_changes and not body.shared_descriptions:
         raise HTTPException(422, '请选择要保存的对象')

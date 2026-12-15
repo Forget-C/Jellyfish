@@ -114,7 +114,7 @@ try {
     await action('查看红衣详情').click()
     const detail = page.getByRole('region', { name: '对象详情' })
     assert.ok(await detail.getByLabel('本场描述').isDisabled())
-    assert.ok(await detail.getByRole('button', { name: '确认采用' }).isDisabled())
+    assert.ok(await detail.getByRole('button', { name: '确认对象' }).isDisabled())
     await button('返回对象列表').click()
     await action('重新提取中').click()
     await cancel.click()

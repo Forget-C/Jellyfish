@@ -822,6 +822,44 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert (await submit_batch(body)).status_code == 409
             assert await read() == final
 
+            # 整组删除锁内按全部来源复核，即便拿到新修订也不能删除已移出成员。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            (await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})).raise_for_status()
+            await extract(old)
+            await extract(old, 'b')
+            initial = await group_review()
+            people = group_changes(initial)
+            props = group_changes(initial, 'prop')
+            first = next(iter(people['a']['items']))
+            other_id = next(iter(people['b']['items']))
+            (await confirm_group(initial['revision'], people)).raise_for_status()
+            (await confirm_group((await read())['revision'], props)).raise_for_status()
+            (await submit_batch({'revision': (await read())['revision'], 'decisions': {first: {
+                'task_id': people['a']['task_id'], 'story_id': first}}})).raise_for_status()
+            grouped = await group_review()
+            deletion = {'revision': grouped['revision'], 'expected_impact': {}, 'decisions': {},
+                        'delete_group': {'story_id': first, 'members': {
+                            first: people['a']['task_id'], other_id: people['b']['task_id']}}}
+            moving = {'b': {'task_id': people['b']['task_id'], 'items': {other_id: {'story_id': other_id}}}}
+            (await confirm_group(grouped['revision'], moving)).raise_for_status()
+            moved = await read()
+            for version in (grouped['revision'], moved['revision']):
+                assert (await submit_batch({**deletion, 'revision': version})).status_code == 409
+                assert await read() == moved
+            (await confirm_group(moved['revision'], {'b': people['b']})).raise_for_status()
+            deletion['revision'] = (await read())['revision']
+            replies = await asyncio.gather(submit_batch(deletion), submit_batch(deletion))
+            result = await read()
+            for response in replies:
+                assert response.raise_for_status().json()['data'] == result
+            assert result['revision'] == deletion['revision'] + 1
+            assert not result['contexts']['a']['objects']
+            assert all(not context['skipped_objects'] for context in result['contexts'].values())
+            assert (await group_review())['items'] == [item for item in grouped['items'] if item['candidate']['kind'] == 'prop']
+            for scene, batch in result['candidate_edits'].items():
+                assert set(batch['items']) == set(props[scene]['items'])
+
             # 连续确认期间接管，迟到的旧窗口和回执重试均不能覆盖另一个分组的决定。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()

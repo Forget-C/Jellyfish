@@ -28,7 +28,7 @@ export function storyboardImpact(draft: DraftRead, changed: string[], toggled = 
 export function useStoryboardImpact(draft: DraftRead) {
   const uiText = useUiText()
   return (changed: string[], toggled = new Set<string>(), loss = '', proposed?: DraftRead['scenes'],
-    labels?: { title: string; okText: string }) => {
+    labels?: { title: string; okText: string; details?: React.ReactNode }) => {
     const cleared = draft.scenes.filter(scene => scene.continuity_text && proposed &&
       !proposed.some(item => item.id === scene.id && item.predecessor_id === scene.predecessor_id))
     const { direct, dependent, retained, revoked, requiresReview } = storyboardImpact(draft, changed, toggled)
@@ -39,6 +39,7 @@ export function useStoryboardImpact(draft: DraftRead) {
       content: <>
         {!!cleared.length && <p>{uiText("将清除「{{scenes}}」的承接说明。", { scenes: cleared.map(item => item.title).join('、') })}</p>}
         {loss && <p>{loss}</p>}
+        {labels?.details}
         {(!!direct.length || !!dependent.length) && <>
           <p>{uiText("直接影响")} · {direct.join('、') || uiText("无")}</p>
           <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>

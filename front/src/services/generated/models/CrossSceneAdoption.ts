@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { SharedAppearanceEdit } from './SharedAppearanceEdit';
 import type { StoryAdjustment } from './StoryAdjustment';
+import type { StoryGroupDeletion } from './StoryGroupDeletion';
 export type CrossSceneAdoption = {
     revision: number;
     /**
@@ -14,6 +15,7 @@ export type CrossSceneAdoption = {
     safe_only?: boolean;
     decisions: Record<string, any>;
     adjustment?: (StoryAdjustment | null);
+    delete_group?: (StoryGroupDeletion | null);
     group_changes?: Record<string, any>;
     group_names?: Record<string, any>;
 };

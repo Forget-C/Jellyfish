@@ -631,6 +631,7 @@ export type { StoryboardTargetedRepair } from './models/StoryboardTargetedRepair
 export type { StoryboardTaskRead } from './models/StoryboardTaskRead';
 export type { StoryboardTaskSummary } from './models/StoryboardTaskSummary';
 export type { StoryboardUserIssue } from './models/StoryboardUserIssue';
+export type { StoryGroupDeletion } from './models/StoryGroupDeletion';
 export type { StoryNameEdit } from './models/StoryNameEdit';
 export type { StyleOption } from './models/StyleOption';
 export type { TaskCancelRead } from './models/TaskCancelRead';

@@ -85,7 +85,7 @@ export function ObjectFilters({ view, setView, count, showCount, showEmpty = tru
 /** 更新项只在对象详情中逐项处理，批量选择不能覆盖已采用的描述。 */
 export function ObjectUpdateComparison({ previous, item }: { previous: Candidate; item: Candidate }) {
   const uiText = useUiText()
-  return <Alert type="warning" message={uiText("请在待采用对象详情中核对新旧描述")} description={<>
+  return <Alert type="warning" message={uiText("请在待确认对象详情中核对新旧描述")} description={<>
     <p>{uiText("当前描述")} · {previous.description}</p>
     <p>{uiText("新描述")} · {item.description}</p>
   </>} />
