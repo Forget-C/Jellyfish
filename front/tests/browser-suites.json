@@ -34,7 +34,7 @@
     "storyboard-delivery-scope": { "file": "storyboardDeliveryScope.browser.mjs", "ports": [5135, 9135], "timeoutMs": 90000 },
     "storyboard-appearance-delivery": { "file": "storyboardAppearanceDelivery.browser.mjs", "ports": [5136, 9136], "timeoutMs": 90000 },
     "storyboard-shot-appearance": { "file": "storyboardShotAppearance.browser.mjs", "ports": [5134, 9134], "timeoutMs": 90000 },
-    "storyboard-appearance-planning": { "file": "storyboardAppearancePlanning.browser.mjs", "ports": [5133, 9133], "timeoutMs": 90000 },
+    "storyboard-appearance-planning": { "file": "storyboardAppearancePlanning.browser.mjs", "ports": [5133, 9133], "timeoutMs": 150000 },
     "storyboard-confirmation-planning": { "file": "storyboardConfirmationPlanning.browser.mjs", "ports": [5093, 9093], "timeoutMs": 120000 },
     "storyboard-availability": { "file": "storyboardAvailability.browser.mjs", "ports": [4711, 8711], "timeoutMs": 120000 },
     "storyboard-preset": { "file": "storyboardPreset.browser.mjs", "ports": [4788, 8788], "timeoutMs": 180000 },

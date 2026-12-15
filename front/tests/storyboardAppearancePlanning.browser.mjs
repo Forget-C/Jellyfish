@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
+const assistant = await startAssistant()
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-appearance-planning-', port: 5133, apiPort: 9133,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4',
+  env: { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4',
     CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1' },
-})
+}).catch(error => { assistant.close(); throw error })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
@@ -172,7 +174,7 @@ try {
       if (predicate(state.document)) return state
       await delay(100)
     }
-    assert.fail('未保存指定镜头参考图')
+    assert.fail('画布未保存预期的描述或参考图')
   }
   const changed = await saved(doc => files(doc)[2][0][0] === front[1])
   expected[2] = [[front[1]]]
@@ -217,5 +219,57 @@ try {
   assert.equal(restored.document.storyboard.shots[2].reference_overrides[young.id],
     changed.document.storyboard.shots[2].reference_overrides[young.id])
   assert.deepEqual(files(restored.document)[3], [[front[1]]])
+  await page.reload()
+  await button('对象参考').waitFor()
+  const youngCard = target.description_card_id
+  const oldCard = oldObject.description_card_id
+  await page.locator(`[data-card-id="${youngCard}"]`).press('Enter')
+  await page.getByRole('textbox', { name: '对象描述正文', exact: true }).fill('少年戴青色围巾')
+  const manual = (await saved(doc => card(youngCard, doc).text === '少年戴青色围巾')).document
+  assert.equal(card(oldCard, manual).text, card(oldCard).text)
+  await page.reload()
+  await button('打开画布助手').click()
+  const panel = page.getByRole('complementary', { name: '画布助手' })
+  const ask = async text => {
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+    await button('发送消息').click()
+  }
+  await ask('只把林渡的少年形象描述改为青色围巾配白衬衣，不要改老年')
+  for (let n = 0; n < 80 && !assistant.reads.length; n++) await delay(150)
+  assert.ok(assistant.reads.length, await panel.innerText())
+  const observed = assistant.reads[0]
+  assert.equal(observed.appearances[youngCard].story_id, target.story_id)
+  assert.equal(observed.appearances[youngCard].story_id, observed.appearances[oldCard].story_id)
+  assert.equal(observed.cards.find(row => row.id === youngCard).text, '少年戴青色围巾')
+  assert.equal(observed.appearances[youngCard].appearance_name, '少年')
+  assert.equal(observed.appearances[oldCard].appearance_name, '老年')
+  assert.ok(observed.target_card_ids.includes(youngCard))
+  assert.ok(!observed.target_card_ids.includes(oldCard))
+  const approve = () => panel.getByRole('button', { name: '同意', exact: true }).click()
+  await approve()
+  await saved(doc => card(youngCard, doc).text === '青色围巾配白衬衣')
+  await page.reload()
+  await button('对象参考').waitFor()
+  const single = (await canvas()).document
+  assert.equal(card(oldCard, single).text, card(oldCard).text)
+  assert.deepEqual(files(single), files(manual))
+  assert.equal(card(youngCard, single).text, '青色围巾配白衬衣')
+  assert.deepEqual(single.storyboard.shots, manual.storyboard.shots)
+  if (!await panel.isVisible()) await button('打开画布助手').click()
+  await ask('把林渡所有形象都改为戴红围巾')
+  await approve()
+  await saved(doc => [youngCard, oldCard].every(id => card(id, doc).text === '戴红围巾'))
+  await page.reload()
+  await button('对象参考').waitFor()
+  const both = (await canvas()).document
+  assert.deepEqual(files(both), files(manual))
+  assert.deepEqual(both.storyboard, manual.storyboard)
+  assert.deepEqual([youngCard, oldCard].map(id => card(id, both).text), ['戴红围巾', '戴红围巾'])
+  if (!await panel.isVisible()) await button('打开画布助手').click()
+  await ask('把林渡的描述改成黑围巾')
+  await panel.getByText('请指定要修改的形象', { exact: true }).waitFor()
+  await panel.getByRole('button', { name: '停止助手' }).waitFor({ state: 'hidden' })
+  assert.equal(assistant.reads.length, 3)
+  assert.ok(!assistant.reads.at(-1).target_card_ids.some(id => [oldCard, youngCard].includes(id)))
   assert.deepEqual((await send(controls)).media_calls, [])
-} finally { await cleanup() }
+} finally { assistant.close(); await cleanup() }

@@ -14,6 +14,7 @@ export type CanvasAssistantReadContext = {
     display_titles?: Record<string, string>;
     edges?: Array<Record<string, any>>;
     check_issue?: (Record<string, any> | null);
+    appearances?: Record<string, Record<string, any>>;
     production_context?: Record<string, Record<string, any>>;
     observed_card_ids?: (Array<string> | null);
     layout_positions?: (Record<string, CanvasAssistantPoint> | null);
