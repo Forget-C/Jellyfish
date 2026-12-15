@@ -199,7 +199,7 @@ class StoryLink(Contract):
 
     left: Identity
     right: Identity
-    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation']
+    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation', 'duplicate']
     left_quote: Text
     right_quote: Text
 

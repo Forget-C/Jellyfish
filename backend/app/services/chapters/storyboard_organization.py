@@ -6,18 +6,21 @@ from sqlalchemy import select
 
 from app.models.task import Task
 from app.models.directing import StoryboardDraft
+from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.explanations import object_notes, scene_explanations, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
 
-async def members(db, task, *, lock=False, positions=None):
+async def members(db, task, *, lock=False, positions=None, reviewed=None):
     """失败场次的回退候选不作为本轮成功结果。"""
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock)
     if not row or row.stage != 'configure':
         return row, {}
     draft = read_draft(row)
     review = await overview(db, task.project_id, draft)
+    if reviewed is not None:
+        reviewed.extend(review.items)
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
@@ -69,7 +72,8 @@ def proposals(inputs):
     for item in inputs.values():
         by_kind[item['kind']].append(item)
     return [item for item in inputs.values() if any(
-        (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and item['scene'] != other['scene'] and item['story'] != other['story']
+        (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and item['story'] != other['story']
+        and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
         for other in by_kind[item['kind']])]
 
 
@@ -181,10 +185,57 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
     return True
 
 
+def _consolidate(group, valid, reviewed, draft, positions, reasons):
+    """只处理双端逐字对应且明确同形象的同场重复，不用姓名推断重复。"""
+    entries = {item['id']: item for item in valid}
+    for link in group.links:
+        left, right = entries.get(link.left), entries.get(link.right)
+        if link.basis != 'duplicate' or not left or not right or left == right:
+            continue
+        if not left['requested'] or not right['requested']:
+            continue
+        if any(left[field] != right[field] for field in ('scene', 'kind', 'appearance', 'label')):
+            continue
+        if (link.left_quote not in left['excerpt'] or link.right_quote not in right['excerpt']
+                or link.left_quote == left['name'] or link.right_quote == right['name']):
+            continue
+        keep, other = (right, left) if right['adopted'] else (left, right)
+        key, extra = keep['id'], other['id']
+        if other['adopted'] or keep['protected'] or other['protected']:
+            reasons[extra] = 'conflict'
+            continue
+        scene = keep['scene']
+        context = draft.contexts.setdefault(scene, SceneContext())
+        batch = other['task']
+        pending = {item.candidate.id for item in reviewed if item.scene_id == scene and not item.adopted}
+        if context.partial_object_task == batch and context.pending_object_ids is not None:
+            pending = set(context.pending_object_ids)
+        if extra not in pending or key in context.matched_objects.values():
+            reasons[extra] = 'ambiguous'
+            continue
+        pending.remove(extra)
+        if keep['adopted'] and (keep['description'], keep['name']) != (other['description'], other['name']):
+            context.matched_objects[extra] = key
+            pending.add(key)
+        context.partial_object_task = batch if pending else None
+        context.pending_object_ids = sorted(pending) or None
+        if not pending:
+            context.reviewed_task = batch
+        sources = context.merged_sources.setdefault(key, [])
+        if other['excerpt'] not in sources:
+            sources.append(other['excerpt'])
+        positions.pop(extra)
+        entries.pop(extra)
+        reasons[extra] = 'merged'
+        reasons[key] = 'existing'
+    return list(entries.values())
+
+
 async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
-    row, current = await members(db, task, lock=True, positions=positions)
+    reviewed = []
+    row, current = await members(db, task, lock=True, positions=positions, reviewed=reviewed)
     if not row or row.stage != 'configure':
         return
     initial = positions.copy()
@@ -206,9 +257,11 @@ async def deliver(db, task, original, groups, result, context):
             reasons[key] = 'invalid'
         if len(keys) != len(group.members):
             continue
-        valid = [item for key, item in original.items() if key in keys and key not in assignments and not item['protected']
+        valid = [item for key, item in original.items() if key in keys and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
-        for entries in _supported_parts(group, valid):
+        if targets:
+            valid = _consolidate(group, valid, reviewed, draft, positions, reasons)
+        for entries in _supported_parts(group, [item for item in valid if not item['protected']]):
             if targets and _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
             plan = group_plan(group, entries)
@@ -239,7 +292,9 @@ async def deliver(db, task, original, groups, result, context):
                 key = planned[item['id']][2]
                 local = item['description'].replace(shared, '', 1).strip(' ，,。；;') if shared else item['description']
                 assignments[item['id']] = dict(story=story, appearance=key, description=local, task=item['task'])
-    if assignments:
+    if initial.keys() != positions.keys():
+        row.contexts = {scene: value.model_dump(mode='json') for scene, value in dict(draft.contexts).items()}
+    if assignments or initial.keys() != positions.keys():
         row.story_names = names
         row.appearances = appearances
         row.revision += 1
@@ -251,7 +306,7 @@ async def deliver(db, task, original, groups, result, context):
         story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
         reason = reasons.get(key, 'existing' if not item['fresh'] else 'unrelated')
         if key not in positions:
-            reason = 'invalid'
+            reason = 'merged' if key in initial else 'invalid'
         elif scene not in unchanged:
             reason = 'expired'
         elif item['protected'] or current.get(key) != item:
@@ -285,6 +340,9 @@ async def latest_report(db, row, items):
     latest = {item.candidate.id: item for item in items}
     for entry in report.entries:
         item = latest.get(entry.id)
+        if entry.reason == 'merged':
+            entry.stale = item is not None
+            continue
         entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
@@ -298,15 +356,16 @@ async def check_suggestions(db, row, draft, review, body):
     """校验最新报告、依赖与成员来源，再交给普通归属事务集中处理。"""
     report = await latest_report(db, row, review.items)
     changes = body.group_changes
-    if (not report or report.id != body.report_id or not changes or body.expected_impact is None or body.decisions
-            or body.adjustment or body.delete_group or body.shared_descriptions or body.group_names):
+    mixed = any((body.decisions, body.adjustment, body.delete_group, body.shared_descriptions, body.group_names))
+    if not report or report.id != body.report_id or not changes or body.expected_impact is None or mixed:
         raise HTTPException(409, '请重新核对整理建议')
     entries = {entry.id: entry for entry in report.entries if entry.reason == 'suggestion'}
     adopted = {item.candidate.id for item in review.items if item.adopted}
     for key, change in changes.items():
         entry = entries.get(key)
-        if (not entry or entry.stale or key not in adopted or key in draft.contexts[entry.scene].manual_memberships
-                or change.story_id != entry.target or change.appearance_id != entry.look or change.appearance_name
-                or change.reference_changed or any(other.anchor == entry.anchor and other.id not in changes
-                                                    for other in entries.values())):
+        if not entry or entry.stale or key not in adopted or key in draft.contexts[entry.scene].manual_memberships:
+            raise HTTPException(409, '请重新核对整理建议')
+        incomplete = any(other.anchor == entry.anchor and other.id not in changes for other in entries.values())
+        if (change.story_id != entry.target or change.appearance_id != entry.look or change.appearance_name
+                or change.reference_changed or incomplete):
             raise HTTPException(409, '请重新核对整理建议')

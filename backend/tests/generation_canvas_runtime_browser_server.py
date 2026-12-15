@@ -147,6 +147,23 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'duplicates':
+                rows = args['organization_members']
+                groups = []
+                for scene in ('a', 'c'):
+                    pair = [item for item in rows if item['scene'] == scene]
+                    if len(pair) != 2:
+                        continue
+                    first, second = pair
+                    selected = [first, second]
+                    links = [dict(left=first['id'], right=second['id'], basis='duplicate',
+                                  left_quote=first['excerpt'], right_quote=second['excerpt'])]
+                    if scene == 'a' and (other := next((item for item in rows if item['scene'] == 'b'), None)):
+                        selected.append(other)
+                        links.append(dict(left=first['id'], right=other['id'], basis='action',
+                                          left_quote=first['excerpt'], right_quote=other['excerpt']))
+                    groups.append(dict(members=[item['id'] for item in selected], evidence='动作延续', links=links))
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'pairs':
                 groups = []
                 for evidence in ('左眉有疤', '手持金色奖杯'):
