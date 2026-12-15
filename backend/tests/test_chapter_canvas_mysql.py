@@ -1586,10 +1586,15 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
             query = {'project_id': project}
             scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 3, 'end': i * 3 + 3},
                        'selected': i != 1, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
-            for action in ('stop', 'replace', 'object', 'started', 'keep'):
+            for action in ('narrow', 'same', 'late', 'stop', 'replace', 'object', 'started', 'keep', 'sync'):
                 path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
                 edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure', 'scenes': scenes}
                 draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+                if action in ('narrow', 'same', 'late'):
+                    note = {'id': 'light', 'text': '保持侧光'}
+                    draft = (await client.put(path + '/context', params=query, json={
+                        'revision': draft['revision'], 'scope': 'shared_notes', 'scene_id': '0',
+                        'shooting_notes': [note]})).raise_for_status().json()['data']
                 if action in ('object', 'started'):
                     draft = (await client.put(path + '/context', params=query, json={
                         'revision': draft['revision'], 'scope': 'object', 'scene_id': '2', 'object_action': 'add',
@@ -1638,6 +1643,23 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 if action == 'keep':
                     # 前场仍运行且后场等待授权时，确认未勾选场次不能撤权。
                     await confirm_unrelated(first)
+                elif action in ('narrow', 'same', 'late'):
+                    ids = ['0', '2'] if action == 'same' else ['0', '1']
+                    change = {'revision': draft['revision'], 'scope': 'shared_notes', 'scene_id': '0',
+                              'expected_impact': start['object_impact'], 'shooting_notes': [{**note, 'scene_ids': ids}]}
+                    if action != 'late':
+                        saved = (await client.put(path + '/context', params=query, json=change)).raise_for_status().json()['data']
+                        assert saved['retained_scene_ids'] == ['0']
+                        assert saved['waiting_scene_ids'] == (['2'] if action == 'same' else [])
+                elif action == 'sync':
+                    update = {'id': 'person', 'policy_version': 2, 'source_version': edit['source_version'],
+                              'start': 0, 'end': 2, 'excerpt': '起身', 'text': '林渡起身'}
+                    (await client.patch(f'chapters/{chapter}', json={'source_explanations': [update]})).raise_for_status()
+                    current = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    saved = (await client.post(path + '/source-explanations', params=query, json={
+                        'revision': draft['revision'], 'version': current['explanation_update']['version'],
+                        'expected_impact': current['object_impact']})).raise_for_status().json()['data']
+                    assert not saved['waiting_scene_ids'] and not saved['runs']
                 elif action == 'stop':
                     (await client.post(path + '/stop', params=query, json={
                         'revision': body['revision'], 'task_id': None})).raise_for_status()
@@ -1666,9 +1688,17 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 for _ in range(150):
                     await worker.tick()
                     state = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    if action == 'sync':
+                        task_id = start['runs'][0]['task_id']
+                        status = await client.get(f'http://test/api/v1/film/tasks/{task_id}/status')
+                        if status.raise_for_status().json()['data']['status'] != 'succeeded':
+                            await asyncio.sleep(.05)
+                            continue
                     if not state['waiting_scene_ids'] and all(run['review_status'] == 'passed' for run in state['runs']):
                         break
                     await asyncio.sleep(.05)
+                else:
+                    pytest.fail('场次任务未能按期完成')
                 assert not state['waiting_scene_ids']
                 assert all(run['review_status'] == 'passed' for run in state['runs'])
                 if action == 'started':
@@ -1680,7 +1710,16 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 if action == 'keep':
                     # 前后场都已有成果时，另一成员的确认和回执重放也不撤下它们。
                     await confirm_unrelated(second)
-                expected = ['0', '2'] if action in ('keep', 'started') else ['0']
+                if action == 'same':
+                    # 本场仍适用，全章改为指定场次不能改写授权时记录的范围。
+                    assert state['runs'][1]['shooting_notes'][0].get('scene_ids') is None
+                    assert state['shooting_notes'][0]['scene_ids'] == ['0', '2']
+                if action == 'late':
+                    assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
+                    assert (await client.get(path, params=query)).json()['data']['runs'] == state['runs']
+                expected = ['0', '2'] if action in ('keep', 'started', 'same', 'late') else ['0']
+                if action == 'sync':
+                    expected = []
                 assert [run['scene_id'] for run in state['runs']] == expected
                 assert calls.count('挥手。') == int('2' in expected)
                 replay = await asyncio.gather(*(client.post(path + '/generate', params=query, json=body) for _ in range(2)))

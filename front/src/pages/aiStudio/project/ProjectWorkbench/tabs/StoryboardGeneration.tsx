@@ -282,7 +282,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       if (!await confirmImpact(affected.map(item => item.id))) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         ...location, requestBody: { revision: noteRevision.current ?? draft.revision, scene_id: configured.id,
-          scope: items ? 'shared_notes' : 'note', note: supplement, shooting_note_id: editingNote,
+          scope: items ? 'shared_notes' : 'note', expected_impact: draft.object_impact ?? {},
+          note: supplement, shooting_note_id: editingNote,
           shooting_notes: editingNote ? items?.filter(item => item.id === editingNote) : items },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))

@@ -309,7 +309,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      object_impact=dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {}),
-                     waiting_scene_ids=row.waiting_authorizations or [], retained_scene_ids=list(row.task_ids or {}),
+                     waiting_scene_ids=list(row.waiting_authorizations or []), retained_scene_ids=list(row.task_ids or {}),
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
                      verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
                      stage='configure' if row.stage in DELIVERY_STAGES else row.stage)
@@ -488,7 +488,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
         suspended = missing_continuity(content)
-        row.waiting_authorizations = [key for key in row.waiting_authorizations or [] if key not in suspended]
+        row.waiting_authorizations = {key: value for key, value in row.waiting_by_scene.items() if key not in suspended}
     if not row.revision:
         row.name = chapter.allocate_canvas_name()
     row.revision += 1

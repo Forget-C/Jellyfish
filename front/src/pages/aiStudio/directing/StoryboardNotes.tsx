@@ -18,7 +18,7 @@ export function appliedNotes(notes: DraftShootingNote[], scene: DraftScene) {
 
 export function notesChanged(before: DraftShootingNote[], after: DraftShootingNote[], scene: DraftScene) {
   const applied = (list: DraftShootingNote[]) => JSON.stringify(appliedNotes(list, scene)
-    .map(entry => [entry.id, entry.scope, !!entry.scene_ids, entry.choice, entry.text]))
+    .map(entry => [entry.choice, entry.text.trim()]))
   return applied(before) !== applied(after)
 }
 
