@@ -156,6 +156,15 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         if analysis and (analysis.task_id != body.confirmed_analysis_id or analysis.status != 'succeeded'):
             raise HTTPException(409, '请重新核对当前划分候选')
     saved = await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    if analysis and analysis._summaries:
+        row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+        contexts = dict(row.contexts or {})
+        spans = {item.id: item.span for item in saved.scenes}
+        for item in analysis.candidates:
+            if item.id in analysis._summaries and spans.get(item.id) == item.span:
+                contexts[item.id] = dict(contexts.get(item.id, {}), division_summary=analysis._summaries[item.id])
+        row.contexts = contexts
+        await db.flush()
     if analysis and analysis.shooting_notes:
         # 只接受服务端核实的同批提炼结果。手动增删范围后不能把旧要求扩大到其他场次。
         sources = {item.id: item.span for item in saved.source_notes}

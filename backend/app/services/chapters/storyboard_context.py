@@ -93,6 +93,7 @@ class SceneContext(Contract):
     skipped_objects: bool = False
     reviewed_task: str | None = None
     partial_object_task: str | None = None
+    division_summary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     matched_objects: dict[Identity, Identity] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_object_ids: list[Identity] | None = None
 
@@ -188,6 +189,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.batch_model = previous.batch_model and not context.individual_model
         if edit.shooting_notes is not None:
             affected.update(_stage_notes(row, draft, edit.shooting_notes))
+    context.division_summary = previous.division_summary
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         affected.add(scene.id)
     if edit.appearance_description is not None:

@@ -125,6 +125,9 @@ class ControlledModel:
                 {'kind': 'character', 'name': '怪手', 'excerpt': '那只手随即拉拽林渡。', 'description': '拉拽林渡', **match},
                 {'kind': 'character', 'name': '保安', 'excerpt': '远处保安惊叫。'},
             ]}))
+        if args.get('script_text') in ('甲组。开机。', '乙组。关机。') and 'existing_assets' in args:
+            control.setdefault('clue_inputs', []).append(args)
+            return SimpleNamespace(content='{"objects":[]}')
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
             clues = []
@@ -220,7 +223,7 @@ class ControlledModel:
             ]}, ensure_ascii=False))
         if args.get('script_text', '').startswith('甲组。开机。乙组。关机。') and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({
-                'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作'}
+                'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作，前后场为同一台终端'}
                            for title, text in [('开机', '甲组。开机。'), ('关机', '乙组。关机。')]],
                 'source_notes': [{'excerpt': '场记：终端全程留在工位。', 'category': 'continuity'},
                                  {'excerpt': '制作版本 2。', 'category': 'production'}],

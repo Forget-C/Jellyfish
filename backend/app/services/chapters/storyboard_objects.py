@@ -78,7 +78,7 @@ def scene_key(draft, scene):
 
 async def chapter_clue_task(db, project_id, draft):
     """按实际分析内容复用结果。锁定任务直至本批依赖写入，避免错过终态唤醒。"""
-    if len(draft.scenes) < 2:
+    if len(draft.scenes) < 2 or any(context.division_summary for context in draft.contexts.values()):
         return {}
     inputs = ChapterClueInput(
         chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
@@ -105,7 +105,13 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     explanations = scene_explanations(draft, scene)
     if not (narrative := scene_narrative(draft, scene)).strip():
         raise HTTPException(422, '场次只有说明，请先核对正文范围')
+    context = draft.contexts.get(scene.id)
+    clues_for_scene = []
+    if context and context.division_summary:
+        clues_for_scene.append({'summary': context.division_summary,
+                                'evidence': [{'scene_id': scene.id, 'excerpt': narrative.strip()}]})
     inputs = SceneObjectExtractionInput(
+        chapter_clues=clues_for_scene,
         sequence_id=scene.id, script_text=narrative,
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
         object_notes=object_notes(draft, scene),
