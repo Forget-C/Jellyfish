@@ -335,7 +335,7 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             for entry in assignments.get(source, {}).values():
                 if entry['appearance'] != 'default':
                     draft.appearances.setdefault(entry['story'], {}).setdefault(entry['appearance'], {'name': entry['name']})
-            if source in nonempty and context and context.objects and context.partial_object_task != source:
+            if source in nonempty and context and (context.objects or context.rejected_objects) and context.partial_object_task != source:
                 compare[source] = key
     for key, batch in draft.candidate_edits.items():
         if (source := sources.get(key)) and source != batch.task_id and source in nonempty:
@@ -405,6 +405,8 @@ def pending_candidates(task, context):
     candidates = [SceneObjectCandidate.model_validate(item) for item in task.result['objects']]
     if not context:
         return candidates
+    # 稳定成员 ID 含场次、原文版本、出处、类型及形象，不按名称跨场排除。
+    candidates = [item for item in candidates if item.id not in context.rejected_objects]
     if context.partial_object_task != task.id:
         content = {item.id: (item.name, item.description, item.appearance_id) for item in context.objects}
         assignments = task.result.get('assignments', {})
@@ -412,6 +414,7 @@ def pending_candidates(task, context):
             item.name, item.description, assignments.get(item.id, {}).get('appearance', 'default'))]
     for item in candidates:
         item.id = context.matched_objects.get(item.id, item.id)
+    candidates = [item for item in candidates if item.id not in context.rejected_objects]
     if context.pending_object_ids is None:
         saved = {item.id for item in context.objects}
         return [item for item in candidates if item.id not in saved]
@@ -542,6 +545,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
             if edit.scope == 'object':
                 if edit.object_id in objects or not any(item.id == edit.object_id for item in options.candidates):
                     raise HTTPException(409, '请刷新并核对最新对象候选')
+                context.rejected_objects[edit.object_id] = next(item.name for item in options.candidates if item.id == edit.object_id)
                 record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
             else:
                 record_adoption(context, options.candidate_task_id, [], {})

@@ -6,6 +6,7 @@ import type { SharedAppearanceEdit } from './SharedAppearanceEdit';
 import type { StoryAdjustment } from './StoryAdjustment';
 import type { StoryGroupDeletion } from './StoryGroupDeletion';
 export type CrossSceneAdoption = {
+    keep_separate?: boolean;
     report_id?: (string | null);
     revision: number;
     /**
