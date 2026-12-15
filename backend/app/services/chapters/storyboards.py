@@ -431,7 +431,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.revision != edit.revision:
         same_name = edit.name is None or row.name == edit.name
         same_analysis = not analyzing or row.analysis_revision == row.revision
-        if (row.revision == edit.revision + 1 and row.scenes == content and notes == (row.source_notes or [])
+        same_division = row.scenes == content and notes == (row.source_notes or [])
+        if (row.revision == edit.revision + 1 and same_division
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
