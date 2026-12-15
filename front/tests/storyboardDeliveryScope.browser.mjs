@@ -21,7 +21,7 @@ try {
   const base = chapters + '/planning/storyboard-drafts/'
   const query = '?project_id=canvas-project'
   const parts = ['甲组。守卫巡逻。', '阿青进门。', '乙组。路人。']
-  const raw = parts.join('')
+  const raw = parts.join('') + '场记：守卫留守。'
   await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '交付', index: 0, raw_text: raw })
   await send(controls, { storyboard_release: 100 })
   for (const all of [false, true]) {
@@ -30,8 +30,12 @@ try {
     let end = 0
     let draft = await send(path + query, { revision: 0, stage: 'configure', name,
       source_version: createHash('sha256').update(raw).digest('hex'),
+      source_notes: [{ id: 'duty', category: 'continuity', span: { start: parts.join('').length, end: raw.length } },
+        { id: 'inline', category: 'shooting', span: { start: 0, end: 3 } }],
       scenes: parts.map((part, i) => ({ id: 's' + i, title: '场景' + i,
         selected: all || i !== 2, span: { start: end, end: end += part.length } })) }, 'PUT')
+    draft = await send(path + '/context' + query, { revision: draft.revision, scope: 'shared_notes', scene_id: 's0',
+      shooting_notes: [{ id: 'guard', text: '守卫留守', source_note_ids: ['duty'], scene_ids: ['s0'] }] }, 'PUT')
     for (const [scene_id, object_name] of [['s0', '守卫'], ['s0', '店主'], ['s2', '路人']]) {
       draft = await send(path + '/context' + query, { revision: draft.revision, scope: 'object',
         scene_id, object_action: 'add', object_id: 'member', object_kind: 'character', object_name,
@@ -55,6 +59,19 @@ try {
     const { document } = await send(studio + '/generation-canvases/' + ready.canvas_id + query)
     const { shots, objects } = document.storyboard
     const [guard, owner] = ready.contexts.s0.objects
+    assert.deepEqual(document.storyboard.source_notes, ready.source_notes)
+    const first = document.storyboard.scenes[0]
+    assert.deepEqual(first.shooting_notes, ready.runs.find(row => row.scene_id === 's0').shooting_notes)
+    assert.equal(first.grouping_sources[0].id, guard.id)
+    assert.equal(document.storyboard.scenes[1].shooting_notes?.length ?? 0, 0)
+    assert.equal(document.cards.filter(card => card.text === '场记：守卫留守。').length, 0)
+    const scene = page.locator('[data-card-id="' + first.card_id + '"]')
+    await scene.getByRole('button', { name: '引用', exact: true }).press('Enter')
+    const source = page.getByRole('dialog', { name: '卡片引用' })
+    await source.getByText(/拍摄要求.*1–3/).waitFor()
+    await source.getByText(/连续性说明.*场记：守卫留守/).waitFor()
+    await source.getByText(/拍摄解释.*守卫留守/).waitFor()
+    await source.getByText(/归组依据.*守卫/).waitFor()
     const passer = ready.contexts.s2.objects[0]
     assert.deepEqual(objects.map(row => row.object_id), [guard.id, owner.id, ...(all ? [passer.id] : [])])
     assert.deepEqual(shots.map(row => row.object_ids), [[guard.id], [], ...(all ? [[passer.id]] : [])])
