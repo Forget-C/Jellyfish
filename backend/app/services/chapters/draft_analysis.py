@@ -99,11 +99,18 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
         current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
         result = DivisionResult.model_validate(task.result)
+        prior = {(item['span']['start'], item['span']['end']): SourceNote.model_validate(item)
+                 for item in draft.source_notes or []}
         for index, note in enumerate(result.source_notes):
             start = draft.raw_text.index(note.excerpt, cursor)
             cursor = start + len(note.excerpt)
-            notes.append(SourceNote(id=f'{task.id}:note:{index}', span=SourceSpan(start=start, end=cursor),
-                                    category=note.category, manual=False, needs_review=note.needs_review))
+            old = prior.pop((start, cursor), None)
+            if old and old.manual:
+                notes.append(old)
+            else:
+                notes.append(SourceNote(id=old.id if old else f'{task.id}:note:{index}',
+                                        span=SourceSpan(start=start, end=cursor),
+                                        category=note.category, manual=False, needs_review=note.needs_review))
         cursor = 0
         suggestions = result.scenes
         invalid = _invalid_links(suggestions)
@@ -139,5 +146,17 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
         explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, notes, candidates)
+        # 模型编号只在本次响应内有效，解析出处后再合入遗漏的人工标记。
+        notes.extend(note for note in prior.values() if note.manual)
+        notes.sort(key=lambda note: note.span.start)
+        removed = {scene.id for scene in candidates if any(
+            note.manual and note.span.start <= scene.span.start and scene.span.end <= note.span.end for note in notes)}
+        if removed:
+            candidates = [scene for scene in candidates if scene.id not in removed]
+            for scene in candidates:
+                if scene.predecessor_id in removed:
+                    scene.predecessor_id = scene.continuity_source = scene.continuity_text = scene.continuity_reason = None
+                    review.append(scene.id)
+            explanations = [note for note in explanations if not removed.intersection(note.scene_ids or [])]
     return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
                             source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)

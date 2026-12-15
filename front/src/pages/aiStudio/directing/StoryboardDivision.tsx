@@ -287,6 +287,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     } }] : [])
   const impact = (proposal: DraftRead['scenes']) => {
     const kept = new Set<string>()
+    const changedRanges: string[] = []
+    const removed: string[] = []
     const dependent: string[] = []
     const repeat: string[] = []
     const review = new Set<string>()
@@ -297,6 +299,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         reusable.push(old.title)
         kept.add(old.id)
       } else {
+        if (!match) {
+          const overlaps = proposal.some(item => old.span.start < item.span.end && item.span.start < old.span.end)
+          if (overlaps) changedRanges.push(old.title)
+          else removed.push(old.title)
+        }
         if (old.predecessor_id && !kept.has(old.predecessor_id)) dependent.push(old.title)
         review.add(old.title)
         if (initial.runs?.some(run => run.scene_id === old.id)) repeat.push(old.title)
@@ -306,6 +313,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     const { message } = lostCandidates(proposal)
     return <div className="storyboard-impact">
       {message && <p>{message}</p>}
+      {!!removed.length && <p>{uiText("移除场次")} · {removed.join('、')}</p>}
+      {!!changedRanges.length && <p>{uiText("范围变化")} · {changedRanges.join('、')}</p>}
       <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
       <p>{uiText("需重新核对")} · {[...review].join('、') || uiText("无")}</p>
       <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>

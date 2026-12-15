@@ -5466,6 +5466,7 @@
   "分析任务已变化，请刷新后核对": "The analysis task has changed. Refresh to review it.",
   "未覆盖部分本次不生成分镜。画布仍保留整章原文，交付后可用画布助手追加。": "Unassigned text will be skipped. The canvas will keep the full chapter text so you can add shots later with the canvas assistant.",
   "离开将放弃未保存的修改或选区。": "Leaving will discard unsaved changes and selections.",
+  "范围变化": "Changed ranges",
   "可复用": "Reusable",
   "需重新核对": "Review again",
   "需重新生成": "Regeneration required",
