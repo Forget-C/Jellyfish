@@ -1,4 +1,13 @@
 {
+  "已确认对象": "Confirmed objects",
+  "草稿读取失败": "Unable to read draft",
+  "候选修改": "Candidate edits",
+  "确认后保留原文、项目资源和历史任务。转回场次不保证恢复原候选。": "Confirmation keeps the source, project resources and task history. Converting back may not restore the original candidates.",
+  "将移出对象管理 · {{count}} 个候选": "Leaving object management · {{count}} candidates",
+  "撤回转换": "Undo conversion",
+  "预览转换": "Preview conversion",
+  "转为场次": "Convert to scene",
+  "转为说明": "Convert to note",
   "保存说明": "Save notes",
   "未识别到可拍摄内容": "No filmable content identified",
   "正文冲突": "Conflicting passage",
