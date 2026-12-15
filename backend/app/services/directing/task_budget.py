@@ -1,5 +1,6 @@
 """章节智能任务的额度由 Worker 分配，模型仅能读取剩余量。"""
 
+import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from time import monotonic
@@ -16,9 +17,9 @@ from app.services.directing.errors import DirectingOutputError
 active_budget = ContextVar('chapter_budget', default=None)
 
 
-def save_usage(task):
+def save_usage(task, budget=None):
     """在持锁的任务事务中用累计值覆盖旧回执，避免恢复后重复累加。"""
-    budget = active_budget.get()
+    budget = budget or active_budget.get()
     if budget and budget.task_id == task.id and budget.usage.get('stages'):
         task.storyboard_interaction = {**(task.storyboard_interaction or {}), 'budget_usage': budget.usage,
             'usage_plan': budget.plan_id, 'receipt': {'provider': budget.provider, 'model': budget.model,
@@ -49,10 +50,14 @@ class BudgetExceeded(DirectingOutputError):
 class ChapterBudget(ExecutionBudget):
     """一次任务独占一个计数器，跨同步模型步骤复用。"""
 
+    @staticmethod
+    def applies(task):
+        return task.kind in LIMITS and (task.target_type or '').startswith('storyboard_')
+
     @classmethod
     def for_task(cls, task, worker_seconds):
         """整场重做仍按完整生成计量，带已有候选的定向修改按局部修复计量。"""
-        if task.kind not in LIMITS or not (task.target_type or '').startswith('storyboard_'):
+        if not cls.applies(task):
             return None
         kind = 'local_repair' if task.input_snapshot.get('chapter_candidate') else task.kind
         budget = cls(kind, worker_seconds, task.storyboard_interaction or {})
@@ -73,6 +78,7 @@ class ChapterBudget(ExecutionBudget):
         self.plan_id = None
         self.base_stage = 'initial'
         self.correction = None
+        self.persist = None
         self.stage = {}
         self.local = None
         self.progress = ''
@@ -94,8 +100,12 @@ class ChapterBudget(ExecutionBudget):
             system = self.model_system_message(request.system_message)
             tools = [convert_to_openai_tool(tool) for tool in request.tools]
             with self.request([system, *request.messages], tools) as (estimate, options):
+                if self.persist:
+                    await self.persist(True)
                 response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
             self.finish_request(next(item for item in response.result if isinstance(item, AIMessage)), estimate)
+            if self.persist:
+                await self.persist(False)
             return response
         return account
 
@@ -208,6 +218,7 @@ class BudgetedModel:
     def __init__(self, model, budget):
         self.model = model
         self.budget = budget
+        self.loop = asyncio.get_running_loop()
 
     def invoke(self, messages):
         """保留原始消息，纠错时重新报告实际余量。"""
@@ -216,6 +227,10 @@ class BudgetedModel:
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
         with self.budget.request(request) as (estimate, options):
+            if self.budget.persist:
+                asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
             response = self.model.invoke(request, **options)
         self.budget.finish_request(response, estimate)
+        if self.budget.persist:
+            asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
         return response

@@ -69,6 +69,7 @@ try {
   await button('重试划分').click()
   await page.getByText('正在分析原文…').waitFor()
   await button('重试划分').waitFor()
+  await page.getByText('划分结果未核实，重试可能重复计费').waitFor()
   await fail(null)
   await button('重试划分').click()
   await button('放弃候选').click()

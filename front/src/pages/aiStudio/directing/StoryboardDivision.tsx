@@ -10,7 +10,7 @@ import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryb
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { useEffect, useState } from 'react'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan, type SourceNote } from '../../../services/generated'
+import { ApiError, FilmService, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan, type SourceNote } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 import { CloseOutlined, CopyOutlined, MoreOutlined, PartitionOutlined } from '@ant-design/icons'
@@ -99,11 +99,13 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     onSaved(id, stage)
   }
   const [analysis, setAnalysis] = useState<DivisionAnalysis>()
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const [checking, setChecking] = useState(!!initial.analysis_task_id)
   const running = checking
   const failed = !!analysis && !checking && analysis.status !== 'succeeded'
   const candidate = analysis?.status === 'succeeded'
   useEffect(() => {
+    setUnconfirmed(false)
     setChecking(!!initial.analysis_task_id)
     setAnalysis(undefined)
   }, [initial.analysis_task_id])
@@ -124,6 +126,10 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         if (data.status === 'succeeded') {
           setScenes(data.candidates)
           setNotes(data.source_notes)
+        } else if (data.status === 'failed') {
+          const receipt = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: data.task_id })
+          if (!active) return
+          setUnconfirmed(receipt.data?.error_code === 'chapter_request_unknown')
         }
       } catch (cause) {
         if (active) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
@@ -428,6 +434,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   }
   const summary = () => {
     if (running) return uiText("正在分析原文…")
+    if (failed && unconfirmed) return uiText("划分结果未核实，重试可能重复计费")
     if (failed) return uiText("智能划分失败，请重试或手动划分")
     const count = scenes.length
     if (candidate || conversion) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })

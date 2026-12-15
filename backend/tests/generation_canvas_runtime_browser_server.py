@@ -19,6 +19,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.models.llm import Model, Provider
 from app.models.studio import Project
+from app.services.task_service import TaskService
 from app.task_worker import TaskWorker, WorkerLimits
 import app.task_worker as worker_module
 
@@ -929,7 +930,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1085,7 +1086,27 @@ async def lifespan(_app):
     # A held provider request occupies the one real submit slot, leaving another task queued.
     worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
     async def tick():
+        nonlocal worker
         while True:
+            restart = control.pop('restart_worker', False)
+            if restart:
+                if restart == 'before_send':
+                    # 领取已提交、执行协程尚未启动时模拟退出，下一进程按正常启动流程核实。
+                    dispatch = asyncio.create_task(worker.tick())
+                    while not worker.jobs and not dispatch.done():
+                        await asyncio.sleep(0)
+                    for job in worker.jobs.values():
+                        job.cancel()
+                    await dispatch
+                jobs = list(worker.jobs.values())
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
+                worker.text_pool.shutdown(wait=False)
+                worker = TaskWorker(sessions, client=client)
+                async with sessions.begin() as db:
+                    await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
+                control['restarts'] = control.get('restarts', 0) + 1
             if not control.get("pause_worker"):
                 await worker.tick()
             await asyncio.sleep(.05)
