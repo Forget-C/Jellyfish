@@ -58,6 +58,32 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
     return objects
 
 
+def match_reextraction(result, prior):
+    """形象变化仅在新旧同一来源各有一个可辨认成员时沿用 ID，共享摘录只接受原形象 ID。"""
+    def unique(rows):
+        slots = {}
+        for row in rows:
+            key = (row['kind'], row['span']['start'], row['span']['end'])
+            slots[key] = None if key in slots else row
+        return slots
+
+    previous = unique(prior)
+    assignments = result['assignments']
+    for key, current in unique(result['objects']).items():
+        old = previous.get(key)
+        if not current or not old or old['id'] == current['id']:
+            continue
+        if current['suggested_story_id']:
+            if current['suggested_story_id'] != old['story']:
+                continue
+        elif current['name'] != old['name']:
+            continue
+        assignment = assignments.pop(current['id'], None)
+        current['id'] = old['id']
+        if assignment:
+            assignments[old['id']] = assignment
+
+
 def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
     members, assignments, groups, occupied = {}, {}, {}, {}
