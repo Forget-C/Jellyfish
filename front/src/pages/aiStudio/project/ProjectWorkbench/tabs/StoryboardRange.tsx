@@ -107,11 +107,11 @@ function extractionStatus(draft: DraftRead, scene: DraftScene) {
   const context = draft.contexts?.[scene.id]
   if (status === 'queued' || status === 'running') return '提取中'
   if (context?.skipped_objects && (draft.object_task_ids?.[scene.id] ?? null) === context.reviewed_task) return '已跳过'
-  if (!status) return context?.objects?.length ? '已采用' : ''
+  if (!status) return context?.objects?.length ? '已确认' : ''
   if (status === 'cancelled') return '对象提取已取消'
   if (status !== 'succeeded') return '提取失败'
-  if (draft.object_review_states?.[scene.id] === 'pending') return '待采用'
-  return context?.objects?.length ? '已采用' : '无对象'
+  if (draft.object_review_states?.[scene.id] === 'pending') return '待确认'
+  return context?.objects?.length ? '已确认' : '无对象'
 }
 
 /** 已选场次只在左栏修改。提取策略按当前进度计算可提交的场次。 */
@@ -170,7 +170,7 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
       okButtonProps={{ disabled: !count || busy }} cancelText={uiText("取消")} onCancel={() => setMode(undefined)} onOk={confirm}>
       {error && <p role="alert">{error}</p>}
       <p>{uiText("将为 {{count}} 场各创建一个提取任务。", { count })}</p>
-      <p>{uiText("仅生成候选，确认采用前保留现有对象与分镜。")}</p>
+      <p>{uiText("仅生成候选，确认前保留现有对象与分镜。")}</p>
       {message && <p role="alert">{message}</p>}
       {!!completed.length && !!unfinished.length && <Radio.Group value={mode} disabled={busy} onChange={event => setMode(event.target.value)}>
         <Space direction="vertical">
