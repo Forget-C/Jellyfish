@@ -144,7 +144,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const name = localUpdate?.name ?? inputName
   const description = localUpdate?.description ?? custom
   const [localAsset, choose] = useState<AssetSummary | null>()
-  const reference = previous ?? (auto && staged?.reference_changed ? staged : item)
+  const reference = (groupHeading ? undefined : previous) ?? (auto && staged?.reference_changed ? staged : item)
   const assetId = localAsset === undefined ? reference.asset_id ?? null : localAsset?.id ?? null
   const [saving, setSaving] = useState(false)
   const expectedImage = localAsset === undefined ? reference.image_file_id : localAsset?.main_image_file_id
@@ -357,12 +357,12 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
     waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
     feedback: local.failed ? uiText("暂存失败") : local.busy ? uiText("正在暂存") : undefined,
-    save: () => save(review ? 'stage' : 'save'),
+    save: () => save(review && !previous ? 'stage' : 'save'),
     saveBlockedReason: disabled && !saving && !local.failed ? uiText("请先核对本场名称、身份和参考。") : undefined,
     exitLabels: local.failed ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
       : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
-      description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
+      description: review && !previous ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
   const groups = groupHeading ? [] : objectGroups(draft.scenes.flatMap(other =>

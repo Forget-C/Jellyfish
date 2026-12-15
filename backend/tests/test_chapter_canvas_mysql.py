@@ -1207,6 +1207,16 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             latest = await read()
             assert latest['contexts'] == before['contexts']
             original, = latest['contexts'][updated['scene_id']]['objects']
+            missing_choice = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
+                'revision': latest['revision'], 'decisions': {key: {'story_id': young['story_id'],
+                    'task_id': updated['task_id'], 'review_update': True,
+                    'name': original['name'], 'description': original['description']}}})
+            assert missing_choice.status_code == 409
+            implicit = await client.put(path + '/context', params=query, headers=new, json={
+                'revision': latest['revision'], 'scope': 'object', 'object_id': key,
+                'scene_id': updated['scene_id'], 'object_action': 'adopt', 'object_task': updated['task_id'],
+                'object_description': '绕过形象核对', 'choices': {key: None}})
+            assert implicit.status_code == 409
             (await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
                 'revision': latest['revision'], 'decisions': {key: {'story_id': young['story_id'],
                     'task_id': updated['task_id'], 'review_update': True,

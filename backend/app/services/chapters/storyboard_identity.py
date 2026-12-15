@@ -388,8 +388,9 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                 old = objects[obj.id]
                 if choice.story_id != (old.story_id or old.id):
                     raise HTTPException(409, '请重新核对成员归属')
-                if choice.appearance_name or choice.appearance_id not in (
-                        None, old.appearance_id, entry.extracted_appearance_id):
+                update_appearance = choice.review_update and entry.extracted_appearance_id != old.appearance_id
+                allowed = (old.appearance_id, entry.extracted_appearance_id) if update_appearance else (None, old.appearance_id)
+                if choice.appearance_name or choice.appearance_id not in allowed:
                     raise HTTPException(409, '请重新核对所属分组和形象')
                 if not choice.reference_changed:
                     if (choice.asset_id, choice.image_file_id) != (old.asset_id, old.image_file_id):
