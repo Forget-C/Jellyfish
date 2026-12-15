@@ -127,6 +127,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [statusArea, setStatusArea] = useState<HTMLSpanElement | null>(null)
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const frame = useRef<HTMLDivElement>(null)
   const create = async () => {
@@ -289,7 +290,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       title={uiText(view?.cross ? "全场对象管理 · {{title}}" : "生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
       titleExtra={view && <>
         {autosave.heading}
-        <span role="status" className="storyboard-status">
+        <span role="status" className="storyboard-status" ref={setStatusArea}>
           {view.cross && !editor.readOnly && feedback ? <span>{feedback}</span> : details ? <Popover key={status} trigger="click" placement="bottomRight" content={
             <div className="storyboard-status-details">{editor.notice}{autosave.feedback}{temporary.feedback}</div>
           }>
@@ -315,7 +316,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
         ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
           ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
         action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
-      {draft && view && <StoryboardToolAdmission>
+      {draft && view && <StoryboardToolAdmission statusArea={statusArea}>
         {confirmed && pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
           {uiText("查看待答复问题")}
         </Button>}
