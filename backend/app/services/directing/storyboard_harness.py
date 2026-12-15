@@ -114,6 +114,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     if inputs['objects']:
         instruction += ('objects 是可供设计选用的已采用对象，无需全部出镜。story_id 标识故事身份，镜头引用本场 id。'
                         'excerpt 是原文摘录，本场 name 可与原文不同，description 是创作者的本场要求，不得当作原文事实。'
+                        '语音角色以声音参与，保留发声设备关系，不为其要求实体出镜、外观或参考图。'
+                        '普通广播、提示音与环境音按声音表现，不补为人物。调试连接断开不代表停止本地运行。'
                         '局部出镜保留本场称呼与原文可见范围，身份关联不要求展示完整人物，不擅自提前揭示身份。'
                         '按 shooting_notes 落实 continuity_fact 明示连续性事实，last_shot_only 只指导末镜衔接。普通拍摄参考不强制出镜。')
     if inputs.get('continuity'):
