@@ -1,9 +1,12 @@
 """批量提取终态后，只归组仍有效的候选。"""
 from collections import defaultdict
 
+from sqlalchemy import select
+
+from app.models.task import Task
 from app.models.directing import StoryboardDraft
 from app.services.chapters.explanations import object_notes, scene_explanations
-from app.services.chapters.storyboard_identity import overview
+from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
 
@@ -147,8 +150,11 @@ async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
     row, current = await members(db, task, lock=True, positions=positions)
-    if not current:
+    if not row or row.stage != 'configure':
         return
+    initial = positions.copy()
+    evidence = {}
+    reasons = {}
     before = {item['scene']: item for item in context}
     unchanged = {item['scene'] for item in scene_context(row) if before.get(item['scene']) == item}
     assignments = result['assignments']
@@ -157,6 +163,9 @@ async def deliver(db, task, original, groups, result, context):
     names = dict(draft.story_names)
     for group in groups:
         keys = set(group.members)
+        for key in keys - assignments.keys():
+            evidence[key] = group.evidence[:500]
+            reasons[key] = 'invalid'
         if len(keys) != len(group.members):
             continue
         valid = [item for key, item in original.items() if key in keys and key not in assignments
@@ -164,12 +173,15 @@ async def deliver(db, task, original, groups, result, context):
         for entries in _supported_parts(group, valid):
             plan = group_plan(group, entries)
             if not plan:
+                reasons.update((item['id'], 'ambiguous') for item in entries)
                 continue
             story, name = plan
             profiles = dict(appearances.get(story, {}))
             planned = _place_group(entries, story, profiles, positions)
             if not planned:
+                reasons.update((item['id'], 'conflict') for item in entries)
                 continue
+            reasons.update((item['id'], 'existing') for item in entries)
             positions.update(planned)
             appearances[story] = profiles
             names.setdefault(story, name)
@@ -190,3 +202,46 @@ async def deliver(db, task, original, groups, result, context):
         row.story_names = names
         row.appearances = appearances
         row.revision += 1
+
+    entries = []
+    for key, item in original.items():
+        story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
+        reason = reasons.get(key, 'existing' if not item['fresh'] else 'unrelated')
+        if key not in positions:
+            reason = 'invalid'
+        elif scene not in unchanged:
+            reason = 'expired'
+        elif current.get(key) != item:
+            reason = 'protected'
+        elif initial[key] != positions[key]:
+            reason = 'changed'
+        entries.append(dict(id=key, scene=scene, task=item['task'], story=story, appearance=look,
+                            name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason))
+    stories = defaultdict(set)
+    for story, scene, _ in positions.values():
+        stories[story].add(scene)
+    result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
+                            reused=sum(len(scenes) > 1 for scenes in stories.values()),
+                            independent=sum(len(scenes) == 1 for scenes in stories.values()), scope='batch')
+
+
+async def latest_report(db, row, items):
+    """报告只读取最近一次完成的快照，逐成员与当前关系比较。 """
+    task = await db.scalar(select(Task).where(
+        Task.target_type == 'storyboard_organization', Task.target_id == row.id,
+        Task.status.in_(['succeeded', 'failed'])).order_by(Task.finished_at.desc(), Task.id.desc()).limit(1))
+    if not task:
+        return None
+    data = (task.result or {}).get('report')
+    if not data:
+        if task.status != 'failed':
+            return None
+        size = len({item.story_id or item.candidate.id for item in items})
+        data = dict(scope='failed', before=size, after=size, reused=0, independent=size, entries=[])
+    report = OrganizationReport(id=task.id, finished=task.finished_at.isoformat() + 'Z', **data)
+    latest = {item.candidate.id: item for item in items}
+    for entry in report.entries:
+        item = latest.get(entry.id)
+        entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
+            item.task_id, item.story_id or item.candidate.id, item.appearance_id)
+    return report

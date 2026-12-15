@@ -308,7 +308,10 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
 async def cross_scene_objects(db, project_id, chapter_id, draft_id):
     """按当前草稿获取跨场候选。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
-    return await storyboard_identity.overview(db, project_id, read_draft(row))
+    from app.services.chapters.storyboard_organization import latest_report
+    review = await storyboard_identity.overview(db, project_id, read_draft(row))
+    review.report = await latest_report(db, row, review.items)
+    return review
 
 
 async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):

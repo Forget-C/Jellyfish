@@ -1,3 +1,4 @@
+import { OrganizationSummary } from './OrganizationReport'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { useObjectSummary } from './objectSummary'
 import { identitySuggestions, objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
@@ -68,6 +69,7 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
 export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
+  const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
   const [confirmationScope, setConfirmationScope] = useState<ConfirmationScope>()
@@ -1210,6 +1212,9 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </div>}
     {gallery}
     {actions && createPortal(<>
+      {review?.report && !confirming && <Button disabled={detailDirty} onClick={() => showReport(true)}>
+        {uiText("最近整理报告")}
+      </Button>}
       {lostMember && <Space size="small">
         <small role="status">{uiText("对象已不存在")}</small>
         <Button type="link" onClick={returnToList}>{uiText("返回对象列表")}</Button>
@@ -1344,7 +1349,12 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {confirming ? selectionStats : pendingStats}
           </div>
         </aside>}
-    <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
+    {reportOpen && review?.report && <OrganizationSummary report={review.report} draft={draft} close={() => showReport(false)}
+      inspect={key => {
+        const row = items.find(item => id(item) === key)
+        if (row) { showReport(false); openDetail(row) }
+      }} />}
+    <WorkspaceScrollPanel style={reportOpen && review?.report ? { display: 'none' } : undefined} ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {range.changed && <ScopeReview disabled={disabled} accept={() => {

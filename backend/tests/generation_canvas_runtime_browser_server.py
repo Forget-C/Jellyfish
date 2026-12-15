@@ -147,6 +147,11 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'empty':
+                return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'reject':
+                keys = [item['id'] for item in args['organization_members']]
+                return SimpleNamespace(content=json.dumps({'groups': [{'members': keys, 'evidence': '不在原文里'}]}))
             if any(obj['name'] == '桥客' for obj in args['organization_members']):
                 by_name = {o['name']: o['id'] for o in args['organization_members']}
                 chain = ['北客', '东客', '桥客', '南客', '西客']
@@ -777,7 +782,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
