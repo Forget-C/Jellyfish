@@ -185,7 +185,7 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         if len(notes) != len(saved.shooting_notes):
             row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
             storyboard_context.update_notes(row, saved, notes)
-            saved.waiting_scene_ids = list(row.waiting_authorizations or [])
+            saved.waiting_scene_ids = list(row.waiting_by_scene)
             await db.flush()
     if saved.stage == 'configure' and saved.waiting_scene_ids:
         # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
@@ -320,7 +320,7 @@ async def cross_scene_objects(db, project_id, chapter_id, draft_id):
     from app.services.chapters.storyboard_organization import latest_report
     review = await storyboard_identity.overview(db, project_id, read_draft(row))
     from app.services.chapters.storyboard_undo import preview
-    review.undo = preview(row, review.items)
+    review.undo = preview(row, review)
     review.report = await latest_report(db, row, review.items)
     return review
 
@@ -341,10 +341,17 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
                              .order_by(model.id).with_for_update())
     draft = read_draft(row)
     review = await storyboard_identity.overview(db, project_id, draft)
+    from app.services.chapters import storyboard_undo
     if body.report_id:
         from app.services.chapters.storyboard_organization import check_suggestions
+        before = storyboard_undo.capture(row)
+        members = {item.candidate.id: dict(scene=item.scene_id, task=item.task_id, source=item.story_id,
+                                           story=body.group_changes[item.candidate.id].story_id)
+                   for item in review.items if item.candidate.id in body.group_changes}
         await check_suggestions(db, row, draft, review, body)
     storyboard_identity.adopt(row, draft, review, body)
+    if body.report_id:
+        storyboard_undo.remember(row, before, receipt, members, mode='suggestions')
     row.adoption_receipt = receipt
     await db.flush()
     return await progress(db, row, project_id)
@@ -362,6 +369,8 @@ async def organize(db, project_id, chapter_id, draft_id, body: OrganizationReque
     """锁内复核所见来源，重放同一请求时不再提交。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     draft = read_draft(row)
+    if row.stage != 'configure':
+        raise HTTPException(409, '请先确认场次划分')
     await storyboard_objects.submit_organization(db, project_id, draft, body)
     return await progress(db, row, project_id)
 
@@ -740,12 +749,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if not ready:
             scene = pending[0]
             raise HTTPException(422, f'「{scene.title}」{draft.blocked_scenes[scene.id]}')
-        waiting = set(row.waiting_authorizations or [])
+        waiting = set(row.waiting_by_scene)
         if not link:
             if not body.scene_id:
                 waiting.update(scene.id for scene in ready if scene.predecessor_id in selected_ids)
             ready = [scene for scene in ready if scene.predecessor_id not in selected_ids]
-        if waiting != set(row.waiting_authorizations or []) and body.request_id:
+        if waiting != set(row.waiting_by_scene) and body.request_id:
             row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
         if body.request_id:
@@ -814,11 +823,11 @@ async def start_waiting(db, project_id, row):
     waiting = {}
     suspended = storyboards.missing_continuity(row.scenes)
     for scene in draft.scenes:
-        if scene.id not in row.waiting_authorizations or scene.id in tasks or not scene.selected:
+        if scene.id not in authorized or scene.id in tasks or not scene.selected:
             continue
         if scene.id in suspended or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes:
             continue
-        snapshot = authorized[scene.id] or _authorization(draft, scene)
+        snapshot = authorized[scene.id]
         if snapshot['basis'] != _dependent_basis(draft, scene):
             continue
         previous = tasks.get(scene.predecessor_id)

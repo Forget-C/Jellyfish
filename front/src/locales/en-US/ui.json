@@ -5839,5 +5839,9 @@
   "撤销上次整理": "Undo last organization",
   "确认撤销": "Confirm undo",
   "可恢复 {{count}} 项，跳过 {{skipped}} 项": "Restore {{count}} items and skip {{skipped}}",
-  "可撤销的整理已变化，请重新核对": "The last reversible change has changed. Review again."
+  "可撤销的整理已变化，请重新核对": "The last reversible change has changed. Review again.",
+  "后续已修改": "Edited since organization",
+  "关联项冲突": "Dependent change conflict",
+  "参考图已失效": "Reference no longer available",
+  "删除或换批": "Deleted or replaced"
 }

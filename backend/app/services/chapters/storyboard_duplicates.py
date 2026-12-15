@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from app.core.contracts.directing.common import Contract, Identity
+from app.services.chapters import storyboard_undo
 from app.services.chapters.storyboard_appearances import validate_appearances
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_identity import overview
@@ -28,6 +29,7 @@ class DuplicateChoice(Contract):
 
 async def resolve(db, project_id, row, body):
     """从最新报告定位同一对成员，不能通过请求替换参考文件或改变整合范围。 """
+    before = storyboard_undo.capture(row)
     draft = read_draft(row)
     review = await overview(db, project_id, draft)
     report = await latest_report(db, row, review.items)
@@ -61,6 +63,8 @@ async def resolve(db, project_id, row, body):
         validate_appearances(context.objects)
     context.manual_memberships = sorted(set(context.manual_memberships) | keys)
     row.contexts = {**(row.contexts or {}), entry.scene: context.model_dump(mode='json')}
+    if body.action != 'independent':
+        storyboard_undo.remember(row, before, uuid4().hex, {}, mode='duplicate', sources={entry.scene: keep.task_id})
     row.record_action()
     row.revision += 1
     await db.flush()

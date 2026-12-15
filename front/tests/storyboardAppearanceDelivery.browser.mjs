@@ -84,6 +84,9 @@ try {
   await Promise.all([page.waitForURL(canvas), other.waitForURL(canvas)])
   await other.goto(address)
   await other.waitForURL(canvas)
+  for (const tab of [page, other]) {
+    assert.equal(await tab.getByRole('button', { name: /接管编辑|撤销上次整理|重新整理|创建画布/ }).count(), 0)
+  }
   await other.close()
   assert.equal((await send(chapters + '/planning/canvases' + query)).pagination.total, 1)
   await page.goto(address)

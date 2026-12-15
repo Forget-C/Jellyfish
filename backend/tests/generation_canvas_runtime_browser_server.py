@@ -40,6 +40,21 @@ storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTU
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
+if os.getenv('CANVAS_TEST_SCALE'):
+    from sqlalchemy import event
+    from threading import Lock
+    scale_lock = Lock()
+    seen_queries = set()
+    control.update(sql_queries=0, repeated_reads=0, extraction_active=0, extraction_peak=0, repairs=0)
+
+    @event.listens_for(engine.sync_engine, 'before_cursor_execute')
+    def count_queries(_conn, _cursor, statement, params, _context, _many):
+        control['sql_queries'] += 1
+        if statement.startswith('SELECT'):
+            query = hash((statement, repr(params)))
+            control['repeated_reads'] += int(query in seen_queries)
+            seen_queries.add(query)
+
 if storyboard_video_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
@@ -131,6 +146,20 @@ class ControlledModel:
                           'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] in script[a:b]]}
                          for i, (a, b) in enumerate(zip([0, *cuts], [*cuts, len(script)]))]
                 return SimpleNamespace(content=json.dumps({'shots': shots}))
+        if os.getenv('CANVAS_TEST_SCALE'):
+            with scale_lock:
+                control['repairs'] += int(len(messages) > 2)
+            if 'existing_assets' in args:
+                with scale_lock:
+                    control['extraction_active'] += 1
+                    control['extraction_peak'] = max(control['extraction_active'], control['extraction_peak'])
+                sleep(.08)
+                with scale_lock:
+                    control['extraction_active'] -= 1
+        if args.get('script_text', '').startswith('夜幕降临，领奖人') and 'division_baseline' in args:
+            scenes = [{'title': title, 'excerpt': text, 'purpose': '领奖人手持同一座金色奖杯'}
+                      for title, text in zip(('离馆', '归家'), control['organization_sources'])]
+            return SimpleNamespace(content=json.dumps({'scenes': scenes}))
         if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
             prior = args.get('prior_members', [])
             hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
@@ -194,6 +223,13 @@ class ControlledModel:
                         links.append(dict(left=first['id'], right=other['id'], basis='action',
                                           left_quote=first['excerpt'], right_quote=other['excerpt']))
                     groups.append(dict(members=[item['id'] for item in selected], evidence='动作延续', links=links))
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
+            if control.get('report_mode') == 'numbered':
+                groups = []
+                for number in range(18):
+                    text = f'第{number:02d}号旅客拿起旅行箱。'
+                    keys = [item['id'] for item in args['organization_members'] if item['excerpt'] == text]
+                    groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'pairs':
                 groups = []
@@ -522,7 +558,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': '甲成员06', 'excerpt': '甲成员06。', 'story_id': known['id']},
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
-        if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
+        if (args.get('script_text', '').startswith(('甲组。', '乙组。')) or
+                args.get('script_text') in control.get('organization_sources', {})) and 'mode' not in args:
             text = args['script_text']
             if text.startswith('甲组。开门。'):
                 control['inline_text'] = text

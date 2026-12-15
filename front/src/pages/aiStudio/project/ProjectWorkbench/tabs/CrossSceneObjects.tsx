@@ -1435,7 +1435,11 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       disabled={disabled || browsing || confirming || adoptedChanges}
       undo={review.undo ? async () => {
         const plan = review.undo!
-        const summary = uiText("可恢复 {{count}} 项，跳过 {{skipped}} 项", { count: plan.count, skipped: plan.skipped })
+        const reasons: Record<string, string> = { modified: uiText("后续已修改"), dependency: uiText("关联项冲突"),
+          reference: uiText("参考图已失效"), source: uiText("删除或换批") }
+        const summary = [uiText("可恢复 {{count}} 项，跳过 {{skipped}} 项", { count: plan.count, skipped: plan.skipped }),
+          ...Object.entries(plan.reasons ?? {}).map(([code, count]) => reasons[code] + ' ' + count)].join(' · ')
+        if (!plan.count) { Modal.info({ zIndex: 2200, title: uiText("撤销上次整理"), content: summary }); return }
         if (!await confirmImpact(plan.scenes, undefined, summary, undefined,
           { title: uiText("撤销上次整理"), okText: uiText("确认撤销") })) return
         setSaving(true)
