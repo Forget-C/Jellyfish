@@ -6,4 +6,6 @@ export type OrganizationRequest = {
     request_id: string;
     revision: number;
     members: Record<string, (string | null)>;
+    visible?: (Record<string, (string | null)> | null);
+    scope?: 'all' | 'filtered' | 'custom';
 };
