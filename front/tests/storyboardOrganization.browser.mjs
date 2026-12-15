@@ -105,6 +105,7 @@ try {
   assert.ok(guards.some(row => row.adopted && row.candidate.description === '守在医院门口'))
   assert.equal(new Set(guards.map(row => row.story_id || row.candidate.id)).size, 2)
   await button('返回').click()
+  await page.getByRole('tab', { name: /待确认/ }).click()
   await page.getByRole('article', { name: '林医生 · 待确认' }).getByRole('button', { name: '确认', exact: true }).click()
   await until(async () => (await read()).contexts.a?.objects?.length === 2)
   const saved = (await read()).contexts.a.objects.find(item => item.name === '林医生')
