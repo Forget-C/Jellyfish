@@ -38,6 +38,8 @@ class SceneShootingNote(ScopedNote):
 class DraftShootingNote(ScopedNote):
     """全章、选段或指定场次共享的解释，逐场排除优先。"""
 
+    removed_scenes: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    removed_exclusions: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     excluded: list[Identity] = Field(default_factory=list)
     source_note_ids: list[Identity] = Field(default_factory=list, description='本版原文的说明出处，独立于解释适用范围。')
     extracted_text: str | None = Field(default=None, max_length=10000, exclude_if=lambda value: value is None,
@@ -275,6 +277,9 @@ def _stage_notes(row, draft, notes):
         raise HTTPException(422, '解释身份重复')
     source_ids = {item.id for item in draft.source_notes}
     for note in notes:
+        if note.choice != 'review':
+            note.removed_scenes = []
+            note.removed_exclusions = []
         links = set(note.source_note_ids)
         if not links <= source_ids or len(links) != len(note.source_note_ids) or (note.explicit and not links):
             raise HTTPException(422, '请核对解释的说明出处')
