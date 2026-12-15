@@ -29,6 +29,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     staged = dict(draft.candidate_edits)
     contexts = dict(draft.contexts)
     waiting = row.waiting_by_scene
+    latest_tasks = dict(draft.object_task_ids)
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
@@ -66,7 +67,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         # 只在 Worker 内比对，参考图和授权内容不交给文本模型。
         result[obj.id]['guard'] = (item.asset_id, item.image_file_id, item.reason_code == 'image_changed',
                                    appearances.get(story), (row.task_ids or {}).get(scene), waiting.get(scene),
-                                   draft.object_task_ids.get(scene))
+                                   latest_tasks.get(scene))
         if story in names and automatic.get(story) == names[story]:
             result[obj.id]['automatic_name'] = True
         if scene in contexts and obj.id in contexts[scene].merged_sources:
