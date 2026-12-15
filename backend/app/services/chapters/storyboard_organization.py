@@ -1,5 +1,6 @@
 """批量提取终态后，只归组仍有效的候选。"""
 from collections import defaultdict
+from copy import deepcopy
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -81,10 +82,16 @@ def proposals(inputs):
     by_kind = defaultdict(list)
     for item in inputs.values():
         by_kind[item['kind']].append(item)
-    return [item for item in inputs.values() if any(
+    # 已保护的成员只作查证。当没有可调整的关系时直接生成报告。
+    candidates = [item for item in inputs.values() if any(
         (item['fresh'] or other['fresh'] or item['requested'] or other['requested']) and item['story'] != other['story']
         and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
         for other in by_kind[item['kind']])]
+    active = {item['kind'] for item in candidates if not item['protected'] and (item['fresh'] or item['requested'])
+              and any(not other['protected'] and item['story'] != other['story']
+                      and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
+                      for other in by_kind[item['kind']])}
+    return [item for item in candidates if item['kind'] in active]
 
 
 def _supported_parts(group, entries, redirects, originals):
@@ -263,6 +270,29 @@ def _separation(row, stories, basis):
     return 'review' if changed else None
 
 
+def preview(row, task, original, groups, result, context, positions, reviewed):
+    """在读取时的副本上执行相同规则，保留模型查证所需的关联成员。"""
+    if not row or row.stage != 'configure':
+        return []
+    trial = {**result, 'assignments': {}}
+    _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
+    related = defaultdict(set)
+    for group in groups:
+        if group.links:
+            for link in group.links:
+                related[link.left].add(link.right)
+                related[link.right].add(link.left)
+        else:
+            anchor = group.members[0]
+            for key in group.members[1:]:
+                related[key].add(anchor)
+                related[anchor].add(key)
+    return [dict(id=item['id'], story=item['story'], appearance=item['appearance'],
+                 reason='invalid_evidence' if item['reason'] == 'invalid' else item['reason'],
+                 related=sorted(related[item['id']] - {item['id']}))
+            for item in trial['report']['entries']]
+
+
 async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
@@ -270,6 +300,12 @@ async def deliver(db, task, original, groups, result, context):
     row, current = await members(db, task, lock=True, positions=positions, reviewed=reviewed)
     if not row or row.stage != 'configure':
         return
+    _apply(row, task, original, groups, result, context, positions, reviewed, current)
+    result['report']['preview'] = result.pop('preview')
+
+
+def _apply(row, task, original, groups, result, context, positions, reviewed, current):
+    """按本次读取的草稿投影整理结果，预演和正式写入走同一套规则。"""
     initial = positions.copy()
     targets = task.input_snapshot.get('manual_targets')
     snapshot = storyboard_undo.capture(row) if targets else None

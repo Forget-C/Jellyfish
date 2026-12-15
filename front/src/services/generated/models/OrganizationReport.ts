@@ -3,7 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { OrganizationEntry } from './OrganizationEntry';
+import type { OrganizationPreview } from './OrganizationPreview';
 export type OrganizationReport = {
+    preview?: Array<OrganizationPreview>;
     id: string;
     finished: string;
     scope: string;
