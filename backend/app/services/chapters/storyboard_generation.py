@@ -319,6 +319,8 @@ async def cross_scene_objects(db, project_id, chapter_id, draft_id):
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     from app.services.chapters.storyboard_organization import latest_report
     review = await storyboard_identity.overview(db, project_id, read_draft(row))
+    from app.services.chapters.storyboard_undo import preview
+    review.undo = preview(row, review.items)
     review.report = await latest_report(db, row, review.items)
     return review
 

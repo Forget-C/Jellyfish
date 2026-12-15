@@ -5,7 +5,9 @@
 import type { AssetSummary } from './AssetSummary';
 import type { CrossSceneItem } from './CrossSceneItem';
 import type { OrganizationReport } from './OrganizationReport';
+import type { OrganizationUndo } from './OrganizationUndo';
 export type CrossSceneOverview = {
+    undo?: (OrganizationUndo | null);
     report?: (OrganizationReport | null);
     revision: number;
     items: Array<CrossSceneItem>;

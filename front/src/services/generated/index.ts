@@ -494,6 +494,7 @@ export type { ObjectReferencePayload } from './models/ObjectReferencePayload';
 export type { OrganizationEntry } from './models/OrganizationEntry';
 export type { OrganizationReport } from './models/OrganizationReport';
 export type { OrganizationRequest } from './models/OrganizationRequest';
+export type { OrganizationUndo } from './models/OrganizationUndo';
 export type { OutputIdentity } from './models/OutputIdentity';
 export type { PaginatedData_Any_ } from './models/PaginatedData_Any_';
 export type { PaginatedData_CanvasSummary_ } from './models/PaginatedData_CanvasSummary_';
@@ -682,6 +683,7 @@ export type { TextSimplificationRequest } from './models/TextSimplificationReque
 export type { ToolUpdate } from './models/ToolUpdate';
 export type { TrialChatHistory } from './models/TrialChatHistory';
 export type { TurnUpdate } from './models/TurnUpdate';
+export type { UndoOrganization } from './models/UndoOrganization';
 export type { UploadedAssetImage } from './models/UploadedAssetImage';
 export type { ValidationError } from './models/ValidationError';
 export type { VideoCharacterUse } from './models/VideoCharacterUse';

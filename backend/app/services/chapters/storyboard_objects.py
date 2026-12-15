@@ -436,13 +436,15 @@ async def organized_items(db, tasks):
     parents = {task.input_snapshot.get('organization_task') for task in tasks} - {None}
     sources = {task.id for task in tasks}
     drafts = {task.input_snapshot.get('task_public_metadata', {}).get('draft_id') for task in tasks}
-    results = await db.scalars(select(Task.result).where(
+    excluded = {key: keys for state in await db.scalars(select(StoryboardDraft.organization_state).where(
+        StoryboardDraft.id.in_(drafts))) for key, keys in (state or {}).get('excluded', {}).items()}
+    results = await db.execute(select(Task.id, Task.result).where(
         Task.target_type == 'storyboard_organization', Task.target_id.in_(drafts), Task.status == 'succeeded',
         or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents),
             Task.input_snapshot['object_order'].as_string().is_not(None)))
         .order_by(Task.created_at, Task.input_snapshot['object_order'].as_string(), Task.id))
-    return {key: assignment for result in results for key, assignment in result.get('assignments', {}).items()
-            if assignment['task'] in sources}
+    return {key: assignment for operation, result in results for key, assignment in result.get('assignments', {}).items()
+            if assignment['task'] in sources and key not in excluded.get(operation, [])}
 
 
 async def object_options(db, project_id, draft, scene_id):
