@@ -46,6 +46,7 @@ function synchronizeUses(document: CanvasDocument, changes: ReferenceChange[], o
       const existing = bindings.find(binding => binding.id === use.binding_id)
       if (use.active && (!existing || existing.source.card_id !== prior.id || existing.source.port_id !== 'image' || existing.input_port !== port)) continue
       if (!use.active && existing) continue
+      if (!existing && 'excluded_subject_card_ids' in model && model.excluded_subject_card_ids?.includes(chosen.id)) continue
       const capability = capabilityFor(model)
       const replacement = (chosen.image_binding || chosen.scene_object_source) && (existing?.source.card_id === chosen.id || capability?.input_ports.includes(port))
       if ((chosen.image_binding || chosen.scene_object_source) && existing && !replacement) return { reason: '无法核实镜头模型对参考用途的支持，请先检查生产模型' }
@@ -143,6 +144,9 @@ export function chooseStoryboardOverride(document: CanvasDocument, shotId: strin
   const overrides = { ...shot.reference_overrides }
   const current = storyboardReferenceCard(document, overrides[objectId])
   const prior = current ?? inherited
+  // 交付的场次参考有独立出处，可能同时服务多镜。只有本镜独占的手选卡可以原位修改或移除。
+  const owned = current && !storyboard.origins[current.id] && current.id !== inherited.id &&
+    !storyboard.shots.some(row => row !== shot && row.reference_overrides?.[objectId] === current.id)
   let next = document, chosen = inherited
   if (image) {
     const shotCard = document.cards?.find(card => card.id === shot.card_id)
@@ -150,9 +154,9 @@ export function chooseStoryboardOverride(document: CanvasDocument, shotId: strin
     const label = `${(inherited.name || '对象').slice(0, 200)} · ${(shotName || '镜头').slice(0, 32)}`
     let name = label, sequence = 2
     while (document.cards?.some(card => card.type === inherited.type && 'name' in card && card.name === name)) name = `${label}（${sequence++}）`
-    const variant: NamedImageReferenceCard = current ?? { id: crypto.randomUUID(), type: inherited.type, type_version: 2,
+    const variant: NamedImageReferenceCard = owned ? current : { id: crypto.randomUUID(), type: inherited.type, type_version: 2,
       name, angle: inherited.angle, object_id: objectId }
-    if (!current) next = { ...next, cards: [...(next.cards ?? []), variant],
+    if (!owned) next = { ...next, cards: [...(next.cards ?? []), variant],
       groups: next.groups?.map(group => group.id === shot.group_id && group.kind !== 'stack'
         ? { ...group, card_ids: [...(group.card_ids ?? []), variant.id] } : group) }
     chosen = { ...variant, scene_object_source: null, image_binding: storyboardImageBinding(document, image) }
@@ -166,7 +170,7 @@ export function chooseStoryboardOverride(document: CanvasDocument, shotId: strin
   next = { ...next, storyboard: { ...storyboard,
     shots: storyboard.shots.map(row => row.shot_id === shotId ? { ...row, reference_overrides: overrides } : row) } }
   const synchronized = synchronizeUses(next, [{ shot, object, prior, chosen }], operations, capabilityFor)
-  if (!synchronized.document || image || !current) return synchronized
+  if (!synchronized.document || image || !owned) return synchronized
   // 用户另外采用了替代卡时让它留在画布，恢复继承只改这一镜的受管使用。
   const removed = operations.remove(synchronized.document, [current.id], new Set(), () => current.name || '镜头参考')
   return removed.document ? removed : synchronized

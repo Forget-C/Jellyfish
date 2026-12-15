@@ -25,7 +25,7 @@ try {
   const gaze = '甲组。老年的林渡站在镜前。'
   const reflection = '镜中却映出少年时期的自己。'
   const together = '两人同时抬手。'
-  const parts = [gaze + reflection + together, '乙组。少年回头。', '甲组。两人相视。路人。']
+  const parts = [gaze + reflection + together, '乙组。少年回头。少年举手。', '甲组。两人相视。路人。']
   const raw = parts.join('')
   const llm = api + '/api/v1/llm/model-settings'
   await send(llm, { default_text_model_id: (await send(llm)).default_text_model_id,
@@ -58,6 +58,7 @@ try {
   const young = await add('s0', '少年', '整理衣领', front, old.id)
   const offscreen = await add('s0', '', '在门外')
   const turned = await add('s1', '少年', '回头', side, old.id, young.appearance_id)
+  const prior = await add('s1', '老年', '站定', side, old.id, old.appearance_id)
   const a = await add('s2', '少年', '低头', front, old.id, young.appearance_id)
   const b = await add('s2', '老年', '抬头', side, old.id, old.appearance_id)
   const boundary = { position: '镜前', facing: '镜子', held_objects: '拐杖', motion: '站定', sound: '脚步停下' }
@@ -68,7 +69,8 @@ try {
       { id: 'mirror', excerpt: gaze + reflection, object_ids: [old.id, young.id], estimated_seconds: 10, occurrences },
       { id: 'hands', excerpt: together, object_ids: [young.id, old.id], estimated_seconds: 5 },
     ],
-    [parts[1]]: [{ id: 'turn', excerpt: parts[1], object_ids: [turned.id], estimated_seconds: 5 }],
+    [parts[1]]: [{ id: 'turn', excerpt: '乙组。少年回头。', object_ids: [turned.id], estimated_seconds: 5 },
+      { id: 'wave', excerpt: '少年举手。', object_ids: [prior.id], estimated_seconds: 5 }],
     [parts[2]]: [{ id: 'both', excerpt: parts[2], object_ids: [a.id, b.id], estimated_seconds: 5 }],
   }, group_production: [{ id: 'mirror', segments: occurrences.map(({ id, excerpt }, index) => ({
     id, excerpt, seconds: 5, ratio: '16:9', mode: 'subject_reference',
@@ -118,4 +120,102 @@ try {
   check('s0', 'hands', [young, old], [[young, old]])
   check('s1', 'turn', [turned], [[turned]])
   check('s2', 'both', [a, b], [[a, b]])
+  await progress.getByRole('button').filter({ hasText: '场景1' }).click()
+  const second = page.locator('details').filter({ hasText: '镜头 2 ·' })
+  await second.locator('summary').click()
+  await button('林渡 · 老年').click()
+  await page.getByRole('dialog', { name: '纠正镜头形象' }).getByText('少年', { exact: true }).click()
+  await button('保存形象修正').click()
+  await second.getByRole('button', { name: '林渡 · 少年' }).waitFor()
+  const canvasId = (await read()).canvas_id
+  await button('创建画布').click()
+  await page.waitForURL('**/canvases/' + canvasId)
+  const canvasUrl = studio + '/generation-canvases/' + canvasId + query
+  const canvas = () => send(canvasUrl)
+  const { document } = await canvas()
+  const { shots, objects } = document.storyboard
+  const card = (id, doc = document) => doc.cards.find(row => row.id === id)
+  const files = doc => doc.storyboard.shots.map(shot => shot.segments.map(segment => {
+    const model = card(segment.model_card_id, doc)
+    const bindings = model.input_bindings.filter(binding => binding.input_port === 'subject_image')
+    assert.deepEqual(bindings.map(binding => binding.id), shot.reference_uses
+      .filter(use => use.active && use.model_card_id === model.id).map(use => use.binding_id))
+    return bindings.map(binding => {
+      const ref = card(binding.source.card_id, doc)
+      const object = objects.find(obj => obj.object_id === (ref.name_binding?.object_id ?? ref.object_id))
+      assert.ok(segment.object_ids.includes(object.object_id))
+      assert.equal(shot.reference_overrides?.[object.object_id] ?? object.reference_card_id, ref.id)
+      assert.ok(doc.edges.some(edge => edge.target_card === model.id && edge.source_card === ref.id))
+      return ref.image_binding.file_id
+    })
+  }))
+  const expected = [[[side[1]], [front[1]]], [[front[1], side[1]]], [[side[1]]], [[side[1]]], [[front[1], side[1]]]]
+  assert.deepEqual(files(document), expected)
+  const { origins } = document.storyboard
+  assert.deepEqual(shots.map(shot => shot.segments.map(segment => origins[segment.model_card_id].sources[0].excerpt)),
+    [[gaze, reflection], [together], ['乙组。少年回头。'], ['少年举手。'], [parts[2]]])
+  const shared = shots[2].reference_overrides[young.id]
+  assert.equal(shots[3].reference_overrides[young.id], shared)
+  const target = objects.find(item => item.object_id === young.id)
+  const name = card(target.description_card_id).name
+  await button('对象参考').click()
+  const dialog = page.getByRole('dialog', { name: '对象参考', exact: true })
+  const choose = dialog.getByRole('region', { name: card(shots[2].card_id).name + '：' + name, exact: true })
+  const images = document.cards.filter(item => item.type === 'content.image' && item.file_id)
+  const image = images.findIndex(item => item.file_id === front[1]) + 1
+  await choose.getByRole('combobox', { name: '指定镜头参考图' }).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('图片内容卡 ' + image, { exact: true }).click()
+  await dialog.getByRole('button', { name: '完成' }).click()
+  const saved = async predicate => {
+    for (let attempt = 0; attempt < 90; attempt++) {
+      const state = await canvas()
+      if (predicate(state.document)) return state
+      await delay(100)
+    }
+    assert.fail('未保存指定镜头参考图')
+  }
+  const changed = await saved(doc => files(doc)[2][0][0] === front[1])
+  expected[2] = [[front[1]]]
+  assert.deepEqual(files(changed.document), expected)
+  assert.equal(changed.document.storyboard.shots[3].reference_overrides[young.id], shared)
+  assert.equal(card(shared, changed.document).image_binding.file_id, side[1])
+  await page.reload()
+  await button('对象参考').waitFor()
+  const reloaded = await canvas()
+  assert.deepEqual(files(reloaded.document), expected)
+  const revised = reloaded.document
+  const oldObject = objects.find(item => item.object_id === old.id)
+  const excluded = revised.storyboard.shots[4].reference_uses.find(item => item.object_id === old.id)
+  const model = card(excluded.model_card_id, revised)
+  const defaultRef = oldObject.reference_card_id
+  model.excluded_subject_card_ids = [defaultRef]
+  model.input_bindings = model.input_bindings.filter(binding => binding.id !== excluded.binding_id)
+  excluded.active = false
+  card(target.description_card_id, revised).name = '小渡'
+  await send(canvasUrl, { document: revised, expected_revision: reloaded.revision, request_id: crypto.randomUUID() }, 'PUT')
+  await page.reload()
+  await button('对象参考').click()
+  await dialog.getByRole('region', { name: '小渡默认参考', exact: true }).waitFor()
+  const oldRegion = dialog.getByRole('region', { name: card(oldObject.description_card_id).name + '默认参考', exact: true })
+  await oldRegion.getByRole('combobox', { name: '选择默认参考图' }).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('图片内容卡 ' + image, { exact: true }).click()
+  await dialog.getByRole('button', { name: '完成' }).click()
+  await saved(doc => card(defaultRef, doc).image_binding.file_id === front[1])
+  await page.reload()
+  await button('对象参考').waitFor()
+  const final = (await canvas()).document
+  assert.deepEqual(card(model.id, final).excluded_subject_card_ids, [defaultRef])
+  assert.deepEqual(files(final), [[[front[1]], [front[1]]], [[front[1], front[1]]],
+    [[front[1]]], [[side[1]]], [[front[1]]]])
+  await button('对象参考').click()
+  const restore = dialog.getByRole('region', { name: card(shots[3].card_id).name + '：小渡', exact: true })
+  await restore.getByRole('button', { name: '恢复继承' }).click()
+  await dialog.getByRole('button', { name: '完成' }).click()
+  const restored = await saved(doc => !doc.storyboard.shots[3].reference_overrides?.[young.id])
+  assert.equal(card(shared, restored.document).image_binding.file_id, side[1])
+  assert.deepEqual(restored.document.storyboard.origins[shared], origins[shared])
+  assert.equal(restored.document.storyboard.shots[2].reference_overrides[young.id],
+    changed.document.storyboard.shots[2].reference_overrides[young.id])
+  assert.deepEqual(files(restored.document)[3], [[front[1]]])
+  assert.deepEqual((await send(controls)).media_calls, [])
 } finally { await cleanup() }
