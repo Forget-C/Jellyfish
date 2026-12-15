@@ -568,10 +568,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   useLayoutEffect(() => {
     if (!progress && !submitting && target?.startsWith('resolve-')) resolveIssue(target)
   })
-  const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
-    if (!rows.length || !await confirmImpact([scene.id])) return
+  const adopt = async (scene: DraftScene, rows: CrossSceneItem[], batch = false) => {
+    if (!rows.length || !await confirmImpact([scene.id])) return false
     const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft, rows) }))
-    if (confirmed && rows.length === 1) addedCard.current = rows[0].candidate.id
+    if (confirmed && !batch) addedCard.current = rows[0].candidate.id
+    return !!confirmed
   }
   const submission =
     <div className="storyboard-submission">
@@ -688,7 +689,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {referencePanel}
     {object && <WorkspaceScrollPanel>
       <StoryboardObjectDetail readingPositions={readingPositions.current} key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
-        busy={busy} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject} onStaged={onUpdate}
+        busy={busy || !!object.previewOnly} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject} onStaged={onUpdate}
         onAutosaved={data => {
           const item = data.contexts?.[configured.id]?.objects?.find(row => row.id === object.item.id)
           if (item) setObject({ ...object, item })
@@ -868,7 +869,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 draft={draft} sceneId={scene.id} browsing={browsing} disabled={busy || supplement !== undefined}
                 onUpdate={onUpdate} setBusy={setBusy}
                 skip={progress ? undefined : () => void clearReferences(scene, 'skip')}
-                adopt={progress ? undefined : rows => void adopt(scene, rows)}
+                adopt={progress ? undefined : (rows, batch) => adopt(scene, rows, batch)}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)}
                 remove={progress ? undefined : item => void removeObject(scene, item.id, item.name)}
                 tools={(compactObjects, candidateTask) => <>

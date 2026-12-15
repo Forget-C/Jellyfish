@@ -24,7 +24,11 @@ type Props = {
   identities: { kind: string; label: string; value: string }[]
   storyIds: Record<string, string>
   choices: Record<string, string | null>
-  onChoices: (value: Props['choices'], edit?: boolean) => void
+  onChoices: (value: Props['choices']) => void
+  batch?: SceneBatch
+  setBatch: (batch?: SceneBatch) => void
+  disabled: boolean
+  confirm: (rows: CrossSceneItem[]) => Promise<boolean>
   onStoryIds: (value: Props['storyIds']) => void
   reloadAssets: () => Promise<AssetSummary[]>
 }
@@ -86,9 +90,87 @@ export function ObjectUpdateComparison({ previous, item }: { previous: Candidate
   </>} />
 }
 
-/** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
+export type SceneBatch = {
+  view: typeof defaultObjectFilters
+  top: number
+  scope: string[]
+  checked: string[]
+  previous?: typeof defaultObjectFilters
+}
+
+/** 两个本场入口只在本次批量模式内按提取批次和成员保存选择。 */
+export function sceneBatchControls({ uiText, section, batch, setBatch, view, setView, review, adopted = [],
+  objects, rows, pageSize, disabled, confirm }: Pick<Props, 'review' | 'adopted' | 'batch' | 'setBatch' | 'disabled' | 'confirm'> & {
+    uiText: ReturnType<typeof useUiText>
+    section: { current: HTMLElement | null }
+    view: typeof defaultObjectFilters
+    setView: (view: typeof defaultObjectFilters) => void
+    objects: Candidate[]
+    rows: { item: Candidate }[]
+    pageSize: number
+  }) {
+  const key = (row: CrossSceneItem) => row.task_id + ':' + row.candidate.id
+  const safe = review?.filter(row => !row.adopted && !row.read_only && row.candidate.name.trim() &&
+    !adopted.some(obj => obj.id === row.candidate.id) && (!batch || batch.scope.includes(key(row)))) ?? []
+  const selected = safe.filter(row => batch?.checked.includes(key(row)))
+  const select = (items: CrossSceneItem[], checked: boolean) => {
+    if (!batch) return
+    const ids = new Set(batch.checked)
+    items.forEach(row => checked ? ids.add(key(row)) : ids.delete(key(row)))
+    setBatch({ ...batch, checked: [...ids] })
+  }
+  const matches = new Set(rows.map(row => row.item.id))
+  const eligible = safe.filter(row => matches.has(row.candidate.id))
+  const hidden = selected.filter(row => !matches.has(row.candidate.id))
+  const marked = selected.length - hidden.length
+  const revealSelection = () => {
+    if (!batch) return
+    if (batch.previous) {
+      setView(batch.previous)
+      setBatch({ ...batch, previous: undefined })
+      return
+    }
+    const id = hidden[0].candidate.id
+    const position = objects.findIndex(item => item.id === id)
+    setBatch({ ...batch, previous: view })
+    setView({ ...defaultObjectFilters, page: Math.floor(position / pageSize) + 1 })
+    requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
+  }
+  const startBatch = () => setBatch({ view, top: section.current?.closest('.app-workspace-scroll')?.scrollTop ?? 0,
+    scope: safe.map(key), checked: eligible.map(key) })
+  const endBatch = () => {
+    if (!batch) return
+    setView(batch.view)
+    setBatch(undefined)
+    requestAnimationFrame(() => {
+      const panel = section.current?.closest('.app-workspace-scroll')
+      if (panel) panel.scrollTop = batch.top
+    })
+  }
+  const filtering = [view.kind, view.image, view.association].some(value => value !== 'all')
+  const controls = !batch ? <Button disabled={disabled || !safe.length} onClick={startBatch}>{uiText("批量确认")}</Button> : <>
+    <Checkbox disabled={disabled || !eligible.length} checked={!!marked && marked === eligible.length}
+      indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
+      {uiText(filtering ? "全选匹配项" : "全选")}
+    </Checkbox>
+    <span role="status">{uiText("已选 {{count}}", { count: selected.length })}</span>
+    {(!!hidden.length || batch.previous) && <Button type="link" onClick={revealSelection}>
+      {batch.previous ? uiText("返回原列表") : uiText("筛选外 {{count}}", { count: hidden.length })}
+    </Button>}
+    <Button aria-label={uiText("取消")} disabled={disabled} onClick={endBatch}>{uiText("取消")}</Button>
+    <Button type="primary" disabled={disabled || !selected.length}
+      onClick={async () => { if (await confirm(selected)) endBatch() }}>
+      {uiText("确认（{{count}}）", { count: selected.length })}
+    </Button>
+  </>
+  const checkbox = (candidate: CrossSceneItem) => batch && safe.includes(candidate) && <Checkbox aria-label={uiText("选择{{name}}", { name: candidate.candidate.name })}
+    disabled={disabled} checked={selected.includes(candidate)}
+    onChange={event => select([candidate], event.target.checked)} />
+  return { controls, checkbox, endBatch }
+}
+
 export function StoryboardObjectCards({ focusId, onCross, projectId, candidates, review, adopted, assets, identities, storyIds, choices, onChoices,
-  onStoryIds, browseKey, reloadAssets }: Props) {
+  onStoryIds, browseKey, reloadAssets, batch, setBatch, disabled, confirm }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
   const [view, setView] = useState(() => {
@@ -96,13 +178,12 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
     return index < 0 ? readFilters(browseKey) : { ...defaultObjectFilters, page: Math.floor(index / pageSize) + 1 }
   })
   useEffect(() => {
+    if (batch) return
     try { localStorage.setItem(browseKey, JSON.stringify(view)) } catch { /* 禁用存储不影响选择。 */ }
-  }, [view, browseKey])
+  }, [view, browseKey, batch])
   const pending = review?.filter(row => adopted?.some(obj => obj.id === row.candidate.id) ||
     (row.reason_code && !storyIds[row.candidate.id])) ?? []
-  const ready = review?.filter(row => !pending.includes(row)) ?? []
-  const defaultAsset = (row?: CrossSceneItem) => row?.reason_code === 'image_changed' ? null : row?.asset_id ?? null
-  const selectedCount = Object.keys(choices).length
+  const section = useRef<HTMLElement>(null)
   const [locating, locate] = useState('')
   useEffect(() => {
     if (locating) document.getElementById('review-' + locating)?.focus()
@@ -114,27 +195,12 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
     return { item, asset, image, association: id ? 'linked' : 'unlinked' }
   })
   const { rows, page, visible } = objectPage(view, items)
-  const matching = new Set(rows.map(row => row.item.id))
-  const eligible = ready.filter(row => matching.has(row.candidate.id))
-  const marked = eligible.filter(row => row.candidate.id in choices).length
-  return <section className="storyboard-object-cards" aria-label={uiText("本场对象")}>
+  const { controls, checkbox } = sceneBatchControls({
+    uiText, section, batch, setBatch, view, setView, review, adopted, objects: candidates, rows, pageSize, disabled, confirm,
+  })
+  return <section ref={section} className="storyboard-object-cards" aria-label={uiText("本场对象")}>
     {!!review?.length && <Space wrap>
-      <Checkbox checked={!!marked && marked === eligible.length} disabled={!eligible.length}
-        indeterminate={!!marked && marked < eligible.length} onChange={event => {
-          const next = { ...choices }
-          for (const row of eligible) {
-            const id = row.candidate.id
-            if (!event.target.checked) delete next[id]
-            else if (!(id in next)) next[id] = defaultAsset(row)
-          }
-          onChoices(Object.fromEntries(candidates.filter(item => item.id in next).map(item => [item.id, next[item.id]])))
-        }}>{uiText("全选可采用对象")}</Checkbox>
-      {selectedCount > marked && <span>{uiText("已选 {{count}} · 隐藏 {{hidden}}", {
-        count: selectedCount, hidden: selectedCount - marked,
-      })}</span>}
-      <span role="status">{uiText("可采用 {{ready}} · 已选 {{selected}} · 待核对 {{pending}}", {
-        ready: ready.length, selected: selectedCount, pending: pending.length,
-      })}</span>
+      {controls}
       {!!pending.length && <Button onClick={() => {
         const index = pending.findIndex(row => row.candidate.id === locating)
         const id = pending[(index + 1) % pending.length].candidate.id
@@ -144,7 +210,7 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
     </Space>}
     <ObjectFilters view={view} setView={setView} count={rows.length} showCount />
     {visible.map(({ item, asset, image }) => {
-      const selected = item.id in choices
+      const candidate = review?.find(row => row.candidate.id === item.id)
       const conflict = pending.find(row => row.candidate.id === item.id)
       const previous = adopted?.find(obj => obj.id === item.id)
       const resolveLabel = uiText(conflict?.reason_code === 'image_changed' ? "仅用文字" : conflict?.story_id ? "沿用分组" : "独立为新分组")
@@ -153,14 +219,10 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
           {asset?.main_image_file_id && <Image width={84} height={84} style={{ objectFit: 'contain' }}
             alt={uiText("{{name}}已选参考图", { name: item.name })} src={buildFileDownloadUrl(asset.main_image_file_id)} />}
           <div>
-            <Checkbox disabled={!!conflict} autoFocus={item.id === focusId} checked={selected} onChange={event => {
-              const next = { ...choices }
-              if (event.target.checked) {
-                const row = ready.find(row => row.candidate.id === item.id)
-                next[item.id] = defaultAsset(row)
-              } else delete next[item.id]
-              onChoices(next)
-            }}>{item.name}</Checkbox>
+            {candidate && checkbox(candidate)}
+            <strong>{item.name}</strong>
+            {candidate && !previous && !batch && <Button type="link" disabled={disabled || candidate.read_only || !item.name.trim()}
+              onClick={() => void confirm([candidate])}>{uiText("确认")}</Button>}
             <Tag>{uiText(objectKinds[item.kind])}</Tag>
             <p>{item.description || uiText("未填写描述")}</p>
             <small>{item.excerpt ? <>{uiText("原文依据")} · {item.excerpt}</> : uiText("未关联原文")}</small>
@@ -172,19 +234,19 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
           <Space wrap>
             <Button type="link" aria-label={uiText("在全场核对{{name}}", { name: item.name })}
               onClick={() => onCross(item.id)}>{uiText("在全场核对")}</Button>
-            <Button id={'review-' + item.id} aria-label={item.name + resolveLabel}
+            <Button disabled={disabled || !!batch} id={'review-' + item.id} aria-label={item.name + resolveLabel}
               onClick={() => onStoryIds({ ...storyIds, [item.id]: conflict.story_id || item.id })}>{resolveLabel}</Button>
           </Space>
         } />}
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
         <Space wrap>
           {!previous && identities.some(option => option.kind === item.kind) &&
-            <Select allowClear disabled={!selected && !conflict} aria-label={uiText("{{name}}的所属分组", { name: item.name })}
+            <Select allowClear disabled={disabled || !!batch} aria-label={uiText("{{name}}的所属分组", { name: item.name })}
               placeholder={uiText("沿用已确认的所属分组")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
               options={identities.filter(option => option.kind === item.kind)}
               onChange={value => onStoryIds({ ...storyIds, [item.id]: value ?? item.id })} />}
           <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={choices[item.id]}
-            disabled={!selected} onChoose={id => onChoices({ ...choices, [item.id]: id }, true)} reloadAssets={reloadAssets} />
+            disabled={disabled || !!batch || !!previous} onChoose={id => onChoices({ ...choices, [item.id]: id })} reloadAssets={reloadAssets} />
         </Space>
       </Card>
     })}

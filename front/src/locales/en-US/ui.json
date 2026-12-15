@@ -1,4 +1,8 @@
 {
+  "只确认所选对象，其余候选保留。依据发生变化时，本场及依赖它的后场需要重新生成。": "Only selected objects are confirmed. Other candidates are kept. Changes require regenerating this scene and dependent scenes.",
+  "改选已确认参考": "Change confirmed references",
+  "待确认对象": "Pending objects",
+  "批量确认": "Bulk confirm",
   "跳转至下一个待确认分组": "Go to the next pending group",
   "没有其他可确认的分组": "No other groups available to confirm",
   "待确认成员暂不可操作": "Pending members are currently unavailable",
