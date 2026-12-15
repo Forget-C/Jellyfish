@@ -1,3 +1,4 @@
+import { reliableExcerpt } from './objectSummary'
 import { EditOutlined, SwapOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { objectGroups } from './useCrossSceneNavigation'
@@ -413,6 +414,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {review.extracted_candidate.description !== description &&
         <p>{uiText("新描述")} · {review.extracted_candidate.description}</p>}
     </>}
+    {previous && <label>{uiText("形象描述")}<Input.TextArea readOnly value={profile} /></label>}
     {previous ? <UpdateFields current={previous} incoming={item} options={options} proposed={review?.extracted_appearance_id}
       editor={updateEditor ?? { value: localUpdate, change: setLocalUpdate }} busy={busy} /> : <>
     <div className="storyboard-appearance-row">
@@ -563,11 +565,9 @@ function SceneReading({ raw, span, excerpt, positions, objectKey }: {
   const chars = useMemo(() => Array.from(raw), [raw])
   const start = span?.start, end = span?.end
   const highlight = useMemo(() => {
-    if (start == null || end == null || !Number.isInteger(start) || !Number.isInteger(end)
-      || start < 0 || start >= end || end > chars.length || !excerpt?.trim()
-      || chars.slice(start, end).join('') !== excerpt) return
+    if (!reliableExcerpt(chars, span, excerpt)) return
     return { before: chars.slice(0, start).join(''), excerpt, after: chars.slice(end).join('') }
-  }, [chars, start, end, excerpt])
+  }, [chars, span, start, end, excerpt])
   const locate = () => {
     const node = region.current
     if (!node) return

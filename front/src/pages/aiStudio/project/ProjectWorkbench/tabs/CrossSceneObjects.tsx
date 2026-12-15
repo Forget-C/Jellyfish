@@ -1,3 +1,4 @@
+import { useObjectSummary } from './objectSummary'
 import { objectGroups, storyGroupKey, updateSource, useCrossSceneNavigation } from './useCrossSceneNavigation'
 import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardReferenceSummary'
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
@@ -89,6 +90,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     members: CrossSceneItem[]; options: AssetSummary[]; notice?: string
     mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
   }>()
+  const summary = useObjectSummary(draft)
   const readingPositions = useRef(new Map<string, number>())
   const editing = useRef<{ item: CrossSceneItem; input: string }[]>([])
   const [replaced, setReplaced] = useState(false)
@@ -1411,8 +1413,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       const readOnly = confirming || unavailableDraft || item.read_only
       const locked = readOnly || !!failedStage
       const referenceDisabled = readOnly || (!!failedStage && failedStage.referenceMember !== value)
-      const description = candidate.description || (candidate.excerpt
-        ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
+      const profile = shared.find(edit => edit.story_id === story(item) && edit.appearance_id === appearance(item))?.description
+        ?? draft.appearances?.[story(item)]?.[appearance(item)]?.description
+      const { description: textSummary, excerpt } = summary(item.scene_id, candidate, profile)
+      const description = textSummary || uiText("暂无描述")
       const heading = sceneHeading(item)
       return <article key={value} onFocusCapture={() => setMember(value)} id={'cross-object-' + value} tabIndex={-1} aria-label={name(item)}>
         <header>
@@ -1443,7 +1447,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           </button>
         </div>
         <div className="storyboard-member-info">
-          {candidate.span && candidate.excerpt && <Popover trigger="click" content={<MemberSource draft={draft} item={item} />}>
+          {excerpt && <Popover trigger="click" content={<MemberSource draft={draft} item={item} />}>
             <Button type="link">{uiText("查看原文")}</Button>
           </Popover>}
           {old && changed && <Tag color="warning">{uiText(!projectAsset ? "项目资源已删除" :
