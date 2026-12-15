@@ -71,7 +71,7 @@ try {
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
   await button('画布').click()
   await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
-  const progress = page.getByText('正在整理对象', { exact: true })
+  const progress = page.getByText('核对对象身份', { exact: true })
   await progress.waitFor({ timeout: 4000 })
   await button('查看保安详情').click()
   await page.getByRole('textbox', { name: '本场描述' }).fill('守在医院门口')
