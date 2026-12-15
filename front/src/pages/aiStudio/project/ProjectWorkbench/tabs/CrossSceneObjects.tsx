@@ -219,7 +219,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     allGroups, groups, outside, current, groupMembers, pending, pendingTotal, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     opened, setDetail, parents, selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,
-    mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
+    mobile, switching, setSwitching, switchButton, list, attachList, panel, rememberTop,
   } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, confirming, inUse, imageState, pendingUpdate, appearanceName })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
   const detail = single ?? groupMembers.find(row => opened && id(row) === id(opened))
@@ -985,7 +985,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         onChange={event => setAdoption(rows, event.target.checked)} />
     </Tooltip>
   }
-  const navigation = <nav ref={list} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
+  const navigation = <nav ref={attachList} tabIndex={-1} onScroll={event => rememberTop(':list', event.currentTarget.scrollTop)}
       className="storyboard-groups" aria-label={uiText("对象分组")}>
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
@@ -1143,6 +1143,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
         <span role="status">{progress}</span>
+        {confirming && <div className="storyboard-cross-stats">{selectionStats}</div>}
         {navigation}
         {!groups.length && <Empty description={uiText("没有匹配的对象")} />}
       </Modal>
