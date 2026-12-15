@@ -36,6 +36,7 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
     """Make one semantic review request and reject unresolvable shot identities."""
     instruction = (
         '审查固定分镜草案，不重写分镜，不批准应用。逐镜核对可执行性，并对比相邻镜头前态和后态。'
+        '逐镜核对剧情揭示边界。只允许呈现到当前镜头已揭示的事实，检查称呼、遮挡、隐藏物品、参考与提示词，提前揭示面貌、秘密或结局须报 conflict。'
         '核对 shooting_notes 中 continuity_fact 明示的连续性事实，last_shot_only 只指末镜衔接。普通拍摄参考不作硬性要求。'
         '实际矛盾标为 conflict，例如同时要求入场和静止，头手双脚必须同框却规定不可能容纳的景别，'
         '或没有剧情动作却换持物手、换位。只有依据不足而无法判断时标 insufficient_basis。'

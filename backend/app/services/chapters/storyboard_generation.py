@@ -644,10 +644,20 @@ async def _generation_model(db):
     return freeze_model_execution(model, provider, config)
 
 
+async def _planning_clues(db, project_id, draft):
+    """仅复用当前草稿同版已成功的补分析，不为规划额外调用模型。"""
+    if inputs := storyboard_objects.clue_input(draft):
+        key = sha256(inputs.model_dump_json().encode()).hexdigest()
+        current = await storyboard_objects.current_clue_task(db, project_id, draft, key)
+        if current and current.status == 'succeeded':
+            return (await db.get(Task, current.id)).result['clues']
+    return []
+
+
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
                        continuity: SceneContinuity | None = None, *, revision: dict | None = None,
-                       authorization: dict | None = None, model_basis: ModelExecutionBasis | None = None) -> Task:
-    """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
+                       authorization: dict | None = None, model_basis: ModelExecutionBasis | None = None, clues=None) -> Task:
+    """以当前场次为出镜范围，相关前场仅作连续性依据。"""
     model_basis = model_basis or await _generation_model(db)
     context = draft.contexts.get(scene.id, SceneContext())
     explanations = scene_explanations(draft, scene)
@@ -660,6 +670,11 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     if authorization:
         args['shooting_notes'] = authorization['shooting_notes']
         args['source_explanations'] = authorization['source_explanations']
+        args.update(authorization['planning'])
+    else:
+        if clues is None:
+            clues = await _planning_clues(db, canvas.project_id, draft)
+        args.update(storyboard_context.scene_planning(draft, scene, context, clues))
     if revision and revision.get('chapter_reordered'):
         args['allow_shot_reorder'] = True
     if continuity:
@@ -814,6 +829,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
         if body.request_id:
             retry_revision = {**(retry_revision or {}), 'chapter_request': body.model_dump(mode='json')}
+        clues = [] if body.retry_task_id else await _planning_clues(db, project_id, draft)
         for scene in ready:
             basis = link
             if scene.predecessor_id and not basis:
@@ -841,12 +857,13 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                     used = state.get('used_seconds', 0)
                     task.storyboard_interaction.update(budget_usage=usage, used_seconds=used, previous_task_seconds=used)
             else:
-                task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision, model_basis=model_basis)
+                task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision,
+                                          model_basis=model_basis, clues=clues)
             storyboard_corrections.carry(row, task, task.input_snapshot)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
         previous = row.waiting_by_scene
-        row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene, model_basis)
+        row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene, model_basis, clues)
                                       for scene in draft.scenes if scene.id in waiting}
         row.record_action()
         row.task_ids = tasks
@@ -881,12 +898,13 @@ def _ending(scene, prior):
     return text if fact and 0 < len(text) <= 2000 and text in final['excerpt'] and source.count(text) == 1 else None
 
 
-def _authorization(draft, scene, model_basis):
+def _authorization(draft, scene, model_basis, clues):
     """固定实际解释快照，启动时只允许不改变有效输入的出处或范围修订。"""
     context = draft.contexts.get(scene.id, SceneContext())
     return {'basis': _dependent_basis(draft, scene), 'model_execution_basis': model_basis.model_dump(mode='json'),
             'shooting_notes': storyboard_context.execution_notes(draft, scene, context),
-            'source_explanations': scene_explanations(draft, scene)}
+            'source_explanations': scene_explanations(draft, scene),
+            'planning': storyboard_context.scene_planning(draft, scene, context, clues)}
 
 
 async def start_waiting(db, project_id, row, *, confirmed_scene=None, confirmed_text=None):
