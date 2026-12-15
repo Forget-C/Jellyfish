@@ -1,5 +1,6 @@
 """核对分镜语义并组装共同画布；不分配运行或写文档。"""
 
+import re
 from functools import lru_cache
 from uuid import NAMESPACE_URL, uuid5
 
@@ -17,8 +18,32 @@ from app.services.generation_canvas.prompt_basis import capture_basis, productio
 STORYBOARD_KIND = 'directing_storyboard'
 
 
-def _validate_field(note: StoryboardField, text: str, shot_span: tuple[int, int], *, complete: bool) -> None:
+def _action_wording(text: str) -> str:
+    """只交换处置句中的动词与宾语，保留人物、方向和所有修饰语。"""
+    text = text.strip().rstrip('。')
+    match = re.fullmatch(r'([^把将，。！？、；\s]+)[把将](\w+)(收回|伸出|举起|放下|拿起|推开|拉开|转向|移开|抓住)', text)
+    if not match:
+        return text
+    subject, target, action = match.groups()
+    return subject + action + target
+
+
+def _creative_design(note: StoryboardField, args: dict) -> bool:
+    """仅在无额外约束时重分类独立的拍摄术语，拒绝混合剧情或动作。"""
+    if note.purpose != 'design' or args.get('source_explanations') or args.get('continuity'):
+        return False
+    if any(item.get('choice') != 'delegate' for item in args.get('shooting_notes') or []):
+        return False
+    if re.search(r'固定|机位|运镜|镜头|跟拍|推镜|拉镜|摇镜|移镜|俯拍|仰拍|角度|灯光|构图|静止|锁定|禁止|不得|不许', args['script_text']):
+        return False
+    return bool(re.fullmatch(r'(?:(?:低角度|高角度|平视|俯视|仰视)?(?:跟拍|跟镜|推镜|拉镜|摇镜|移镜|固定机位)'
+                             r'|(?:柔光|侧光|逆光|顶光|三分法构图|居中构图|对称构图))[。.]?', note.text))
+
+
+def _validate_field(note: StoryboardField, args: dict, shot_span: tuple[int, int]) -> None:
     """两模式均要求原文事实可核实，只有完整模式允许标记创作提议。"""
+    text = args['script_text']
+    complete = args['mode'] == 'complete'
     if note.excerpt:
         local = text[slice(*shot_span)]
         try:
@@ -32,8 +57,14 @@ def _validate_field(note: StoryboardField, text: str, shot_span: tuple[int, int]
             try:
                 start, end = source_span(note.excerpt, note.text)
             except ValueError as error:
-                raise ValueError('原文事实必须逐字来自已核对原文') from error
-            note.text = note.excerpt[start:end]
+                if complete and _creative_design(note, args):
+                    note.state = 'proposal'
+                    return
+                if _action_wording(note.text) != _action_wording(note.excerpt):
+                    raise ValueError('原文事实必须逐字来自已核对原文') from error
+                note.text = note.excerpt
+            else:
+                note.text = note.excerpt[start:end]
     if note.state == 'proposal':
         if not complete or not note.text.strip():
             raise ValueError('创作提议必须包含内容，且只允许在完整分镜模式使用')
@@ -86,7 +117,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
         if span is None and field.excerpt:
             return
         try:
-            _validate_field(field, source, span, complete=complete)
+            _validate_field(field, args, span)
         except ValueError as error:
             report(path, error)
 
