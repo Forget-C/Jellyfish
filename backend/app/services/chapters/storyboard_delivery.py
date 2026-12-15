@@ -23,6 +23,7 @@ from app.schemas.generation_canvas import (
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft, progress
 from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
+from app.services.generation_canvas.graph_edit import remove_card
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import record_production_basis
 
@@ -44,6 +45,28 @@ class DeliveryRequest(Contract):
     canvas_id: str | None = None
     discard_edits_version: int | None = None
     discard_candidate_edits: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
+def _retain_confirmed(document, objects):
+    """章节分镜允许模型补漏，但补漏不等于创作者确认，也不形成画布引用。"""
+    index = document.storyboard
+    removed = {key for item in index.objects if item.object_id not in objects
+               for key in (item.description_card_id, item.reference_card_id)}
+    if not removed:
+        return
+    index.objects = [item for item in index.objects if item.object_id in objects]
+    for key in removed:
+        remove_card(document, key)
+        index.origins.pop(key, None)
+        document.display_titles.pop(f'card:{key}', None)
+    for card in document.cards:
+        if bindings := getattr(card, 'input_bindings', None):
+            card.input_bindings = [binding for binding in bindings if binding.source.card_id not in removed]
+    for shot in index.shots:
+        for part in [shot, *shot.segments]:
+            part.object_ids = [key for key in part.object_ids if key in objects]
+        shot.reference_uses = [use for use in shot.reference_uses if use.object_id in objects]
+        shot.reference_overrides = {key: value for key, value in shot.reference_overrides.items() if key in objects}
 
 
 def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
@@ -75,6 +98,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDoc
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
     objects = {obj['id']: obj for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
+    _retain_confirmed(document, objects)
     descriptions = snapshot.get('chapter_descriptions', {})
     for card in document.cards:
         if card.type in ('content.character', 'content.place', 'content.prop') and (obj := objects.get(card.object_id)):
