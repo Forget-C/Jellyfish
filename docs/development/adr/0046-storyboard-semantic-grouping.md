@@ -5,6 +5,8 @@ status: accepted
 
 # 智能整理按剧情证据判断故事身份
 
+> 后续决策（已确认，待实施）见 [ADR 0050](0050-storyboard-chapter-understanding.md) 和 [ADR 0051](0051-storyboard-organization-preview.md)。全章线索按方案复用。新证据能唯一确定关系时，允许在授权范围内纠正多个自动候选身份。
+
 本决策已确认，待实施。它细化 [ADR 0043](0043-storyboard-object-confirmation.md) 的跨场身份判断，沿用 [ADR 0044](0044-storyboard-object-appearances.md) 对形象的区分。
 
 连续动作中的同一人物在不同场次可能没有相同的描述。以连续四字相同作为送入模型或接受分组的必要条件，会漏掉这些关系。反过来，直接合并同名对象又会把不同地点的保安误作一人。

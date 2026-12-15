@@ -89,6 +89,11 @@
 - [智能整理按剧情证据判断故事身份（已确认，待实施）](adr/0046-storyboard-semantic-grouping.md)
 - [拍摄解释按来源决定何时生效（已确认，待实施）](adr/0047-storyboard-shooting-note-sources.md)
 - [重新整理已有对象时分别保护确认与归属决定（已确认，待实施）](adr/0048-storyboard-regrouping.md)
+- [章节分镜由 Worker 编排任务，Agent 在预算内检查与修正（已确认，待实施）](adr/0049-storyboard-agent-execution.md)
+- [全章理解随分镜流程草稿复用，按当前剧情限制呈现（已确认，待实施）](adr/0050-storyboard-chapter-understanding.md)
+- [智能整理按预演效果修正，按人工决定的实际范围保护（已确认，待实施）](adr/0051-storyboard-organization-preview.md)
+- [保留分镜草案局部修复，补漏确认与续修分别授权（已确认，待实施）](adr/0052-storyboard-draft-repair.md)
+- [章节分镜升级时一次性清理不兼容的开发期数据（已确认，待实施）](adr/0053-storyboard-development-data-retirement.md)
 
 ## 开发与维护指南
 
