@@ -220,7 +220,7 @@ async def test_storyboard_first_delivery(monkeypatch):
             query = {'project_id': project}
             listing = f'chapters/{chapter}/canvases'
             total = 0
-            for index in range(5):
+            for index in range(6):
                 path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
                 edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
                         'scenes': [{'id': 'rain', 'title': '下雨', 'span': {'start': 4, 'end': 7}}]}
@@ -279,7 +279,7 @@ async def test_storyboard_first_delivery(monkeypatch):
                     total += 1
                     assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                     continue
-                if index in (1, 2):
+                if index in (1, 2, 5):
                     accepted = {**payload, 'defer': True, 'canvas_id': state['canvas_id']}
                     change = {'revision': revision, 'scene_id': 'rain', 'note': '迟到修改'}
                     if index == 2:
@@ -297,6 +297,46 @@ async def test_storyboard_first_delivery(monkeypatch):
                         await asyncio.sleep(.05)
                     item = review['items'][0]
                     key = item['candidate']['id']
+
+                    if index == 5:
+                        old, new = [{'X-Storyboard-Window': str(uuid4())} for _ in range(2)]
+
+                        async def editor(window, action, epoch=None):
+                            response = await client.post(path + '/editor', params=query, headers=window,
+                                                         json={'action': action, 'epoch': epoch})
+                            return response.raise_for_status().json()['data']
+
+                        access = await editor(old, 'open')
+                        discard = {'revision': revision, 'scene_id': 'rain', 'scope': 'object', 'object_action': 'discard',
+                                   'object_task': item['task_id'], 'object_id': key, 'choices': {key: None}}
+                        deleted = await client.put(path + '/context', params=query, headers=old, json=discard)
+                        accepted['revision'] = deleted.raise_for_status().json()['data']['revision']
+                        undo = {**discard, 'revision': accepted['revision'], 'object_action': 'undo_discard'}
+                        assert (await editor(new, 'take', access['epoch']))['editable']
+                        stale, restore, commit = await asyncio.gather(
+                            client.post(target, params=query, headers=old, json=accepted),
+                            client.put(path + '/context', params=query, headers=old, json=undo),
+                            client.post(target, params=query, headers=new, json=accepted))
+                        assert stale.status_code == restore.status_code == 409
+                        commit.raise_for_status()
+                        assert not (await editor(new, 'check'))['editable']
+                        check = path + '/delivery-check'
+                        late = await client.post(check, params=query, headers=old, json=accepted)
+                        assert late.status_code == 409
+                        pending = (await client.get(path, params=query)).raise_for_status().json()['data']
+                        assert pending['delivering'] and not pending['verifying_delivery']
+                        (await client.post(check, params=query, headers=new, json=accepted)).raise_for_status()
+                        await worker.tick()
+                        for window in (old, new):
+                            assert not (await editor(window, 'open'))['editable']
+                            assert (await client.put(path + '/context', params=query, headers=window, json=undo)).status_code == 409
+                            replay = await client.post(target, params=query, headers=window, json=accepted)
+                            assert replay.raise_for_status().json()['data']['canvas_id'] == state['canvas_id']
+                        latest = (await client.get(path, params=query)).raise_for_status().json()['data']
+                        assert latest['delivered'] and not latest['contexts']
+                        total += 1
+                        assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
+                        continue
 
                     async def stage(version, description):
                         return await client.put(path + '/candidate-edits', params=query, json={
@@ -1646,6 +1686,20 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 replay = await asyncio.gather(*(client.post(path + '/generate', params=query, json=body) for _ in range(2)))
                 for response in replay:
                     assert response.raise_for_status().json()['data']['runs'] == state['runs']
+                if action == 'started':
+                    # 旧授权核对不能在首次交付前后改写已生效的后场。
+                    payload = {'revision': state['revision'], 'task_ids': [run['task_id'] for run in state['runs']]}
+                    stale, commit = await asyncio.gather(
+                        client.put(path + '/context', params=query, json=change),
+                        client.post(path + '/deliver', params=query, json=payload))
+                    assert stale.status_code == 409
+                    receipt = commit.raise_for_status().json()['data']
+                    assert receipt['canvas_id'] == state['canvas_id']
+                    assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
+                    latest = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    assert latest['delivered_tasks'] == {run['scene_id']: run['task_id'] for run in state['runs']}
+                    doc = (await client.get('generation-canvases/' + receipt['canvas_id'], params=query)).json()['data']['document']
+                    assert '红衣' not in json.dumps(doc, ensure_ascii=False)
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)

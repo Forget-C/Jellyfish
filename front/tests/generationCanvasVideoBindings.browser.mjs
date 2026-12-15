@@ -110,7 +110,7 @@ try {
   await page.locator('[data-card-id="switch-model"]').press('Enter')
   const modeConfirmation = page.getByRole('dialog', { name: '切换视频模式', exact: true })
   const switchPrecheck = page.getByRole('button', { name: '预检运行', exact: true })
-  const dramaCapability = '**/models/video-switch-drama/capability'
+  const dramaCapability = /\/models\/video-switch-drama\/capability(?:\?|$)/
   let releaseCapability
   const waitForCapability = new Promise(resolve => { releaseCapability = resolve })
   await page.route(dramaCapability, async route => {
