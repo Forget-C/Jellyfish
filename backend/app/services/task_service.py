@@ -28,6 +28,8 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
+WAITING_CLUES = 'waiting_chapter_clues'
+WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES)
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
@@ -83,12 +85,15 @@ class TaskService:
             presentation = default_task_presentation(kind)
             if presentation is not None:
                 frozen_snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
+        stage = WAITING_EXTRACTIONS if snapshot.get('await_extractions') else 'queued'
+        if snapshot.get('await_clues'):
+            stage = WAITING_CLUES
         row = Task(
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
             provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
             public_text_field=public_text_field,
-            status=TaskStatus.queued, stage=WAITING_EXTRACTIONS if snapshot.get('await_extractions') else 'queued', progress=0,
+            status=TaskStatus.queued, stage=stage, progress=0,
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
@@ -129,6 +134,9 @@ class TaskService:
                 raise HTTPException(409, detail="task_target_busy")
         snapshot = {key: value for key, value in source.input_snapshot.items() if key != "agent_request_id"}
         snapshot["retry_request_id"] = request_id
+        if snapshot.get('await_clues'):
+            status = await self.db.scalar(select(Task.status).where(Task.id == snapshot['clue_task']).with_for_update())
+            snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
         if source.target_type == 'storyboard_organization':
             snapshot.pop('await_extractions', None)
             snapshot.setdefault('organization_root', source.id)
@@ -152,7 +160,7 @@ class TaskService:
         now = utcnow()
         result = await self.db.execute(
             update(Task).where(
-                Task.id == task_id, Task.status == TaskStatus.queued, Task.stage != WAITING_EXTRACTIONS,
+                Task.id == task_id, Task.status == TaskStatus.queued, Task.stage.not_in(WAITING_TASK_STAGES),
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
             ).values(status=TaskStatus.running, stage="submitting", worker_instance_id=worker_id,
@@ -167,7 +175,7 @@ class TaskService:
     async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
         """有容量时才从相应任务类型领取一条，行锁在短事务提交后释放。"""
         row = await self.db.scalar(select(Task).where(
-            Task.status == TaskStatus.queued, Task.kind.in_(kinds), Task.stage != WAITING_EXTRACTIONS,
+            Task.status == TaskStatus.queued, Task.kind.in_(kinds), Task.stage.not_in(WAITING_TASK_STAGES),
             Task.cancel_requested_at.is_(None),
             or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()),
         ).order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
@@ -633,7 +641,15 @@ class TaskService:
         """Publish task status and domain updates in the transaction that changes the task."""
         if delta is None:
             self._publish_status(row)
-        if row.target_type == 'storyboard_objects' and row.status in TERMINAL_TASK_STATUSES:
+        if row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
+            # 分析失败也释放逐场提取，保留各自冻结的本场原文。
+            waiting = await self.db.scalars(select(Task).where(
+                Task.project_id == row.project_id, Task.status == TaskStatus.queued, Task.stage == WAITING_CLUES,
+                Task.input_snapshot['clue_task'].as_string() == row.id).with_for_update())
+            for child in waiting:
+                child.stage = 'queued'
+                self._publish_status(child)
+        elif row.target_type == 'storyboard_objects' and row.status in TERMINAL_TASK_STATUSES:
             if parent_id := row.input_snapshot.get('organization_task'):
                 parent = await self._lock(parent_id)
                 if parent and parent.stage == WAITING_EXTRACTIONS:

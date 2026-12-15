@@ -9,7 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased, load_only
 
 from app.core.contracts.directing.common import Contract
-from app.core.contracts.directing.scene_objects import OrganizationInput, SceneObjectCandidate, SceneObjectExtractionInput
+from app.core.contracts.directing.scene_objects import ChapterClueInput, OrganizationInput, SceneObjectCandidate, SceneObjectExtractionInput
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.task import Task
@@ -17,7 +17,7 @@ from app.services.chapters import storyboard_candidates
 from app.services.chapters.explanations import explanation_digest, scene_explanations
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
-from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
+from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
 from app.services.task_service import WAITING_EXTRACTIONS
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 
@@ -76,7 +76,27 @@ def scene_key(draft, scene):
     return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
 
 
-async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None, organization_task=None):
+async def chapter_clue_task(db, project_id, draft):
+    """按实际分析内容复用结果。锁定任务直至本批依赖写入，避免错过终态唤醒。"""
+    if len(draft.scenes) < 2:
+        return {}
+    inputs = ChapterClueInput(
+        chapter_scenes=[{'scene_id': item.id, 'start': item.span.start,
+                         'text': draft.raw_text[item.span.start:item.span.end]} for item in draft.scenes],
+        source_notes=[{'category': item.category, 'text': draft.raw_text[item.span.start:item.span.end]}
+                      for item in draft.source_notes],
+        source_explanations=draft.current_explanations)
+    key = sha256(inputs.model_dump_json().encode()).hexdigest()
+    receipt = await submit_one_shot_task(
+        db, operation=CHAPTER_CLUES, request_id=key, inputs=inputs, target_type='storyboard_clues',
+        target_id=draft.id, project_id=project_id, reject_active=False, title='分析章节线索',
+        metadata={'draft_id': draft.id})
+    status = await db.scalar(select(Task.status).where(Task.id == receipt.task_id).with_for_update())
+    return {'clue_task': receipt.task_id, 'await_clues': status in ('queued', 'running')}
+
+
+async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None,
+                          organization_task=None, clues=None):
     """沿用对象提取 Worker，结果仅作为候选提供。"""
     scene = resolve_scene(draft, scene_id)
     key = scene_key(draft, scene)
@@ -134,10 +154,12 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     if payload is None:
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None)
         organization_task = organization.task_id if organization else None
+    if clues is None:
+        clues = await chapter_clue_task(db, project_id, draft)
     return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
-        snapshot_metadata={'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
+        snapshot_metadata={**clues, 'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
                            'prior_candidate_edits': carried, 'prior_object_names': prior, 'prior_members': origins,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
@@ -187,6 +209,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json', exclude_defaults=True)
     organization = None
+    clues = None
     for scene_id, previous in body.targets.items():
         scene = resolve_scene(draft, scene_id)
         if not scene.selected:
@@ -200,9 +223,10 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
                 continue
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
-        if not organization:
+        if clues is None:
+            clues = await chapter_clue_task(db, project_id, draft)
             organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload)
-        await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload,
+        await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,
                               organization_task=organization.task_id if organization else None)
 
 

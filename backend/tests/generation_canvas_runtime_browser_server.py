@@ -115,6 +115,19 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if 'chapter_scenes' in args:
+            control.setdefault('clue_calls', []).append(args)
+            clues = []
+            if args['chapter_scenes'][0]['text'] == '台边摆着一把旧椅子。':
+                clues = [{'summary': '后场举椅，需要保留旧椅子', 'evidence': [
+                    {'scene_id': 'a', 'excerpt': '旧椅子'}, {'scene_id': 'b', 'excerpt': '举起旧椅子'}]}]
+            return SimpleNamespace(content=json.dumps({'clues': clues}))
+        if 'existing_assets' in args and args.get('script_text') in ('台边摆着一把旧椅子。', '他举起旧椅子。', '窗外天亮。'):
+            control.setdefault('clue_inputs', []).append(args)
+            objects = []
+            if args.get('chapter_clues'):
+                objects.append({'kind': 'prop', 'name': '旧椅子', 'excerpt': '旧椅子', 'description': '木椅'})
+            return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
             deadline = monotonic() + 45

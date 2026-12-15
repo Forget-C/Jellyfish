@@ -71,7 +71,6 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const browseKey = 'storyboard-cross:' + JSON.stringify([projectId, chapterId, draft.id])
   const [saved] = useState(() => focusId ? {} as Browse : readBrowse(browseKey))
   const [openedId, setOpenedId] = useState(saved.expandedDetail ? saved.member : undefined)
-  const detail = items.find(row => id(row) === openedId)
   const setDetail = (row?: CrossSceneItem) => setOpenedId(row && id(row))
   const [selectedOnly, setSelectedOnly] = useState(false)
   const [placement, setPlacement] = useState<{ source: string; moved: string; filter: string }>()
@@ -92,7 +91,14 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const list = useRef<HTMLElement | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   const anchor = useRef(saved)
+  // 草稿先于对象总览到达，直到两者修订一致才消费整理完成事件。
+  const priorOrganizations = useRef(draft.organization_tasks)
+  const organized = Object.entries(priorOrganizations.current ?? {}).some(([key, status]) =>
+    status === 'running' && !draft.organization_tasks?.[key])
+  const follow = organized && anchor.current.detail ? anchor.current.member : undefined
+  const detail = items.find(row => id(row) === (openedId ?? follow))
   const restored = useRef(false)
+  const [lostMember, setLostMember] = useState(false)
   const listTop = useRef(0)
   // 窄屏弹窗的导航节点在打开后才挂载，按实际节点恢复批量中的临时位置。
   const attachList = useCallback((node: HTMLElement | null) => {
@@ -166,7 +172,12 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
       ranks.set(group.key, index)
       group.members.forEach(row => ranks.set(id(row), index))
     })
-    if (growing.length) setExpanded(open => [...new Set([...open, ...growing])])
+    priorOrganizations.current = draft.organization_tasks
+    if (follow && !openedId && detail) {
+      setOpenedId(follow)
+      setMember(follow)
+    }
+    if (growing.length && !organized) setExpanded(open => [...new Set([...open, ...growing])])
     order.current = { filter, ranks, active: current && id(current.members[0]) }
   })
   const groupMembers = current?.members ?? []
@@ -214,6 +225,8 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     const target = groupMembers[memberIndex]
     const key = target && id(target)
     const first = !restored.current
+    if ((first || organized) && missing && (anchor.current.detail || focusId)) setLostMember(true)
+    else if (!first && key !== anchor.current.member) setLostMember(false)
     const showingDetail = !!target && (groupMembers.length === 1 || detail === target)
     if (first && !focusId) {
       try {
@@ -264,6 +277,11 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const placeAfter = (original: CrossSceneItem | undefined, moved: CrossSceneItem) =>
     setPlacement(original ? { source: id(original), moved: id(moved), filter } : undefined)
   return {
+    lostMember, returnToList: () => {
+      setLostMember(false)
+      if (mobile) setSwitching(true)
+      else list.current?.focus({ preventScroll: true })
+    },
     opened: detail, setDetail, parents: parents.current, allGroups, groups, outside, current, groupMembers, pending, pendingTotal: pendingGroups.length, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,

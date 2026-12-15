@@ -223,7 +223,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const {
     allGroups, groups, outside, current, groupMembers, pending, pendingTotal, matches, filtering,
     kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
-    opened, setDetail, parents, selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,
+    lostMember, returnToList, opened, setDetail, parents, selectedOnly, inspectSelection, returnToObjects, rememberBrowse, restoreBrowse, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, attachList, panel, rememberTop,
   } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, confirming, inUse, imageState, pendingUpdate, appearanceName })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
@@ -951,6 +951,13 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       {selectedOnly ? uiText("返回全部对象") : uiText("筛选外 {{count}}", { count: hidden.length })}
     </Button>}
   </>
+  const groupCount = filtering ? allGroups.filter(group => group.members.some(item => matches.has(item))).length : allGroups.length
+  const totals = <div role="status" aria-label={uiText("对象与分组")} className="storyboard-cross-totals">
+    {review && uiText(filtering ? "匹配 · 对象 {{objects}} · 分组 {{groups}}" : "对象 {{objects}} · 分组 {{groups}}", {
+      objects: filtering ? matches.size + '/' + items.length : items.length,
+      groups: filtering ? groupCount + '/' + allGroups.length : allGroups.length,
+    })}
+  </div>
   const pendingStats = <>
     <span className="storyboard-cross-count" data-pending={pending.length > 0}>
       {uiText("待确认 {{count}} 组", { count: filtering ? pending.length + '/' + pendingTotal : pendingTotal })}
@@ -1191,6 +1198,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
+        {totals}
         <span role="status">{progress}</span>
         {confirming && <div className="storyboard-cross-stats">{selectionStats}</div>}
         {navigation}
@@ -1199,6 +1207,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </div>}
     {gallery}
     {actions && createPortal(<>
+      {lostMember && <Space size="small">
+        <small role="status">{uiText("对象已不存在")}</small>
+        <Button type="link" onClick={returnToList}>{uiText("返回对象列表")}</Button>
+      </Space>}
       {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
       {adoptedChanges || confirming ? <>
           {!adoptedChanges && <Button aria-label={uiText("取消")} disabled={saving} onClick={exitConfirmation}>{uiText("取消")}</Button>}
@@ -1323,6 +1335,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       {mobile ? <div className="storyboard-cross-stats">{switcher}{pendingStats}</div>
         : <aside className="storyboard-cross-sidebar">
           {filters}
+          {totals}
           {navigation}
           <div className="storyboard-cross-stats">
             {confirming ? selectionStats : pendingStats}
@@ -1374,7 +1387,8 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           })
         },
       } : previous(detail) ? undefined : text.editor(detail)}
-      busy={confirming || saving || blocked || awaitingTakeover || review?.revision !== draft.revision} setBusy={setSaving} onDirty={setDetailDirty} retain={browsing ? retain : undefined}
+      refreshing={review?.revision !== draft.revision}
+      busy={confirming || saving || blocked || awaitingTakeover} setBusy={setSaving} onDirty={setDetailDirty} retain={browsing ? retain : undefined}
       locateConflict={row => leave(() => closeDetail(row.id))} back={() => closeDetail()}
       onSaved={data => {
         onUpdate(data)

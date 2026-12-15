@@ -14,6 +14,7 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.core.contracts.asset_analysis import (
     CharacterPortraitAnalysisResult, CostumeInfoAnalysisResult, PropInfoAnalysisResult, SceneInfoAnalysisResult,
 )
+from app.core.contracts.directing.scene_objects import ChapterClueInput, ChapterClues
 from app.core.contracts.directing.scene_objects import OrganizationInput, OrganizationResult, SceneObjectExtraction, SceneObjectExtractionInput
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
@@ -182,6 +183,12 @@ def _check_chapter_shooting(llm: BaseChatModel, inputs: ShootingCheckInput) -> S
 CHAPTER_DIVISION = OneShotAgent("directing_divide", 1, DivisionTaskInput, DivisionResult, _divide_chapter)
 CHAPTER_SHOOTING_CHECK = OneShotAgent("directing_shooting_check", 1, ShootingCheckInput, ShootingCheckReport, _check_chapter_shooting)
 
+def _chapter_clues(llm, inputs):
+    from app.services.directing.ai import generate_directing_result
+
+    return generate_directing_result('directing_chapter_clues', llm, inputs.model_dump(mode='json'))
+
+
 def _extract_scene_objects(llm: BaseChatModel, inputs: SceneObjectExtractionInput) -> SceneObjectExtraction:
     from app.services.directing.ai import generate_directing_result
 
@@ -201,6 +208,7 @@ def _organize_objects(llm, inputs):
     return generate_directing_result('directing_object_organize', llm, inputs.model_dump(mode='json'))
 
 
+CHAPTER_CLUES = OneShotAgent('directing_chapter_clues', 1, ChapterClueInput, ChapterClues, _chapter_clues)
 OBJECT_ORGANIZATION = OneShotAgent('directing_object_organize', 1, OrganizationInput, OrganizationResult, _organize_objects)
 SCENE_OBJECT_EXTRACTION = OneShotAgent("directing_object_extract", 1, SceneObjectExtractionInput, SceneObjectExtraction, _extract_scene_objects)
 SAVED_STORYBOARD_CHECK = OneShotAgent("directing_storyboard_check", 1, SavedStoryboardCheckInput, StoryboardReviewReport, _check_saved_storyboard)
@@ -232,6 +240,6 @@ ONE_SHOT_AGENTS = {
     (agent.key, agent.version): agent
     for agent in (
         SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
-        SCENE_OBJECT_EXTRACTION, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
+        SCENE_OBJECT_EXTRACTION, CHAPTER_CLUES, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }
