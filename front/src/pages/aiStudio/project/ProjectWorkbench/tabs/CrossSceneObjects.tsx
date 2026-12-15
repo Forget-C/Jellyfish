@@ -1,3 +1,4 @@
+import { DuplicateReview } from './DuplicateReview'
 import { OrganizationSummary } from './OrganizationReport'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { useObjectSummary } from './objectSummary'
@@ -16,7 +17,7 @@ import { ObjectResourceControls, objectKinds, ScopeReview } from '../../../direc
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead, type SharedAppearanceEdit } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead, type OrganizationEntry, type SharedAppearanceEdit } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -72,6 +73,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const [organize, setOrganize] = useState<{ request: string; baseline: string }>()
   const [organizationScope, setScope] = useState<'all' | 'filtered' | 'custom'>('all')
   const [chosen, choose] = useState<string[]>([])
+  const [reviewPair, setReviewPair] = useState<OrganizationEntry>()
   const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
@@ -1244,6 +1246,19 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       </Modal>
     </div>}
     {gallery}
+    {reviewPair && review?.report && <DuplicateReview entry={reviewPair} reportId={review.report.id} items={items}
+      draft={draft} close={() => setReviewPair(undefined)} disabled={disabled || browsing}
+      save={async requestBody => {
+        setSaving(true)
+        try {
+          const { data } = await StudioChaptersService.resolveStoryboardDuplicate({
+            projectId, chapterId, draftId, xStoryboardWindow, requestBody,
+          })
+          if (data) onUpdate(data)
+          setError('')
+        } catch (cause) { showReport(false); setError(apiErrorMessage(cause)); retry(value => value + 1) }
+        finally { setReviewPair(undefined); setSaving(false) }
+      }} />}
     {organize && <Modal open title={uiText("重新整理")} okText={uiText("开始整理")} confirmLoading={saving}
       okButtonProps={{ disabled: disabled || organizing || !participants.length || organize.baseline !== baseline }}
       onCancel={() => setOrganize(undefined)} onOk={startOrganization}>
@@ -1410,7 +1425,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {confirming ? selectionStats : pendingStats}
           </div>
         </aside>}
-    {reportOpen && review?.report && <OrganizationSummary key={review.report.id} report={review.report} draft={draft} close={() => showReport(false)}
+    {reportOpen && review?.report && <OrganizationSummary resolve={setReviewPair} key={review.report.id} report={review.report} draft={draft} close={() => showReport(false)}
       disabled={disabled || browsing || confirming || adoptedChanges}
       apply={async entries => {
         if (!await confirmImpact(entries.map(entry => entry.scene))) return

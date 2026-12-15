@@ -29,6 +29,7 @@ import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
+import type { DuplicateChoice } from '../models/DuplicateChoice';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
@@ -1350,6 +1351,45 @@ export class StudioChaptersService {
                 'request_id': requestId,
                 'discard_candidate_revision': discardCandidateRevision,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Resolve Storyboard Duplicate
+     * 对已核对的同场重复成员一次性保存处置。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static resolveStoryboardDuplicate({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: DuplicateChoice,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/resolve-duplicate',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -474,6 +474,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.partial_object_task = previous.partial_object_task
         context.pending_object_ids = previous.pending_object_ids
         context.matched_objects = previous.matched_objects
+        context.independent_pairs = previous.independent_pairs
         context.merged_sources = previous.merged_sources
         context.manual_memberships = previous.manual_memberships
     if edit.object_action == 'saved':

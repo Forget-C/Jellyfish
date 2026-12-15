@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type OrganizationEntry = {
+    duplicate_of?: (string | null);
     anchor?: (string | null);
     target?: (string | null);
     look?: (string | null);

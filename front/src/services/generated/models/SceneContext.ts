@@ -17,6 +17,7 @@ export type SceneContext = {
     manual_memberships?: Array<string>;
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
+    independent_pairs?: Array<Array<string>>;
     merged_sources?: Record<string, any>;
     division_summary?: (string | null);
     matched_objects?: Record<string, any>;

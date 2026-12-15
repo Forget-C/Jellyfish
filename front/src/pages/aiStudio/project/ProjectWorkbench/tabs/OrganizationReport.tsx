@@ -4,7 +4,8 @@ import { useState } from 'react'
 import type { DraftRead, OrganizationEntry, OrganizationReport } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
-export function OrganizationSummary({ report, draft, close, inspect, apply, disabled }: {
+export function OrganizationSummary({ report, draft, close, inspect, apply, resolve, disabled }: {
+  resolve: (entry: OrganizationEntry) => void
   disabled: boolean; apply: (entries: OrganizationEntry[]) => void
   report: OrganizationReport; draft: DraftRead; close: () => void; inspect: (id: string) => void
 }) {
@@ -48,6 +49,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, disa
         onChange={event => setChoices({ ...choices, [item.anchor!]: event.target.checked })}>
         {uiText("归入{{name}}", { name: draft.story_names?.[item.target] ?? report.entries.find(row => row.id === item.anchor)?.name })}
       </Checkbox></div>}
+      {item.duplicate_of && !item.stale && <Button disabled={disabled} onClick={() => resolve(item)}>{uiText("核对重复对象")}</Button>}
       <details><summary>{uiText("归组依据")}</summary>
         {item.evidence && <p>{uiText("智能判断")} · {item.evidence}</p>}
         {item.reason === 'protected' && <p>{uiText("人工决定")}</p>}

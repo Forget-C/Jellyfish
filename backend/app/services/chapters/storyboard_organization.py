@@ -185,7 +185,7 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
     return True
 
 
-def _consolidate(group, valid, reviewed, draft, positions, reasons):
+def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
     """只处理双端逐字对应且明确同形象的同场重复，不用姓名推断重复。"""
     entries = {item['id']: item for item in valid}
     for link in group.links:
@@ -199,12 +199,15 @@ def _consolidate(group, valid, reviewed, draft, positions, reasons):
         if (link.left_quote not in left['excerpt'] or link.right_quote not in right['excerpt']
                 or link.left_quote == left['name'] or link.right_quote == right['name']):
             continue
-        keep, other = (right, left) if right['adopted'] else (left, right)
+        keep, other = (right, left) if right['adopted'] and not left['adopted'] else (left, right)
         key, extra = keep['id'], other['id']
+        scene = keep['scene']
+        if scene in draft.contexts and sorted([key, extra]) in draft.contexts[scene].independent_pairs:
+            continue
         if other['adopted'] or keep['protected'] or other['protected']:
+            duplicates[extra] = key
             reasons[extra] = 'conflict'
             continue
-        scene = keep['scene']
         context = draft.contexts.setdefault(scene, SceneContext())
         batch = other['task']
         pending = {item.candidate.id for item in reviewed if item.scene_id == scene and not item.adopted}
@@ -241,6 +244,7 @@ async def deliver(db, task, original, groups, result, context):
     initial = positions.copy()
     targets = task.input_snapshot.get('manual_targets')
     outside = {value[0] for key, value in initial.items() if targets and key not in targets}
+    duplicates = {}
     suggestions = {}
     evidence = {}
     reasons = {}
@@ -260,7 +264,7 @@ async def deliver(db, task, original, groups, result, context):
         valid = [item for key, item in original.items() if key in keys and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
         if targets:
-            valid = _consolidate(group, valid, reviewed, draft, positions, reasons)
+            valid = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
         for entries in _supported_parts(group, [item for item in valid if not item['protected']]):
             if targets and _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
@@ -313,7 +317,9 @@ async def deliver(db, task, original, groups, result, context):
             reason = 'protected'
         elif initial[key] != positions[key]:
             reason = 'changed'
-        entries.append(dict(id=key, scene=scene, task=item['task'], story=story, appearance=look,
+        if key in duplicates:
+            reason = 'conflict'
+        entries.append(dict(duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
@@ -346,6 +352,12 @@ async def latest_report(db, row, items):
         entry.stale = not item or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
+        if entry.duplicate_of:
+            peer = next((other for other in report.entries if other.id == entry.duplicate_of), None)
+            entry.stale |= not peer or peer.stale
+            context = (row.contexts or {}).get(entry.scene, {})
+            if sorted([entry.id, entry.duplicate_of]) in context.get('independent_pairs', []):
+                entry.stale = True
         if entry.anchor:
             anchor = latest.get(entry.anchor)
             entry.stale |= not anchor or not anchor.adopted or anchor.story_id != entry.target or anchor.appearance_id != entry.look
