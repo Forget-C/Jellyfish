@@ -13,6 +13,7 @@ from app.models import Chapter, FileItem, FileUsage, Project, Task
 from app.models.generation_canvas import GenerationCanvas
 from app.models.directing import StoryboardDraft
 from tests.services.test_task_mysql import isolated_database_url
+from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 def inspect_copy(url, *options):
@@ -124,6 +125,13 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
         assert set(report['protected_files'][file_id]['canvases']) == {experiment, official, creating}
         assert set(report['candidates']['creating_canvases']) & {experiment, official, creating} == {creating}
         assert not {experiment, official} & set(report['candidates']['drafts'])
+        assert experiment in inspect_copy(copy_url, '--remove-drafts', experiment)['blocked']
+        assert experiment in inspect_copy(copy_url, '--remove-experiments', experiment)['blocked']
+        options = ('--remove-drafts', experiment, '--remove-experiments', experiment)
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Task(id=uuid4().hex, kind='other', status='succeeded', input_snapshot={'canvas_id': experiment}))
+        assert experiment in inspect_copy(copy_url, *options)['blocked']
+        assert experiment in inspect_copy(copy_url)['experimental_canvases']
     finally:
         await engine.dispose()
 
@@ -206,3 +214,100 @@ async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
         assert inspect_copy(copy_url, '--retire-waiting', draft)['revoked'] == {}
     finally:
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_remove_only_confirmed_incompatible_drafts(copy_url):
+    from httpx import ASGITransport, AsyncClient
+    from app.dependencies import get_db
+    from app.main import app
+
+    engine = create_async_engine(copy_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as db:
+            yield db
+
+    project, chapter, old, keep, unknown, creating, file_id = (uuid4().hex for _ in range(7))
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Project(id=project, name='清理演练', style='other'))
+            db.add(FileItem(id=file_id, name='照片', type='image', storage_key=file_id))
+            await db.flush()
+            db.add(Chapter(id=chapter, project_id=project, index=1, title='手表', raw_text='手表'))
+            db.add(FileUsage(file_id=file_id, project_id=project, usage_kind='asset_image', source_ref='asset'))
+            await db.flush()
+            db.add(GenerationCanvas(id=creating, project_id=project, kind='creating',
+                                    document=dict(id=creating, project_id=project, name='未完成', cover_file_id=file_id)))
+            db.add(StoryboardDraft(id=old, chapter_id=chapter, name='不兼容', revision=1, raw_text='手表',
+                                   stage='configure', scenes=[{}], canvas_id=creating,
+                                   contexts={'a': {'objects': [{'story_id': 'watch'}]}},
+                                   appearances={'watch': {'gold': {}}}, candidate_edits={'a': {'items': {'watch': {}}}}))
+            db.add(StoryboardDraft(id=keep, chapter_id=chapter, name='保留', revision=1, raw_text='手表',
+                                   stage='division', scenes=[]))
+            db.add(StoryboardDraft(id=unknown, chapter_id=chapter, name='未决', revision=1, raw_text='手表',
+                                   stage='verifying', scenes=[{}]))
+        before = inspect_copy(copy_url)
+        assert [before['drafts'][old][field] for field in ('members', 'groups', 'appearances', 'candidate_edits')] == [1, 1, 1, 1]
+        blocked = inspect_copy(copy_url, '--remove-drafts', old, keep, unknown)
+        assert set(blocked['blocked']) == {keep, unknown}
+        assert inspect_copy(copy_url) == before
+        result = inspect_copy(copy_url, '--remove-drafts', old)
+        assert result == {'blocked': {}, 'removed_drafts': [old], 'removed_canvases': [creating]}
+        after = inspect_copy(copy_url)
+        assert old not in after['drafts'] and creating not in after['canvases']
+        assert after['protected_files'][file_id] == dict(usages=['asset_image'], drafts=[], tasks=[], canvases=[])
+        assert after['drafts'][keep] == before['drafts'][keep]
+        assert not inspect_copy(copy_url, '--remove-drafts', old)['removed_drafts']
+        assert inspect_copy(copy_url) == after
+        previous = dict(app.dependency_overrides)
+        app.dependency_overrides[get_db] = database
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+                path = f'chapters/{chapter}/storyboard-drafts/{keep}'
+                params = {'project_id': project}
+                saved = (await client.get(path, params=params)).raise_for_status().json()['data']
+                assert saved['raw_text'] == '手表'
+                edit = {'revision': saved['revision'], 'source_version': saved['source_version'], 'stage': 'configure',
+                        'scenes': [{'id': 'watch', 'title': '表盘', 'span': {'start': 0, 'end': 2}}]}
+                (await client.put(path, params=params, json=edit)).raise_for_status()
+                assert (await client.get(path, params=params)).json()['data']['scenes'][0]['title'] == '表盘'
+        finally:
+            app.dependency_overrides.clear()
+            app.dependency_overrides.update(previous)
+        assert unknown in inspect_copy(copy_url)['drafts']
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql'], indirect=True)
+async def test_review_experiment_separately_and_reopen_official_canvas(copy_url, runtime):
+    project, official = runtime.project_id, runtime.canvas_id
+    chapter, owner, receipt, experiment = (uuid4().hex for _ in range(4))
+    async with runtime.sessions.begin() as db:
+        db.add(Chapter(id=chapter, project_id=project, index=1, title='测试', raw_text='正文'))
+        await db.flush()
+        db.add(GenerationCanvas(id=experiment, project_id=project, kind='scene',
+                                document=dict(id=experiment, project_id=project, name='实验', schema_version=1)))
+        for key, canvas_id in ((owner, experiment), (receipt, official)):
+            db.add(StoryboardDraft(id=key, chapter_id=chapter, revision=1, name='回执', stage='delivered',
+                                   raw_text='正文', scenes=[], canvas_id=canvas_id))
+    options = ('--remove-drafts', owner, '--remove-experiments', experiment)
+    assert official in inspect_copy(copy_url, *options, official)['blocked']
+    assert inspect_copy(copy_url, *options) == {'blocked': {}, 'removed_canvases': [experiment], 'removed_drafts': [owner]}
+    after = inspect_copy(copy_url)
+    assert owner not in after['drafts'] and experiment not in after['canvases']
+    assert after['drafts'][receipt]['canvas_id'] == official
+    client, url = runtime.client, runtime.url
+    opened = (await client.get(url)).raise_for_status().json()['data']
+    doc = opened['document']
+    doc['cards'][0]['prompt']['segments'][0]['text'] = '编辑后'
+    (await client.put(url, json={'request_id': 'edit', 'expected_revision': opened['revision'],
+                                'document': doc})).raise_for_status()
+    assert (await client.get(url)).raise_for_status().json()['data']['document'] == doc
+    assert (await client.post(url + '/precheck', json={'card_id': 'm'})).raise_for_status().json()['data']['can_run']
+    assert not inspect_copy(copy_url, *options)['removed_canvases']
