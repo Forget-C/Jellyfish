@@ -26,16 +26,18 @@ try {
     { id: 'talk', excerpt: second, seconds: 6, start_state: state, cut_reason: '站定后停顿', ...config },
   ]
   const press = name => page.getByRole('button', { name, exact: true }).click()
-  async function generate(exact) {
+  async function generate(exact, separate = false) {
     const id = crypto.randomUUID()
     const path = studio + '/chapters/door/storyboard-drafts/' + id
     const draft = await send(path + query, { revision: 0, stage: 'configure', source_version,
       scenes: [{ id: 'door', title: '门边', span: { start: 0, end: raw_text.length } }] }, 'PUT')
     await send(path + '/context' + query, { revision: draft.revision, scene_id: 'door', model_id,
-      note: exact ? `全镜严格${exact}秒，不得延长。` : '' }, 'PUT')
-    await send(controls, { group_shots: { [raw_text]: [{ id: 'arrival', excerpt: raw_text, estimated_seconds: exact || 12,
+      note: separate ? '第1镜严格6秒。' : exact ? `全镜严格${exact}秒，不得延长。` : '' }, 'PUT')
+    const intro = separate ? [{ id: 'intro', excerpt: '甲组。', estimated_seconds: 6 }] : []
+    const start = separate ? 3 : 0
+    await send(controls, { group_shots: { [raw_text]: [...intro, { id: 'arrival', excerpt: raw_text.slice(start), estimated_seconds: exact || 12,
       estimated_duration: { state: 'proposal', text: `${exact || 12} 秒` } }] },
-      group_production: [{ id: 'arrival', segments, extension_reason: '站定后需留出停顿再说“到了。”' }] })
+      group_production: [{ id: 'arrival', segments: [{ ...segments[0], excerpt: first.slice(start) }, segments[1]], extension_reason: '站定后需留出停顿再说“到了。”' }] })
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=door&draft=' + id)
     await press('生成分镜（1 场）')
     return path + query
@@ -75,6 +77,33 @@ try {
   const fixed = await generate(13)
   await page.getByText('1 镜 · 预计 13 秒 · 2 个制作片段', { exact: true }).waitFor()
   assert.deepEqual((await send(fixed)).runs[0].shot_timings, [{ estimated_seconds: 13, segment_seconds: [7, 6] }])
+  const independent = await generate(undefined, true)
+  await page.getByText('2 镜 · 预计 19 秒 · 3 个制作片段', { exact: true }).waitFor({ timeout: 6000 })
+  assert.deepEqual((await send(independent)).runs[0].shot_timings, [
+    { estimated_seconds: 6, segment_seconds: [6] }, { estimated_seconds: 13, segment_seconds: [7, 6] },
+  ])
+  await send(api + '/api/v1/llm/models', { id: 'alternate-vidu', name: 'viduq2-pro', category: 'video',
+    provider_id: 'story-video-provider', capability_profile: { video_modes: {
+      text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [9] } },
+    } } })
+  const switched = await generate(9)
+  await page.getByRole('button', { name: '改用 viduq2-pro 并复查' }).waitFor({ timeout: 6500 }).catch(async error => {
+    console.log((await send(switched)).runs[0], await page.locator('body').innerText())
+    throw error
+  })
+  await press('改用 viduq2-pro 并复查')
+  await page.getByText('1 镜 · 预计 9 秒 · 1 个制作片段', { exact: true }).waitFor()
+  assert.equal((await send(switched)).contexts.door.model_id, 'alternate-vidu')
+  const authorized = await generate(12)
+  await page.getByRole('button', { name: '镜头 1 调整为 13 秒' }).waitFor({ timeout: 6500 })
+  assert.equal(await page.getByRole('button', { name: '改用 viduq2-pro 并复查' }).count(), 0)
+  await press('镜头 1 调整为 13 秒')
+  await press('取消调整')
+  assert.equal((await send(authorized)).runs[0].review_status, 'blocked')
+  await press('镜头 1 调整为 13 秒')
+  await press('确认调整时长并复查')
+  await page.getByText('1 镜 · 预计 13 秒 · 2 个制作片段', { exact: true }).waitFor()
+  assert.equal((await send(authorized)).runs[0].review_status, 'passed')
   const blocked = await generate(12)
   await page.getByText(/分段未保留镜头预计总时长/).first().waitFor()
   const [run] = (await send(blocked)).runs
@@ -84,6 +113,19 @@ try {
   assert.equal((await page.request.post(review, { headers: headers() })).status(), 409)
   assert.deepEqual(run.shots, [raw_text])
   assert.deepEqual(run.shot_timings, [{ estimated_seconds: 12, segment_seconds: [] }])
+  await page.getByRole('button', { name: '仅完成分镜设计', exact: true }).waitFor({ timeout: 3000 })
+  await press('仅完成分镜设计')
+  await page.getByRole('button', { name: '创建画布', exact: true }).waitFor()
+  const design = await send(blocked)
+  assert.equal(design.runs[0].review_status, 'passed')
+  assert.deepEqual(design.runs[0].shots, [raw_text])
+  assert.deepEqual(design.runs[0].shot_timings, [{ estimated_seconds: 12, segment_seconds: [] }])
+  assert.equal(design.contexts.door.model_id ?? null, null)
+  await press('创建画布')
+  await page.waitForURL('**/canvases/' + design.canvas_id)
+  const saved = await send(studio + '/generation-canvases/' + design.canvas_id + query)
+  assert.equal(saved.document.storyboard.shots.length, 1)
+  assert.ok(!saved.document.cards.some(card => card.type === 'model.video'))
   assert.deepEqual((await send(controls)).media_calls, [])
 } finally {
   await cleanup()

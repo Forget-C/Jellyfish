@@ -179,6 +179,9 @@ class BackfillDecision(Contract):
 class SceneRun(SceneTaskEvidence):
     """草稿当前采用的场次任务。"""
 
+    production_blocked: bool = False
+    production_alternatives: dict[str, str] = Field(default_factory=dict)
+    retime_options: dict[int, int] = Field(default_factory=dict)
     backfill: list[BackfillDecision] = Field(default_factory=list)
 
     review_status: Literal["passed", "pending", "blocked"] | None = None

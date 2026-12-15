@@ -26,6 +26,18 @@ _BOUNDARY_STATE_FIELDS = {'start_state', 'end_state', 'cut_reason'}
 _BOUNDARY_ISSUE = '自然接点缺少一致的起止状态或由原文支持的切分理由。'
 
 
+def _specified_duration(notes, number):
+    """Only a clear single-shot qualifier narrows a timing constraint to one shot."""
+    for note in notes:
+        for sentence in _SENTENCE_END.split(note['text']):
+            if not _DURATION.search(sentence):
+                continue
+            target = re.match(r'\s*(?:第\s*(\d+)\s*镜|镜头\s*(\d+))(?=\s*[:：]|严格|时长|固定|保持)', sentence)
+            if not target or number == int(target[1] or target[2]):
+                return True
+    return False
+
+
 def explicit_cut_points(excerpt: str) -> dict[int, int]:
     """Read absolute timing cues attached to observable action boundaries in the source."""
     points = {}
@@ -70,11 +82,21 @@ class StoryboardProductionPlanner:
         self.design = StoryboardDesignPlan(draft)
         self.excluded = excluded
 
+    @classmethod
+    def supports_original_shots(cls, capability, draft, args):
+        """A guaranteed alternative must accommodate every shot without guessing new cuts."""
+        planner = cls(capability, draft, args['objects'], args.get('excluded_production_references', {}), [])
+        for number, shot in enumerate(draft.shots, 1):
+            units = planner._input(shot, number)['units']
+            if len(units) != 1 or not any(shot.estimated_seconds in option['seconds'] for option in units[0]['options']):
+                return False
+        return True
+
     def plan(self, harness, draft, guidance):
         """Arrange only shots whose estimate or independent occurrences require it."""
         arranged, pending = {}, []
-        for shot in draft.shots:
-            item = self._input(shot)
+        for number, shot in enumerate(draft.shots, 1):
+            item = self._input(shot, number)
             unit = item['units'][0]
             direct = next((choice for choice in unit['options'] if shot.estimated_seconds in choice['seconds']), None)
             if len(item['units']) == 1 and direct:
@@ -94,7 +116,7 @@ class StoryboardProductionPlanner:
                 for shot in draft.shots if shot.id in arranged]))
         return draft
 
-    def _input(self, shot):
+    def _input(self, shot, number):
         units = []
         occurrences = shot.occurrences or [None]
         for index, occurrence in enumerate(occurrences):
@@ -120,7 +142,7 @@ class StoryboardProductionPlanner:
              'fields': {key: note.model_dump(mode='json') for key, note in piece.notes.items()}}
             for piece in self.design.pieces if shot.id in piece.scope.shots and piece.scope.phase in ('all', 'video')
         ]
-        fixed = _DURATION.search(shot.excerpt) is not None or any(_DURATION.search(note['text']) for note in self.notes)
+        fixed = _DURATION.search(shot.excerpt) is not None or _specified_duration(self.notes, number)
         return {'id': shot.id, 'excerpt': shot.excerpt, 'estimated_seconds': shot.estimated_seconds,
                 'fixed_duration': fixed,
                 'design': design, 'units': units, 'fixed_occurrences': bool(shot.occurrences),
@@ -196,6 +218,10 @@ class StoryboardProductionPlanner:
                 reason = self._invalid(shot.segments, target)
             if reason:
                 self._retain(draft, item, reason, shot.segments)
+                if (item['estimated_seconds'] < seconds <= 600 and shot.extension_reason
+                        and estimate.get('state') == 'proposal'
+                        and not self._invalid(shot.segments, dict(item, estimated_seconds=seconds))):
+                    draft.production_conflicts[-1].retime_seconds = seconds
             else:
                 if extend:
                     original = next(row for row in draft.shots if row.id == shot.id)

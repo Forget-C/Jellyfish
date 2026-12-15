@@ -74,6 +74,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (progress || cross || focusId) return
     try { localStorage.setItem(readingKey, reading ? fullSource ? 'chapter' : 'scene' : '') } catch { /* 本次浏览仍可切换。 */ }
   }, [progress, draft.id, reading, readingDraft, readingKey, fullSource, cross, focusId])
+  const [retime, setRetime] = useState<{ task: string; number: number }>()
   const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [submitting, setBusy] = useState(false)
@@ -996,8 +997,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 }))}>{uiText("沿用原候选")}</Button>}
             </>} />}
           {['failed', 'cancelled'].includes(run.status) &&
-            <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
-              onRetry={() => generate(run.scene_id, run.task_id)} />}
+            <Space wrap>
+              <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
+                onRetry={() => generate(run.scene_id, run.task_id)} />
+              <Button disabled={busy} onClick={() => onContext(run.scene_id)}>{uiText("修改配置")}</Button>
+              <SceneRedo disabled={toolsBlocked || busy || localChanged || !!unknown} failed
+                onRedo={() => void update(() => StudioChaptersService.reviseChapterStoryboard({
+                  ...location, requestBody: { revision: draft.revision, task_id: run.task_id, action: 'scene' },
+                }))} />
+            </Space>}
           {run.question && <Button type="link" disabled={temporary.pending}
             onClick={() => setDeferred(deferred === run.question!.id ? undefined : run.question!.id)}>
             {deferred === run.question.id ? uiText("继续答复") : uiText("暂时搁置")}
@@ -1098,7 +1106,36 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               onClick={() => void update(() => StudioChaptersService.confirmStoryboardReview({
                 ...location, taskId: run.task_id, candidate: run.candidate_revision!,
               }))}>{uiText("确认本场警告")}</Button>}
-            {run.review_status === 'blocked' && <p><strong>{uiText("必须解决")}</strong> · {uiText("请先修正结构错误或重做本场")}</p>}
+            {run.production_blocked ? <section>
+              {Object.entries(run.retime_options ?? {}).map(([key, seconds]) => {
+                const number = Number(key)
+                const label = uiText("镜头 {{number}} 调整为 {{seconds}} 秒", { number, seconds })
+                return retime?.task === run.task_id && retime.number === number ? <div key={key}>
+                  <p>{label} · {uiText("覆盖指定时长并调用文本模型复查，依赖的后场需重新核对。")}</p>
+                  <Space wrap>
+                    <Button disabled={busy} onClick={() => setRetime(undefined)}>{uiText("取消调整")}</Button>
+                    <Button disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                      StudioChaptersService.reviseChapterStoryboard({ ...location,
+                        requestBody: { task_id: run.task_id, revision: draft.revision, action: 'retime', number },
+                      }))}>{uiText("确认调整时长并复查")}</Button>
+                  </Space>
+                </div> : <Button key={key} disabled={busy || localChanged || toolsBlocked}
+                  onClick={() => setRetime({ task: run.task_id, number })}>{label}</Button>
+              })}
+              {!!Object.keys(run.production_alternatives ?? {}).length && <>
+                <p>{uiText("更换本场视频模型，保留镜头和时长，调用文本模型复查，不生成视频。")}</p>
+                <Space wrap>{Object.entries(run.production_alternatives ?? {}).map(([id, model]) =>
+                  <Button key={id} disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                    StudioChaptersService.reviseChapterStoryboard({ ...location,
+                      requestBody: { task_id: run.task_id, revision: draft.revision, action: 'change_model', video_model_id: id },
+                    }))}>{uiText("改用 {{model}} 并复查", { model })}</Button>)}</Space>
+              </>}
+              <p>{uiText("保留本场原镜头和时长，调用文本模型复查。暂不规划视频制作，可稍后在画布中设置。")}</p>
+              <Button disabled={busy || localChanged || toolsBlocked} onClick={() => void update(() =>
+                StudioChaptersService.reviseChapterStoryboard({ ...location,
+                  requestBody: { task_id: run.task_id, revision: draft.revision, action: 'design_only' },
+                }))}>{uiText("仅完成分镜设计")}</Button>
+            </section> : run.review_status === 'blocked' && <p><strong>{uiText("必须解决")}</strong> · {uiText("请先修正结构错误或重做本场")}</p>}
             {run.review_status === 'passed' && run.issues?.some(issue => issue.kind !== 'suggestion') && <p>{uiText("本场警告已确认")}</p>}
             <h4>{uiText("镜头草案")}</h4>
             <CandidateShots draft={draft} downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
@@ -1133,7 +1170,6 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
   const toolsBlocked = useStoryboardToolsBlocked()
   const [operation, setOperation] = useState<{ index: number; action: 'split' | 'merge' | 'reorder' }>()
   const [cut, setCut] = useState(2)
-  const [redo, setRedo] = useState(false)
   const timings = run.shot_timings ?? []
   const total = timings.length && timings.every(item => typeof item.estimated_seconds === 'number')
     ? timings.reduce((sum, item) => sum + item.estimated_seconds!, 0) : null
@@ -1154,13 +1190,13 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
         {uiText("第 {{number}} 段", { number: index + 1 })} · {typeof seconds !== 'number' ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
       </p>)}
       {run.review_status === 'passed' && <ShotAppearances draft={draft} run={run} index={i}
-        disabled={busy || inputDisabled || !!operation || redo} onRevise={onRevise} />}
+        disabled={busy || inputDisabled || !!operation} onRevise={onRevise} />}
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
         disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
         onChange={event => setEdited({ ...edited, [i]: event.target.value })} />
       {value !== description && <Button disabled={toolsBlocked || busy || !value.trim()}
         onClick={() => onRevise({ action: 'describe', number: i + 1, description: value.trim() })}>{uiText("保存镜头描述")}</Button>}
-      {!operation && !redo && <Space wrap>
+      {!operation && <Space wrap>
         {chars.length > 1 && <Button aria-label={uiText("拆镜")} disabled={toolsBlocked || busy} onClick={() => { setCut(2); setOperation({ index: i, action: 'split' }) }}>
           {uiText("拆镜")}
         </Button>}
@@ -1185,10 +1221,19 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
       </>} />}
     </details>
   })}
-    {redo ? <Alert type="warning" message={uiText("无法限定到单个镜头时，重新生成本场全部镜头。")} action={<Space>
-      <Button disabled={busy} onClick={() => setRedo(false)}>{uiText("取消")}</Button>
-      <Button disabled={toolsBlocked || busy} onClick={() => onRevise({ action: 'scene' })}>{uiText("确认重做本场")}</Button>
-    </Space>} /> : <Button disabled={toolsBlocked || busy || !!operation} onClick={() => setRedo(true)}>{uiText("重做本场")}</Button>}
+    <SceneRedo disabled={toolsBlocked || busy || !!operation} onRedo={() => onRevise({ action: 'scene' })} />
+  </>
+}
+
+function SceneRedo({ disabled, failed, onRedo }: { disabled: boolean; failed?: boolean; onRedo: () => void }) {
+  const uiText = useUiText()
+  const [open, setOpen] = useState(false)
+  return <>
+    <Button disabled={disabled} onClick={() => setOpen(true)}>{failed ? uiText("重新生成本场") : uiText("重做本场")}</Button>
+    <Modal open={open} title={uiText("重新生成本场")} onCancel={() => setOpen(false)} cancelText={uiText("取消")}
+      okText={uiText("确认重做本场")} okButtonProps={{ disabled }} onOk={() => { setOpen(false); onRedo() }}>
+      {uiText("按当前配置重新生成本场全部镜头，可能产生费用。依赖本场的后场需重新核对，原有效候选保留到新候选通过。")}
+    </Modal>
   </>
 }
 
@@ -1234,6 +1279,7 @@ function ContinuityEditor({ scene, previous, prior, focus, busy, note, onChange,
 function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
+  const [repair, setRepair] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const [modelError, setModelError] = useState('')
   const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
@@ -1241,8 +1287,9 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   useEffect(() => {
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     void request.then(({ data }) => {
-      setUnknown(!scene && data?.error_code === 'chapter_request_unknown')
+      setUnknown(data?.error_code === 'chapter_request_unknown')
       const result = data?.result
+      setRepair(!!result?.storyboard_structure?.draft)
       setModelError(result?.model_changed || (data?.error_code === 'chapter_model_changed' && data.error) || '')
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
         issues: (result.review ?? result.review_repair?.report)?.issues?.map((issue: { requirements: string }) => issue.requirements) ?? [],
@@ -1253,10 +1300,12 @@ function BudgetRetry({ taskId, disabled, onRetry, scene }: { scene?: boolean; ta
   }, [taskId, scene])
   if (status === undefined) return error ? <small role="status">{error}</small> : null
   if (!status) return <>
-    {unknown && <small role="status">{uiText("整理结果未核实，重试可能重复计费")}</small>}
+    {unknown && <small role="status">{scene ? uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试") : uiText("整理结果未核实，重试可能重复计费")}</small>}
+    {scene && <small>{repair ? uiText("沿用原生成依据和保留的草案，仅修复未解决的问题，可能产生费用。")
+      : uiText("沿用原生成依据，重试失败步骤，可能产生费用。")}</small>}
     {modelError && !scene && <small role="status">{modelError}</small>}
-    <Button size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
-      {scene ? uiText("重试本场") : uiText("重试失败范围")}
+    <Button type={scene && repair ? "primary" : "default"} size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
+      {scene ? repair ? uiText("继续修复") : uiText("重试本场") : uiText("重试失败范围")}
     </Button>
   </>
   return <>

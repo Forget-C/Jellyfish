@@ -14,5 +14,6 @@ export type StoryboardProductionConflict = {
     requirements: string;
     modes?: Array<'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video'>;
     available_options?: Array<StoryboardProductionOption>;
+    retime_seconds?: (number | null);
     attempted_segments?: Array<StoryboardProductionSegment>;
 };

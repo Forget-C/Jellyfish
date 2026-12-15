@@ -27,6 +27,9 @@ export type SceneRun = {
     shooting_notes?: (Array<SceneShootingNote> | null);
     description_ids?: (Array<string> | null);
     prepared_reference_ids?: (Array<string> | null);
+    production_blocked?: boolean;
+    production_alternatives?: Record<string, string>;
+    retime_options?: Record<string, number>;
     backfill?: Array<BackfillDecision>;
     review_status?: ('passed' | 'pending' | 'blocked' | null);
     candidate_revision?: (string | null);
