@@ -804,7 +804,14 @@ class TaskWorker:
                 async with self.sessions() as db:
                     await TaskService(db).report_progress(task.id, progress=None, stage='assembling_storyboard')
                     await db.commit()
-            if harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
+            # 补漏只替换对象引用。沿用原制作计划，按输入指纹复用未受影响的片段提示词。
+            backfill = task.input_snapshot.get('chapter_backfill')
+            if backfill:
+                async with self.sessions() as db:
+                    saved = (await db.get(Task, task.input_snapshot['chapter_revision_from'])).result
+                if saved.get('review_production'):
+                    generated.attach_production(StoryboardOrganization.model_validate({'shots': saved['review_production']}))
+            elif harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
                 async with self.sessions() as db:
                     latest = (await db.get(Task, task.id)).result or {}
                     if not await self._save_storyboard_checkpoint(db, task, {**latest, **self._storyboard_draft_data(generated)},
@@ -815,7 +822,7 @@ class TaskWorker:
                                                    execute=plan_storyboard_production)
             async with self.sessions() as db:
                 checkpoint = await self._prepare_storyboard_checkpoint(db, task, generated, repair)
-                prior = saved if source_id else (await db.get(Task, task.id)).result or {}
+                prior = saved if source_id or backfill else (await db.get(Task, task.id)).result or {}
                 structure_history = prior.get('structure_history') or prior.get('storyboard_structure')
                 if structure_history:
                     checkpoint['structure_history'] = structure_history

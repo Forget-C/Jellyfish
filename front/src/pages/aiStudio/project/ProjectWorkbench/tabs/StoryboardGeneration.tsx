@@ -225,6 +225,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
+  const [openMissed, setOpenMissed] = useState('')
+  const decideMissed = (taskId: string, id: string, choice: CandidateRevision['backfill_choice']) =>
+    void update(() => StudioChaptersService.reviseChapterStoryboard({ ...location, requestBody: {
+      task_id: taskId, revision: draft.revision, action: 'backfill', missed_id: id, backfill_choice: choice,
+    } }), choice === 'repair')
   const loss = useCandidateLoss(draft)
   const extract = (ids: string[]) => update(xStoryboardModel => StudioChaptersService.extractStoryboardObjectBatch({ xStoryboardModel,
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
@@ -991,6 +996,38 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </Space>
           </section>}
           {run.status === 'succeeded' && <>
+            {run.backfill?.map(item => {
+              const key = run.task_id + ':' + item.missed_id
+              return <section key={key} style={{ overflowWrap: 'anywhere' }}>
+                <Button type="link" aria-expanded={openMissed === key}
+                  onClick={() => setOpenMissed(openMissed === key ? '' : key)}>
+                  {uiText("查看{{name}}补漏详情", { name: item.appearance ? item.name + ' · ' + item.appearance : item.name })}
+                </Button>
+                {item.required && item.choice !== 'repair' && <strong>{uiText("必要引用待解决")}</strong>}
+                {openMissed === key && <>
+                  <p>{item.excerpt}</p>
+                  {!item.member_id && <p>{uiText("请在全场对象中核对补漏成员")}</p>}
+                  <p>{uiText("影响镜头")} · {item.shot_ids.join('、') || '—'}</p>
+                  {item.choice === 'confirm' && <p>{uiText("已确认对象，草案尚未更新")}</p>}
+                  {item.choice === 'reject' && <p>{uiText("不作为独立对象处理")}</p>}
+                  {item.choice === 'repair' && <p>{uiText("已更新镜头引用")} · {item.source_task_id}</p>}
+                  {item.member_id && item.shot_ids.length > 0 && (!item.choice || item.choice === 'confirm') && <>
+                    <p>{uiText("续修会调用文本模型，仅更新所列镜头的引用并复查。")}</p>
+                    <Button disabled={busy || toolsBlocked || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'repair')}>
+                      {item.choice ? uiText("继续修复") : uiText("确认并继续修复")}
+                    </Button>
+                  </>}
+                  {!item.choice && item.member_id && <Space wrap>
+                    <Button disabled={busy || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'confirm')}>
+                      {uiText("仅确认对象")}
+                    </Button>
+                    <Button disabled={busy || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'reject')}>
+                      {uiText("不作为独立对象处理")}
+                    </Button>
+                  </Space>}
+                </>}
+              </section>
+            })}
             {run.issues?.map((issue, i) => <div key={i}>
               <strong>{issue.kind === 'suggestion' ? uiText("普通建议")
                 : run.review_status === 'pending' ? uiText("待确认事项")

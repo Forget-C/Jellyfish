@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { BackfillDecision } from './BackfillDecision';
 import type { SceneContext } from './SceneContext';
 import type { SceneContinuity } from './SceneContinuity';
 import type { SceneShootingNote } from './SceneShootingNote';
@@ -26,6 +27,7 @@ export type SceneRun = {
     shooting_notes?: (Array<SceneShootingNote> | null);
     description_ids?: (Array<string> | null);
     prepared_reference_ids?: (Array<string> | null);
+    backfill?: Array<BackfillDecision>;
     review_status?: ('passed' | 'pending' | 'blocked' | null);
     candidate_revision?: (string | null);
     history: StoryboardHistory;

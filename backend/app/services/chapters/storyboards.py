@@ -113,7 +113,7 @@ def review_status(task):
     if task.status != 'succeeded':
         return None
     result = task.result or {}
-    if any(item['required'] for item in result.get('backfill_decisions', [])):
+    if any(item['required'] and item.get('choice') != 'repair' for item in result.get('backfill_decisions', [])):
         return 'blocked'
     if (result.get('review_state') not in ('passed', 'warning', 'conflict') or result.get('unresolved_replan')
             or result.get('structure_issues') or result.get('production_conflicts') or not result.get('document')):
@@ -162,8 +162,24 @@ class StoryboardShotParticipation(Contract):
     segments: list[StoryboardSegmentParticipation]
 
 
+class BackfillDecision(Contract):
+    """补漏的临时引用、对应成员和用户决定，保留未解决的必要依赖。"""
+
+    missed_id: str
+    appearance: str | None = None
+    member_id: str | None
+    name: str
+    excerpt: str
+    shot_ids: list[str]
+    required: bool
+    choice: Literal['confirm', 'reject', 'repair'] | None = None
+    source_task_id: str
+
+
 class SceneRun(SceneTaskEvidence):
     """草稿当前采用的场次任务。"""
+
+    backfill: list[BackfillDecision] = Field(default_factory=list)
 
     review_status: Literal["passed", "pending", "blocked"] | None = None
     candidate_revision: str | None = None

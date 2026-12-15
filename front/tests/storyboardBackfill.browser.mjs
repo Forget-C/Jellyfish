@@ -35,13 +35,16 @@ try {
     missed.push({ id: appearance === '少年' ? 'young' : 'old', kind: 'character', name: '林渡', appearance, excerpt: '少年林渡和老年林渡伸手' })
   }
   missed.push({ id: 'box', kind: 'prop', name: '铜匣', excerpt: '小陈拿起铜匣。' })
-  await send(controls, { organization_sources: { [raw]: [
+  await send(controls, { storyboard_recheck_release: true, organization_sources: { [raw]: [
     { name: '小陈', kind: 'character', excerpt: '小陈拿起铜匣。' },
     { name: '铜匣', kind: 'prop', excerpt: '小陈拿起铜匣。' },
     { name: '实体键条', kind: 'prop', excerpt },
   ] }, group_missed: { [raw]: missed }, group_shots: { [raw]: [{
-    id: 'fall', excerpt: raw, estimated_seconds: 5, object_ids: ['prop0', 'prop1', 'young', 'old'],
+    id: 'fall', excerpt: raw.slice(0, -7), estimated_seconds: 5, object_ids: ['prop0', 'prop1', 'young', 'old'],
     visible_result: { state: 'proposal', text: '怀表与实体键条落地' },
+  }, {
+    id: 'box', excerpt: '小陈拿起铜匣。', estimated_seconds: 5, object_ids: [],
+    visible_result: { state: 'proposal', text: '铜匣' },
   }] } })
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
   await button('画布').click()
@@ -92,4 +95,58 @@ try {
     assert.equal(item.candidate.backfill_task_id, run.task_id)
   }
   assert.equal((await overview()).items.length, 5)
+  await button('查看怀表补漏详情').click()
+  const initialRequests = (await send(controls)).model_invocations
+  const initialCalls = (await send(controls)).group_designs.length
+  await button('仅确认对象').click()
+  await page.getByText('已确认对象，草案尚未更新').waitFor()
+  assert.equal((await send(controls)).model_invocations, initialRequests)
+  await page.reload()
+  assert.equal((await overview()).items.find(item => item.candidate.name === '怀表').adopted, true)
+  assert.equal((await read()).runs[0].task_id, run.task_id)
+  await button('查看怀表补漏详情').click()
+  await button('继续修复').click()
+  let repaired
+  for (let i = 0; i < 100; i++) {
+    repaired = (await read()).runs[0]
+    if (repaired.task_id !== run.task_id && !['pending', 'running', 'queued'].includes(repaired.status)) break
+    await page.waitForTimeout(200)
+  }
+  assert.equal(repaired.status, 'succeeded', repaired.error)
+  assert.notEqual(repaired.task_id, run.task_id)
+  assert.equal(repaired.review_status, 'passed')
+  assert.deepEqual(repaired.shots, run.shots)
+  assert.deepEqual(repaired.shot_participation[1], run.shot_participation[1])
+  const watch = items.find(item => item.candidate.name === '怀表').candidate.id
+  assert.ok(repaired.shot_participation[0].object_ids.includes(watch))
+  assert.equal(repaired.backfill.find(item => item.member_id === watch).source_task_id, run.task_id)
+  assert.equal((await send(controls)).group_designs.length, initialCalls)
+  assert.equal((await send(controls)).storyboard_recheck_calls, 1)
+  await page.reload()
+  await button('查看实体键条补漏详情').click()
+  const posted = page.waitForRequest(request => request.url().includes('/revise?'))
+  await button('确认并继续修复').click()
+  const request = await posted
+  const replay = await page.request.post(request.url(), { data: request.postDataJSON(), headers: {
+    'X-Storyboard-Window': request.headers()['x-storyboard-window'],
+  } })
+  assert.equal(replay.status(), 409)
+  for (let i = 0; i < 100; i++) {
+    const next = (await read()).runs[0]
+    if (next.task_id !== repaired.task_id && next.status === 'succeeded') break
+    await page.waitForTimeout(200)
+  }
+  const after = (await read()).runs[0]
+  assert.equal(after.status, 'succeeded', after.error)
+  assert.equal(after.review_status, 'passed')
+  assert.equal((await send(controls)).storyboard_recheck_calls, 2)
+  assert.ok(after.shot_participation[0].object_ids.includes(keys.candidate.id))
+  assert.equal(after.context.objects.find(item => item.id === keys.candidate.id).description, '保留我的说明')
+  assert.deepEqual(after.shot_participation[1], run.shot_participation[1])
+  await page.reload()
+  await button('查看林渡 · 少年补漏详情').click()
+  await button('不作为独立对象处理').click()
+  await button('仅确认对象').waitFor({ state: 'detached' })
+  assert.equal((await overview()).items.filter(item => item.candidate.name === '林渡').length, 1)
+  assert.equal((await send(controls)).storyboard_recheck_calls, 2)
 } finally { await cleanup() }

@@ -516,7 +516,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         previous_shots = []
         if storyboards.review_status(task) != 'passed' and (fallback := task.input_snapshot.get('chapter_fallback')):
             prior = await db.get(Task, fallback['task_id'])
-            if prior and storyboards.review_status(prior) == 'passed':
+            if prior and (task.input_snapshot.get('chapter_backfill') or storyboards.review_status(prior) == 'passed'):
                 previous_shots = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
                                   for shot in prior.result['review_draft']['shots']]
         candidate = task.result if task.status == 'succeeded' else None
@@ -526,6 +526,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             **_task_evidence(task_id, task.input_snapshot), status=task.status, error=task.error_message,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
+            backfill=(candidate or {}).get('backfill_decisions', []),
             candidate_revision=storyboards.candidate_revision(task) if candidate else None,
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
@@ -791,7 +792,8 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             basis = link
             if scene.predecessor_id and not basis:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
-            if body.retry_task_id and previous.error_code in ('chapter_budget_exhausted', 'chapter_model_changed'):
+            if body.retry_task_id and (previous.error_code in ('chapter_budget_exhausted', 'chapter_model_changed')
+                                       or previous.input_snapshot.get('chapter_backfill')):
                 # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
                 task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
                 task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
@@ -914,8 +916,11 @@ async def finish_draft_task(db, task, result):
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=True)
 
     async def publish(session, current):
-        if (row and row.stage == 'configure' and current.id == (row.task_ids or {}).get(current.input_snapshot['scene_id'])
-                and (result.get('review_draft') or {}).get('missed_objects')):
+        if not row or row.stage != 'configure' or current.id != (row.task_ids or {}).get(current.input_snapshot['scene_id']):
+            return
+        if decisions := current.input_snapshot.get('chapter_backfill'):
+            result['backfill_decisions'] = decisions
+        elif (result.get('review_draft') or {}).get('missed_objects'):
             from app.services.chapters.storyboard_backfill import backfill
             await backfill(session, row, current, result)
 
@@ -1011,7 +1016,9 @@ class CandidateRevision(Contract):
     revision: int
     task_id: Identity
     number: int = Field(default=1, ge=1, le=30)
-    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore', 'appearance']
+    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore', 'appearance', 'backfill']
+    missed_id: Identity | None = None
+    backfill_choice: Literal['confirm', 'reject', 'repair'] | None = None
     shot_id: Identity | None = None
     source_object_id: Identity | None = None
     target_object_id: Identity | None = None
@@ -1092,7 +1099,8 @@ async def restore_candidate(db, row, task, project_id):
     if not fallback or task.status not in ('failed', 'cancelled'):
         raise HTTPException(409, '本次重做不能沿用原候选')
     original = await db.get(Task, fallback['task_id'])
-    if not original or original.target_id != row.id or storyboards.review_status(original) != 'passed':
+    if (not original or original.target_id != row.id or
+            not task.input_snapshot.get('chapter_backfill') and storyboards.review_status(original) != 'passed'):
         raise HTTPException(409, '原候选已失效')
     scene_id = task.input_snapshot['scene_id']
     tasks = dict(row.task_ids)
@@ -1131,6 +1139,11 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     if reason := storyboard_objects.object_blocker(draft, scene.id):
         raise HTTPException(409, reason)
     args = task.input_snapshot['run_args']
+    if body.action == 'backfill':
+        from app.services.chapters import storyboard_backfill
+        await storyboard_backfill.decide(db, row, draft, scene, task, body)
+        await db.flush()
+        return await progress(db, row, project_id)
     if body.action == 'appearance':
         if body.description or body.split_at or storyboards.review_status(task) != 'passed':
             raise HTTPException(422, '请先核对镜头结果和修改范围')
