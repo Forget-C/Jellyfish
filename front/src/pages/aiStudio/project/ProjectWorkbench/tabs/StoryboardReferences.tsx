@@ -1,3 +1,4 @@
+import { useObjectSummary } from './objectSummary'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -70,6 +71,7 @@ function readAnchor(key: string) {
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
 export function StoryboardReferences({ locate: temporary, onReturn, projectId, chapterId, draft, sceneId, focusId, lastCard, addedCard, browsing, disabled, edit, tools, skip, adopt, remove, setBusy, onUpdate }: Props) {
   const uiText = useUiText()
+  const summary = useObjectSummary(draft)
   const context = draft.contexts?.[sceneId]
   const adopted = useMemo(() => context?.objects ?? [], [context?.objects])
   const task = draft.object_task_ids?.[sceneId]
@@ -367,6 +369,9 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         <div className="storyboard-reference-grid">
           {visible.map(({ item, reason, code, image }, index) => {
             const candidate = reasons.get(item.id)
+            const story = (!saved && candidate?.story_id) || item.story_id || item.id
+            const look = (!saved && candidate?.appearance_id) || item.appearance_id || 'default'
+            const profile = draft.appearances?.[story]?.[look]?.description
             const status = saved ? uiText("已确认") : uiText("待确认")
             const open = (trigger: HTMLElement) => edit({ item, saved, trigger, previewOnly: !!batch,
               review: saved ? undefined : candidate })
@@ -388,7 +393,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
                 {code && <span title={reason ? uiText(reason) : undefined}>{uiText(statusLabels[code])}</span>}
                 <span className="storyboard-missing-image">{uiText("待补图")}</span>
                 <span className="storyboard-image-failure">{uiText("图片加载失败")}</span>
-                <span className="storyboard-reference-description">{item.description?.trim() || item.excerpt?.trim() || uiText("暂无描述")}</span>
+                <span className="storyboard-reference-description">{summary(sceneId, item, profile).description || uiText("暂无描述")}</span>
               </button>
               <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="text"
                 aria-label={uiText(browsing || batch ? "查看" : "编辑")} icon={browsing || batch ? <EyeOutlined /> : <EditOutlined />}
