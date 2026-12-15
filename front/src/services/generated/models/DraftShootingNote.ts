@@ -16,4 +16,12 @@ export type DraftShootingNote = {
     source?: 'user' | 'check';
     scene_ids?: (Array<string> | null);
     excluded?: Array<string>;
+    /**
+     * 本版原文的说明出处，独立于解释适用范围。
+     */
+    source_note_ids?: Array<string>;
+    /**
+     * 可追溯的原文明示要求。
+     */
+    explicit?: boolean;
 };

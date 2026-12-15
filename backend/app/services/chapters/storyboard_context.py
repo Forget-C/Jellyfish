@@ -31,6 +31,8 @@ class DraftShootingNote(SceneShootingNote):
     """全章、选段或指定场次共享的解释，逐场排除优先。"""
 
     excluded: list[Identity] = Field(default_factory=list)
+    source_note_ids: list[Identity] = Field(default_factory=list, description='本版原文的说明出处，独立于解释适用范围。')
+    explicit: bool = Field(default=False, description='可追溯的原文明示要求。')
 
 
 class DraftAnalysis(Contract):
@@ -240,7 +242,7 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
 
 def applicable_notes(notes, scene):
     """逐场投影，调整其他场次的适用范围不影响本场既有成果。"""
-    return [SceneShootingNote(**note.model_dump(exclude={'excluded', 'scene_ids'}),
+    return [SceneShootingNote(**note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit'}),
                               scene_ids=[scene.id] if note.scene_ids else None) for note in notes
             if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
             and (note.scene_ids is None or scene.id in note.scene_ids)
@@ -252,7 +254,11 @@ def update_notes(row, draft, notes):
     scene_ids = {scene.id for scene in draft.scenes}
     if len({note.id for note in notes}) != len(notes):
         raise HTTPException(422, '解释身份重复')
+    source_ids = {item.id for item in draft.source_notes}
     for note in notes:
+        links = set(note.source_note_ids)
+        if not links <= source_ids or len(links) != len(note.source_note_ids) or (note.explicit and not links):
+            raise HTTPException(422, '请核对解释的说明出处')
         if note.id in scene_ids or not set(note.excluded) <= scene_ids:
             raise HTTPException(422, '请核对解释与场次身份')
         if note.scene_ids is not None and (note.scope or not set(note.scene_ids) <= scene_ids
@@ -276,7 +282,7 @@ def update_notes(row, draft, notes):
 
 async def analyze_notes(db, project_id, draft, request_id):
     """全章检查使用本份草稿的固定原文和已确认解释。"""
-    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded', 'scene_ids'}))
+    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded', 'scene_ids', 'source_note_ids', 'explicit'}))
                                             for note in draft.shooting_notes if note.choice in ('adopt', 'delegate')])
     return await submit_one_shot_task(db, operation=CHAPTER_SHOOTING_CHECK, request_id=request_id.hex,
         inputs=ShootingCheckInput(script_text=draft.raw_text, shooting_preparation=preparation),

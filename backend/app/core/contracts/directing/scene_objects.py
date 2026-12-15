@@ -185,6 +185,17 @@ class OrganizationInput(Contract):
 
     scenes: list[Identity]
     organization_members: list[dict] = Field(default_factory=list)
+    scene_context: list[dict] = Field(default_factory=list)
+
+
+class StoryLink(Contract):
+    """跨场关系两端各自的证据，允许两段原文完全不同。"""
+
+    left: Identity
+    right: Identity
+    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation']
+    left_quote: Text
+    right_quote: Text
 
 
 class StoryGroup(Contract):
@@ -192,6 +203,7 @@ class StoryGroup(Contract):
 
     members: list[Identity] = Field(min_length=2)
     evidence: Text
+    links: list[StoryLink] = Field(default_factory=list)
     formal_name: Text | None = Field(default=None, max_length=255)
     representative: Text | None = Field(default=None, max_length=255)
     description: str = Field(default='', max_length=2000)

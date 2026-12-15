@@ -458,7 +458,13 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.shooting_notes:
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
+        previous_sources = {item['id']: item['span'] for item in row.source_notes or []}
+        retained_sources = {item['id'] for item in notes if previous_sources.get(item['id']) == item['span']}
         for note in row.shooting_notes:
+            if not set(note.get('source_note_ids', [])) <= retained_sources:
+                note['source_note_ids'] = [key for key in note['source_note_ids'] if key in retained_sources]
+                note['explicit'] = False
+                note['choice'] = 'review'
             if note.get('scene_ids') and not set(note['scene_ids']) <= retained:
                 note['choice'] = 'review'
                 note['scene_ids'] = [key for key in note['scene_ids'] if key in retained] or None
