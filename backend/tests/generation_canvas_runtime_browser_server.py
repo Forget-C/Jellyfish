@@ -599,6 +599,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'edits': [{'shot_id': 'group', 'design_id': None,
                 'field_id': 'beat', 'text': change['direction']}]}))
         if 'storyboard_draft' in args:
+            if control.get('group_shots'):
+                control['reviewed_shots'] = args['storyboard_draft']['shots']
             if kind := control.get('question_kind'):
                 return SimpleNamespace(content=json.dumps({'issues': [{'kind': kind, 'shot_ids': ['group'],
                     'requirements': '前门光线可以更柔和' if kind == 'suggestion' else '静止与入场要求冲突',

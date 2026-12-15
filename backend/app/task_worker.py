@@ -1301,6 +1301,8 @@ class TaskWorker:
         checkpoint['prompt_inputs'] = {}
         checkpoint['prompt_drafts'] = dict(prior.get('prompt_drafts', {}))
         write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
+        # 未揭示的称呼仅供本地核对，禁止把后文作为写作提示发给模型。
+        hidden = task.input_snapshot['run_args'].get('unrevealed_names', {})
         for card in document.cards:
             if not isinstance(card, VideoModelCard):
                 continue
@@ -1324,6 +1326,9 @@ class TaskWorker:
                     if segments:
                         writer_inputs = {**inputs, 'current_prompt': segments}
                 result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
+                if any(name in part.text for part in result.segments if part.kind == 'text'
+                       for names in hidden.values() for name in names):
+                    raise DirectingOutputError('提示词提前揭示后场称呼，请沿用本场称呼及遮挡')
                 apply_video_prompt(card, result, inputs['designs'])
                 checkpoint['prompt_drafts'][card.id] = result.model_dump(mode='json')
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, checkpoint['prompt_drafts'].get(card.id))
