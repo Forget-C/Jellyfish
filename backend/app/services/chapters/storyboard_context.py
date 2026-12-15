@@ -265,9 +265,14 @@ async def execution_inputs(db, project_id, draft, scene, context):
         if item.span and (item.span.end > len(raw) or raw[item.span.start:item.span.end] != item.excerpt):
             raise HTTPException(422, '请核对本场对象的原文选段')
     fields = {'id', 'kind', 'name', 'excerpt', 'description', 'asset_id', 'image_file_id', 'manual_scene_id'}
-    objects = [{**item.model_dump(include=fields | {'span'} if item.manual_scene_id else fields),
-                'story_id': item.story_id or item.id}
-               for item in context.objects]
+    objects = []
+    for item in context.objects:
+        story = item.story_id or item.id
+        profile = draft.appearances.get(story, {}).get(item.appearance_id, {})
+        objects.append({**item.model_dump(include=fields | {'span'} if item.manual_scene_id else fields),
+                        'story_id': story, 'appearance_id': item.appearance_id,
+                        'appearance_name': profile.get('name', ''),
+                        'appearance_description': profile.get('description', '')})
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
     notes.extend(note.model_dump(mode='json') for note in applicable_notes(draft.shooting_notes, scene))

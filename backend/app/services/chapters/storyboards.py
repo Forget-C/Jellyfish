@@ -127,6 +127,22 @@ class SceneTaskEvidence(Contract):
     prepared_reference_ids: list[str] | None = None
 
 
+class StoryboardSegmentParticipation(Contract):
+    """按制作片段记录本场参与对象和实际启用的参考。"""
+
+    occurrence_id: str
+    object_ids: list[str]
+    reference_object_ids: list[str]
+
+
+class StoryboardShotParticipation(Contract):
+    """镜头使用审查稿标识，参与对象对应冻结的本场成员。"""
+
+    shot_id: str
+    object_ids: list[str]
+    segments: list[StoryboardSegmentParticipation]
+
+
 class SceneRun(SceneTaskEvidence):
     """草稿当前采用的场次任务。"""
 
@@ -139,6 +155,7 @@ class SceneRun(SceneTaskEvidence):
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
+    shot_participation: list[StoryboardShotParticipation] = Field(default_factory=list)
     shot_timings: list[StoryboardShotTiming] = Field(default_factory=list)
     previous_shots: list[str] = Field(default_factory=list)
     descriptions: list[str] = Field(default_factory=list)
