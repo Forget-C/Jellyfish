@@ -13,7 +13,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
 import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
-import type { CandidateTextEditor } from './useCandidateText'
+import { useCandidateText, type CandidateTextEditor } from './useCandidateText'
 import type { ReferenceTarget } from './StoryboardReferences'
 
 type TextField = 'name' | 'description'
@@ -80,6 +80,7 @@ type Props = {
   setBusy: (value: boolean) => void
   onDirty: (dirty: boolean) => void
   onAutosaved?: (draft: DraftRead) => void
+  onStaged?: (draft: DraftRead) => void
   onSaved: (draft: DraftRead) => void
   draft: DraftRead
   scene: DraftScene
@@ -87,7 +88,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
+export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -103,6 +104,11 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
   const locked = !!review && (extraction === 'running' || extraction === 'queued')
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   const busy = submitting || locked || replaced
+  const [error, setError] = useState('')
+  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
+  const auto = review && !previous && onStaged ? local.editor(review) : undefined
+  const candidateText = sharedText ?? auto
   const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
@@ -112,8 +118,8 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
   const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
   const [localAsset, choose] = useState(item.asset_id ?? null)
   const assetId = groupHeading ? item.asset_id ?? null : localAsset
-  const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const expectedImage = auto && staged?.reference_changed ? staged.image_file_id : item.image_file_id
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
   const image = asset?.main_image_file_id
   const [failedImage, setFailedImage] = useState<string>()
@@ -126,11 +132,19 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
   const initial = linked || currentStory !== item.id ? currentStory : ''
   const [localIdentity, setIdentity] = useState(initial)
   const identity = groupHeading ? initial : localIdentity
+  const move = (id: string) => {
+    setIdentity(id)
+    auto?.change({ name, description }, { story_id: id || item.id })
+  }
+  const bind = (id: string | null, resource?: AssetSummary) => {
+    choose(id)
+    auto?.change({ name, description }, { reference_changed: true, asset_id: id, image_file_id: resource?.main_image_file_id })
+  }
   const duplicate = draft.contexts?.[scene.id]?.objects?.find(other => other.id !== item.id &&
     other.kind === item.kind && (other.story_id || other.id) === identity)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
+  const dirty = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
       identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
@@ -152,7 +166,6 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       return fresh
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
-  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const lastField = useRef<HTMLElement>()
   const save = async (action: 'stage' | 'save' | 'auto' = 'save') => {
     if (saving || busy || outdated) return false
@@ -211,7 +224,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     setError('')
     setSpan(selected)
   }
-  const disabled = candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
   useEffect(() => {
     if (!onAutosaved || !saved || adding || disabled || !dirty || saving || error || retain ||
       (assetId && assetId === item.asset_id && image !== item.image_file_id) ||
@@ -220,10 +233,14 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     return () => window.clearTimeout(timer)
   }, [name, description, identity, assetId, image, disabled, dirty, saving, error, draft, retain])
   const leave = useWorkspaceDraft({
-    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving, discard: back,
+    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving || (local.busy && !busy), discard: back,
+    waitOnExit: local.busy, retry: local.failed ? local.retry : undefined,
+    feedback: local.failed ? uiText("暂存失败") : local.busy ? uiText("正在暂存") : undefined,
     save: () => save(review ? 'stage' : 'save'),
-    saveBlockedReason: disabled && !saving ? uiText("请先核对本场名称、身份和参考。") : undefined,
-    exitLabels: { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
+    saveBlockedReason: disabled && !saving && !local.failed ? uiText("请先核对本场名称、身份和参考。") : undefined,
+    exitLabels: local.failed ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
+      save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
+      : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
@@ -252,7 +269,8 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       {groupHeading?.actions}
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {!groupHeading && <>
-      {review && <Button disabled={disabled || !changed}
+      {!!local.failed && !busy && <Button onClick={() => void local.retry()}>{uiText("重试暂存")}</Button>}
+      {review && !auto && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
         onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
@@ -299,7 +317,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
-    {image && assetId === item.asset_id && image !== item.image_file_id && <Alert type="warning" message={uiText("参考图已变化")} />}
+    {image && assetId === (auto && staged?.reference_changed ? staged.asset_id : item.asset_id) && image !== expectedImage && <Alert type="warning" message={uiText("参考图已变化")} />}
     {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
     {image && <div className="storyboard-reference-frame">
       {failedImage === image
@@ -310,13 +328,13 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     {asset && <strong>{asset.name}</strong>}
     {!assets && <div className="storyboard-reference-frame" />}
     {assets && <div className="storyboard-reference-controls">
-      <ObjectResourceControls emptyReference={!image} compact={!!groupHeading} expired={!!image && image !== item.image_file_id} projectId={projectId} item={adding ? { ...item, name, description } : item}
+      <ObjectResourceControls emptyReference={!image} compact={!!groupHeading} expired={!!image && image !== expectedImage} projectId={projectId} item={adding ? { ...item, name, description } : item}
         assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
           if (groupHeading) return groupHeading.attach(resource)
-          choose(id)
+          bind(id, resource)
           if (adding && !name.trim() && resource) setName(resource.name)
         }} reloadAssets={reloadAssets} />
-      {!groupHeading && assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
+      {!groupHeading && assetId && <Button disabled={busy} onClick={() => bind(null)}>{uiText("移除关联")}</Button>}
     </div>}
     {!!references.length && <div className="storyboard-reference-reuse">
       {(showAll ? references : references.slice(0, 1)).map(({ resource, scenes }) =>
@@ -346,8 +364,8 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
           const conflict = draft.contexts?.[scene.id]?.objects?.find(other => other.id === id)
           if (conflict) locateConflict(conflict)
         }}
-        move={target => setIdentity(target.members[0].story_id!)}
-        separate={identity ? () => setIdentity('') : undefined} />
+        move={target => move(target.members[0].story_id!)}
+        separate={identity ? () => move('') : undefined} />
     </Space>}
     {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
       action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
