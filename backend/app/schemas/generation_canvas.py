@@ -638,6 +638,11 @@ class CanvasStoryboardObject(BaseModel):
     description_card_id: str
     reference_card_id: str
     origin: Literal['prepared', 'missed'] = 'prepared'
+    story_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    story_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    appearance_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    appearance_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    scene_names: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class CanvasStoryboardReferenceUse(BaseModel):
