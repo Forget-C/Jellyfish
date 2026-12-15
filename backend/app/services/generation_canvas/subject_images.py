@@ -31,7 +31,7 @@ def _appearance_sources(context, card, selected):
     return objects, explicit, linked
 
 
-def _automatic_bindings(context, card, warnings):
+def _automatic_bindings(context, card, warnings, *, supports_subjects):
     """派生本次输入，按直接来源身份和角色名消歧；不向保存文档追加采用。"""
     text = '\n'.join(segment.text for segment in card.prompt.segments if isinstance(segment, PromptText))
     storyboard = context.document.storyboard
@@ -79,7 +79,12 @@ def _automatic_bindings(context, card, warnings):
         roles = {key: role for key, role in roles.items() if key not in excluded or key in selected}
         identities = {reference_object_id(role) for role in roles.values()}
         if len(identities) > 1:
-            if not selected.intersection(roles):
+            stories = [objects[key].story_id for key in identities if key in objects]
+            if supports_subjects and len(stories) > len(set(stories)):
+                warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', blocks=['run'],
+                    message=f'请在关联来源中选择「{name}」的具体形象',
+                    target={'card_id': card.id, 'path': ['input_bindings']}))
+            elif not selected.intersection(roles):
                 warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', severity='warning', blocks=[],
                     message=f'多个不同人物使用名称「{name}」，请在角色参考中选择要采用的图片',
                     target={'card_id': card.id, 'path': ['input_bindings']}))
@@ -112,7 +117,8 @@ def resolve_subject_images(context, card, capability, candidates):
                 binding = binding.model_copy(update={'subject_name': source.name})
             bindings.append(binding)
         card = card.model_copy(update={'input_bindings': bindings})
-    automatic = [] if ordinary else _automatic_bindings(context, card, warnings)
+    automatic = [] if ordinary else _automatic_bindings(
+        context, card, warnings, supports_subjects='subject_image' in capability.input_ports)
     card = card.model_copy(update={'input_bindings': [*card.input_bindings, *automatic]})
     for binding in card.input_bindings:
         if binding.input_port != 'subject_image' or binding.source.port_id != 'image':

@@ -100,11 +100,12 @@ try {
   const images = { [front[1]]: image('asset'), [side[1]]: image('costume') }
   assert.notEqual(images[front[1]], images[side[1]])
   const history = new Map()
-  for (const [index, model] of models.entries()) {
+  const submit = async (model, expected) => {
+    const index = history.size
     const checked = await send(runUrl('/precheck'), { card_id: model.id })
     assert.ok(checked.can_run, JSON.stringify(checked.diagnostics))
     const { subjects } = checked.input.video_media
-    assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), [index === 2 ? side[1] : front[1]])
+    assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), expected)
     const result = await send(runUrl('/runs'), { preview_token: checked.preview_token, request_id: crypto.randomUUID() })
     for (let i = 0; i < 100; i++) {
       const run = (await send(runUrl('/runtime'))).runs.find(row => row.id === result.run_id)
@@ -125,6 +126,9 @@ try {
       name, images: media.map(item => images[item.file_id]),
     })))
   }
+  await submit(models[0], [front[1]])
+  await submit(models[1], [front[1]])
+  await submit(models[2], [side[1]])
   const saved = await canvas()
   const changed = card(models[1].id, saved.document)
   changed.excluded_subject_card_ids = [models[0].input_bindings[0].source.card_id]
@@ -133,6 +137,50 @@ try {
   await button('对象参考').waitFor()
   const excluded = await send(runUrl('/precheck'), { card_id: changed.id })
   assert.deepEqual(excluded.input.video_media.subjects, [])
+  const commonPrompt = async (omit = []) => {
+    const prior = await canvas()
+    const model = card(models[2].id, prior.document)
+    model.prompt.segments[0].text = '林渡举手'
+    model.input_bindings = []
+    model.excluded_subject_card_ids = omit.map(obj => obj.reference_card_id)
+    await send(canvasUrl, { document: prior.document, expected_revision: prior.revision, request_id: crypto.randomUUID() }, 'PUT')
+    await page.reload()
+    await button('对象参考').waitFor()
+    const reopened = card(model.id, (await canvas()).document)
+    assert.equal(reopened.prompt.segments[0].text, '林渡举手')
+    return reopened
+  }
+  const ambiguous = await commonPrompt()
+  const blocked = await send(runUrl('/precheck'), { card_id: ambiguous.id })
+  assert.equal(blocked.can_run, false, JSON.stringify(blocked.diagnostics))
+  assert.ok(!blocked.preview_token)
+  await page.locator('[data-card-id="' + ambiguous.id + '"]').press('Enter')
+  await button('预检运行').click()
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
+  await preview.getByText(/请.*选择.*林渡.*形象/).first().waitFor()
+  await preview.getByRole('button', { name: '返回画布', exact: true }).click()
+  assert.equal((await send(controls)).media_calls.length, 3)
+  assert.deepEqual(card(ambiguous.id, (await canvas()).document).prompt, ambiguous.prompt)
+  const junior = objects.find(obj => obj.object_id === young.id)
+  const associations = page.getByRole('region', { name: '关联来源', exact: true })
+  const details = page.getByRole('region', { name: '素材候选详情', exact: true })
+  const choose = async label => {
+    await associations.getByRole('button', { name: new RegExp(label) }).click()
+    await details.getByRole('button', { name: '添加用途', exact: true }).click()
+    await page.getByRole('option', { name: '主体图片', exact: true }).click()
+    await details.getByRole('combobox', { name: '主体分组', exact: true }).fill(label)
+    await details.getByRole('button', { name: '采用为主体参考', exact: true }).click()
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    await page.reload()
+    await button('对象参考').waitFor()
+    const reopened = card(ambiguous.id, (await canvas()).document)
+    assert.deepEqual(reopened.prompt, ambiguous.prompt)
+    return reopened
+  }
+  await submit(await choose('林渡-少年'), [front[1]])
+  await page.locator('[data-card-id="' + ambiguous.id + '"]').press('Enter')
+  await submit(await choose('林渡-老年'), [front[1], side[1]])
+  await submit(await commonPrompt([junior]), [side[1]])
   const { runs } = await send(runUrl('/runtime'))
   for (const [id, basis] of history) assert.deepEqual(runs.find(run => run.id === id).nodes[0].basis, basis)
 } finally { await cleanup() }
