@@ -6,10 +6,10 @@ import { useCandidateText } from './useCandidateText'
 import { updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
-import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { confirmCandidates, confirmationRange, type ConfirmationScope, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
-import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
+import { ObjectResourceControls, objectKinds, ScopeReview } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -67,7 +67,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
-  const [confirmationScope, setConfirmationScope] = useState<Set<string>>()
+  const [confirmationScope, setConfirmationScope] = useState<ConfirmationScope>()
   const confirming = !!confirmationScope
   const [selected, select] = useState<string[]>([])
   const [shared, setShared] = useState<SharedAppearanceEdit[]>([])
@@ -139,8 +139,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
-  const confirmable = items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim() &&
-    (!confirmationScope || confirmationScope.has(comparisonKey(item))))
+  const range = confirmationRange(items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim()), confirmationScope)
+  const confirmable = range.valid
   const additions = confirmable.filter(item => selected.includes(id(item)))
   const reloadAssets = async () => {
     const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
@@ -621,6 +621,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
         // 仅核实原提交，不把旧决定套到新的修订或提取批次。
         if (!rejected && latest?.revision === review.revision + 1) return submit()
+        if (confirming && latest && latest.revision !== review.revision) {
+          const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+          if (data) onUpdate(data)
+        }
         if (latest && latest.revision === review.revision) {
           const changed = items.filter(item => {
             const reference = asset(item)
@@ -932,9 +936,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     setSaving(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.saveStoryboardContext({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: candidateConfirmation(draft, [row]),
-      })
+      const { data } = await confirmCandidates(projectId, chapterId, draft, [row], onUpdate)
       if (data) onUpdate(data)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
@@ -1152,7 +1154,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
       {adoptedChanges || confirming ? <>
           {!adoptedChanges && <Button aria-label={uiText("取消")} disabled={saving} onClick={exitConfirmation}>{uiText("取消")}</Button>}
-          <Button type="primary" disabled={disabled || selecting || !!duplicate || (adoptedChanges && submission.some(unresolved)) || (!submission.length && !adjustment && !shared.length)}
+          <Button type="primary" disabled={disabled || range.changed || selecting || !!duplicate || (adoptedChanges && submission.some(unresolved)) || (!submission.length && !adjustment && !shared.length)}
             onClick={async () => {
               if (await save(submission, !adoptedChanges && allSafe) && confirming && !adoptedChanges) exitConfirmation()
             }}>{label}</Button>
@@ -1160,7 +1162,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           <Button type="primary" disabled={!canStart} onClick={() => {
             select(matching.map(id))
             rememberBrowse()
-            setConfirmationScope(new Set(confirmable.map(comparisonKey)))
+            setConfirmationScope(range.snapshot())
           }}>
             <span>{complete && '✓ '}{progress}</span>
             {canStart && <span>{uiText("批量确认（{{count}}）", { count: confirmable.length })}</span>}
@@ -1272,6 +1274,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
+    {range.changed && <ScopeReview disabled={disabled} accept={() => {
+      select(additions.map(id))
+      setConfirmationScope(range.snapshot())
+    }} />}
     {detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {!confirming && mobile && current && moveButton(detail, current)}

@@ -724,6 +724,70 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert current['appearances'][first]['default']['description'] == '深色短发'
             assert current['candidate_edits'] == result['candidate_edits']
 
+            # 批量只提交最初核对的成员。每次在读取范围和提交之间交错一次公开操作。
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            (await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})).raise_for_status()
+            await extract(old)
+            await extract(old, 'b')
+
+            def batch_body(snapshot):
+                return {'revision': snapshot['revision'], 'decisions': {
+                    row['candidate']['id']: {'task_id': row['task_id'], 'story_id': row['story_id'] or row['candidate']['id']}
+                    for row in snapshot['items'] if row['candidate']['kind'] == 'character' and not row['adopted']}}
+
+            async def submit_batch(body):
+                return await client.post(path + '/cross-scene-objects', params=query, headers=old, json=body)
+
+            async def context_edit(body):
+                return await client.put(path + '/context', params=query, headers=old, json=body)
+
+            for operation in ('add', 'move', 'discard', 'extract'):
+                snapshot = await group_review()
+                body = batch_body(snapshot)
+                assert len(body['decisions']) == 2
+                changes = group_changes(snapshot)
+                if operation == 'add':
+                    (await context_edit({'revision': snapshot['revision'], 'scene_id': 'b', 'scope': 'object',
+                        'object_action': 'add', 'object_kind': 'prop', 'object_id': 'manual',
+                        'object_name': '纸伞', 'choices': {'manual': None}})).raise_for_status()
+                elif operation == 'move':
+                    (await confirm_group(snapshot['revision'], changes)).raise_for_status()
+                elif operation == 'discard':
+                    target = next(item for item in snapshot['items'] if item['scene_id'] == 'a' and not item['adopted']
+                                  and item['candidate']['kind'] == 'prop')
+                    dropped = target['candidate']['id']
+                    (await context_edit({'revision': snapshot['revision'], 'scene_id': 'a', 'scope': 'object',
+                        'object_action': 'discard', 'object_id': dropped, 'object_task': target['task_id'],
+                        'choices': {dropped: None}})).raise_for_status()
+                else:
+                    await extract(old, 'a', discard_candidate_revision=snapshot['revision'])
+                after = await read()
+                assert (await submit_batch(body)).status_code == 409
+                assert await read() == after
+            aligned = await group_review()
+            body = batch_body(aligned)
+            replies = await asyncio.gather(submit_batch(body), submit_batch(body))
+            confirmed = await read()
+            for reply in replies:
+                assert reply.raise_for_status().json()['data'] == confirmed
+            assert confirmed['revision'] == aligned['revision'] + 1
+            assert confirmed['runs'] == after['runs'] and confirmed['waiting_scene_ids'] == after['waiting_scene_ids']
+            assert confirmed['contexts']['b']['objects'][0] == after['contexts']['b']['objects'][0]
+            pending = next(item for item in (await group_review())['items'] if item['scene_id'] == 'b' and not item['adopted'])
+            pending_id = pending['candidate']['id']
+            local = {'scope': 'references', 'scene_id': 'b', 'object_action': 'adopt', 'revision': confirmed['revision'],
+                     'object_task': pending['task_id'], 'choices': {pending_id: None}, 'story_ids': {pending_id: pending_id}}
+            replies = await asyncio.gather(context_edit(local), context_edit(local))
+            final = await read()
+            for reply in replies:
+                assert reply.raise_for_status().json()['data'] == final
+            assert final['revision'] == confirmed['revision'] + 1
+            assert final['contexts']['a'] == confirmed['contexts']['a']
+            assert sum(obj['id'] == pending_id for obj in final['contexts']['b']['objects']) == 1
+            assert (await submit_batch(body)).status_code == 409
+            assert await read() == final
+
             # 连续确认期间接管，迟到的旧窗口和回执重试均不能覆盖另一个分组的决定。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()
@@ -1255,7 +1319,10 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             args = json.loads(messages[1].content)
             result = {'issues': []}
-            if 'storyboard_draft' not in args:
+            if args.get('script_text') == '站定。':
+                result = {'objects': [{'kind': 'character', 'name': '小雨', 'excerpt': '站定。', 'description': '站立'},
+                                      {'kind': 'prop', 'name': '纸伞', 'excerpt': '站定。', 'description': '蓝色'}]}
+            elif 'storyboard_draft' not in args:
                 source = args['script_text']
                 calls.append(source)
                 if source == '起身。':
@@ -1294,6 +1361,34 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                         'revision': draft['revision'], 'scope': 'object', 'scene_id': '2', 'object_action': 'add',
                         'object_id': 'lin', 'object_kind': 'character', 'object_name': '林渡',
                         'choices': {'lin': None}})).raise_for_status().json()['data']
+                if action == 'keep':
+                    (await client.post(path + '/objects', params={
+                        **query, 'scene_id': '1', 'request_id': str(uuid4())})).raise_for_status()
+                    for _ in range(100):
+                        await worker.tick()
+                        draft = (await client.get(path, params=query)).raise_for_status().json()['data']
+                        if draft['object_task_statuses']['1'] == 'succeeded':
+                            break
+                        await asyncio.sleep(.05)
+                    review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+                    options = (await client.get(path + '/objects', params={**query, 'scene_id': '1'})).raise_for_status().json()['data']
+                    assert options['status'] == 'succeeded', options.get('error')
+                    first, second = review['items']
+
+                async def confirm_unrelated(member):
+                    current = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    key = member['candidate']['id']
+                    payload = {'revision': current['revision'], 'expected_impact': current['object_impact'],
+                               'decisions': {key: {'story_id': key, 'task_id': member['task_id']}}}
+                    responses = await asyncio.gather(*(client.post(path + '/cross-scene-objects', params=query, json=payload)
+                                                       for _ in range(2)))
+                    latest = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    for response in responses:
+                        assert response.raise_for_status().json()['data']['revision'] == current['revision'] + 1
+                    assert latest['runs'] == current['runs']
+                    assert latest['waiting_scene_ids'] == current['waiting_scene_ids']
+                    assert sum(obj['id'] == key for obj in latest['contexts']['1']['objects']) == 1
+
                 body = {'revision': draft['revision'], 'request_id': str(uuid4())}
                 entered.clear()
                 release.clear()
@@ -1306,7 +1401,10 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                         break
                     await asyncio.sleep(.05)
                 assert entered.is_set()
-                if action == 'stop':
+                if action == 'keep':
+                    # 前场仍运行且后场等待授权时，确认未勾选场次不能撤权。
+                    await confirm_unrelated(first)
+                elif action == 'stop':
                     (await client.post(path + '/stop', params=query, json={
                         'revision': body['revision'], 'task_id': None})).raise_for_status()
                 elif action == 'replace':
@@ -1345,6 +1443,9 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                     latest = (await client.get(path, params=query)).raise_for_status().json()['data']
                     assert latest['runs'] == state['runs']
                     assert latest['contexts']['2']['objects'][0]['description'] == ''
+                if action == 'keep':
+                    # 前后场都已有成果时，另一成员的确认和回执重放也不撤下它们。
+                    await confirm_unrelated(second)
                 expected = ['0', '2'] if action in ('keep', 'started') else ['0']
                 assert [run['scene_id'] for run in state['runs']] == expected
                 assert calls.count('挥手。') == int('2' in expected)
