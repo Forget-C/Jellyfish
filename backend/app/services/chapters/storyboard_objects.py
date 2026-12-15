@@ -84,6 +84,8 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
         source_explanations=[], explanation_version=sha256(b'[]').hexdigest(), preparation_revision=draft.revision,
+        known_appearances={story: {key: profile.get('name', '') for key, profile in draft.appearances[story].items()}
+                           for story in list(known)[:120] if story in draft.appearances},
         confirmed_stories=[{'id': key, 'kind': obj.kind, 'name': obj.name, 'description': obj.description[:800]}
                            for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
@@ -146,13 +148,16 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
         return {}
     rows = await db.execute(select(
         Task.target_id, Task.id, Task.status, Task.result['objects'][0]['id'].as_string(),
-        Task.input_snapshot['fallback_object_task'].as_string()).where(
+        Task.input_snapshot['fallback_object_task'].as_string(), Task.result['assignments']).where(
         Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
         Task.project_id == project_id, Task.target_id.in_(scenes))
         .order_by(*extraction_order()))
     nonempty = set()
     sources = {}
-    for target, task_id, status, first, fallback in rows:
+    assignments = {}
+    for target, task_id, status, first, fallback, assigned in rows:
+        if assigned:
+            assignments[task_id] = assigned
         if first:
             nonempty.add(task_id)
         key = scenes[target]
@@ -167,6 +172,9 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             draft.object_review_states[key] = 'reviewed'
         elif source:
             draft.object_review_states[key] = 'pending' if source in nonempty else 'empty'
+            for entry in assignments.get(source, {}).values():
+                if entry['appearance'] != 'default':
+                    draft.appearances.setdefault(entry['story'], {}).setdefault(entry['appearance'], {'name': entry['name']})
             if source in nonempty and context and context.objects and context.partial_object_task != source:
                 compare[source] = key
     for key, batch in draft.candidate_edits.items():
@@ -310,6 +318,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
         validate_assets(options.assets, context.objects)
         return
     objects = {item.id: item for item in context.objects}
+    assignments = {}
     if edit.object_action == 'add':
         if edit.object_id in objects:
             raise HTTPException(409, '本场已采用该对象')
@@ -336,6 +345,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
             else:
                 record_adoption(context, options.candidate_task_id, [], {})
             return
+        source = await db.get(Task, options.candidate_task_id)
+        assignments = source.result.get('assignments', {})
         candidates = {item.id: item for item in options.candidates}
         record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
         if edit.object_action == 'keep':
@@ -359,7 +370,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 item.name = edit.object_name.strip()
             if edit.object_description is not None:
                 item.description = edit.object_description.strip()
-        story_id = edit.story_ids.get(identity)
+        assignment = assignments.get(identity, {})
+        story_id = edit.story_ids.get(identity) or assignment.get('story')
         if edit.scope == 'object' and identity in objects and not story_id:
             item.story_id = objects[identity].story_id
         elif (edit.scope == 'object' and story_id == identity and (identity, item.kind) in available
@@ -368,12 +380,15 @@ async def adopt_objects(db, project_id, draft, edit, context):
             item.story_id = uuid4().hex
         elif story_id and story_id != identity:
             confirmed = edit.object_action == 'adopt' and identity in staged and staged[identity].story_id == story_id
-            if not confirmed and (story_id, item.kind) not in available:
+            if not confirmed and story_id != assignment.get('story') and (story_id, item.kind) not in available:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             item.story_id = story_id
         old = objects.get(identity)
         staged_item = staged.get(identity)
-        current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or 'default'
+        assigned = assignment.get('appearance') if story_id == assignment.get('story') else None
+        if assigned and assigned != 'default':
+            draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
+        current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or assigned or 'default'
         item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')

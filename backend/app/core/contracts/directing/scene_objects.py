@@ -37,6 +37,7 @@ class SceneObjectExtractionInput(Contract):
     source_explanations: list[SourceExplanation] = Field(description="同版本原文解释")
     explanation_version: str = Field(description="解释依据版本")
     preparation_revision: int = Field(description="提交时的对象准备修订")
+    known_appearances: dict[str, dict[str, str]] | None = None
     confirmed_stories: list[SceneObjectAssetEvidence] = Field(default_factory=list, max_length=120)
     existing_assets: list[SceneObjectAssetEvidence] = Field(max_length=120, description="已核实的项目资产目录摘要")
 
@@ -50,6 +51,10 @@ class ExtractedSceneObject(Contract):
     excerpt: Text = Field(max_length=1500)
     asset_id: Identity | None = None
     story_id: Identity | None = None
+    local_group: Text | None = Field(default=None, max_length=64)
+    appearance_id: Identity | None = None
+    appearance_kind: Literal['age', 'costume', 'condition', 'form'] | None = None
+    appearance_name: Text | None = Field(default=None, max_length=32)
 
 
 class SceneObjectExtraction(Contract):

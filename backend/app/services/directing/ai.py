@@ -24,7 +24,7 @@ from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates
+from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates, storyboard_extraction
 from app.services.directing.workspace import WorkspaceService
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -82,7 +82,15 @@ def generate_directing_result(kind: str, llm, args: dict):
             "根据已验证的生产模型能力填写支持的 ratio 和整秒 seconds。总时长已知时各段相加须保持原值。"
             "时长未知保留待配置。不得生成资产、媒体、镜头或模型 ID。"
         ),
-        OBJECT_EXTRACTION_KIND: "仅从场次原文提取明确出现的角色、场所和道具。每项提供类型、名称、简短描述及原样复制、在本场可唯一定位的摘录。不要合并原文中的同名不同对象。只有能从给定资产目录确认同一对象时才提出对应 asset_id，不确定时留空。只有原文明确指向 confirmed_stories 中已确认身份时才返回其 story_id，仅同名或同图不可推定。不得构造身份、文件或分镜。没有对象返回空清单。",
+        OBJECT_EXTRACTION_KIND: (
+            "仅从场次原文提取明确出现的角色、场所和道具。每项提供类型、名称、简短描述及原样复制、在本场可唯一定位的摘录。不要合并原文中的同名不同对象。只有能从给定资产目录确认同一对象时才提出对应 asset_id，不确定时留空。只有原文明确指向 confirmed_stories 中已确认身份时才返回其 story_id，仅同名或同图不可推定。不得构造身份、文件或分镜。没有对象返回空清单。"
+            "人物、场所和道具的同一身份可在同一摘录同时出现多种形象，例如镜中少年和镜外老人。"
+            "同一身份多形象逐项列出并使用相同的场内临时 local_group；同一身份同一形象只列一次。"
+            "优先沿用 known_appearances 中该 story_id 下的 appearance_id，保留其名称。"
+            "仅为可独立复用的年龄 age、服装 costume、完损 condition、形态 form 填写 appearance_kind "
+            "及简短 appearance_name，如少年、老年、制服、便装、正常、受损；不使用场次号或描述长句。"
+            "动作、表情、角度、别称和普通光照不区分形象。无明确差异留空使用默认形象。"
+        ),
         "directing_review_revision": "评估固定检查意见（review=null 时为用户主动修改，不得伪造问题）和整体 instruction。人工 request.edits 必须原样保留，不得覆盖；主动修改 changes.problem_keys 和 outcomes 可为空；用 summary 的 status/reason/choices 说明整体结果，status 为 planned、needs_choice、unresolved 或 unchanged。无实际变化用 unchanged，超出范围用 unresolved，必要选择用 needs_choice 和至少两项 choices，不能伪造检查问题。preview_text/candidate_identity/source_prompt_revision_id 留空，由服务端渲染。仅替换 revision_context.allowed_design_fields 或 allowed_unit_fields 列出的已有字段；before 必须逐字复制固定字段，input_identity 原样返回。不得增加 applicable_shot_ids 等不存在字段，不得增删身份或引用。sound.execution 只有 generated/postproduction/unknown。检查意见不是事实，不能通过删除正确设计掩盖编译器或供应商限制；此类问题返回 unresolved。原文事实优先；必要创作取舍返回 needs_choice 及至少两个简短选项，不猜测用户意图。每个 problem_keys 中的问题都必须有 outcome，即使用户没有填写方向，planned 必须关联实际修改。不能修复的问题明确解释。只输出必要修改，不能宣称新检查通过。Note 新来源使用 revision_context.task_identity。声音制作方式必须有 direction.sound_execution 明确选择才能拟落实，不能从自由文本猜测。",
         "directing_shooting_check": (
             "这是面向章节原文的整章拍摄检查。分析人物路线、具体动作及空间关系，保留原文意思。"
@@ -169,7 +177,10 @@ def generate_directing_result(kind: str, llm, args: dict):
             if kind == STORYBOARD_ORGANIZATION:
                 validate_organization(result, args)
             if kind == OBJECT_EXTRACTION_KIND:
-                object_candidates(result, args)
+                if args.get('known_appearances') is not None:
+                    storyboard_extraction(result, args)
+                else:
+                    object_candidates(result, args)
             break
         except (ValidationError, ValueError) as error:
             if isinstance(error, DirectingOutputError) and error.storyboard_structure:
