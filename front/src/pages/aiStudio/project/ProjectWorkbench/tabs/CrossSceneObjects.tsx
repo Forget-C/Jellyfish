@@ -1072,7 +1072,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             <img src={buildFileDownloadUrl(image.main_image_file_id!)} alt={image.name} width={36} height={36}
               onError={() => setFailed(current => [...current, image.main_image_file_id!])} />
           </button>}
-          <Tooltip trigger={['hover', 'focus']} title={<>{group.name}<br />{summary}
+          <Tooltip trigger="focus" title={<>{group.name}<br />{summary}
             {!rows.length && confirmedCount !== group.members.length && <> · {hint}</>}</>} placement="topLeft">
           <Button type="text" aria-current={group === current} data-overview={!detail || !!compact}
             disabled={saving} onClick={() => {
