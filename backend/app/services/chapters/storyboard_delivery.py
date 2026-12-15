@@ -23,7 +23,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft, progress
-from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
+from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, check_window, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.graph_edit import remove_card
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import record_production_basis
@@ -218,6 +218,7 @@ async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, dra
     if row.stage == 'delivered':
         await deliver(db, project_id, chapter_id, draft_id, body)
     elif row.stage in DELIVERY_STAGES:
+        check_window(db, row)
         if without_legacy_choices(row.delivery_request) != body.model_dump(mode='json', exclude={'defer'}):
             raise HTTPException(409, '交付请求已变化')
         row.stage = 'verifying'
