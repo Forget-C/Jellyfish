@@ -264,6 +264,12 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'detail':
+                owner, detail = args['organization_members']
+                link = dict(left=owner['id'], right=detail['id'], basis='detail',
+                            left_quote=owner['excerpt'], right_quote=detail['excerpt'])
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    dict(members=[owner['id'], detail['id']], evidence='环境照明', links=[link])]}))
             if control.get('report_mode') in ('duplicates', 'automatic_duplicates'):
                 automatic = control.get('report_mode') == 'automatic_duplicates'
                 rows = args['organization_members']
