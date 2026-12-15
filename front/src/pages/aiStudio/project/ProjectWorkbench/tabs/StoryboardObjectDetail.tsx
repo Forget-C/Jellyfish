@@ -256,6 +256,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       return fresh
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
+  const groupLink = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => { groupLink.current?.focus({ preventScroll: true }) }, [])
   const lastField = useRef<HTMLElement>()
   const save = async (action: 'stage' | 'save' | 'auto' = 'save') => {
     if (saving || busy || outdated) return false
@@ -389,7 +391,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
       {groupHeading ? <h3>
-        {groupHeading.single ? groupHeading.name : <Button type="link" autoFocus disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>}
+        {groupHeading.single ? groupHeading.name : <Button type="link" ref={groupLink} disabled={saving} onClick={() => dirty ? leave(back) : back()}>{groupHeading.name}</Button>}
         {' / '}{groupHeading.scene}
       </h3> : <>
         <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回对象列表")}</Button>
