@@ -338,6 +338,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const adopted = items.filter(inUse).length
   const waiting = items.filter(item => item.match_ids?.length).length
   const matchOptions = items.filter(item => detail?.match_ids?.includes(id(item)))
+  const multipleStories = new Set(matchOptions.map(story)).size > 1
   const [newLook, setNewLook] = useState({ key: '', value: '' })
   const newLabel = detail && newLook.key === id(detail) ? newLook.value : ''
   const duplicate = items.find(item => (inUse(item) || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
@@ -1517,17 +1518,19 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <p>{detail.candidate.description}</p>
       <Space wrap>
         {matchOptions.map(row => <Button key={id(row)} disabled={disabled || confirming || detail.read_only || !row.adopted}
+          style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'start' }}
           onClick={() => void chooseIdentity(detail, story(row), appearance(row))}>
+          {multipleStories && row.candidate.excerpt && row.candidate.excerpt + ' · '}
           {appearanceName(row)} · {row.candidate.description}
         </Button>)}
       </Space>
       <div><Space wrap>
-        <Input aria-label={uiText("形象名称")} value={newLabel} disabled={disabled || confirming || detail.read_only}
-          onChange={event => setNewLook({ key: id(detail), value: event.target.value })} />
-        <Button disabled={disabled || confirming || detail.read_only || !newLabel.trim()}
+        {!multipleStories && <Input aria-label={uiText("形象名称")} value={newLabel} disabled={disabled || confirming || detail.read_only}
+          onChange={event => setNewLook({ key: id(detail), value: event.target.value })} />}
+        {!multipleStories && <Button disabled={disabled || confirming || detail.read_only || !newLabel.trim()}
           onClick={() => void stage([detail], () => candidates.save([[detail, {
             story_id: story(matchOptions[0]), appearance_name: newLabel.trim(),
-          }]]))}>{uiText("新建形象")}</Button>
+          }]]))}>{uiText("新建形象")}</Button>}
         <Button danger disabled={disabled || confirming || detail.read_only} onClick={() => void discard(detail)}>
           {uiText("放弃匹配")}
         </Button>

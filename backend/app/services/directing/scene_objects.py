@@ -111,33 +111,41 @@ def match_reextraction(result, prior):
     for item in members:
         if item['id'] in stable:
             continue
-        matches = [old for old in prior if _matching_source(item, old)]
         assignment = assignments.get(item['id'], {})
         appearance = assignment.get('appearance', 'default')
-        if appearance != 'default':
-            exact = [old for old in matches if old.get('appearance') == appearance]
-            if exact:
-                matches = exact
-            elif assignment.get('name') and not item['suggested_story_id']:
-                labelled = [old for old in matches if old.get('label') == assignment['name']]
-                if labelled:
-                    matches = labelled
-        if not matches:
-            matches = _semantic_match(item, prior, assignment, links.get(item['id']))
-        if not any(old['id'] in stable for old in matches):
-            choices[item['id']] = matches
-    counts = Counter(old['id'] for matches in choices.values() for old in matches)
+        # 同形象多处出场可能仅后一个摘录能与旧成员可靠对应，逐处定位后再选主出处。
+        sources = [(item, links.get(item['id'])), *item.get('additional_evidence', [])]
+        found = {}
+        for index, (source, link) in enumerate(sources):
+            matches = [old for old in prior if _matching_source(source, old)
+                       and (old['appearance'] == appearance
+                            or assignment.get('name') and old.get('label') == assignment['name'])]
+            if not matches:
+                matches = _semantic_match(source, prior, assignment, link)
+            for old in matches:
+                found.setdefault(old['id'], (old, index))
+        if not stable.intersection(found):
+            choices[item['id']] = list(found.values())
+    counts = Counter(old['id'] for matches in choices.values() for old, _ in matches)
     for current in members:
         matches = choices.get(current['id'], [])
-        if len(matches) != 1 or counts[matches[0]['id']] != 1:
+        if len(matches) != 1 or counts[matches[0][0]['id']] != 1:
             continue
-        old = matches[0]
+        old, index = matches[0]
+        if index:
+            source = current['additional_evidence'][index - 1][0]
+            for field in ('name', 'excerpt', 'span'):
+                current[field], source[field] = source[field], current[field]
         assignment = assignments.pop(current['id'], None)
         current['id'] = old['id']
         if assignment:
             if not current['suggested_story_id'] and assignment['name'] and assignment['name'] == old.get('label'):
                 assignment.update(story=old['story'], appearance=old['appearance'])
             assignments[old['id']] = assignment
+    result['merged_evidence'] = {
+        item['id']: [(source['name'], source['excerpt']) for source, _ in item.pop('additional_evidence')]
+        for item in members if 'additional_evidence' in item
+    }
 
 
 def extraction_scope(result, text):
@@ -207,6 +215,8 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
             if not row.story_id and prior != (row.local_group, row.name if not row.local_group else None):
                 raise ValueError('同一出处存在不同对象，请分别标明出处')
             member = members[prior_key]
+            if candidate.excerpt != member['excerpt'] or row.name != member['name']:
+                member.setdefault('additional_evidence', []).append((candidate.model_dump(mode='json'), row))
             detail = row.description or (row.excerpt if row.appearance_kind == 'temporary' else '')
             if detail and detail not in member['description']:
                 member['description'] = '；'.join(filter(None, (member['description'], detail)))

@@ -976,7 +976,7 @@ class TaskWorker:
                 generated = await self._run_script(task, harness, args, stopped, execute=draft_storyboard)
             except DirectingOutputError as error:
                 saved = error.storyboard_structure
-                if not saved or not saved.get('draft'):
+                if not saved or not saved.get('draft') or saved.get('format_issues'):
                     raise
             else:
                 return await self._check_source_named_identity(task, harness, stopped, generated)

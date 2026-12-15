@@ -78,20 +78,22 @@ def story_ids(items):
 
 
 def match_options(context, candidate):
-    """仅同场同一身份的多个已确认形象需要用户定位。"""
+    """多个同名称谓可能对应不同身份，也可能是同一身份的不同形象。"""
     matches = [obj for obj in context.objects if obj.kind == candidate.kind and obj.name == candidate.name]
-    if len(matches) > 1 and len({obj.story_id or obj.id for obj in matches}) == 1:
+    if len(matches) > 1:
         return [obj.id for obj in matches]
     return []
 
 
 def match_existing(row, context, items, item, patch, target):
     """把本批提取结果关联到正式成员，保留原文和正式资料直至核对。"""
-    if not patch.story_id or patch.story_id != items[item.match_ids[0]].story_id:
+    stories = {items[key].story_id for key in item.match_ids}
+    if not patch.story_id or patch.story_id not in stories:
         raise HTTPException(409, '请先匹配已有形象或新建形象')
-    if patch.appearance_name and not patch.appearance_id:
+    if len(stories) == 1 and patch.appearance_name and not patch.appearance_id:
         return False
-    existing = next((items[key] for key in item.match_ids if items[key].appearance_id == patch.appearance_id), None)
+    existing = next((items[key] for key in item.match_ids if items[key].story_id == patch.story_id
+                     and items[key].appearance_id == patch.appearance_id), None)
     if not existing or not existing.adopted or patch.model_fields_set - {'story_id', 'appearance_id'}:
         raise HTTPException(409, '请重新核对所属分组和形象')
     if context.partial_object_task != item.task_id:

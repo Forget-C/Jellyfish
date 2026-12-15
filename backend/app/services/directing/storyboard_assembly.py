@@ -77,53 +77,81 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     complete = args['mode'] == 'complete'
     objects = {item['id']: item['kind'] for item in args['objects']}
     object_sources = {(item['kind'], item['name'], item['excerpt']) for item in args['objects']}
-    for item in result.missed_objects:
-        item.excerpt = source[slice(*source_span(source, item.excerpt))]
+    errors = []
+
+    def report(path, error):
+        errors.append({'type': 'value_error', 'loc': path, 'ctx': {'error': ValueError(error)}})
+
+    def check_field(field, path, span):
+        if span is None and field.excerpt:
+            return
+        try:
+            _validate_field(field, source, span, complete=complete)
+        except ValueError as error:
+            report(path, error)
+
+    for index, item in enumerate(result.missed_objects):
+        try:
+            item.excerpt = source[slice(*source_span(source, item.excerpt))]
+        except ValueError as error:
+            report(('missed_objects', index, 'excerpt'), error)
         source_key = (item.kind, item.name, item.excerpt)
         if source_key in object_sources:
             raise ValueError('同名同类型对象出处已存在，必须使用现有对象身份')
         if item.id in objects:
             raise ValueError('补漏对象身份不能重复或覆盖已准备对象')
         if item.name not in item.excerpt:
-            raise ValueError('补漏对象名称必须来自原文')
+            report(('missed_objects', index, 'name'), '补漏对象名称必须来自原文')
         objects[item.id] = item.kind
         object_sources.add(source_key)
     catalog = storyboard_design_fields()
     shot_ids, occurrence_ids, last = set(), set(), 0
     if not complete and any(value not in source for value in result.conditions.values()):
         raise ValueError('忠实提取的条件须逐字来自原文')
-    spans = shot_spans(result.shots, args)
-    ordered = sorted(result.shots, key=lambda shot: spans[shot.id]) if args.get('allow_shot_reorder') else result.shots
-    for shot in ordered:
+    spans = shot_spans(result.shots, args, report=report)
+    ordered = list(enumerate(result.shots))
+    if args.get('allow_shot_reorder'):
+        ordered.sort(key=lambda row: spans[row[1].id] or (len(source), len(source)))
+    for index, shot in ordered:
+        path = ('shots', index)
         span = spans[shot.id]
-        shot.excerpt = source[slice(*span)]
-        if shot.id in shot_ids or span[0] < last:
-            raise ValueError('镜头身份必须唯一并按原文顺序排列，范围不得重叠')
+        if shot.id in shot_ids:
+            raise ValueError('镜头身份必须唯一')
         shot_ids.add(shot.id)
-        last = span[1]
+        if span:
+            shot.excerpt = source[slice(*span)]
+            if span[0] < last:
+                report((*path, 'excerpt'), '镜头身份必须唯一并按原文顺序排列，范围不得重叠')
+            last = max(last, span[1])
         if len(shot.object_ids) != len(set(shot.object_ids)) or any(item not in objects for item in shot.object_ids):
-            raise ValueError('镜头参与对象必须明确存在且不可重复')
-        for field in (shot.narrative_role, shot.visible_result, shot.estimated_duration, shot.beat):
-            if field:
+            report((*path, 'object_ids'), '镜头参与对象必须明确存在且不可重复')
+        for key in ('narrative_role', 'visible_result', 'estimated_duration', 'beat'):
+            if field := getattr(shot, key):
                 if field.scope or field.dependencies:
-                    raise ValueError('镜头与节拍基本字段须保留唯一故事身份，复杂设计另列')
-                _validate_field(field, source, span, complete=complete)
+                    report((*path, key), '镜头与节拍基本字段须保留唯一故事身份，复杂设计另列')
+                check_field(field, (*path, key), span)
         if shot.estimated_seconds is not None and not complete and (
                 not shot.estimated_duration or shot.estimated_duration.state != 'fact'):
             raise ValueError('忠实提取的预计时长必须有原文明示证据')
-        _validate_occurrences(shot, result.conditions, occurrence_ids)
+        try:
+            _validate_occurrences(shot, result.conditions, occurrence_ids)
+        except ValueError as error:
+            report((*path, 'occurrences'), error)
     design_rows = [(('designs',), None, result.designs)] + [
         (('shots', index, 'designs'), shot, shot.designs) for index, shot in enumerate(result.shots)]
-    subject_errors = []
     for path, owner, designs in design_rows:
         span = spans[owner.id] if owner else (0, len(source))
         for index, design in enumerate(designs):
-            _validate_design(design, catalog, source, span, complete=complete)
+            try:
+                _validate_design(design, catalog)
+            except ValueError as error:
+                report((*path, index), error)
+            for key, field in design.fields.items():
+                check_field(field, (*path, index, 'fields', key), span)
             if issue := _design_subject_issue(design, objects):
-                subject_errors.append({'type': 'value_error', 'loc': (*path, index, 'object_id'),
-                                       'input': design.object_id, 'ctx': {'error': ValueError(issue)}})
-    if subject_errors:
-        raise ValidationError.from_exception_data('SceneStoryboard', subject_errors)
+                report((*path, index, 'object_id'), issue)
+    if errors:
+        raise ValidationError.from_exception_data('SceneStoryboard', errors)
     StoryboardDesignPlan(result).validate_relations(result)
 
 
@@ -188,7 +216,7 @@ def organize_design_fields(draft: SceneStoryboard, catalog: dict[str, list[str]]
             design.topic, design.fields = primary, parts[primary]
 
 
-def _validate_design(design, catalog, source, span, *, complete) -> None:
+def _validate_design(design, catalog) -> None:
     if design.topic not in catalog:
         raise ValueError(f'设计 {design.id} 使用了未知分镜主题 {design.topic}')
     misplaced = sorted(set(design.fields) - set(catalog[design.topic]))
@@ -198,8 +226,6 @@ def _validate_design(design, catalog, source, span, *, complete) -> None:
         raise ValueError(f"设计 {design.id} 的 {design.topic} 不能使用以下字段：{'、'.join(owners)}。")
     if not design.fields:
         raise ValueError(f'设计 {design.id} 的 {design.topic} 缺少字段')
-    for note in design.fields.values():
-        _validate_field(note, source, span, complete=complete)
 
 
 def _design_subject_issue(design, objects) -> str | None:
