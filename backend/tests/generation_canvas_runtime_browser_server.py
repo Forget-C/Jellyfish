@@ -141,6 +141,10 @@ class ControlledModel:
                 sleep(.08)
                 with scale_lock:
                     control['extraction_active'] -= 1
+        if args.get('script_text', '').startswith('夜幕降临，领奖人') and 'division_baseline' in args:
+            scenes = [{'title': title, 'excerpt': text, 'purpose': '领奖人手持同一座金色奖杯'}
+                      for title, text in zip(('离馆', '归家'), control['organization_sources'])]
+            return SimpleNamespace(content=json.dumps({'scenes': scenes}))
         if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
             prior = args.get('prior_members', [])
             hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
@@ -530,7 +534,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': '甲成员06', 'excerpt': '甲成员06。', 'story_id': known['id']},
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
-        if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
+        if (args.get('script_text', '').startswith(('甲组。', '乙组。')) or
+                args.get('script_text') in control.get('organization_sources', {})) and 'mode' not in args:
             text = args['script_text']
             if text.startswith('甲组。开门。'):
                 control['inline_text'] = text
