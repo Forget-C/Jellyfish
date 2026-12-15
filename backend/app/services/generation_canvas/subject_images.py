@@ -12,6 +12,25 @@ from app.services.generation_canvas.output_resolution import identity_key
 from app.services.generation_canvas.reference_rules import reference_object_id
 
 
+def _appearance_sources(context, card, selected):
+    storyboard = context.document.storyboard
+    if not storyboard:
+        return {}, set(), {}
+    objects = {row.object_id: row for row in storyboard.objects if row.story_id and row.appearance_id}
+    explicit = {row.story_id for key in selected
+                if isinstance((source := context.cards.get(key)), NamedImageReferenceCard)
+                and (row := objects.get(reference_object_id(source)))}
+    linked = defaultdict(set)
+    for shot in storyboard.shots:
+        for segment in shot.segments:
+            if segment.model_card_id != card.id:
+                continue
+            for key in segment.object_ids:
+                if row := objects.get(key):
+                    linked[row.story_id].add(shot.reference_overrides.get(key, row.reference_card_id))
+    return objects, explicit, linked
+
+
 def _automatic_bindings(context, card, warnings):
     """派生本次输入，按直接来源身份和角色名消歧；不向保存文档追加采用。"""
     text = '\n'.join(segment.text for segment in card.prompt.segments if isinstance(segment, PromptText))
@@ -20,6 +39,8 @@ def _automatic_bindings(context, card, warnings):
     excluded = set(card.excluded_subject_card_ids)
     selected = {b.source.card_id for b in card.input_bindings if b.input_port == 'subject_image'}
     used = {identity_key(b.source) for b in card.input_bindings}
+    objects, explicit, linked = _appearance_sources(context, card, selected)
+    preferred = {}
     groups = defaultdict(dict)
     order = context.document.input_order.get(card.id, {})
     for port in dict.fromkeys(['subject_image', *order]):
@@ -29,11 +50,21 @@ def _automatic_bindings(context, card, warnings):
             if (role.type != 'reference.character' or edge.source_port != 'image' or not edge.includes_position(0)):
                 continue
             name = role.name.strip()
-            if not name or name not in text:
-                continue
-            groups[name][role.id] = role
-    if not groups:
-        return []
+            names = [name]
+            if row := objects.get(reference_object_id(role)):
+                if row.story_id in explicit:
+                    continue
+                if row.story_id in linked:
+                    if role.id in linked[row.story_id] and role.id not in excluded:
+                        preferred[role.id] = (name, role)
+                    continue
+                if row.story_name:
+                    names.append(row.story_name)
+                    if row.appearance_name:
+                        names.append(f'{row.story_name}-{row.appearance_name}')
+            for label in names:
+                if label and label in text:
+                    groups[label][role.id] = role
     # At the same position, prefer the complete longer name (孙悟空 before 孙).
     patterns = []
     for name in sorted(groups, key=len, reverse=True):
@@ -41,8 +72,7 @@ def _automatic_bindings(context, card, warnings):
         if name.isascii():
             pattern = r'(?<![A-Za-z0-9_])' + pattern + r'(?![A-Za-z0-9_])'
         patterns.append(pattern)
-    matched = set(re.findall('|'.join(patterns), text))
-    bindings = []
+    matched = set(re.findall('|'.join(patterns), text)) if patterns else set()
     for name, roles in groups.items():
         if name not in matched:
             continue
@@ -55,10 +85,13 @@ def _automatic_bindings(context, card, warnings):
                     target={'card_id': card.id, 'path': ['input_bindings']}))
             continue
         for role in roles.values():
-            source = OutputIdentity(canvas_id=context.document.id, card_id=role.id, port_id='image', position=0)
-            if identity_key(source) in used or identity_key(source) in paused:
-                continue
-            bindings.append(InputBinding(id=f'auto-subject:{role.id}', input_port='subject_image', subject_name=name, source=source))
+            preferred[role.id] = (name, role)
+    bindings = []
+    for name, role in preferred.values():
+        source = OutputIdentity(canvas_id=context.document.id, card_id=role.id, port_id='image', position=0)
+        if identity_key(source) in used or identity_key(source) in paused:
+            continue
+        bindings.append(InputBinding(id=f'auto-subject:{role.id}', input_port='subject_image', subject_name=name, source=source))
     return bindings
 
 
