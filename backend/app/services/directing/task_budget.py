@@ -220,16 +220,17 @@ class BudgetedModel:
         self.budget = budget
         self.loop = asyncio.get_running_loop()
 
-    def invoke(self, messages):
+    def invoke(self, messages, *, tools=()):
         """保留原始消息，纠错时重新报告实际余量。"""
-        if any(isinstance(message, AIMessage) for message in messages):
+        if not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        with self.budget.request(request) as (estimate, options):
+        with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:
                 asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
-            response = self.model.invoke(request, **options)
+            model = self.model.bind_tools(tools) if tools else self.model
+            response = model.invoke(request, **options)
         self.budget.finish_request(response, estimate)
         if self.budget.persist:
             asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()

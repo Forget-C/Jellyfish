@@ -47,6 +47,7 @@ try {
   const overview = () => send(path + '/cross-scene-objects' + query)
   await until(async () => (await overview()).report)
   const original = await overview()
+  assert.equal((await calls()).repairs.length, 1, '未返回有效判断时不重复请求')
 
   const keys = original.items.map(item => item.candidate.id)
   const protectedItem = original.items[4]
@@ -70,6 +71,9 @@ try {
   assert.deepEqual(final.report.preview.map(entry => entry.story), stories(final))
   assert.deepEqual(final.report.preview.map(entry => entry.id), keys)
   assert.equal(final.report.preview[3].reason, 'invalid_evidence')
+  const { repairs } = await calls()
+  assert.equal(repairs.length, 2)
+  assert.deepEqual(repairs[1].issues.map(issue => issue.id), [keys[3]])
   assert.equal(final.report.preview[4].reason, 'protected')
   assert.deepEqual(final.report.preview[3].related, [keys[0]])
 
