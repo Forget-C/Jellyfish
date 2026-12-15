@@ -23,6 +23,10 @@ export type SceneContextEdit = {
     object_task?: (string | null);
     object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard' | 'keep' | 'add';
     choices?: Record<string, (string | null)>;
+    /**
+     * 核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。
+     */
+    expected_impact?: (Record<string, (string | null)> | null);
     expected_images?: Record<string, string>;
     story_ids?: Record<string, string>;
 };

@@ -47,6 +47,10 @@ export type DraftRead = {
     video_model_issues?: Record<string, 'unavailable' | 'missing'>;
     scene_blockers?: Record<string, Record<string, string>>;
     blocked_scenes?: Record<string, string>;
+    /**
+     * 对象修改前的成果及等待授权快照，包括未选场次。
+     */
+    object_impact?: Record<string, (string | null)>;
     retained_scene_ids?: Array<string>;
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);

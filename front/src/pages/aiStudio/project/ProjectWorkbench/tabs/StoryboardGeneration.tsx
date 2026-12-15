@@ -425,7 +425,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const context = draft.contexts?.[scene.id]
     const review = draft.object_review_states?.[scene.id]
     if (context?.objects?.length || context?.skipped_objects || review === 'reviewed' || review === 'empty') return
-    if (review === 'pending') return '请采用对象或跳过'
+    if (review === 'pending') return '请确认对象或跳过'
     const status = draft.object_task_statuses?.[scene.id]
     if (status === 'failed') return '对象提取失败'
     if (status === 'cancelled') return '对象提取已取消'
@@ -531,7 +531,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (!await confirmImpact([scene.id], undefined, uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
       undefined, { title: uiText("移除对象 · {{name}}", { name }), okText: uiText("确认移除") })) return
     await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
-      scope: 'remove_object', revision: draft.revision, scene_id: scene.id, object_id: id,
+      scope: 'remove_object', revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, object_id: id,
     } }))
   }
   const clearReferences = async (scene: DraftScene, action: 'discard' | 'skip', task?: string) => {
@@ -567,7 +567,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (!rows.length || !await confirmImpact([scene.id])) return
-    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft.revision, rows) }))
+    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft, rows) }))
     if (confirmed && rows.length === 1) addedCard.current = rows[0].candidate.id
   }
   const submission =
@@ -679,6 +679,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {object && <WorkspaceScrollPanel>
       <StoryboardObjectDetail readingPositions={readingPositions.current} key={object.item.id} locateConflict={item => leaveNote(undefined, undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
         busy={busy} retain={browsing ? retain : undefined} setBusy={setBusy} onDirty={setObjectChanged} back={closeObject} onStaged={onUpdate}
+        onAutosaved={data => {
+          const item = data.contexts?.[configured.id]?.objects?.find(row => row.id === object.item.id)
+          if (item) setObject({ ...object, item })
+          onUpdate(data)
+        }}
         onSaved={data => {
           if (object.adding) {
             const previous = new Set(draft.contexts?.[configured.id]?.objects?.map(item => item.id))

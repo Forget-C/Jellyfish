@@ -65,10 +65,9 @@ try {
   await chooseMemberReference(page, '场景0 · 男人', '换装参考')
   await button('选择拆分成员').click()
   await page.getByLabel('拆分场景2 · 爸爸').check()
-  assert.ok(await button('保存并采用（1）').isDisabled())
-  assert.ok(await button('保存选项').isDisabled())
+  assert.ok(await button('保存修改').isDisabled())
   await button('取消拆分').click()
-  assert.ok(await button('保存并采用（1）').isEnabled())
+  assert.ok(await button('保存修改').isEnabled())
   await chooseMemberReference(page, '场景0 · 男人', '已有角色')
   await toggle()
   const move = async () => {
@@ -203,8 +202,7 @@ try {
   const slot = costume + '/' + (await send(costume)).items[0].id
   await send(slot, { file_id: 'object-browser-image' }, 'PATCH')
   const prior = await send(path + query)
-  await button('保存选项').press('Enter')
-  await page.getByRole('menuitem', { name: '仅保存修改' }).press('Enter')
+  await button('保存修改').click()
   const affected = page.getByRole('article', { name: '场景1 · 林医生' })
   await affected.getByRole('button', { name: '核对主图' }).waitFor({ timeout: 4000 })
   assert.deepEqual(await send(path + query), prior)
@@ -219,8 +217,7 @@ try {
     acknowledged = (await saved.json()).data
     await route.abort('failed')
   })
-  await button('保存选项').press('Enter')
-  await page.getByRole('menuitem', { name: '仅保存修改' }).press('Enter')
+  await button('保存修改').click()
   await button('取消调整').waitFor({ state: 'hidden' })
   await page.reload()
   await selectObjectGroup(page, '林大夫')

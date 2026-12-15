@@ -5,6 +5,10 @@
 import type { StoryAdjustment } from './StoryAdjustment';
 export type CrossSceneAdoption = {
     revision: number;
+    /**
+     * 各场保留的任务 ID 或等待授权，与本场对象编辑使用相同的影响核对。
+     */
+    expected_impact?: (Record<string, (string | null)> | null);
     safe_only?: boolean;
     decisions: Record<string, any>;
     adjustment?: (StoryAdjustment | null);

@@ -199,6 +199,8 @@ class DraftRead(DivisionFields):
     video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
     scene_blockers: dict[str, dict[Literal['references', 'predecessor', 'continuity', 'model'], str]] = Field(default_factory=dict)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
+    object_impact: dict[str, str | None] = Field(
+        default_factory=dict, description='对象修改前的成果及等待授权快照，包括未选场次。')
     retained_scene_ids: list[str] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None
@@ -256,6 +258,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+                     object_impact=dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {}),
                      waiting_scene_ids=row.waiting_authorizations or [], retained_scene_ids=list(row.task_ids or {}),
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
                      verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),

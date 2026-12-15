@@ -53,6 +53,8 @@ class MemberChange(Contract):
 
 class CrossSceneAdoption(Contract):
     revision: int
+    expected_impact: dict[str, str | None] | None = Field(
+        default=None, description='各场保留的任务 ID 或等待授权，与本场对象编辑使用相同的影响核对。')
     safe_only: bool = False
     decisions: dict[Identity, CrossSceneDecision]
     adjustment: StoryAdjustment | None = None
@@ -377,7 +379,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
             affected.add(scene.id)
         contexts[scene.id] = context.model_dump(mode='json')
-    invalidate_runs(row, draft.scenes, affected)
+    invalidate_runs(row, draft.scenes, affected, body.expected_impact)
     row.story_names = names
     row.contexts = contexts
     row.revision += 1

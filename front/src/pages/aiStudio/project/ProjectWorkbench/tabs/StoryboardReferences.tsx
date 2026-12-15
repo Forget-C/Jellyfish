@@ -140,7 +140,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
         if (!await confirmImpact([sceneId])) return false
         const { data } = await StudioChaptersService.saveStoryboardContext({
           projectId, chapterId, draftId: draft.id, xStoryboardWindow,
-          requestBody: { revision: draft.revision, scope: 'object', scene_id: sceneId, object_id: item.id,
+          requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scope: 'object', scene_id: sceneId, object_id: item.id,
             object_action: 'refresh', choices: { [item.id]: assetId }, expected_images: image ? { [item.id]: image } : {} },
         })
         if (!data) throw new Error(uiText("草稿保存失败"))

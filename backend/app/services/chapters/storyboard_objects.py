@@ -186,7 +186,7 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
 
 
 def object_blocker(draft, scene_id):
-    """有有效采用依据、主动跳过或核对完毕时，不受提取进度影响。"""
+    """有已确认对象、主动跳过或核对完毕时，不受提取进度影响。"""
     status = draft.object_task_statuses.get(scene_id)
     review = draft.object_review_states.get(scene_id)
     context = draft.contexts.get(scene_id)
@@ -195,7 +195,7 @@ def object_blocker(draft, scene_id):
     if status in ('queued', 'running'):
         return '正在提取对象，请等待或跳过对象参考'
     if review == 'pending':
-        return '请核对对象参考，或明确跳过'
+        return '请确认对象或跳过'
     if status == 'cancelled':
         return '对象提取已取消，请重试或跳过对象参考'
     return '对象提取失败，请重试或跳过对象参考'
