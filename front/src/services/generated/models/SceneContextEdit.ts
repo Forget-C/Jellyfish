@@ -17,6 +17,7 @@ export type SceneContextEdit = {
     object_kind?: ('character' | 'scene' | 'prop' | null);
     object_span?: (SourceSpan | null);
     object_name?: (string | null);
+    appearance_description?: (string | null);
     object_description?: (string | null);
     shooting_notes?: (Array<DraftShootingNote> | null);
     note?: string;

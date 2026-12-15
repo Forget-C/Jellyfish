@@ -14,7 +14,9 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance, validate_appearances
+from app.services.chapters.storyboard_appearances import (
+    AppearanceChoice, SharedAppearanceEdit, choose_appearance, set_description, validate_appearances,
+)
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
@@ -56,6 +58,7 @@ class CrossSceneAdoption(Contract):
     revision: int
     expected_impact: dict[str, str | None] | None = Field(
         default=None, description='各场保留的任务 ID 或等待授权，与本场对象编辑使用相同的影响核对。')
+    shared_descriptions: list[SharedAppearanceEdit] = Field(default_factory=list)
     safe_only: bool = False
     decisions: dict[Identity, CrossSceneDecision]
     adjustment: StoryAdjustment | None = None
@@ -310,7 +313,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
 def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
     """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
     decisions = dict(body.decisions)
-    if not decisions and not body.adjustment and not body.group_changes:
+    if not decisions and not body.adjustment and not body.group_changes and not body.shared_descriptions:
         raise HTTPException(422, '请选择要保存的对象')
     items = {item.candidate.id: item for item in review.items}
     if row.revision != body.revision or not decisions.keys() <= items.keys():
@@ -384,6 +387,18 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
             affected.add(scene.id)
         contexts[scene.id] = context.model_dump(mode='json')
+    shared = set()
+    for edit in body.shared_descriptions:
+        member = items.get(edit.member_id)
+        identity = (edit.story_id, edit.appearance_id)
+        if not member or member.read_only or member.task_id != edit.task_id:
+            raise HTTPException(409, '请重新核对共享形象及使用场次')
+        if (identity in shared
+                or (member.story_id or edit.member_id, member.appearance_id) != identity
+                or body.expected_impact is None):
+            raise HTTPException(409, '请重新核对共享形象及使用场次')
+        shared.add(identity)
+        affected.update(set_description(draft, *identity, edit.description))
     invalidate_runs(row, draft.scenes, affected, body.expected_impact)
     row.story_names = names
     row.appearances = draft.appearances

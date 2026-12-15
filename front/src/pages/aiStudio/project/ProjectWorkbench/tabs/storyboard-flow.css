@@ -871,6 +871,8 @@
   min-height: 144px;
   resize: none;
 }
+.storyboard-member-text .storyboard-appearance-description textarea.ant-input { min-height: 72px; }
+.storyboard-appearance-description > div { display: flex; align-items: center; gap: 8px; }
 .storyboard-scene-reading { display: flex; flex-direction: column; min-height: 200px; }
 @container (min-width: 540px) {
   .storyboard-member-fields:has(~ .storyboard-scene-reading) {
