@@ -293,7 +293,7 @@ class ControlledModel:
                     dict(member=rows[0]['id'], outcome='independent', evidence='北客只在此场出现'),
                     dict(member=rows[1]['id'], outcome='ambiguity', evidence='银章也可能是制服配饰'),
                 ]}))
-            if control.get('report_mode') == 'empty':
+            if control.get('report_mode') in ('empty', 'timeout'):
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':
                 keys = [item['id'] for item in args['organization_members']]

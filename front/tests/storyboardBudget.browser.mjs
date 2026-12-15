@@ -41,6 +41,10 @@ try {
   const details = button('整理达到限额')
   const checkTimeout = async () => {
     try {
+      for (let i = 0; i < 100 && (await calls()).organization_calls?.length !== 2; i++) {
+        await new Promise(resolve => setTimeout(resolve, 150))
+      }
+      assert.equal((await calls()).organization_calls.length, 2)
       await details.waitFor({ timeout: 315000 })
       await details.click()
       const dialog = page.getByRole('dialog', { name: '整理达到限额' })
