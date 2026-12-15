@@ -201,7 +201,7 @@ async def _expanded_card(db, task, change):
     if structure:
         suggestion = structure.suggestion + suggestion
         impact = structure.impact + '另有拍摄调整涉及' + impact + '。'
-    return {'question': {**pending, 'id': uuid4().hex,
+    return {'question': {**pending, 'id': uuid4().hex, 'alternatives': [],
                          'question': '你提出了超出原建议范围的调整，请先核对新方案。' + pending['question'],
                          'impact': impact, 'suggestion': suggestion, 'shot_ids': change.shot_ids},
             'proposal': effect, 'capability': capability,

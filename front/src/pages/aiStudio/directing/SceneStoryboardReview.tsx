@@ -45,7 +45,7 @@ export function StoryboardReviewFindings({ report, candidate, action, compact = 
   const issues = compact ? [...report.issues].sort((a, b) => Number(b.kind === 'conflict') - Number(a.kind === 'conflict')) : report.issues
   return <>{compact && <p role="status">{uiText("待处理冲突")} {issues.filter(issue => issue.kind === 'conflict').length} {uiText("项 · 提醒")} {issues.filter(issue => issue.kind !== 'conflict').length} {uiText("项")}</p>}
     <ul>{issues.map((issue, index) => {
-      const title = <strong>{issue.kind === 'conflict' ? uiText("设计冲突") : uiText("依据不足")} · {issue.shot_ids.map(id => names.get(id) ?? id).join('、')}</strong>
+      const title = <strong>{issue.kind === 'conflict' ? uiText("设计冲突") : issue.kind === 'suggestion' ? uiText("普通建议") : uiText("依据不足")} · {issue.shot_ids.map(id => names.get(id) ?? id).join('、')}</strong>
       const body = <><p>{issue.requirements}</p><p>{issue.suggestion}</p>{action?.(issue)}</>
       return <li key={index}>{compact ? <details open={index === 0}><summary>{title}</summary>{body}</details> : <>{title}{body}</>}</li>
     })}</ul></>

@@ -12,4 +12,6 @@ export type StoryboardQuestion = {
     impact: string;
     suggestion: string;
     shot_ids: Array<string>;
+    evidence?: string;
+    alternatives?: Array<string>;
 };

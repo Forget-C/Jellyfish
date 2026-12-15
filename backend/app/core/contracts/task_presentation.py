@@ -81,7 +81,7 @@ _DEFAULT_SECTIONS = {
                                        _field("kind", "类型", character="角色", scene="场景", prop="道具"),
                                        _field("description", "描述"), _field("excerpt", "原文依据"))],
     "directing_storyboard_check": [_list("review.issues", "分镜连续性问题",
-                                        _field("kind", "类型", conflict="冲突", insufficient_basis="依据不足"),
+                                        _field("kind", "类型", conflict="冲突", insufficient_basis="依据不足", suggestion="普通建议"),
                                         _field("requirements", "问题"), _field("suggestion", "处理建议"))],
     "text_chat": [_text("text", "正文", "本次任务生成的完整正文")],
     "image_generation": [TaskDisplaySection(kind="media", field="outputs", label="图片")],

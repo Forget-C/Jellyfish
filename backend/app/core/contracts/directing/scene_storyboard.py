@@ -251,7 +251,7 @@ class StoryboardRepairResult(Contract):
 class StoryboardReviewIssue(Contract):
     """Semantic findings cite existing draft shots and give a concrete remedy."""
 
-    kind: Literal['conflict', 'insufficient_basis']
+    kind: Literal['conflict', 'insufficient_basis', 'suggestion']
     shot_ids: list[Identity] = Field(min_length=1, max_length=30)
     requirements: Text = Field(max_length=1200)
     suggestion: Text = Field(max_length=1200)
@@ -276,7 +276,7 @@ class StoryboardReviewReport(Contract):
         """Derive the verdict from findings rather than trusting an independent flag."""
         if any(issue.kind == 'conflict' for issue in self.issues):
             return 'conflict'
-        return 'warning' if self.issues else 'passed'
+        return 'warning' if any(issue.kind == 'insufficient_basis' for issue in self.issues) else 'passed'
 
 
 class StoryboardTaskSummary(SceneObjectTaskRead):

@@ -479,7 +479,17 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'issues': [{'kind': 'conflict', 'shot_ids': ['front'],
                 'requirements': '切近后要保持原轴线', 'suggestion': '沿原轴线保持机位',
                 'repair_targets': [{'shot_id': 'front', 'design_id': shot['id'], 'field_id': 'narrative_role'}]}]}, ensure_ascii=False))
+        if control.get('question_kind') and 'approved_change' in args:
+            change = args['approved_change']
+            control['approved_camera'] = change
+            control['question_kind'] = None
+            return SimpleNamespace(content=json.dumps({'edits': [{'shot_id': 'group', 'design_id': None,
+                'field_id': 'beat', 'text': change['direction']}]}))
         if 'storyboard_draft' in args:
+            if kind := control.get('question_kind'):
+                return SimpleNamespace(content=json.dumps({'issues': [{'kind': kind, 'shot_ids': ['group'],
+                    'requirements': '前门光线可以更柔和' if kind == 'suggestion' else '静止与入场要求冲突',
+                    'suggestion': '使用柔光' if kind == 'suggestion' else '固定机位'}]}, ensure_ascii=False))
             if storyboard_recovery_fixture:
                 from httpx import ReadTimeout
                 if 'recheck_shot_ids' in args:
@@ -955,7 +965,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1019,7 +1029,14 @@ class HarnessProvider(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
-            if storyboard_planning_fixture:
+            if control.get('question_kind') and inputs.get('answer'):
+                message = AIMessage(content='保留其他设计。')
+            elif control.get('question_kind') and not any(message.type == 'tool' for message in messages):
+                message = AIMessage(content='', tool_calls=[{'id': 'choose-camera', 'name': 'ask_storyboard_question',
+                    'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近',
+                             'alternatives': [{'kind': 'change_shooting', 'shot_ids': ['group'], 'direction': '保持静止，切到近景'},
+                                              {'kind': 'change_reference', 'shot_ids': ['group'], 'reference_ids': ['missing']} ]}}])
+            elif storyboard_planning_fixture:
                 if inputs.get('production_conflicts') and not inputs.get('answer') and not any(
                         message.type == 'tool' for message in messages):
                     message = AIMessage(content='', tool_calls=[{'id': 'capability-question', 'name': 'ask_storyboard_question',
