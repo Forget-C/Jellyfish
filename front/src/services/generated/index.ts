@@ -586,6 +586,7 @@ export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotProduction } from './models/ShotProduction';
 export type { Source } from './models/Source';
 export type { SourceExplanation } from './models/SourceExplanation';
+export type { SourceNote } from './models/SourceNote';
 export type { SourceSpan } from './models/SourceSpan';
 export type { StopGeneration } from './models/StopGeneration';
 export type { StoryAdjustment } from './models/StoryAdjustment';

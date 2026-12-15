@@ -73,6 +73,16 @@ class DraftScene(Contract):
     continuity_text: Text | None = Field(default=None, max_length=2000)
 
 
+class SourceNote(Contract):
+    """本版原文中的非叙事说明，不参与场次编号和承接。"""
+
+    id: Identity
+    span: SourceSpan
+    category: Literal['production', 'background', 'shooting', 'continuity', 'cross_episode', 'pending', 'other'] = 'other'
+    manual: bool = True
+    needs_review: bool = False
+
+
 class DivisionFields(Contract):
     """仅提交用户可编辑的字段，正文由服务端按版本确定。"""
 
@@ -80,6 +90,7 @@ class DivisionFields(Contract):
     source_version: str
     name: Text | None = Field(default=None, max_length=255)
     scenes: list[DraftScene]
+    source_notes: list[SourceNote] = Field(default_factory=list)
     stage: Literal['division', 'configure']
 
 
@@ -285,6 +296,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      current_explanations=row.source_explanations or [],
+                     source_notes=row.source_notes or [],
                      appearances={key: dict(values) for key, values in (row.appearances or {}).items()},
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
@@ -371,6 +383,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         row.raw_text = chapter.raw_text
         row.source_explanations = storyboard_explanations(chapter)
         row.shooting_notes = None
+        row.source_notes = None
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
@@ -405,16 +418,25 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         if item.predecessor_id:
             item.predecessor_id = identities[item.predecessor_id]
     content = [item.model_dump(mode='json') for item in scenes]
+    notes = row.source_notes or []
+    if 'source_notes' in edit.model_fields_set:
+        used_ids = set(identities.values())
+        notes = []
+        for note in sorted(edit.source_notes, key=lambda value: value.span.start):
+            if note.id in used_ids or note.span.end > len(raw) or not raw[note.span.start:note.span.end].strip():
+                raise HTTPException(422, '说明身份重复、越界或缺少正文')
+            used_ids.add(note.id)
+            notes.append(note.model_dump(mode='json'))
     stage = edit.stage
     if analyzing and row.stage == 'configure':
         # 重划只提交分析，不通过分析请求改变已确认的划分和任务。
-        if [DraftScene.model_validate(scene) for scene in row.scenes] != scenes:
+        if [DraftScene.model_validate(scene) for scene in row.scenes] != scenes or notes != (row.source_notes or []):
             raise HTTPException(409, '场次已变更，请先保存本次划分')
         stage = row.stage
     if row.revision != edit.revision:
         same_name = edit.name is None or row.name == edit.name
         same_analysis = not analyzing or row.analysis_revision == row.revision
-        if (row.revision == edit.revision + 1 and row.scenes == content
+        if (row.revision == edit.revision + 1 and row.scenes == content and notes == (row.source_notes or [])
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
@@ -452,6 +474,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         row.name = chapter.allocate_canvas_name()
     row.revision += 1
     row.analysis_revision = row.revision if analyzing else None
+    row.source_notes = notes
     row.name, row.scenes, row.stage = edit.name or row.name, content, stage
     row.record_action()
     db.add(row)
