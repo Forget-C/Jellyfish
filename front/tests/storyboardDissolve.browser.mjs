@@ -134,4 +134,50 @@ try {
   assert.notEqual(story, formal.story_id)
   assert.deepEqual(independent.appearances[story][member.appearance_id], { name: '少年', description: '左眉有痣' })
   assert.deepEqual(independent.contexts.s2, updated.contexts.s2)
+  // 跨场调整后仅搜索一个候选，整组删除仍须核对两名已确认成员及其成果。
+  const beforeDelete = (await send(review)).items
+  const target = beforeDelete[0]
+  const referenceBefore = await send(studio + '/entities/character/object-browser-character')
+  const grouped = await send(review, { revision: independent.revision, expected_impact: independent.object_impact,
+    decisions: {}, group_changes: Object.fromEntries([beforeDelete[1], beforeDelete[5]].map(row => [
+      row.candidate.id, { task_id: row.task_id, story_id: target.story_id, appearance_id: target.appearance_id },
+    ])) })
+  await send(path + '/generate' + query, { revision: grouped.revision, scene_id: 's1' })
+  for (let i = 0; i < 80 && !(await read()).retained_scene_ids.includes('s1'); i++) await delay(150)
+  const ready = await read()
+  assert.ok(ready.retained_scene_ids.includes('s1'))
+  const checklist = await send(review)
+  await page.reload()
+  await button('全场对象管理').click()
+  const search = page.getByRole('textbox', { name: '搜索对象' })
+  await search.fill('小渡')
+  const confirm = page.getByRole('dialog', { name: '删除分组 · 林渡' })
+  const open = async () => {
+    await button('林渡 · 分组操作').click()
+    await page.getByRole('menuitem', { name: '解散分组' }).waitFor()
+    await page.getByRole('menuitem', { name: '删除分组' }).click({ timeout: 3000 })
+    await confirm.getByText('共 3 个成员 · 已确认 2 · 待确认 1').waitFor()
+    await confirm.getByText('涉及场次 · 场景0、场景1、场景5').waitFor()
+    await confirm.getByText('直接影响 · 场景1').waitFor()
+    await confirm.getByText(/保留项目资源/).waitFor()
+    await confirm.getByText('成员明细').click()
+    for (const label of ['场景0 · 林渡', '场景1 · 小林', '场景5 · 小渡']) {
+      await confirm.getByText(label, { exact: false }).waitFor()
+    }
+  }
+  await open()
+  await confirm.getByRole('button', { name: /取.*消/ }).click()
+  assert.deepEqual(await send(review), checklist)
+  await open()
+  await button('确认删除').click()
+  await button('清除搜索').waitFor()
+  await search.fill('')
+  await button('已确认 1/3').waitFor()
+  await page.reload()
+  await button('已确认 1/3').waitFor()
+  const afterDelete = await read()
+  assert.deepEqual(afterDelete.retained_scene_ids, [])
+  assert.deepEqual((await send(review)).items, checklist.items.filter(row => row.story_id !== target.story_id))
+  assert.deepEqual(await send(studio + '/entities/character/object-browser-character'), referenceBefore)
+  assert.ok(!afterDelete.story_names[target.story_id] && !afterDelete.appearances[target.story_id])
 } finally { await cleanup() }
