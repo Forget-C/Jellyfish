@@ -536,6 +536,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
             production_alternatives=(candidate or {}).get('production_alternatives', {}),
             production_blocked=bool((candidate or {}).get('production_conflicts')),
+            repair_impact=(candidate or {}).get('repair_impact'),
             backfill=(candidate or {}).get('backfill_decisions', []),
             candidate_revision=storyboards.candidate_revision(task) if candidate else None,
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
@@ -785,9 +786,11 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     pending = [scene for scene in selected if scene.id not in tasks]
     selected_ids = {scene.id for scene in draft.scenes if scene.selected}
     if link and link.scene_id in selected_ids:
-        if tasks.get(link.scene_id) != link.task_id or not link.task_id:
+        prior_id = tasks.get(link.scene_id)
+        upstream = await db.get(Task, prior_id) if prior_id else None
+        if not link.task_id or (prior_id != link.task_id and not (
+                body.retry_task_id and upstream and link.task_id in (upstream.result or {}).get('equivalent_endings', []))):
             raise HTTPException(409, '前场任务已变化')
-        upstream = await db.get(Task, link.task_id)
         if not upstream or storyboards.review_status(upstream) != 'passed':
             raise HTTPException(409, '请先完成前场分镜')
         if body.confirm_continuity:
@@ -973,6 +976,64 @@ async def _production_alternatives(db, task, result):
     return models
 
 
+def _ending_basis(task, overrides):
+    """仅比较末镜承接内容及其实际使用的成员，不比较中段和生成的卡片 ID。"""
+    shots = (task.result.get('review_draft') or {}).get('shots')
+    if not shots or not task.result.get('document'):
+        return None
+    final = shots[-1]
+    segments = next((plan['segments'] for plan in task.result.get('review_production', [])
+                     if plan['id'] == final['id']), [])
+    end = segments[-1].get('end_state') if segments else None
+    participation = _shot_participation(task, overrides)[-1]
+    members = {obj['id']: obj for obj in task.input_snapshot['scene_context']['objects']}
+    for missed in task.result['review_draft'].get('missed_objects', []):
+        members.setdefault(missed['id'], missed)
+    # 未确认补漏成员在每份画布中会生成新的卡片标识，按审查稿语义标识比较。
+    choices = (overrides or {}).get(final['id'], {})
+    used = {choices.get(key, key) for key in final['object_ids']}
+    references = set()
+    if participation.segments:
+        last = participation.segments[-1]
+        used.update(key for key in last.object_ids if key in members)
+        references.update(last.reference_object_ids)
+    if not (used | references).issubset(members):
+        return None
+    return (final['excerpt'], final.get('visible_result'), final.get('condition_ids'), end,
+            references, {key: members[key] for key in used | references})
+
+
+def _record_impact(row, task, unchanged):
+    """草稿锁内先核实承接，再让仍有效的等待授权进入调度。"""
+    scene_id = task.input_snapshot['scene_id']
+    draft = read_draft(row)
+    affected = {scene_id}
+    for scene in draft.scenes:
+        if scene.predecessor_id in affected:
+            affected.add(scene.id)
+    affected.remove(scene_id)
+    dependent = [scene.title for scene in draft.scenes if scene.id in affected
+                 and (scene.id in row.task_ids or scene.id in row.waiting_by_scene)]
+    if not dependent:
+        return
+    if not unchanged:
+        invalidate_runs(row, draft.scenes, affected)
+    task.result = {**task.result, 'repair_impact': {'unchanged': unchanged, 'scenes': dependent}}
+
+
+async def _check_repair(db, row, task):
+    source = task.input_snapshot.get('chapter_revision_from')
+    if not source or not task.input_snapshot.get('chapter_candidate'):
+        return
+    previous = await db.get(Task, source)
+    overrides = row.shot_corrections or {}
+    before = _ending_basis(previous, overrides.get(source)) if previous else None
+    unchanged = before is not None and before == _ending_basis(task, overrides.get(task.id))
+    if unchanged:
+        task.result = {**task.result, 'equivalent_endings': [source, *previous.result.get('equivalent_endings', [])]}
+    _record_impact(row, task, unchanged)
+
+
 async def finish_draft_task(db, task, result):
     """完成与撤权都按草稿、任务的顺序加锁，取消或旧任务不触发后场。"""
     if result.get('production_conflicts'):
@@ -982,9 +1043,13 @@ async def finish_draft_task(db, task, result):
                          .values(updated_at=StoryboardDraft.updated_at))
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=True)
 
+    published = False
+
     async def publish(session, current):
+        nonlocal published
         if not row or row.stage != 'configure' or current.id != (row.task_ids or {}).get(current.input_snapshot['scene_id']):
             return
+        published = True
         if decisions := current.input_snapshot.get('chapter_backfill'):
             result['backfill_decisions'] = decisions
         elif (result.get('review_draft') or {}).get('missed_objects'):
@@ -992,7 +1057,8 @@ async def finish_draft_task(db, task, result):
             await backfill(session, row, current, result)
 
     finished = await TaskService(db).finish(task.id, result=result, deliver=publish)
-    if row and finished and finished.status == 'succeeded' and task.id in (row.task_ids or {}).values():
+    if published:
+        await _check_repair(db, row, finished)
         await start_waiting(db, task.project_id, row)
 
 
@@ -1230,6 +1296,8 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         if body.description or body.split_at or storyboards.review_status(task) != 'passed':
             raise HTTPException(422, '请先核对镜头结果和修改范围')
         storyboard_corrections.change(row, task, body)
+        if body.number == len(task.result['review_draft']['shots']):
+            _record_impact(row, task, False)
         row.revision += 1
         row.record_action()
         await db.flush()
@@ -1262,7 +1330,7 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         context.individual_model = True
         context.batch_model = False
         row.contexts = {**row.contexts, scene.id: context.model_dump(mode='json')}
-    else:
+    elif body.action == 'scene':
         invalidate_runs(row, draft.scenes, {scene.id})
     if storyboards.review_status(task) == 'passed':
         dependents = {key: value for key, value in previous.items() if key != scene.id and key not in row.task_ids}

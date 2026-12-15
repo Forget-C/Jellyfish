@@ -82,6 +82,8 @@ class ExtractedSceneObject(Contract):
     excerpt: Text = Field(max_length=1500)
     asset_id: Identity | None = None
     story_id: Identity | None = None
+    voice_device: Text | None = Field(default=None, max_length=255)
+    member_of: Text | None = Field(default=None, max_length=255)
     previous_id: Identity | None = None
     previous_quote: Text | None = None
     current_quote: Text | None = None

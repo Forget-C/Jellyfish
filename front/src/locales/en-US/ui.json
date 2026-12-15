@@ -1,4 +1,7 @@
 {
+  "末态变化时须重新核对": "Review these scenes again if the ending changes",
+  "承接依据未变，保留成果和授权": "Continuity unchanged. Results and approvals retained",
+  "承接依据有变化或无法核实，请重新核对": "Continuity changed or could not be verified. Review again",
   "需工具结果回传": "Tool results required",
   "未通过工具调用验证": "Tool check failed",
   "分镜补漏": "Found during storyboarding",

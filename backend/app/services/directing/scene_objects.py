@@ -188,11 +188,31 @@ def repair_extraction(result, args, scope, correct):
     return repaired
 
 
+def _participant_description(row, objects):
+    """关系仅补入本场描述，不能据此把设备与语音角色、群体与队员归为同一身份。"""
+    details = []
+    for name, kind in ((row.voice_device, 'prop'), (row.member_of, 'character')):
+        if not name:
+            continue
+        targets = [item for item in objects if item.kind == kind and item.name == name]
+        if row.kind != 'character' or len(targets) != 1 or targets[0] is row:
+            raise ValueError('角色关联的设备或群体须能在本场候选中唯一定位')
+        if kind == 'prop':
+            details.append(f'语音角色，通过{name}发声。')
+        else:
+            target = targets[0]
+            if (row.local_group and row.local_group == target.local_group) or (row.story_id and row.story_id == target.story_id):
+                raise ValueError('群体和独立成员不能共用故事身份')
+            details.append(f'隶属{name}。')
+    return ''.join(details) + row.description
+
+
 def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
     members, assignments, groups, occupied = {}, {}, {}, {}
     links = {}
     for row, candidate in zip(result.objects, _candidates(result, args), strict=True):
+        candidate.description = _participant_description(row, result.objects)
         group = (row.kind, row.local_group or candidate.id)
         story = row.story_id or groups.setdefault(group, candidate.id)
         known = (args.get('known_appearances') or {}).get(story, {})
@@ -219,7 +239,7 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
             member = members[prior_key]
             if candidate.excerpt != member['excerpt'] or row.name != member['name']:
                 member.setdefault('additional_evidence', []).append((candidate.model_dump(mode='json'), row))
-            detail = row.description or (row.excerpt if row.appearance_kind == 'temporary' else '')
+            detail = candidate.description or (row.excerpt if row.appearance_kind == 'temporary' else '')
             if detail and detail not in member['description']:
                 member['description'] = '；'.join(filter(None, (member['description'], detail)))
             continue
