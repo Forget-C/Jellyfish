@@ -1,8 +1,9 @@
 """批量提取终态后，只归组仍有效的候选。"""
-from itertools import combinations
-import re
+from collections import defaultdict
 
 from app.models.directing import StoryboardDraft
+from app.services.chapters.explanations import scene_explanations
+from app.services.chapters.storyboard_context import applicable_notes
 from app.services.chapters.storyboard_identity import overview
 from app.services.chapters.storyboards import read_draft
 
@@ -42,27 +43,53 @@ async def members(db, task, *, lock=False, positions=None):
     return row, result
 
 
-def related(left, right):
-    """名字和图像本身不算证据，只有跨场原文或描述有交集才需要模型消歧。"""
-    if left['scene'] == right['scene'] or left['kind'] != right['kind'] or left['story'] == right['story']:
-        return False
-    if not left['fresh'] and not right['fresh']:
-        return False
-
-    def clues(item):
-        text = item['excerpt'] + '\n' + item['description']
-        return text.replace(item['name'], '\n')
-
-    a, b = clues(left), clues(right)
-    if left['name'] in b or right['name'] in a:
-        return True
-    return any(word[i:i + 4] in b for word in re.findall(r'\w{4,}', a) for i in range(len(word) - 3))
+def scene_context(row):
+    """每场原文和有效解释只传一份，不按对象重复。"""
+    draft = read_draft(row)
+    return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
+                 text=draft.raw_text[scene.span.start:scene.span.end], source_start=scene.span.start,
+                 explanations=scene_explanations(draft, scene),
+                 notes=[note.text for note in applicable_notes(draft.shooting_notes, scene) if note.choice == 'adopt'])
+            for scene in draft.scenes]
 
 
 def proposals(inputs):
-    """无须判断的成员不发送给模型。"""
-    selected = {item['id'] for a, b in combinations(inputs.values(), 2) if related(a, b) for item in (a, b)}
-    return [item for key, item in inputs.items() if key in selected]
+    """只排除没有跨场同类型异身份可比较的成员，旧成员仅参与本轮增量关系。"""
+    by_kind = defaultdict(list)
+    for item in inputs.values():
+        by_kind[item['kind']].append(item)
+    return [item for item in inputs.values() if any(
+        (item['fresh'] or other['fresh']) and item['scene'] != other['scene'] and item['story'] != other['story']
+        for other in by_kind[item['kind']])]
+
+
+def _supported(group, entries):
+    """核实语义关系两端均有出处；旧结果仅采信可定位的共同依据或原文明示别称。"""
+    members = {item['id']: item for item in entries}
+    names = {item['name'] for item in entries}
+
+    def quoted(item, text):
+        return text.strip() not in names and (text in item['excerpt'] or text in item['description'])
+
+    if not group.links:
+        sources = [item for item in entries if quoted(item, group.evidence)]
+        return len(sources) == len(entries) or (bool(sources) and len(names) > 1
+                                                and all(name in group.evidence for name in names))
+    edges = defaultdict(set)
+    for link in group.links:
+        left, right = members.get(link.left), members.get(link.right)
+        if not left or not right or left['scene'] == right['scene']:
+            continue
+        if quoted(left, link.left_quote) and quoted(right, link.right_quote):
+            edges[link.left].add(link.right)
+            edges[link.right].add(link.left)
+    reached = set()
+    pending = {entries[0]['id']}
+    while pending:
+        key = pending.pop()
+        reached.add(key)
+        pending.update(edges[key] - reached)
+    return reached == members.keys()
 
 
 def group_plan(group, entries):
@@ -73,18 +100,7 @@ def group_plan(group, entries):
     if len(anchors) > 1 or not any(item['fresh'] for item in entries):
         return None
     names = {item['name'] for item in entries}
-    remaining = entries[1:]
-    pending = [entries[0]]
-    while pending and remaining:
-        member = pending.pop()
-        for other in remaining.copy():
-            if related(member, other):
-                remaining.remove(other)
-                pending.append(other)
-    if remaining:
-        return None
-    if group.evidence in names or not any(group.evidence in item['excerpt'] or group.evidence in item['description']
-                                          for item in entries):
+    if len({item['scene'] for item in entries}) < 2 or not _supported(group, entries):
         return None
     story = next(iter(anchors), entries[0]['story'])
     formal = group.formal_name if group.formal_name and any(
