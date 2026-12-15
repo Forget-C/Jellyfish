@@ -67,8 +67,15 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    '仅在原文明示动作延续、时间连续或结束状态依赖时，'
                                    '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
                                    '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))
+    # 仅用户基于失败修订再次提交相同输入时关联原任务。重放仍由当前修订去重。
+    previous = await db.scalar(select(Task).where(
+        Task.project_id == project_id, Task.kind == CHAPTER_DIVISION.key, Task.target_type == 'storyboard_division',
+        Task.target_id == f'{draft.id}:{edit.revision}', Task.status == 'failed'))
+    if previous and previous.input_snapshot['agent_input'] != inputs.model_dump(mode='json'):
+        previous = None
     return await submit_one_shot_task(
-        db, operation=CHAPTER_DIVISION, inputs=inputs, request_id=target, target_type='storyboard_division',
+        db, retry_of_task_id=previous.id if previous else None,
+        operation=CHAPTER_DIVISION, inputs=inputs, request_id=target, target_type='storyboard_division',
         target_id=target, project_id=project_id, reject_active=True, title='智能划分场次',
         metadata={'chapter_id': chapter_id, 'draft_id': draft.id, 'revision': draft.revision})
 

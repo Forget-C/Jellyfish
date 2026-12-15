@@ -69,6 +69,7 @@ try {
   await button('重试划分').click()
   await page.getByText('正在分析原文…').waitFor()
   await button('重试划分').waitFor()
+  await page.getByText('划分结果未核实，重试可能重复计费').waitFor()
   await fail(null)
   const count = async () => (await (await page.request.get(controls)).json()).model_invocations
   const before = await count()

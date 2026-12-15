@@ -42,7 +42,7 @@ async def submit_one_shot_task(
     db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
     target_type: str, target_id: str, project_id: str | None, metadata: dict,
     reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
-    title: str | None = None, snapshot_metadata: dict | None = None,
+    retry_of_task_id: str | None = None, title: str | None = None, snapshot_metadata: dict | None = None,
 ) -> TaskCreatedRead:
     """在调用方锁定业务目标后处理请求重放与受理。"""
     replay = await find_one_shot_request(
@@ -55,7 +55,7 @@ async def submit_one_shot_task(
     return await create_one_shot_task(
         db, operation=operation, request_id=request_id, inputs=inputs, target_type=target_type, target_id=target_id,
         project_id=project_id, metadata=metadata, reject_active=reject_active, model_id=model_id,
-        request_payload=request_payload, title=title, snapshot_metadata=snapshot_metadata,
+        request_payload=request_payload, retry_of_task_id=retry_of_task_id, title=title, snapshot_metadata=snapshot_metadata,
     )
 
 
@@ -63,7 +63,7 @@ async def create_one_shot_task(
     db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
     target_type: str, target_id: str, project_id: str | None, metadata: dict,
     reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
-    title: str | None = None, snapshot_metadata: dict | None = None,
+    retry_of_task_id: str | None = None, title: str | None = None, snapshot_metadata: dict | None = None,
 ) -> TaskCreatedRead:
     """在同一个业务锁内确认没有回执、准备好输入后创建任务。"""
     payload = operation.input_type.model_validate(inputs.model_dump()).model_dump(mode="json")
@@ -105,5 +105,6 @@ async def create_one_shot_task(
     task = await TaskService(db).submit(
         kind=operation.key, title=title or operation.key, target_type=target_type, target_id=target_id,
         project_id=project_id, provider_id=provider.id, snapshot=snapshot, public_text_field=public_text_field,
+        retry_of_task_id=retry_of_task_id,
     )
     return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status))

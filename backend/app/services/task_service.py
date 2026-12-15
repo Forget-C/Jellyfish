@@ -21,7 +21,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
-from app.services.directing.task_budget import save_usage
+from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
@@ -177,6 +177,10 @@ class TaskService:
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
+            if ChapterBudget.applies(row):
+                state = row.storyboard_interaction or {}
+                row.storyboard_interaction = {**state, 'request_state': 'ready',
+                                              'claim_start_used_seconds': state.get('used_seconds', 0)}
             await self._sync_target(row)
             await self.db.flush()
         return bool(result.rowcount)
@@ -357,6 +361,9 @@ class TaskService:
             row.storyboard_interaction = {**state, 'repair': {
                 **repair, 'attempted_scopes': list(dict.fromkeys([*scopes, repair['scope']])),
             }}
+        if ChapterBudget.applies(row) and ('review_draft' in draft or 'storyboard_structure' in draft):
+            save_usage(row)
+            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'request_state': 'ready'}
         if used_seconds is not None:
             state = row.storyboard_interaction or {}
             row.storyboard_interaction = {**state, 'used_seconds': used_seconds,
@@ -580,6 +587,16 @@ class TaskService:
         task.result = {**task.result, 'application_error': reason}
         await self.db.flush()
 
+    async def record_chapter_request(self, budget, worker_id, pending):
+        """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
+        row = await self._lock(budget.task_id)
+        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id or row.cancel_requested_at:
+            raise ValueError('章节任务已停止')
+        save_usage(row, budget)
+        row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'pending' if pending else 'received',
+                                      'used_seconds': budget.used_seconds,
+                                      'claim_start_used_seconds': budget.previously_used}
+
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         rows = list(await self.db.scalars(select(Task).where(
@@ -588,7 +605,7 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
-            if row.kind == 'directing_storyboard' and await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
+            if await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
                 continue
             if row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN) and await self.mark_provider_submission_unknown(row.id):
                 continue
@@ -597,13 +614,19 @@ class TaskService:
         return len(rows)
 
     async def requeue_storyboard(self, task_id: str, *, worker_id: str | None, stopped: bool = True) -> bool:
-        """Return an interrupted interactive task with a committed draft to the same queue."""
+        """仅在章节任务明确未发或已保存检查点时重新排队。未决调用保留现场，等待用户重试。"""
         row = await self._lock(task_id)
         if row is None or (row.status, row.worker_instance_id) != (TaskStatus.running, worker_id) or row.cancel_requested_at:
             return False
-        if (row.kind != 'directing_storyboard' or 'interactive_initial_revision' not in row.input_snapshot
-                or row.stage == AWAITING_STORYBOARD_ANSWER
-                or not (set(row.result or {}) & {'review_draft', 'storyboard_structure'})):
+        request_state = (row.storyboard_interaction or {}).get('request_state')
+        if request_state == 'pending':
+            await self.finish(task_id, error_code='chapter_request_unknown',
+                              error='模型请求结果未核实，重试可能重复计费，请确认后再重试')
+            return True
+        interactive_checkpoint = (not ChapterBudget.applies(row) and row.kind == 'directing_storyboard'
+                                  and 'interactive_initial_revision' in row.input_snapshot
+                                  and (set(row.result or {}) & {'review_draft', 'storyboard_structure'}))
+        if row.stage == AWAITING_STORYBOARD_ANSWER or (request_state != 'ready' and not interactive_checkpoint):
             return False
         now = utcnow()
         # After a crash only the last committed update establishes active time.

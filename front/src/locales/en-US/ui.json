@@ -379,6 +379,7 @@
   "进入配置": "Go to setup",
   "重新划分": "Divide again",
   "确认修改": "Confirm changes",
+  "划分结果未核实，重试可能重复计费": "Division unconfirmed. Retrying may incur a second charge.",
   "重试划分": "Retry division",
   "智能划分失败，请重试或手动划分": "Scene analysis failed. Retry or divide manually.",
   "正在分析原文…": "Analyzing chapter text…",

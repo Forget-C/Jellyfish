@@ -341,6 +341,11 @@ class TaskWorker:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self.sessions, task)
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
+                        async def persist(pending):
+                            async with self.sessions.begin() as db:
+                                await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+
+                        budget.persist = persist
                         token = active_budget.set(budget)
                         async with budget.timeout():
                             await self._text(task, budget)
@@ -394,7 +399,7 @@ class TaskWorker:
                 if current is not None and not detached_storyboard and not (
                         current.execution_mode == "remote" and current.provider_task_id):
                     service = TaskService(db)
-                    requeued = current.kind == 'directing_storyboard' and await service.requeue_storyboard(
+                    requeued = await service.requeue_storyboard(
                         task_id, worker_id=self.worker_id)
                     if not requeued and not await service.mark_provider_submission_unknown(task_id):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
@@ -430,6 +435,8 @@ class TaskWorker:
             if await preserve_approved_provider_submission(db, task_id):
                 return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
+            if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
+                return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
             if task is None or task.execution_mode != "remote":
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
