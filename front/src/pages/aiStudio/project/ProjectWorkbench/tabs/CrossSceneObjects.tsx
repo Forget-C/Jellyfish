@@ -17,7 +17,7 @@ import { ApiError, StudioChaptersService, type AssetSummary, type CrossSceneAdop
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
-import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
+import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
@@ -61,7 +61,7 @@ export function CrossSceneIcon({ projectId, chapterId, draft }: Pick<Props, 'pro
   </Badge>
 }
 
-/** 候选身份与参考自动暂存，已采用对象的修改在明确保存后生效。 */
+/** 候选身份与参考自动暂存，已确认对象仅在影响成果或等待授权时集中核对。 */
 export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsing, retain, projectId, chapterId, draft, actions, onUpdate }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
@@ -391,7 +391,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   // 已采用对象按实际修改提交，勾选只决定新增采用的范围。
   const edits = modified.filter(row => inUse(row) && (!adjusted.includes(row) || id(row) in assets || id(row) in formal))
   const adoptedChanges = !!adjustment || edits.length > 0
-  const submission = [...edits, ...additions]
+  const submission = adoptedChanges ? edits : additions
   // 勾选不增加修订号。接管后先读回全场决定，再允许写入。
   const unavailableDraft = detailDirty || !!incomplete || !!invalidName || text.busy || !!text.failed || !!text.invalid.length || blocked || saving || awaitingTakeover || review?.revision !== draft.revision
   const disabled = unavailableDraft || !!failedStage
@@ -419,7 +419,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     try {
       const submit = () => StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId, xStoryboardWindow,
-        requestBody: { revision: draft.revision, scene_id: item.scene_id, object_id: key,
+        requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: item.scene_id, object_id: key,
           ...(remove ? { scope: 'remove_object' as const, object_task: item.task_id } : { scope: 'object' as const,
             object_task: item.task_id, object_action: 'discard' as const, choices: { [key]: null } }) },
       })
@@ -522,9 +522,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       setSaving(false)
     })
   })
-  const label = additions.length
-    ? uiText(adoptedChanges ? "保存并采用（{{count}}）" : "确认采用（{{count}}）", { count: additions.length })
-    : uiText(adoptedChanges ? "保存修改" : "确认采用")
+  const label = adoptedChanges ? uiText("保存修改") : additions.length
+    ? uiText("确认采用（{{count}}）", { count: additions.length }) : uiText("确认采用")
   const rename = async (value: string) => {
     const key = identity ?? (single && id(single))
     if (!key || disabled || !current) return
@@ -602,7 +601,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       })
       if (!await confirmImpact([...changed, ...adjusted.filter(inUse)].map(item => item.scene_id))) return false
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, safe_only: safe, decisions, group_changes, group_names },
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names },
       })
       const { data } = await submit().catch(async cause => {
         const rejected = cause instanceof ApiError && cause.status < 500
@@ -641,6 +640,13 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
+  useEffect(() => {
+    if (!adoptedChanges || disabled || browsing || error || duplicate || edits.some(unresolved) ||
+      edits.some(row => previous(row) && formal[id(row)]) ||
+      storyboardImpact(draft, modified.filter(inUse).map(row => row.scene_id)).requiresReview) return
+    const timer = window.setTimeout(() => void save(edits, false), 800)
+    return () => window.clearTimeout(timer)
+  }, [formal, assets, stories, names, draft, review, disabled, browsing, error, duplicate, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
@@ -1072,12 +1078,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       <Space.Compact>
         <Button type="primary" disabled={disabled || selecting || !!duplicate || submission.some(unresolved) || (!submission.length && !adjustment)}
           onClick={() => void save(submission, !adoptedChanges && allSafe)}>{label}</Button>
-        {adoptedChanges && !!additions.length && <StoryboardMenu menu={{ items: [
-          { key: 'save', label: uiText("仅保存修改"), onClick: () => void save(edits, false) },
-        ] }}>
-          <Button type="primary" aria-label={uiText("保存选项")} icon={<DownOutlined />}
-            disabled={disabled || selecting || edits.some(unresolved)} />
-        </StoryboardMenu>}
       </Space.Compact>
     </>, actions)}
     {merge && current?.key === merge.source && <Modal open title={uiText("合并到其他对象")}
