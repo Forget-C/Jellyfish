@@ -1,6 +1,7 @@
 """工作台将分镜设计落实到实际制作单元。"""
 
 from dataclasses import dataclass, field
+from unicodedata import category
 
 from pydantic import ValidationError
 
@@ -15,12 +16,59 @@ REQUIRED_SUBJECTS = SUBJECT_TOPICS - {'continuity'}
 UNIQUE_STORY_TOPICS = frozenset(('beat', 'event', 'dialogue', 'criterion'))
 
 
+def _content(char: str) -> bool:
+    return not char.isspace() and not category(char).startswith('P')
+
+
 def source_span(text: str, excerpt: str) -> tuple[int, int]:
-    """原文证据必须逐字且能唯一定位。"""
+    """先核对逐字出处，再按非标点正文唯一匹配，用原始下标还原选段。"""
+    error = '分镜出处必须是在本场原文可唯一定位的完整摘录'
     start = text.find(excerpt)
-    if not excerpt or start < 0 or text.find(excerpt, start + 1) >= 0:
-        raise ValueError('分镜出处必须是在本场原文可唯一定位的完整摘录')
-    return start, start + len(excerpt)
+    if start >= 0:
+        if not excerpt or text.find(excerpt, start + 1) >= 0:
+            raise ValueError(error)
+        return start, start + len(excerpt)
+    needle = ''.join(filter(_content, excerpt))
+    offsets = [i for i, char in enumerate(text) if _content(char)]
+    body = ''.join(text[i] for i in offsets)
+    index = body.find(needle)
+    if not needle or index < 0 or body.find(needle, index + 1) >= 0:
+        raise ValueError(error)
+    start, end = offsets[index], offsets[index + len(needle) - 1] + 1
+    if not _content(excerpt.strip()[0]):
+        while start and category(text[start - 1]).startswith('P'):
+            start -= 1
+    if not _content(excerpt.strip()[-1]):
+        while end < len(text) and category(text[end]).startswith('P'):
+            end += 1
+    return start, end
+
+
+def shot_spans(shots, args):
+    """重复摘录先核对本镜引用的已定位证据，再以相邻已定位镜头约束可选区间。"""
+    text = args['script_text']
+    evidence = {row['id']: row for row in args['objects'] if row.get('span')}
+    spans = {}
+    for shot in shots:
+        anchors = set()
+        for key in shot.object_ids:
+            if (row := evidence.get(key)) and row['excerpt'] == shot.excerpt:
+                start, end = row['span']['start'], row['span']['end']
+                if not 0 <= start < end <= len(text) or text[start:end] != shot.excerpt:
+                    raise ValueError('分镜出处必须与已核对的原文位置一致')
+                anchors.add((start, end))
+        if len(anchors) == 1:
+            spans[shot.id] = anchors.pop()
+        elif args.get('allow_shot_reorder') or text.count(shot.excerpt) < 2:
+            spans[shot.id] = source_span(text, shot.excerpt)
+    left = 0
+    for i, shot in enumerate(shots):
+        if shot.id not in spans:
+            right = next((spans[row.id][0] for row in shots[i + 1:] if row.id in spans), len(text))
+            start, end = source_span(text[left:right], shot.excerpt)
+            spans[shot.id] = left + start, left + end
+        left = spans[shot.id][1]
+    return spans
 
 
 @dataclass(frozen=True)

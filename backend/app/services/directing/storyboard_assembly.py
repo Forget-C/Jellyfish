@@ -9,7 +9,7 @@ from app.core.contracts.directing.scene_storyboard import MAX_SCENE_DESIGNS, MAX
 from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 from app.services.generation_canvas.capabilities import video_timing
 from app.services.directing.storyboard_scope import (
-    REQUIRED_SUBJECTS, SUBJECT_TOPICS, StoryboardDesignPlan, source_span,
+    REQUIRED_SUBJECTS, SUBJECT_TOPICS, StoryboardDesignPlan, shot_spans, source_span,
 )
 from app.services.directing.storyboard_fields import DESIGN_FIELDS
 from app.services.generation_canvas.prompt_basis import capture_basis, production_scope
@@ -20,9 +20,20 @@ STORYBOARD_KIND = 'directing_storyboard'
 def _validate_field(note: StoryboardField, text: str, shot_span: tuple[int, int], *, complete: bool) -> None:
     """两模式均要求原文事实可核实，只有完整模式允许标记创作提议。"""
     if note.excerpt:
-        start, end = source_span(text, note.excerpt)
-        if not shot_span[0] <= start < end <= shot_span[1]:
-            raise ValueError('设计字段出处不属于当前镜头')
+        local = text[slice(*shot_span)]
+        try:
+            start, end = source_span(local, note.excerpt)
+        except ValueError as error:
+            if note.excerpt in text and note.excerpt not in local:
+                raise ValueError('设计字段出处不属于当前镜头') from error
+            raise
+        note.excerpt = local[start:end]
+        if note.state == 'fact' and note.text and note.text not in note.excerpt:
+            try:
+                start, end = source_span(note.excerpt, note.text)
+            except ValueError as error:
+                raise ValueError('原文事实必须逐字来自已核对原文') from error
+            note.text = note.excerpt[start:end]
     if note.state == 'proposal':
         if not complete or not note.text.strip():
             raise ValueError('创作提议必须包含内容，且只允许在完整分镜模式使用')
@@ -65,25 +76,27 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     source = args['script_text']
     complete = args['mode'] == 'complete'
     objects = {item['id']: item['kind'] for item in args['objects']}
-    object_sources = {(item['kind'], item['excerpt']) for item in args['objects']}
+    object_sources = {(item['kind'], item['name'], item['excerpt']) for item in args['objects']}
     for item in result.missed_objects:
-        source_key = (item.kind, item.excerpt)
+        item.excerpt = source[slice(*source_span(source, item.excerpt))]
+        source_key = (item.kind, item.name, item.excerpt)
         if source_key in object_sources:
-            raise ValueError('同类型对象出处已存在，必须使用现有对象身份')
+            raise ValueError('同名同类型对象出处已存在，必须使用现有对象身份')
         if item.id in objects:
             raise ValueError('补漏对象身份不能重复或覆盖已准备对象')
         if item.name not in item.excerpt:
             raise ValueError('补漏对象名称必须来自原文')
-        source_span(source, item.excerpt)
         objects[item.id] = item.kind
         object_sources.add(source_key)
     catalog = storyboard_design_fields()
     shot_ids, occurrence_ids, last = set(), set(), 0
     if not complete and any(value not in source for value in result.conditions.values()):
         raise ValueError('忠实提取的条件须逐字来自原文')
-    ordered = sorted(result.shots, key=lambda shot: source_span(source, shot.excerpt)) if args.get('allow_shot_reorder') else result.shots
+    spans = shot_spans(result.shots, args)
+    ordered = sorted(result.shots, key=lambda shot: spans[shot.id]) if args.get('allow_shot_reorder') else result.shots
     for shot in ordered:
-        span = source_span(source, shot.excerpt)
+        span = spans[shot.id]
+        shot.excerpt = source[slice(*span)]
         if shot.id in shot_ids or span[0] < last:
             raise ValueError('镜头身份必须唯一并按原文顺序排列，范围不得重叠')
         shot_ids.add(shot.id)
@@ -103,7 +116,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
         (('shots', index, 'designs'), shot, shot.designs) for index, shot in enumerate(result.shots)]
     subject_errors = []
     for path, owner, designs in design_rows:
-        span = source_span(source, owner.excerpt) if owner else (0, len(source))
+        span = spans[owner.id] if owner else (0, len(source))
         for index, design in enumerate(designs):
             _validate_design(design, catalog, source, span, complete=complete)
             if issue := _design_subject_issue(design, objects):
@@ -226,6 +239,7 @@ class StoryboardAssembly:
             'task_id': task_id, 'mode': args['mode'], 'source_version': args['source_version'],
             'origins': {}, 'objects': [], 'shots': [],
         }
+        self.spans = {}
         self.objects = {}
         self.production_notes = {}
 
@@ -376,7 +390,13 @@ class StoryboardAssembly:
     def _story_card(self, key, shot, shot_id, ordinal):
         prefix = f"第{self.args['scene_number']}场 · " if self.args.get('scene_number') else ''
         visible = shot.visible_result or StoryboardField(state='fact', text=shot.excerpt, excerpt=shot.excerpt)
-        source = self._source(visible.excerpt, 'visible_result') if visible.excerpt else self._source(shot.excerpt)
+        offset = self.spans[shot.id][0]
+
+        def field_source(excerpt, field):
+            start = source_span(shot.excerpt, excerpt)[0]
+            return self._source(excerpt, field, start=offset + start)
+
+        source = field_source(visible.excerpt, 'visible_result') if visible.excerpt else self._source(shot.excerpt, start=offset)
         card = self._card(key, 'direction.shot', sources=[source], shot_id=shot_id, name=f'{prefix}镜头 {ordinal:02d}',
                           visible_result=self._field(visible))
         for field in ('narrative_role', 'estimated_duration'):
@@ -388,7 +408,7 @@ class StoryboardAssembly:
             note = note or StoryboardField(state='undecided')
             card[field] = self._field(note)
             if note.excerpt:
-                self.index['origins'][card['id']]['sources'].append(self._source(note.excerpt, field))
+                self.index['origins'][card['id']]['sources'].append(field_source(note.excerpt, field))
         for object_key in shot.object_ids:
             description = self.objects[object_key][0]
             if description['type'] != 'content.place':
@@ -400,7 +420,7 @@ class StoryboardAssembly:
         occurrences = {item.id: item for item in shot.occurrences}
         organized = result.production_segments(shot.id)
         models, segments, uses = [], [], []
-        cursor = source_span(self.args['script_text'], shot.excerpt)[0]
+        cursor = self.spans[shot.id][0]
         for configuration in organized or [None]:
             split = len(organized) > 1
             occurrence = occurrences.get(configuration.id) if configuration else next(iter(occurrences.values()), None) if len(occurrences) == 1 else None
@@ -444,7 +464,7 @@ class StoryboardAssembly:
         if not self.baseline.fixed_source.whole_chapter:
             notes.extend(('note', '拍摄解释', row, row.get('scope') or {}) for row in self.args.get('shooting_notes', [])
                          if row.get('choice') == 'adopt')
-        spans = [(shot['shot_id'], source_span(text, draft.excerpt))
+        spans = [(shot['shot_id'], self.spans[draft.id])
                  for shot, draft in zip(self.index['shots'], result.shots, strict=True)]
         for kind, title, row, scope in notes:
             start, end = 0, len(text)
@@ -466,6 +486,7 @@ class StoryboardAssembly:
 
     def build(self, result: SceneStoryboard) -> CanvasDocument:
         """制作方案沿用同一组镜头，只有已选制作模型时才生成制作卡。"""
+        self.spans = shot_spans(result.shots, self.args)
         self._prepare_objects(result.missed_objects)
         plan = StoryboardDesignPlan(result) if self.production_modality else None
         for ordinal, shot in enumerate(result.shots, 1):

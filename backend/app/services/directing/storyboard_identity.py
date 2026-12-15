@@ -52,7 +52,7 @@ def _local_identity_edit(draft, args, item, choice):
     objects = [*args['objects'], *draft['missed_objects']]
     if (args['script_text'].count(item['excerpt']) != 1
             or sum(obj['id'] == item['id'] for obj in objects) != 1
-            or sum((obj['kind'], obj['excerpt']) == (item['kind'], item['excerpt']) for obj in objects) != 1):
+            or sum((obj['kind'], obj['name'], obj['excerpt']) == (item['kind'], item['name'], item['excerpt']) for obj in objects) != 1):
         return False
     if choice == 'independent':
         return True  # Only the source-backed name changes.
@@ -86,6 +86,8 @@ def _confirmed_texts(args, affected):
     """Restrict source decisions to adopted notes whose scope covers all affected excerpts."""
     source = args['script_text']
     base = args.get('source_start') or 0
+    if any(source.count(shot['excerpt']) != 1 for shot in affected):
+        return []
     start = min(source.index(shot['excerpt']) for shot in affected) + base
     end = max(source.index(shot['excerpt']) + len(shot['excerpt']) for shot in affected) + base
     notes = [(n['text'], n.get('scope')) for n in args.get('shooting_notes', []) if n.get('choice') == 'adopt']
