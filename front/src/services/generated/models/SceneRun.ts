@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BackfillDecision } from './BackfillDecision';
+import type { RepairImpact } from './RepairImpact';
 import type { SceneContext } from './SceneContext';
 import type { SceneContinuity } from './SceneContinuity';
 import type { SceneShootingNote } from './SceneShootingNote';
@@ -30,6 +31,7 @@ export type SceneRun = {
     production_blocked?: boolean;
     production_alternatives?: Record<string, string>;
     retime_options?: Record<string, number>;
+    repair_impact?: (RepairImpact | null);
     backfill?: Array<BackfillDecision>;
     review_status?: ('passed' | 'pending' | 'blocked' | null);
     candidate_revision?: (string | null);

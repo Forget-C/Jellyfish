@@ -176,12 +176,20 @@ class BackfillDecision(Contract):
     source_task_id: str
 
 
+class RepairImpact(Contract):
+    """修复完成时实际保留或撤下的依赖成果与授权。"""
+
+    unchanged: bool
+    scenes: list[str]
+
+
 class SceneRun(SceneTaskEvidence):
     """草稿当前采用的场次任务。"""
 
     production_blocked: bool = False
     production_alternatives: dict[str, str] = Field(default_factory=dict)
     retime_options: dict[int, int] = Field(default_factory=dict)
+    repair_impact: RepairImpact | None = None
     backfill: list[BackfillDecision] = Field(default_factory=list)
 
     review_status: Literal["passed", "pending", "blocked"] | None = None

@@ -988,6 +988,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <Button disabled={busy || run.cancel_requested} onClick={() => stop(run.task_id)}>
               {run.cancel_requested ? uiText("取消中") : uiText("取消任务")}
             </Button>}
+          {run.repair_impact && <p style={{ overflowWrap: 'anywhere' }}>
+            {run.repair_impact.unchanged ? uiText("承接依据未变，保留成果和授权") : uiText("承接依据有变化或无法核实，请重新核对")}
+            {' · '}{run.repair_impact.scenes.join('、')}
+          </p>}
           {!!run.previous_shots?.length && <Alert type="info" message={uiText("保留原候选")}
             description={<>
               {run.previous_shots.map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
@@ -1079,6 +1083,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   {item.choice === 'repair' && <p>{uiText("已更新镜头引用")} · {item.source_task_id}</p>}
                   {item.member_id && item.shot_ids.length > 0 && (!item.choice || item.choice === 'confirm') && <>
                     <p>{uiText("续修会调用文本模型，仅更新所列镜头的引用并复查。")}</p>
+                    {!!downstream.length && <p>{uiText("末态变化时须重新核对")} · {downstream.join('、')}</p>}
                     <Button disabled={busy || toolsBlocked || localChanged} onClick={() => decideMissed(run.task_id, item.missed_id, 'repair')}>
                       {item.choice ? uiText("继续修复") : uiText("确认并继续修复")}
                     </Button>
@@ -1189,11 +1194,13 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
       {timing?.segment_seconds.map((seconds, index) => <p key={index}>
         {uiText("第 {{number}} 段", { number: index + 1 })} · {typeof seconds !== 'number' ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
       </p>)}
-      {run.review_status === 'passed' && <ShotAppearances draft={draft} run={run} index={i}
+      {run.review_status === 'passed' && <ShotAppearances draft={draft} run={run} index={i} downstream={next ? [] : downstream}
         disabled={busy || inputDisabled || !!operation} onRevise={onRevise} />}
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
         disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
         onChange={event => setEdited({ ...edited, [i]: event.target.value })} />
+      {value !== description && !next && !!downstream.length &&
+        <p>{uiText("末态变化时须重新核对")} · {downstream.join('、')}</p>}
       {value !== description && <Button disabled={toolsBlocked || busy || !value.trim()}
         onClick={() => onRevise({ action: 'describe', number: i + 1, description: value.trim() })}>{uiText("保存镜头描述")}</Button>}
       {!operation && <Space wrap>
