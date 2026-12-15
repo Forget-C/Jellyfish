@@ -1,12 +1,13 @@
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-suggestions-', port: 4834, apiPort: 8834, env: { CANVAS_TEST_CONTEXT: '1' },
 })
 try {
-  const page = await device()
+  const page = await device({ hasTouch: true, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })
   const project = 'canvas-project'
   const id = crypto.randomUUID()
   const path = studio + '/chapters/suggestions/storyboard-drafts/' + id
@@ -61,7 +62,38 @@ try {
   await button('重新整理').click()
   await button('开始整理').click()
   await until(async () => (await overview()).report?.id !== original.report.id)
-  await page.reload()
+  const sizes = [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [1024, 440], [390, 844], [375, 768], [767, 800], [768, 800], [683, 384]]
+  for (const locale of ['en-US', 'zh-CN']) for (const theme of ['solid', 'mist']) {
+    const en = locale === 'en-US'
+    await page.evaluate(({ locale, theme }) => {
+      localStorage.setItem('jellyfish_language', locale)
+      localStorage.setItem('jellyfish_appearance', theme)
+    }, { locale, theme })
+    await page.reload()
+    const trigger = button(en ? 'Latest report' : '最近整理报告')
+    await trigger.press('Enter')
+    const region = page.getByRole('region', { name: en ? 'Latest report' : '最近整理报告' })
+    await region.waitFor()
+    for (const [width, height] of sizes) {
+      const key = [locale, theme, width, height].join('-')
+      await page.setViewportSize({ width, height })
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))))
+      const rect = await region.boundingBox()
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1, key)
+      assert.ok(await region.evaluate(node => node.scrollWidth <= node.clientWidth + 1), key)
+      const last = region.getByRole('checkbox').last()
+      await last.scrollIntoViewIfNeeded()
+      await last.tap()
+      await button(en ? 'Apply suggestions (2)' : '应用建议（2）').waitFor()
+      await last.tap()
+      await page.screenshot({ path: join(output, key + '-report.jpg'), quality: 76, animations: 'disabled' })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await button(en ? 'Return to object' : '返回对象').press('Enter')
+    await trigger.waitFor()
+    await page.waitForFunction(() => document.activeElement?.matches('button'))
+    assert.ok(await trigger.evaluate(node => document.activeElement === node))
+  }
   await button('最近整理报告').click()
   const report = page.getByRole('region', { name: '最近整理报告' })
   const checked = report.getByRole('checkbox', { checked: true })

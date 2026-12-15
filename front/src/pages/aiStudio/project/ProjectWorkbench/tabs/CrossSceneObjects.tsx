@@ -12,7 +12,7 @@ import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { confirmCandidates, confirmationRange, type ConfirmationScope, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
-import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
+import { Alert, Badge, Grid, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
 import { ObjectResourceControls, objectKinds, ScopeReview } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -73,7 +73,9 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const [organize, setOrganize] = useState<{ request: string; baseline: string }>()
   const [organizationScope, setScope] = useState<'all' | 'filtered' | 'custom'>('all')
   const [chosen, choose] = useState<string[]>([])
+  const compactOrganization = !Grid.useBreakpoint().xl
   const [reviewPair, setReviewPair] = useState<OrganizationEntry>()
+  const reportTrigger = useRef<HTMLButtonElement>(null)
   const [reportOpen, showReport] = useState(false)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
@@ -1289,13 +1291,13 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       <p>{uiText("已确认对象和人工调整的归属保持不变。")}</p>
     </Modal>}
     {actions && createPortal(<>
-      {!!items.length && !confirming && !adoptedChanges && (mobile ? <StoryboardMenu menu={{ items: [
+      {!!items.length && !confirming && !adoptedChanges && (compactOrganization ? <StoryboardMenu menu={{ items: [
         { key: 'run', label: organizeLabel, disabled: disabled || organizing || !targets.length,
           onClick: openOrganization },
         { key: 'report', label: uiText("最近整理报告"), disabled: detailDirty || !review?.report, onClick: () => showReport(true) },
-      ] }}><Button aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
+      ] }}><Button ref={reportTrigger} aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
         <Button disabled={disabled || organizing || !targets.length} onClick={openOrganization}>{organizeLabel}</Button>
-        {review?.report && <Button disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
+        {review?.report && <Button ref={reportTrigger} disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
       </>)}
       {lostMember && <Space size="small">
         <small role="status">{uiText("对象已不存在")}</small>
@@ -1431,7 +1433,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {confirming ? selectionStats : pendingStats}
           </div>
         </aside>}
-    {reportOpen && review?.report && <OrganizationSummary resolve={setReviewPair} key={review.report.id} report={review.report} draft={draft} close={() => showReport(false)}
+    {reportOpen && review?.report && <OrganizationSummary resolve={setReviewPair} key={review.report.id} report={review.report} draft={draft} close={() => {
+      showReport(false)
+      requestAnimationFrame(() => reportTrigger.current?.focus({ preventScroll: true }))
+    }}
       disabled={disabled || browsing || confirming || adoptedChanges}
       undo={review.undo ? async () => {
         const plan = review.undo!

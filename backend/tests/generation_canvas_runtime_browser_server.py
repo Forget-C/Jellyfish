@@ -273,6 +273,9 @@ class ControlledModel:
                 ],
             }, ensure_ascii=False))
         if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
+            deadline = monotonic() + 75
+            while control.get('hold_division') and monotonic() < deadline:
+                sleep(.03)
             *scenes, note = args['script_text'].splitlines()
             return SimpleNamespace(content=json.dumps({
                 'scenes': [{'title': text.split('｜')[0], 'excerpt': text, 'purpose': '画面叙事',
@@ -836,7 +839,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('hold_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
