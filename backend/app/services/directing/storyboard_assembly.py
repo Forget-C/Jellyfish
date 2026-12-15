@@ -45,6 +45,7 @@ def storyboard_design_inputs(args: dict) -> dict:
     """Expose only frozen evidence and the shared design vocabulary to the model."""
     inputs = {'mode': args['mode'], 'script_text': args['script_text'],
             'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt', 'story_id', 'description',
+                                                       'appearance_id', 'appearance_name', 'appearance_description',
                                                        'manual_scene_id', 'span') if key in item}
                         for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),

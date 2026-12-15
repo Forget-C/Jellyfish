@@ -264,6 +264,8 @@ class ControlledModel:
         if args.get('script_text') == SCRIPT and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [
                 {'id': 'door', 'excerpt': SCRIPT, 'estimated_seconds': 15}]}))
+        if 'organization_inputs' in args and control.get('group_production'):
+            return SimpleNamespace(content=json.dumps({'shots': control['group_production']}, ensure_ascii=False))
         if args.get('organization_inputs', [{}])[0].get('excerpt') == SCRIPT:
             state = {'position': '门边', 'facing': '门', 'held_objects': '无', 'motion': '手搭在门把上', 'sound': '室内底噪'}
             segments = [{'id': f'beat-{i}', 'excerpt': action, 'mode': 'text_to_video', 'resolution': '720p',
@@ -319,6 +321,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' in args:
             control.setdefault('group_designs', []).append(args)
+            if shots := control.get('group_shots', {}).get(args['script_text']):
+                return SimpleNamespace(content=json.dumps({'shots': shots}, ensure_ascii=False))
             shot = {'id': 'group', 'excerpt': args['script_text'], 'object_ids': [obj['id'] for obj in args['objects'][:1]]}
             if args['script_text'] == '甲组。阿玉。小春。起身。':
                 shot['visible_result'] = {'state': 'fact', 'text': '起身。', 'excerpt': '起身。'}
@@ -663,7 +667,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
