@@ -386,7 +386,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const [preview, setPreview] = useState<string>()
   const references = groupHeading?.references.filter(row => row.resource.id !== assetId) ?? []
   const inspecting = references.find(row => row.resource.id === preview)
-  return <section className="storyboard-object-detail" aria-label={uiText("对象详情")} onFocusCapture={event => {
+  return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}
+    id={groupHeading?.single ? 'cross-object-' + item.id : undefined} tabIndex={groupHeading?.single ? -1 : undefined} onFocusCapture={event => {
     if (event.target.matches('input,textarea')) lastField.current = event.target
   }}>
     <header role="toolbar" aria-label={uiText("对象详情")}>
