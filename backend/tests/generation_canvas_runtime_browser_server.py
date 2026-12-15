@@ -247,8 +247,9 @@ class ControlledModel:
                 issue = data['issues'][0]
                 if issue['reason'] == 'invalid_evidence':
                     left, right = issue['related'][0], issue['id']
-                    return AIMessage(content=json.dumps({'groups': [dict(members=[left, right], evidence='调试',
-                        links=[dict(left=left, right=right, basis='action', left_quote='负责调试设备', right_quote='负责调试设备')])]}))
+                    body = json.dumps({'groups': [dict(members=[left, right], evidence='调试',
+                        links=[dict(left=left, right=right, basis='action', left_quote='负责调试设备', right_quote='负责调试设备')])]})
+                    return AIMessage(content=f'```json\n{body}\n```')
                 return AIMessage(content=json.dumps({'groups': [], 'decisions': [dict(
                     member=issue['id'], outcome='ambiguity', evidence='无可靠身份线索')]}))
             return AIMessage(content='{"groups":[]}')
