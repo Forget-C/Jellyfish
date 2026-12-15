@@ -19,6 +19,8 @@ _TIMED_CUT = re.compile(
     r'(?:到|至|接点在|切点在)\s*第?\s*(?P<end>\d+|[零一二两三四五六七八九十百]+)\s*秒'
     r'|第\s*(?P<cue>\d+|[零一二两三四五六七八九十百]+)\s*秒[^。！？；\n]*(?:停下|停住|站定|结束|接点|切点)'
 )
+# 第 N 秒是动作接点，独立秒数则保守地视为创作者指定的时长。
+_DURATION = re.compile(r'(?<![第0-9零一二两三四五六七八九十百])[0-9零一二两三四五六七八九十百]+\s*秒')
 _SENTENCE_END = re.compile(r'[。！？；.!?;\n]')
 _BOUNDARY_STATE_FIELDS = {'start_state', 'end_state', 'cut_reason'}
 _BOUNDARY_ISSUE = '自然接点缺少一致的起止状态或由原文支持的切分理由。'
@@ -54,14 +56,15 @@ def plan_storyboard_production(harness, args):
     draft = args['draft']
     capability = CanvasModelCapability.model_validate(args['production_capability'])
     planner = StoryboardProductionPlanner(capability, draft, args['objects'],
-                                          args.get('excluded_production_references', {}))
+                                          args.get('excluded_production_references', {}), args.get('shooting_notes', []))
     return planner.plan(harness, draft, f'{harness.design_instructions}\n{harness.video_instructions}')
 
 
 class StoryboardProductionPlanner:
     """Choose modes from real available references and validate every proposed output."""
 
-    def __init__(self, capability, draft, objects, excluded):
+    def __init__(self, capability, draft, objects, excluded, notes):
+        self.notes = notes
         self.capability = capability
         self.references = {row['id'] for row in objects if row.get('image_file_id')}
         self.design = StoryboardDesignPlan(draft)
@@ -117,7 +120,9 @@ class StoryboardProductionPlanner:
              'fields': {key: note.model_dump(mode='json') for key, note in piece.notes.items()}}
             for piece in self.design.pieces if shot.id in piece.scope.shots and piece.scope.phase in ('all', 'video')
         ]
+        fixed = _DURATION.search(shot.excerpt) is not None or any(_DURATION.search(note['text']) for note in self.notes)
         return {'id': shot.id, 'excerpt': shot.excerpt, 'estimated_seconds': shot.estimated_seconds,
+                'fixed_duration': fixed,
                 'design': design, 'units': units, 'fixed_occurrences': bool(shot.occurrences),
                 'explicit_cut_points': explicit_cut_points(shot.excerpt),
                 'continuation_options': (self._options('first_frame', 1)
@@ -151,7 +156,9 @@ class StoryboardProductionPlanner:
         try:
             proposed = invoke_storyboard_json(harness, inputs, StoryboardOrganization,
                 f'{guidance}\n在给定可执行选项内组织制作分段。每段选定 mode、resolution、ratio、seconds。'
-                '保留总时长和原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
+                '优先保留总时长。只有 fixed_duration 为 false 且 estimated_duration 是 proposal 且完整动作、对白或停顿确需延长时，'
+                '才可延长估时并用 extension_reason 说明具体依据。禁止压缩表演、改变拍法或为了凑秒数延长。'
+                '保留原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
                 '每对相邻片段写出前段 end_state、后段同一 start_state 及有原文依据的 cut_reason。'
                 '两边的状态逐字段使用同一描述。sound 只写跨接点仍持续的声音，已结束或将在下一段发生的音效写在各段动作中。'
                 'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，使用这些接点时保持实际秒数。'
@@ -178,13 +185,23 @@ class StoryboardProductionPlanner:
                     if segment.excerpt == unit['excerpt'] and (
                             label == unit['id'] or label not in ids and excerpts[segment.excerpt] == 1):
                         segment.id = unit['id']
-            reason = self._invalid(shot.segments, item)
+            seconds = sum(segment.seconds or 0 for segment in shot.segments)
+            estimate = item['design'].get('estimated_duration', {})
+            extend = (item['estimated_seconds'] < seconds <= 600 and shot.extension_reason
+                      and not item['fixed_duration'] and estimate.get('state') == 'proposal')
+            target = dict(item, estimated_seconds=seconds) if extend else item
+            reason = self._invalid(shot.segments, target)
             if reason == _BOUNDARY_ISSUE:
                 shot = self._repair_boundaries(harness, shot, item)
-                reason = self._invalid(shot.segments, item)
+                reason = self._invalid(shot.segments, target)
             if reason:
                 self._retain(draft, item, reason, shot.segments)
             else:
+                if extend:
+                    original = next(row for row in draft.shots if row.id == shot.id)
+                    original.estimated_seconds = seconds
+                    original.estimated_duration.text = f'{seconds} 秒'
+                    original.estimated_duration.reason = shot.extension_reason
                 accepted[shot.id] = shot.segments
         return accepted
 

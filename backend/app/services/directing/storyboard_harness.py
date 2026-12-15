@@ -121,6 +121,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                         '用 beat 写清接触何时保持、何时解除，不能在同一结束姿态同时要求二者；只有实际采用图片参考才受 prepared_reference_ids 限制。'
                         '该列表仅表示参考图可用于制作规划，未提供图片内容，不得推断画面或声称看过图片。'
                         '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
+                        '仅当原文和拍摄要求均未指定精确时长时，才把表演估时写成 estimated_duration 的 proposal。'
                         '单次时长不足由下一阶段按模型能力拆制作片段。每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
                         '当创作者只指定节奏、切点、拍法时，在 beat 中落实即可，场次和镜头的 designs 默认留空。'
                         '只有另有独立交付要求、跨镜共用约束或后续制作确实需要时才列出对应的设计。'

@@ -161,6 +161,7 @@ class StoryboardOrganizedShot(Contract):
 
     id: Identity
     segments: list[StoryboardProductionSegment] = Field(min_length=1, max_length=16)
+    extension_reason: Text | None = Field(default=None, max_length=500)
 
 
 class StoryboardOrganization(Contract):

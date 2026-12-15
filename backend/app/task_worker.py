@@ -900,6 +900,13 @@ class TaskWorker:
             'kind': 'conflict', 'shot_ids': [conflict['shot_id']],
             'requirements': conflict['requirements'][:1200], 'suggestion': '核对制作时长、参考和镜头安排',
         } for conflict in checkpoint['production_conflicts']])
+        if task.target_type == 'storyboard_draft':
+            # 章节草稿没有场次工作台的交互会话，保留本场候选并禁止交付或承接。
+            from app.services.chapters.storyboard_generation import finish_draft_task
+            async with self.sessions.begin() as db:
+                await finish_draft_task(db, task, {**checkpoint, 'review_state': 'incomplete',
+                    'review': report.model_dump(mode='json')})
+            return
         options = await self._storyboard_replan_models(task, checkpoint) if harness.tools_available else {}
         _, pending = await self._run_storyboard_decision(task, harness, stopped, checkpoint, report, None, models=options)
         if pending:
