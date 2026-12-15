@@ -9,6 +9,7 @@ import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 import type { SceneTaskEvidence } from './SceneTaskEvidence';
 import type { SourceExplanation } from './SourceExplanation';
+import type { SourceNote } from './SourceNote';
 import type { TemporaryInputs } from './TemporaryInputs';
 /**
  * 本次流程采用的整章正文与场次范围。
@@ -18,6 +19,7 @@ export type DraftRead = {
     source_version: string;
     name: string;
     scenes: Array<DraftScene>;
+    source_notes?: Array<SourceNote>;
     stage: 'division' | 'configure';
     id: string;
     raw_text: string;

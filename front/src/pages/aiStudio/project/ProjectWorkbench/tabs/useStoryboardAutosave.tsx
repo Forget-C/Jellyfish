@@ -6,7 +6,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
-export type SaveDraftScenes = (scenes: DraftRead['scenes'], stage: DraftRead['stage']) => Promise<boolean>
+export type SaveDraftScenes = (scenes: DraftRead['scenes'], stage: DraftRead['stage'], sourceNotes?: DraftRead['source_notes']) => Promise<boolean>
 
 type Save = () => Promise<DraftRead>
 type Failure = { message: string; conflict: boolean; retry: Save }
@@ -51,13 +51,13 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       return false
     } finally { saving.current = false }
   }
-  const saveScenes: SaveDraftScenes = async (scenes, stage) => {
+  const saveScenes: SaveDraftScenes = async (scenes, stage, sourceNotes) => {
     if (!draft) return false
     return save(async () => {
       const { data } = await StudioChaptersService.saveStoryboardDivision({
         xStoryboardWindow,
         projectId, chapterId, draftId: draft.id,
-        requestBody: { revision: draft.revision, source_version: draft.source_version, scenes, stage },
+        requestBody: { revision: draft.revision, source_version: draft.source_version, scenes, stage, source_notes: sourceNotes },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       return data
