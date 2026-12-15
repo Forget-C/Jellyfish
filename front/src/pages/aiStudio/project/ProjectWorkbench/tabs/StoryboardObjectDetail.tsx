@@ -225,16 +225,17 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     setSpan(selected)
   }
   const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const autoSaving = !!onAutosaved && saved && !adding && !disabled && dirty && !saving && !error && !retain &&
+    !(assetId && assetId === item.asset_id && image !== item.image_file_id) &&
+    !storyboardImpact(draft, [scene.id]).requiresReview
   useEffect(() => {
-    if (!onAutosaved || !saved || adding || disabled || !dirty || saving || error || retain ||
-      (assetId && assetId === item.asset_id && image !== item.image_file_id) ||
-      storyboardImpact(draft, [scene.id]).requiresReview) return
+    if (!autoSaving) return
     const timer = window.setTimeout(() => void save('auto'), 800)
     return () => window.clearTimeout(timer)
-  }, [name, description, identity, assetId, image, disabled, dirty, saving, error, draft, retain])
+  }, [name, description, identity, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
-    name: uiText("对象详情"), dirty: dirty && !retain, busy: saving || (local.busy && !busy), discard: back,
-    waitOnExit: local.busy, retry: local.failed ? local.retry : undefined,
+    name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
+    waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
     feedback: local.failed ? uiText("暂存失败") : local.busy ? uiText("正在暂存") : undefined,
     save: () => save(review ? 'stage' : 'save'),
     saveBlockedReason: disabled && !saving && !local.failed ? uiText("请先核对本场名称、身份和参考。") : undefined,

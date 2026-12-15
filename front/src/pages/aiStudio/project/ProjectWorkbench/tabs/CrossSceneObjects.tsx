@@ -79,6 +79,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [splitting, setSplitting] = useState<string[]>()
   const [naming, setNaming] = useState<{ id: string; value: string }>()
   const [failed, setFailed] = useState<string[]>([])
+  const [formalSave, setFormalSave] = useState<'saving' | 'failed'>()
   const [batch, setBatch] = useState<{
     members: CrossSceneItem[]; options: AssetSummary[]; notice?: string
     mode: 'choose' | 'reuse' | 'clear' | 'repair'; reference?: string; scope: 'empty' | 'all' | 'custom'; checked: string[]
@@ -374,6 +375,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   useEffect(() => {
     if (!browsing) return
     setAwaitingTakeover(true)
+    setFormalSave(undefined)
     if (retained) {
       retain(retained)
       discardText()
@@ -522,7 +524,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       setSaving(false)
     })
   })
-  const label = adoptedChanges ? uiText("保存修改") : additions.length
+  const label = adoptedChanges ? uiText(formalSave === 'saving' ? "保存中" : formalSave === 'failed' ? "重试保存" : "保存修改") : additions.length
     ? uiText("确认采用（{{count}}）", { count: additions.length }) : uiText("确认采用")
   const rename = async (value: string) => {
     const key = identity ?? (single && id(single))
@@ -558,19 +560,23 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
+  // 停输计时也属于正在进行的自动保存，离开时等待最新输入落盘。
+  const autoSaving = adoptedChanges && !disabled && !browsing && !error && !duplicate &&
+    !edits.some(row => unresolved(row) || (previous(row) && formal[id(row)])) &&
+    !storyboardImpact(draft, modified.filter(inUse).map(row => row.scene_id)).requiresReview
   const leave = useWorkspaceDraft({
-    name: uiText("全场对象管理"), busy: saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
+    name: uiText("全场对象管理"), busy: autoSaving || saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length),
     saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
-    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: !!queued || text.busy || staging === 'pending',
+    retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: autoSaving || formalSave === 'saving' || !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length ? uiText("未保存修改")
       : staging === 'saved' ? uiText("已暂存") : undefined,
-    discard: () => { text.discard(); setFormal({}); resetMembership(); setAssets({}); setFailedStage(undefined) },
+    discard: () => { setFormalSave(undefined); text.discard(); setFormal({}); resetMembership(); setAssets({}); setFailedStage(undefined) },
     save: () => save(edits, false),
     exitLabels: text.failed || failedStage ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
       : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
-      save: uiText("保存修改"), description: uiText("保存已采用对象的修改后继续？不会采用已选候选。") },
+      save: uiText(formalSave === 'failed' ? "重试保存" : "保存修改"), description: uiText("保存已确认对象的修改后继续？其他候选保持原状。") },
   })
   const save = async (rows: CrossSceneItem[], safe: boolean) => {
     if (disabled || !review || (!rows.length && !adjustment)) return false
@@ -600,6 +606,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
       if (!await confirmImpact([...changed, ...adjusted.filter(inUse)].map(item => item.scene_id))) return false
+      if (adoptedChanges) setFormalSave('saving')
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names },
       })
@@ -626,6 +633,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         throw cause
       })
       if (data) {
+        setFormalSave(undefined)
         // 取消勾选只缩小采用范围，其他对象的本地编辑仍受离开保护。
         const remaining = <T,>(values: Record<string, T>) =>
           Object.fromEntries(Object.entries(values).filter(([key]) => !decisions[key]))
@@ -637,16 +645,21 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         onUpdate(data)
       }
       return !!data
-    } catch (cause) { setError(apiErrorMessage(cause)); return false }
-    finally { setSaving(false) }
+    } catch (cause) {
+      if (adoptedChanges) setFormalSave('failed')
+      setError(apiErrorMessage(cause))
+      return false
+    } finally {
+      setSaving(false)
+      setFormalSave(state => state === 'saving' ? undefined : state)
+    }
   }
   useEffect(() => {
-    if (!adoptedChanges || disabled || browsing || error || duplicate || edits.some(unresolved) ||
-      edits.some(row => previous(row) && formal[id(row)]) ||
-      storyboardImpact(draft, modified.filter(inUse).map(row => row.scene_id)).requiresReview) return
+    if (!adoptedChanges) setFormalSave(undefined)
+    if (!autoSaving) return
     const timer = window.setTimeout(() => void save(edits, false), 800)
     return () => window.clearTimeout(timer)
-  }, [formal, assets, stories, names, draft, review, disabled, browsing, error, duplicate, adoptedChanges])
+  }, [formal, assets, stories, names, draft, review, autoSaving, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
