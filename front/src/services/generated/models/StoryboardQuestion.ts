@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StoryboardDecisionCard } from './StoryboardDecisionCard';
 /**
- * One decision on a concrete draft revision and its affected scope.
+ * 同一修订中可独立提交的其他取舍。
  */
 export type StoryboardQuestion = {
     id: string;
@@ -14,4 +15,5 @@ export type StoryboardQuestion = {
     shot_ids: Array<string>;
     evidence?: string;
     alternatives?: Array<string>;
+    independent?: Array<StoryboardDecisionCard>;
 };

@@ -1278,7 +1278,7 @@ class TaskWorker:
     async def _pause_storyboard_decision(self, task, harness, draft, pending, *, phase='review'):
         async with self.sessions.begin() as db:
             await TaskService(db).pause_storyboard(task.id, self.worker_id, draft=draft,
-                question=pending['question'], question_scope=pending['scope'],
+                question=pending['question'], question_scope=pending['scope'], groups=pending.get('groups'),
                 budget_usage=getattr(harness.budget, 'usage', None), alternatives=pending.get('alternatives'),
                 used_seconds=harness.budget.used_seconds, phase=phase, proposal=pending.get('proposal'), capability=pending.get('capability'))
 

@@ -437,6 +437,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
   }
+  const [choices, setChoices] = useState<Record<string, StoryboardAnswer>>({})
   const answer = (run: SceneRun, action: StoryboardAnswer['action'], alternative?: number) => {
     const question = run.question
     if (!question) return
@@ -979,7 +980,33 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {['failed', 'cancelled'].includes(run.status) &&
             <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
               onRetry={() => generate(run.scene_id, run.task_id)} />}
-          {run.question && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
+          {!!run.question?.independent?.length && <section aria-label={uiText("创作取舍")}>
+            {[run.question, ...run.question.independent].map(card => {
+              const choice = choices[card.id]
+              const select = (action: StoryboardAnswer['action'], opinion?: string) => setChoices(previous => ({
+                ...previous, [card.id]: { action, opinion, question_id: card.id, draft_revision: card.draft_revision },
+              }))
+              return <div key={card.id} style={{ overflowWrap: 'anywhere' }}>
+                <h4>{card.question}</h4>
+                <p>{uiText("影响范围")} · {card.impact}</p>
+                <p>{uiText("判断依据")} · {card.evidence}</p>
+                <p>{uiText("推荐方案")} · {card.suggestion}</p>
+                <Space wrap>
+                  <Button disabled={busy} type={choice?.action === 'agree' ? 'primary' : 'default'} aria-pressed={choice?.action === 'agree'} onClick={() => select('agree')}>{uiText("同意建议")}</Button>
+                  <Button disabled={busy} type={choice?.action === 'reject' ? 'primary' : 'default'} aria-pressed={choice?.action === 'reject'} onClick={() => select('reject')}>{uiText("拒绝建议")}</Button>
+                  <Input disabled={blocked} value={choice?.opinion ?? ''} maxLength={16000} aria-label={uiText("其他意见")}
+                    onChange={event => select('opinion', event.target.value)} />
+                </Space>
+              </div>
+            })}
+            <p>{uiText("同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。")}</p>
+            <Button disabled={busy || [run.question, ...run.question.independent].some(card =>
+              !choices[card.id] || (choices[card.id].action === 'opinion' && !choices[card.id].opinion?.trim()))}
+              onClick={() => void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
+                requestBody: { ...choices[run.question!.id], independent: run.question!.independent!.map(item => choices[item.id]) },
+              }))}>{uiText("提交全部答复")}</Button>
+          </section>}
+          {run.question && !run.question.independent?.length && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
             <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
             <h4>{run.question.question}</h4>
             <p>{uiText("影响范围")} · {run.question.impact}</p>

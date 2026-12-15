@@ -1106,7 +1106,14 @@ class HarnessProvider(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
-            if control.get('local_review') and len(inputs['issues']) == 2 and not any(message.type == 'tool' for message in messages):
+            if (control.get('local_review') or {}).get('batch'):
+                if any(message.type == 'tool' for message in messages):
+                    message = AIMessage(content='已保留问题。')
+                else:
+                    suggestion = '机位保持不动' if inputs.get('answer') else '固定机位'
+                    message = AIMessage(content='', tool_calls=[{'id': 'camera', 'name': 'ask_storyboard_question',
+                        'args': {'issue': 0, 'question': '是否固定机位？', 'suggestion': suggestion, 'independent': [2]}}])
+            elif control.get('local_review') and len(inputs['issues']) == 2 and not any(message.type == 'tool' for message in messages):
                 message = AIMessage(content='', tool_calls=[{'id': 'early-question', 'name': 'ask_storyboard_question',
                     'args': {'issue': 1, 'question': '保留全景吗？', 'suggestion': '保留全景'}}])
             elif control.get('local_review') and not any(

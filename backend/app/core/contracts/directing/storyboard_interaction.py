@@ -15,7 +15,7 @@ class SceneContinuity(Contract):
     text: Text = Field(max_length=2000)
 
 
-class StoryboardQuestion(BaseModel):
+class StoryboardDecisionCard(BaseModel):
     """One decision on a concrete draft revision and its affected scope."""
 
     id: str
@@ -28,7 +28,13 @@ class StoryboardQuestion(BaseModel):
     alternatives: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
-class StoryboardAnswer(BaseModel):
+class StoryboardQuestion(StoryboardDecisionCard):
+    """同一修订中可独立提交的其他取舍。"""
+
+    independent: list[StoryboardDecisionCard] = Field(default_factory=list, max_length=7, exclude_if=lambda value: not value)
+
+
+class StoryboardDecisionAnswer(BaseModel):
     """A task-bound decision on the proposed handling."""
 
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -48,3 +54,9 @@ class StoryboardAnswer(BaseModel):
         if self.alternative is not None and self.action != 'agree':
             raise ValueError('only agreement can select an alternative')
         return self
+
+
+class StoryboardAnswer(StoryboardDecisionAnswer):
+    """与所见问题集合一起核对，全部受理或全部拒绝。"""
+
+    independent: list[StoryboardDecisionAnswer] = Field(default_factory=list, max_length=7, exclude_if=lambda value: not value)

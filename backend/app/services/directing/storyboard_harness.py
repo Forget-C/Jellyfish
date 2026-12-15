@@ -193,6 +193,7 @@ class StoryboardDecision:
         self.tool_lock = asyncio.Lock()
         self.parked = False
         self.deferred_questions = set()
+        self.repeated_rejections = set()
 
     def _finding(self, index):
         if 0 <= index < len(self.review.issues) and self.review.issues[index].kind != 'suggestion':
@@ -202,7 +203,7 @@ class StoryboardDecision:
     def requires_structure_decision(self):
         """A discarded or unanswered topology proposal cannot become a soft risk acceptance."""
         scopes = {_issue_scope(issue) for issue in self.review.issues if issue.kind == 'conflict'}
-        return any(item['scope'] in scopes and (item.get('proposal') or {}).get('kind') in ('split', 'merge', 'reorder')
+        return bool(scopes & self.repeated_rejections) or any(item['scope'] in scopes and (item.get('proposal') or {}).get('kind') in ('split', 'merge', 'reorder')
                    for item in self.state.get('answers', {}).values())
 
     def _draft_revision(self):
@@ -323,7 +324,7 @@ class StoryboardDecision:
             raise ToolException('当前生产限制需要合法制作参数，不能使用正文修正绕过')
         scope = _issue_scope(finding)
         for entry in self.state.get('answers', {}).values():
-            if entry.get('proposal') or entry['scope'] != scope:
+            if entry.get('proposal') or scope not in entry.get('scopes', [entry['scope']]):
                 continue
             answer = entry['answer']
             suggested = entry['question']['suggestion']
@@ -335,9 +336,10 @@ class StoryboardDecision:
             self.reason = '同一问题复查后仍未解决，已保留草案。'
             raise ToolException(self.reason)
         self.attempted.add(scope)
-        opinion = self.resume['answer'].get('opinion') if self.resume and self.resume['scope'] == scope else None
+        opinion = next((item['answer']['opinion'] for item in reversed(self.state.get('answers', {}).values())
+                        if scope in item.get('scopes', [item['scope']]) and item['answer'].get('opinion')), None)
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
-                    if entry['scope'] == scope and entry['answer']['action'] == 'reject']
+                    if scope in entry.get('scopes', [entry['scope']]) and entry['answer']['action'] == 'reject']
         selected = StoryboardReviewReport(issues=[finding])
         budget = self.harness.budget
         async with budget.repair(scope) if isinstance(budget, ChapterBudget) else nullcontext():
@@ -350,27 +352,27 @@ class StoryboardDecision:
 
     async def ask_storyboard_question(self, issue: int, question: str, suggestion: str,
                                       change: StoryboardChangeProposal | None = None,
-                                      alternatives: list[StoryboardChangeProposal] | None = None) -> dict:
-        """向创作者提问。拆镜、合镜或重排，换模、改时长、拍法或参考均须附具体的 change。其他同范围可执行变更放入 alternatives。"""
+                                      alternatives: list[StoryboardChangeProposal] | None = None, independent: list[int] | None = None) -> dict:
+        """向创作者提问。拆镜、合镜或重排，换模、改时长、拍法或参考均须附具体的 change。其他同范围可执行变更放入 alternatives。仅普通取舍可在 independent 填写已核实互不依赖且直接采用审查建议的其他问题索引，依赖当前决定的问题须待答复后重核。"""
         async with self.tool_lock:
             if self.parked:
                 raise ToolException('任务已暂停等待答复')
-            return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change, alternatives)
+            return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change, alternatives, independent)
 
-    def _ask_about_finding(self, issue, question, suggestion, change, alternatives=None):
+    def _ask_about_finding(self, issue, question, suggestion, change, alternatives=None, independent=None):
         finding = self._finding(issue)
         if finding is None or not question or not suggestion or max(len(question), len(suggestion)) > 1200:
             raise ToolException('请选择当前问题并提供完整的问题和一项建议')
         scope = _issue_scope(finding)
         # 首次提问先提示独立的定向修复。仍需创作取舍时允许再次提问，避免互相等待。
         if self.task.target_type == 'storyboard_draft' and scope not in self.deferred_questions:
-            independent = [index for index, other in enumerate(self.review.issues)
+            repairable = [index for index, other in enumerate(self.review.issues)
                            if other.kind == 'conflict' and (other.repair_targets or other.prompt_unit_ids)
                            and not set(other.shot_ids).intersection(finding.shot_ids)
                            and _issue_scope(other) not in self.attempted]
-            if independent:
+            if repairable:
                 self.deferred_questions.add(scope)
-                raise ToolException(f'请先检查独立问题 {independent}，完成不改变明确要求的局部修复。若均需创作者取舍，再次提问。')
+                raise ToolException(f'请先检查独立问题 {repairable}，完成不改变明确要求的局部修复。若均需创作者取舍，再次提问。')
         revision = self._draft_revision()
         answers = self.state.get('answers', {}).values()
         proposal = None
@@ -383,8 +385,14 @@ class StoryboardDecision:
                 raise ValueError('请为当前生产冲突提供一项可核对的具体变更')
         except ValueError as error:
             raise ToolException(str(error)) from error
+        if self.task.target_type == 'storyboard_draft' and any(
+                scope in entry.get('scopes', [entry['scope']]) and entry['answer']['action'] == 'reject'
+                and (not proposal or proposal.get('kind') == (entry.get('proposal') or {}).get('kind')) for entry in answers):
+            self.repeated_rejections.add(scope)
+            self.reason = '该取舍已被拒绝，未找到符合原要求的替代方案，已保留草案。'
+            raise ToolException(self.reason)
         if any(item.get('proposal') == proposal if proposal else
-               item['scope'] == scope and (_normalized(item['question']['suggestion']) == _normalized(suggestion)
+               scope in item.get('scopes', [item['scope']]) and (_normalized(item['question']['suggestion']) == _normalized(suggestion)
                    or item['question']['draft_revision'] == revision and item['answer']['action'] != 'reject') for item in answers):
             self.reason = '该问题已经收到答复，当前草案仍缺少安全的处理办法。'
             raise ToolException(self.reason)
@@ -414,13 +422,46 @@ class StoryboardDecision:
         card = StoryboardQuestion(id=uuid4().hex, draft_revision=revision, question=question,
             impact='、'.join(impacts) or finding.requirements, suggestion=suggestion, shot_ids=shot_ids,
             evidence=' · '.join([finding.requirements, *excerpts]), alternatives=list(choices))
+        groups = {}
+        if self.task.target_type == 'storyboard_draft' and not proposal and not choices:
+            groups = self._collect_independent(card, finding, drafts, independent or [])
         self.parked = True
-        pending = {'question': card.model_dump(mode='json'), 'scope': scope, 'proposal': proposal,
+        pending = {'question': card.model_dump(mode='json'), 'scope': scope, 'proposal': proposal, 'groups': groups,
                    'alternatives': list(choices.values())}
         if change and change.kind == 'change_model':
             pending['capability'] = self.models[change.model_id]['capability']
         return interrupt(pending)
 
+    def _collect_independent(self, card, finding, drafts, independent):
+        """同一取舍合并镜头。模型确认独立后，仍排除范围重叠、已答复和待修正的问题。"""
+        groups, occupied = {}, set()
+        answers = self.state.get('answers', {})
+        answered = {scope for item in answers.values() for scope in item.get('scopes', [item['scope']])}
+        for index in [None, *independent]:
+            item = finding if index is None else self._finding(index)
+            if not item or len(groups) + len(answers) >= 8:
+                continue
+            related = [other for other in self.review.issues if other.kind == item.kind
+                       and other.requirements == item.requirements and other.suggestion == item.suggestion]
+            if index is None and _normalized(card.suggestion) != _normalized(item.suggestion):
+                related = [item]
+            scopes = [_issue_scope(other) for other in related]
+            ids = {shot for other in related for shot in other.shot_ids}
+            if index is not None and (occupied.intersection(ids) or answered.intersection(scopes)
+                    or any(other.repair_targets or other.prompt_unit_ids for other in related)):
+                continue
+            target = card
+            if index is not None:
+                target = StoryboardQuestion(id=uuid4().hex, draft_revision=card.draft_revision, question=item.requirements,
+                    impact='', suggestion=item.suggestion, shot_ids=[])
+                card.independent.append(target)
+            target.shot_ids = [shot['id'] for shot in drafts if shot['id'] in ids]
+            target.impact = '、'.join(f'镜头 {i}' for i, shot in enumerate(drafts, 1) if shot['id'] in ids)
+            target.evidence = ' · '.join([item.requirements, *(shot['excerpt'] for shot in drafts
+                                                          if shot['id'] in ids and shot.get('excerpt'))])
+            groups[target.id] = scopes
+            occupied.update(ids)
+        return groups
 
     def _describe_change(self, change, finding, drafts):
         selected, implicated = set(change.shot_ids), set(finding.shot_ids)

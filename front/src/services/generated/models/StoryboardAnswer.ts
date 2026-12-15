@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StoryboardDecisionAnswer } from './StoryboardDecisionAnswer';
 /**
- * A task-bound decision on the proposed handling.
+ * 与所见问题集合一起核对，全部受理或全部拒绝。
  */
 export type StoryboardAnswer = {
     question_id: string;
@@ -12,4 +13,5 @@ export type StoryboardAnswer = {
     opinion?: (string | null);
     feedback_id?: (string | null);
     alternative?: (number | null);
+    independent?: Array<StoryboardDecisionAnswer>;
 };
