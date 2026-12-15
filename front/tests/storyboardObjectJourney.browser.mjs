@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { verifyAppearanceVideo } from './storyboardAppearanceVideo.mjs'
+import { verifyAppearanceVideo, videoReceipts } from './storyboardAppearanceVideo.mjs'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { browserOutput, chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -226,5 +226,14 @@ try {
   await page.reload()
   await button('对象参考').waitFor()
   assert.deepEqual(files((await canvas()).document), [[[side[1]], [front[1]]], [[front[1]]], [[]], [[front[1]]], [[front[1]]]])
-  await verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side })
+  const runUrl = suffix => studio + '/generation-canvases/' + canvasId + suffix + query
+  const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
+  const reopened = (await canvas()).document
+  const segments = reopened.storyboard.shots.flatMap(shot => shot.segments)
+  const expectedImages = [[side[1]], [front[1]], [front[1]], [], [front[1]], [front[1]]]
+  for (const [index, segment] of segments.entries()) {
+    await submit(find(reopened, segment.model_card_id), expectedImages[index])
+  }
+  assert.equal(history.size, expectedImages.length)
+  await verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side, offset: history.size })
 } finally { await cleanup() }

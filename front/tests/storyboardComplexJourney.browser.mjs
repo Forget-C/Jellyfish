@@ -181,6 +181,7 @@ try {
   assert.deepEqual(pair(restored), independent)
   assert.deepEqual((await read()).contexts.s0.objects, split.contexts.s0.objects)
   assert.deepEqual(await record('跨设备撤销'), [56, 53, 48])
+  assert.equal(steps.at(-1).requests, steps.at(-2).requests)
   await press('返回对象')
   await other.getByRole('button', { name: /^(重新整理|归属依据有变化)$/ }).click()
   await press('开始整理')
