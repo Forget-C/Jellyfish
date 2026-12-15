@@ -1,10 +1,13 @@
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
+const output = process.env.JELLYFISH_BROWSER_OUTPUT
 for (const [size, total] of [[5, 50], [20, 200], [60, 800], [100, 1500]]) {
   if (process.argv[2] && size !== Number(process.argv[2])) continue
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, String(size))
   await verify(size, total)
 }
 
@@ -16,15 +19,17 @@ async function verify(size, total) {
   try {
     const page = await device({ viewport: { width: 1600, height: 1000 } })
     page.setDefaultTimeout(60000)
+    let windowId
+    page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
     const path = studio + '/chapters/scale/storyboard-drafts/' + crypto.randomUUID()
     const query = '?project_id=canvas-project'
     const send = async (url, data, method = data ? 'POST' : 'GET') => {
-      const response = await page.request.fetch(url, { method, data })
+      const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
       assert.ok(response.ok(), (await response.text()).slice(0, 500))
       return (await response.json()).data
     }
     const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
-    const control = async data => assert.ok((await page.request.post(api + '/test/runtime-controls', { data })).ok())
+    const control = async data => assert.ok((await page.request.post(api + '/test/runtime-controls', { data, maxRetries: 1 })).ok())
     const sources = {}
     let raw = ''
     const scenes = Array.from({ length: size }, (_, index) => {
@@ -90,6 +95,15 @@ async function verify(size, total) {
     const paired = review.items.filter(item => item.candidate.excerpt.includes('左眉有疤'))
     assert.equal(paired.length, 2)
     assert.ok(paired[0].story_id && paired[0].story_id === paired[1].story_id)
+    // 模拟场次进度读完后，全场概览拿到更新的草稿修订。
+    if (size === 5) {
+      await page.reload()
+      await button('重新提取').waitFor()
+      const member = review.items[1]
+      await send(path + '/candidate-edits' + query, { revision: review.revision, changes: {
+        [member.scene_id]: { task_id: member.task_id, items: { [member.candidate.id]: { description: '人工保留' } } },
+      } }, 'PUT')
+    }
     const open = Date.now()
     await button('全场对象管理').click()
     const summary = page.getByRole('status', { name: '对象与分组' })
@@ -102,7 +116,7 @@ async function verify(size, total) {
     await page.getByRole('navigation', { name: '对象分组' }).getByRole('button', { name: new RegExp('^' + last) }).click()
     const found = Date.now()
     const batch = page.getByRole('button', { name: /^(已确认 0\/|批量确认（)/ })
-    await batch.click()
+    await batch.click({ timeout: 7000 })
     await button('确认（1）').waitFor()
     await button('取消').click()
     await batch.waitFor()

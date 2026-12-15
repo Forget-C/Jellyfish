@@ -1,8 +1,13 @@
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-for (const action of ['protect', 'match', 'new', 'discard']) await verify(action)
+const output = process.env.JELLYFISH_BROWSER_OUTPUT
+for (const action of ['protect', 'match', 'new', 'discard']) {
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, String(action))
+  await verify(action)
+}
 
 async function verify(action) {
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({

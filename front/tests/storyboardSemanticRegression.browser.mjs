@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 // 受控模型只核对提取、归属、交付契约。逐项断言由对应的浏览器旅程执行。
 const cases = [
   ['同名不同人', 'SemanticGrouping', '医院和小区两名保安必须独立'],
@@ -18,7 +19,9 @@ const cases = [
   ['失败恢复', 'BatchRetry', '只重试失效道具范围，成功的人物与场所不重算'],
   ['未决匹配', 'PendingMatch', '少年老年之外不新增默认形象，已确认对象可生成，交付保护人工修改'],
 ]
+const output = process.env.JELLYFISH_BROWSER_OUTPUT
 for (const journey of new Set(cases.map(([, name]) => name))) {
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, String(journey))
   console.log(journey, cases.filter(([, name]) => name === journey).map(([sample, , expected]) => [sample, expected]))
   await import('./storyboard' + journey + '.browser.mjs')
 }
