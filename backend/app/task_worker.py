@@ -619,8 +619,11 @@ class TaskWorker:
             candidates = organization.proposals(original)
             context = organization.scene_context(row) if row else []
             payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens,
-                           invoke=operation.invoke, stopped=stopped)
+                           invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             groups, result = await self._run_script(task, llm, payload, stopped, execute=storyboard_batches.organize)
+
+            if result.get('failed_batches'):
+                result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
             async def publish_groups(db, current):
                 await organization.deliver(db, current, original, groups, result, context)
