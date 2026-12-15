@@ -6,7 +6,7 @@ import type { SourceSpan } from '../../../services/generated'
 import { readChapterBrowse, saveChapterBrowse } from './chapterNavigation'
 import { readSourceSelection, textareaSpan } from './sourceSelection'
 
-export type SourceMark = { id: string; label: string; span: SourceSpan; candidate?: boolean }
+export type SourceMark = { id: string; label: string; span: SourceSpan; candidate?: boolean; noteNumber?: number }
 
 /** 只读原文与原生选区共用真实文本；边界标签用装饰层呈现，不进入复制或偏移。 */
 export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, locate, fontSize, onSelect, onScene, onGap, actions, preserveFocusScroll = false, readOnly = false }: {
@@ -127,16 +127,20 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
         const end = cuts[index + 1]
         const owners = marks.filter(mark => mark.span.start < end && start < mark.span.end)
         const active = span && span.start < end && start < span.end
-        const confirmed = owners.filter(mark => !mark.candidate)
-        const markIndex = marks.findIndex(mark => mark.span.start === start)
-        const mark = marks[markIndex]
-        return <span key={start} data-source-start={start} data-current={owners.some(mark => mark.id === focusId) || locate?.start === start || undefined} data-mark-id={owners[0]?.id}
+        const confirmed = owners.filter(mark => !mark.candidate && !mark.noteNumber)
+        const note = owners.find(mark => mark.noteNumber)
+        return <span key={start} data-source-start={start} data-current={owners.some(mark => mark.id === focusId) || locate?.start === start || undefined} data-note={note ? true : undefined} data-mark-id={note?.id ?? owners[0]?.id}
           className={`${confirmed.length ? 'source-assigned' : ''} ${owners.some(mark => mark.candidate) ? 'source-candidate' : ''} ${confirmed.length > 1 || active && owners.length ? 'source-conflict' : ''} ${active ? 'source-selection' : ''}`}
           title={owners.map(mark => mark.label).join(' / ')}>
-          {mark && <Tooltip trigger={['hover', 'focus']} title={mark.label}>
-            <button type="button" className="source-boundary" data-label={markIndex + 1} aria-pressed={mark.id === focusId}
-              aria-label={uiText("场次 {{n}}", { n: markIndex + 1 }) + ' · ' + mark.label} />
-          </Tooltip>}
+          {marks.map((mark, markIndex) => mark.span.start === start && <Tooltip key={mark.id} trigger={['hover', 'focus']} title={mark.label}>
+            <button type="button" className="source-boundary" data-label={mark.noteNumber ? '✎' : markIndex + 1}
+              onClick={event => {
+                if (!mark.noteNumber && !note) return
+                event.stopPropagation()
+                onScene(mark.id)
+              }} aria-pressed={mark.id === focusId}
+              aria-label={(mark.noteNumber ? uiText("说明 {{n}}", { n: mark.noteNumber }) : uiText("场次 {{n}}", { n: markIndex + 1 })) + ' · ' + mark.label} />
+          </Tooltip>)}
           {chars.slice(start, end).join('')}
         </span>
       })}</div>}

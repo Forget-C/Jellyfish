@@ -9,7 +9,7 @@ import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryb
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { useEffect, useState } from 'react'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
+import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan, type SourceNote } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 import { CloseOutlined, CopyOutlined, MoreOutlined, PartitionOutlined } from '@ant-design/icons'
@@ -67,6 +67,15 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const submittedName = !initial.revision && name === initial.name ? undefined : name
   const [scenes, setScenes] = useState(initial.scenes)
   useEffect(() => setScenes(initial.scenes), [initial.scenes])
+  const [notes, setNotes] = useState<SourceNote[]>(initial.source_notes ?? [])
+  const [notesOpen, setNotesOpen] = useState(false)
+  useEffect(() => setNotes(initial.source_notes ?? []), [initial.source_notes])
+  const categories = {
+    production: uiText("制作说明"), background: uiText("背景设定"), shooting: uiText("拍摄要求"),
+    continuity: uiText("连续性说明"), cross_episode: uiText("跨集说明"), pending: uiText("待定事项"), other: uiText("其他说明"),
+  }
+  const noteItems = Object.entries(categories).map(([key, label]) => ({ key, label }))
+  const noteLabel = (n: number) => uiText("说明 {{n}}", { n })
   const [span, setSpan] = useState<SourceSpan>()
   const [focus, setFocus] = useState<string | undefined>(initialFocus)
   const [edit, setEdit] = useState<RangeEdit>()
@@ -122,7 +131,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setSaving(true)
     setError('')
     const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
-      requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage: 'division' as const } }
+      requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, source_notes: notes, stage: 'division' as const } }
     try {
       try {
         await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
@@ -136,13 +145,21 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     finally { setSaving(false) }
   }
   const chars = Array.from(initial.raw_text)
-  const gaps = [...scenes.map((scene, i) => [scenes[i - 1]?.span.end || 0, scene.span.start]),
-    [scenes[scenes.length - 1]?.span.end || 0, chars.length]].map(([start, end]) => ({
-    start, end, text: chars.slice(start, end).join('').trim(),
-  })).filter(gap => gap.text)
+  // 说明可与场次相交，扫描并集时只推进最远的右端点。
+  const gaps: (SourceSpan & { text: string })[] = []
+  let cursor = 0
+  const ranges = [...scenes, ...notes].map(item => item.span).sort((a, b) => a.start - b.start)
+  for (const range of [...ranges, { start: chars.length, end: chars.length }]) {
+    if (range.start > cursor) {
+      const text = chars.slice(cursor, range.start).join('').trim()
+      if (text) gaps.push({ start: cursor, end: range.start, text })
+    }
+    cursor = Math.max(cursor, range.end)
+  }
   const missing = gaps.reduce((count, gap) => count + gap.end - gap.start, 0)
   const segments = [
     ...scenes.map((scene, i) => ({ ...scene.span, id: scene.id, label: uiText("场次 {{n}}", { n: i + 1 }) })),
+    ...notes.map((note, i) => ({ ...note.span, id: note.id, label: noteLabel(i + 1) })),
     ...gaps.map(gap => ({ ...gap, id: undefined, label: uiText("未覆盖原文") + ` ${gap.start + 1}–${gap.end}` })),
   ].sort((a, b) => a.start - b.start)
   const showSource = (range: SourceSpan, id?: string) => {
@@ -152,6 +169,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     showList(false)
   }
   const showScene = (id: string) => {
+    if (notes.some(note => note.id === id)) setNotesOpen(true)
     setLocate(undefined)
     setFocus(id)
     showList(true)
@@ -162,14 +180,15 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const lostCandidates = (values: DraftRead['scenes']) => loss(initial.scenes.filter(old =>
     !values.some(item => sameSpan(item.span, old.span))).map(old => old.id))
   const divisionLoss = lostCandidates(scenes)
-  const persist = (values: DraftRead['scenes']) => {
+  const persist = (values: DraftRead['scenes'], nextNotes = notes) => {
+    setNotes(nextNotes)
     setScenes(values)
     setChecking(false)
     if (candidate) return
     setAnalysis(undefined)
     if (initial.stage === 'configure') return
     if (!values.length || !invalidDivision(values, chars)) {
-      void autosave(values, 'division')
+      void autosave(values, 'division', nextNotes)
     }
   }
   const changed = new Set<string>()
@@ -180,7 +199,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   for (const scene of scenes) {
     if (!initial.scenes.some(old => sameSpan(scene.span, old.span))) changed.add(scene.id)
   }
-  const dirty = changed.size > 0 && scenes !== analysis?.candidates
+  const dirty = (changed.size > 0 && scenes !== analysis?.candidates)
+    || JSON.stringify(notes) !== JSON.stringify(initial.source_notes ?? [])
   useEffect(() => {
     onEditing(saving || checking || !!analysis || dirty || !!span || !!edit)
     return () => onEditing(false)
@@ -206,7 +226,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     return models.size > 1 ? [{ scene, sources }] : []
   })
   const merges = mergeChoices ? conflicts(scenes) : []
-  const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>) => {
+  const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>, sourceNotes = notes) => {
     if (stage === 'configure' && !choices && conflicts(values).length) {
       setMergeChoices({})
       return
@@ -220,7 +240,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
-        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, stage,
+        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, source_notes: sourceNotes, stage,
           merge_model_sources: choices, discard_candidate_scenes: ids } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       if (stage === 'division') {
@@ -292,7 +312,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setRenaming(undefined)
     setFocus(initialFocus)
     select(undefined)
-    if (initial.analysis_task_id) void save(initial.stage, initial.scenes)
+    setNotes(initial.source_notes ?? [])
+    if (initial.analysis_task_id) void save(initial.stage, initial.scenes, undefined, initial.source_notes ?? [])
     else setScenes(initial.scenes)
   }
   const secondary = () => {
@@ -344,7 +365,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       </Modal>
       <div className={list ? 'storyboard-division-columns show-list' : 'storyboard-division-columns show-source'}>
         <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
-          marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
+          marks={[...scenes.map(scene => ({ ...scene, label: scene.title })),
+            ...notes.map((note, i) => ({ ...note, noteNumber: i + 1, label: categories[note.category ?? 'other'] }))]} span={span} focusId={focus}
           readOnly={readOnly} fontSize={fontSize} locate={locate} preserveFocusScroll={!!locate || list} onSelect={select} onScene={showScene}
           onGap={start => {
             const gap = gaps.find(item => item.start <= start && start < item.end)
@@ -371,6 +393,16 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                     setSpan(undefined)
                     setFocus(scene.id)
                   }}>{uiText("添加场次")}</Button>
+                <Dropdown trigger={['click']} disabled={locked || !chars.slice(span.start, span.end).join('').trim()}
+                  menu={{ items: noteItems, onClick: ({ key }) => {
+                    const existing = notes.find(note => sameSpan(note.span, span))
+                    const note = { id: existing?.id ?? crypto.randomUUID(), category: key as SourceNote['category'], span }
+                    persist(scenes, [...notes.filter(item => item !== existing), note].sort((a, b) => a.span.start - b.span.start))
+                    setSpan(undefined)
+                    setFocus(note.id)
+                  } }}>
+                  <Button>{uiText("标记为说明")}</Button>
+                </Dropdown>
                 {!conflict && scenes.map((scene, index) => (scene.span.start === span.end || scene.span.end === span.start) &&
                   <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
                     {uiText("并入场次 {{n}}", { n: index + 1 })}
@@ -445,6 +477,25 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                 else setEdit({ action: key as RangeEdit['action'], index: i, selection: span })
               } }}>
                 <Button id={'continuity-menu-' + scene.id} type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
+              </Dropdown>
+            </article>)}
+            {!!notes.length && <Button type="text" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>
+              {uiText("说明 {{count}} 条", { count: notes.length })}{notes.some(note => note.needs_review) && ' · ' + uiText("待核对")}
+            </Button>}
+            {notesOpen && notes.map((note, i) => <article key={note.id} id={'division-row-' + note.id}
+              aria-label={noteLabel(i + 1)} data-active={focus === note.id}>
+              <button type="button" className="storyboard-scene-link" aria-pressed={focus === note.id}
+                aria-label={uiText("定位说明 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(note.span, note.id)}>
+                <b>{categories[note.category ?? 'other']}</b>
+                <small>{note.needs_review && uiText("待核对")}</small>
+                <span>{chars.slice(note.span.start, note.span.end).join('')}</span>
+              </button>
+              <Dropdown trigger={['click']} disabled={locked} menu={{ items: [...noteItems,
+                { key: 'remove', danger: true, label: uiText("移除说明") }], onClick: ({ key }) => {
+                persist(scenes, key === 'remove' ? notes.filter(item => item !== note) : notes.map(item => item !== note
+                  ? item : { ...item, manual: true, needs_review: false, category: key as SourceNote['category'] }))
+              } }}>
+                <Button type="text" aria-label={uiText("说明 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
               </Dropdown>
             </article>)}
           </div>
