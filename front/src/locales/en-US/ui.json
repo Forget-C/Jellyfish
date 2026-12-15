@@ -1,4 +1,5 @@
 {
+  "容量不足，未处理": "Capacity exceeded, not processed",
   "全章线索分析未完成 · 重试": "Chapter analysis incomplete · Retry",
   "分析章节线索": "Analyzing chapter clues",
   "已确认对象": "Confirmed objects",
@@ -5831,5 +5832,9 @@
   "沿用描述": "Use description",
   "新形象名称": "New appearance name",
   "请重新核对重复对象": "Review duplicates again.",
-  "请保留已确认对象": "Keep the confirmed object."
+  "请保留已确认对象": "Keep the confirmed object.",
+  "撤销上次整理": "Undo last organization",
+  "确认撤销": "Confirm undo",
+  "可恢复 {{count}} 项，跳过 {{skipped}} 项": "Restore {{count}} items and skip {{skipped}}",
+  "可撤销的整理已变化，请重新核对": "The last reversible change has changed. Review again."
 }

@@ -42,6 +42,7 @@ import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { StoryNameEdit } from '../models/StoryNameEdit';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
+import type { UndoOrganization } from '../models/UndoOrganization';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -1351,6 +1352,45 @@ export class StudioChaptersService {
                 'request_id': requestId,
                 'discard_candidate_revision': discardCandidateRevision,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Undo Storyboard Organization
+     * 仅恢复最近一次实际改变当前草稿的手动整理。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static undoStoryboardOrganization({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: UndoOrganization,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/undo-organization',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

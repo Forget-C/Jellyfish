@@ -1433,6 +1433,22 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         </aside>}
     {reportOpen && review?.report && <OrganizationSummary resolve={setReviewPair} key={review.report.id} report={review.report} draft={draft} close={() => showReport(false)}
       disabled={disabled || browsing || confirming || adoptedChanges}
+      undo={review.undo ? async () => {
+        const plan = review.undo!
+        const summary = uiText("可恢复 {{count}} 项，跳过 {{skipped}} 项", { count: plan.count, skipped: plan.skipped })
+        if (!await confirmImpact(plan.scenes, undefined, summary, undefined,
+          { title: uiText("撤销上次整理"), okText: uiText("确认撤销") })) return
+        setSaving(true)
+        try {
+          const { data } = await StudioChaptersService.undoStoryboardOrganization({
+            projectId, chapterId, draftId, xStoryboardWindow,
+            requestBody: { id: plan.id, revision: review.revision, expected_impact: draft.object_impact ?? {} },
+          })
+          if (data) onUpdate(data)
+          setError('')
+        } catch (cause) { showReport(false); setError(apiErrorMessage(cause)); retry(value => value + 1) }
+        finally { setSaving(false) }
+      } : undefined}
       apply={async entries => {
         if (!await confirmImpact(entries.map(entry => entry.scene))) return
         setSaving(true)
