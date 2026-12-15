@@ -97,6 +97,36 @@ try {
     assert.equal(rows[0].story_id, rows[1].story_id)
     assert.deepEqual(rows.map(row => appearances[row.story_id][row.appearance_id].name).sort(), ['受损', '完好'])
   }
+  await send(api + '/test/runtime-controls', { group_members: ['老年', '少年'].map(appearance_name => ({
+    kind: 'character', name: appearance_name === '少年' ? '少年林渡' : '林渡', excerpt,
+    appearance_name, appearance_kind: 'age', local_group: '镜中人',
+    description: appearance_name === '少年' ? '镜里白衣' : '',
+  })) })
+  await send(path + '/object-batch' + query, { revision: (await read()).revision,
+    request_id: crypto.randomUUID(), targets: { a: state.object_task_ids.a } })
+  for (let i = 0; i < 100; i++) {
+    if ((await read()).object_task_statuses.a === 'succeeded') break
+    await delay(150)
+  }
+  await page.reload()
+  await button('全场对象管理').click()
+  await page.getByText('已确认 2/7', { exact: true }).first().waitFor()
+  await selectObjectGroup(page, '林渡')
+  if (!await button('定位镜中 · 少年林渡').isVisible()) await button('展开成员').first().click()
+  await button('定位镜中 · 少年林渡').click()
+  await page.getByRole('region', { name: '核对更新' }).getByText('新描述 · 镜里白衣').waitFor()
+  await button('镜中 · 少年林渡的更多操作').click()
+  await page.getByRole('menuitem', { name: '前往本场' }).click()
+  await refs.getByText('待确认 0 · 有更新 1', { exact: true }).click()
+  await button('查看少年林渡详情').click()
+  await page.getByText('使用新描述', { exact: true }).click()
+  assert.ok(await button('确认更新').isDisabled())
+  await page.getByText('保留当前名称', { exact: true }).click()
+  await button('确认更新').click()
+  await refs.getByText('镜里白衣', { exact: true }).first().waitFor()
+  await page.reload()
+  assert.deepEqual((await read()).contexts.a.objects,
+    members.map(row => row.id === young.id ? { ...row, description: '镜里白衣' } : row))
 } finally {
   await cleanup()
 }

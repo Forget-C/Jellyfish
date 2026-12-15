@@ -14,7 +14,7 @@ import { CardListPagination } from '../../../../../components/layout/CardListPag
 import { sceneBatchControls, type SceneBatch, defaultObjectFilters, ObjectFilters, ObjectResourceControls, objectKinds, objectPage, pageSize as reviewPageSize, readFilters } from '../../../directing/StoryboardObjectCards'
 
 const statusLabels = {
-  image_changed: '参考图失效', updated: '描述有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
+  image_changed: '参考图失效', updated: '有更新', shared_image: '参考冲突', identity_unconfirmed: '待核对身份',
 }
 
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
@@ -122,6 +122,7 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
   }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, taskStatus, expired, refresh])
   const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
+  const updates = candidates.filter(row => adopted.some(previous => previous.id === row.id)).length
   const mixed = adopted.length > 0 && candidates.length > 0
   const index = temporary ? adopted.findIndex(item => item.id === temporary) : -1
   const locating = index >= 0
@@ -311,7 +312,8 @@ export function StoryboardReferences({ locate: temporary, onReturn, projectId, c
           {adopted[index]?.name ?? uiText("对象已不存在")}
         </strong>
       </> : mixed ? <Tabs activeKey={tab} tabBarGutter={12} items={[
-        { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length}</span></Tooltip> },
+        { key: 'pending', label: <Tooltip title={uiText("确认后才参与生成")}><span>{uiText("待确认")} {candidates.length - updates}
+          {updates > 0 && <> · {uiText("有更新")} {updates}</>}</span></Tooltip> },
         { key: 'adopted', label: <Tooltip title={uiText("本次生成仅使用已确认对象")}><span>{uiText("已确认")} {adopted.length}</span></Tooltip> },
       ]} onChange={key => {
         if (batch) endBatch()
