@@ -513,6 +513,8 @@ class ControlledModel:
             if text in control.get('organization_sources', {}):
                 control.setdefault('note_objects', []).append(args)
                 return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][text]}))
+            if control.get('group_members'):
+                control['extraction_instruction'] = messages[0].content.split('JSON Schema')[0]
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
                 name if isinstance(name, dict) else
