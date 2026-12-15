@@ -244,7 +244,7 @@ try {
   await button('添加对象').click()
   const detail = page.getByRole('region', { name: '对象详情' })
   await detail.getByLabel('本场名称').fill('新人物')
-  await detail.getByRole('button', { name: '添加并采用' }).click()
+  await detail.getByRole('button', { name: '添加并确认' }).click()
   await button('查看新人物详情').and(page.locator(':focus')).waitFor()
   await section.getByText('已确认 21', { exact: true }).waitFor()
   await button('筛选').waitFor()

@@ -3,9 +3,9 @@ import { CandidateMove } from './CandidateMove'
 import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Image, Input, Modal, Radio, Select, Space } from 'antd'
+import { Alert, Button, Image, Input, Modal, Popover, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene, type SourceSpan } from '../../../../../services/generated'
+import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene, type SharedAppearanceEdit, type SourceSpan } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
@@ -66,7 +66,13 @@ function UpdateFields({ editor, current, incoming, busy }: {
   return <>{field('name')}{field('description')}</>
 }
 
+export function formalAppearanceScenes(draft: DraftRead, story: string, appearance: string) {
+  return draft.scenes.filter(scene => draft.contexts?.[scene.id]?.objects?.some(obj =>
+    (obj.story_id || obj.id) === story && (obj.appearance_id || 'default') === appearance)).map(scene => scene.id)
+}
+
 type Props = {
+  shared?: { taskId: string | null; edits: SharedAppearanceEdit[]; change: (value: SharedAppearanceEdit[]) => void }
   readingPositions: Map<string, number>
   updateEditor?: UpdateEditor
   candidateText?: CandidateTextEditor
@@ -89,7 +95,7 @@ type Props = {
   locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
+export function StoryboardObjectDetail({ shared, readingPositions, updateEditor, candidateText: sharedText, onStaged, groupHeading, target, draft, scene, back, locateConflict, projectId, chapterId, busy: submitting, retain, setBusy, onDirty, onAutosaved, onSaved }: Props) {
   const uiText = useUiText()
   const { saved, review, adding } = target
   const [kind, setKind] = useState(target.item.kind)
@@ -148,6 +154,24 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
   const appearance = candidateText ? candidateText.initial : choice
   const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
   const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
+  const [localProfile, setLocalProfile] = useState<string>()
+  const originalProfile = options[appearanceId]?.description ?? ''
+  const sameProfile = (edit: SharedAppearanceEdit) => edit.story_id === story && edit.appearance_id === appearanceId
+  const profile = shared?.edits.find(sameProfile)?.description ?? localProfile ?? originalProfile
+  const profileChanged = profile.trim() !== originalProfile
+  const profileScenes = formalAppearanceScenes(draft, story, appearanceId)
+  const sharing = draft.scenes.filter(row => row.id === scene.id || profileScenes.includes(row.id) ||
+    Object.entries(draft.candidate_edits?.[row.id]?.items ?? {}).some(([id, entry]) =>
+      (entry.story_id || id) === story && (entry.appearance_id || 'default') === appearanceId))
+  const profileEdit = (value: string): SharedAppearanceEdit => ({
+    story_id: story, appearance_id: appearanceId, member_id: item.id, task_id: shared?.taskId ?? review?.task_id ?? null, description: value,
+  })
+  const editProfile = (value: string) => {
+    if (!shared) return setLocalProfile(value)
+    const pending = shared.edits.filter(edit => !sameProfile(edit))
+    if (value.trim() !== originalProfile) pending.push(profileEdit(value))
+    shared.change(pending)
+  }
   const [editingAppearance, editAppearance] = useState<{ rename: boolean; name: string }>()
   const changeAppearance = (next: AppearanceChange) => {
     setError('')
@@ -179,12 +203,15 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     other.kind === item.kind && (other.story_id || other.id) === story && (other.appearance_id || 'default') === appearanceId)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
+  const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
+  const dirty = memberChanged || (!shared && profileChanged)
+  const imageChanged = !!assets && (image ?? null) !== (item.image_file_id ?? null)
+  const affected = [...(profileChanged ? profileScenes : []), ...(!auto && (memberChanged || imageChanged) ? [scene.id] : [])]
   useLayoutEffect(() => {
-    if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
+    if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, profile, description, asset?.name ?? assetId,
       identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
-  }, [retain, dirty, scene.title, kind, name, description, asset, assetId, identity, span, raw, uiText])
-  const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
+  }, [retain, dirty, scene.title, kind, name, profile, description, asset, assetId, identity, span, raw, uiText])
+  const changed = dirty || imageChanged
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
   useEffect(() => {
@@ -211,6 +238,19 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     setSaving(true)
     setError('')
     try {
+      if (review && profileChanged) {
+        if (!await confirmImpact(profileScenes)) return false
+        const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+          projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestBody: {
+            revision: draft.revision, expected_impact: draft.object_impact, decisions: {},
+            shared_descriptions: [profileEdit(profile)],
+          },
+        })
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        setLocalProfile(undefined)
+        onStaged?.(data)
+        return true
+      }
       if (action === 'stage' && review) {
         const { data } = await candidates.save([[review, {
           name: name.trim() !== current.name ? name.trim() : undefined,
@@ -223,11 +263,12 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
         onSaved(data)
         return true
       }
-      if (!keep && !await confirmImpact([scene.id])) return false
+      if (!keep && !await confirmImpact(saved ? affected : [scene.id, ...affected])) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_name: name.trim(), object_description: description.trim(), ...choice,
+          appearance_description: profileChanged ? profile : undefined,
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
           object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
@@ -238,6 +279,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
         const updated = data.contexts?.[scene.id]?.objects?.find(row => row.id === item.id)
         if (updated && identityChanged) setIdentity(updated.story_id || '')
         setChoice(undefined)
+        setLocalProfile(undefined)
         onAutosaved(data)
       } else onSaved(data)
       return true
@@ -261,14 +303,14 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     setSpan(selected)
   }
   const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
-  const autoSaving = !!onAutosaved && saved && !adding && !disabled && dirty && !saving && !error && !retain &&
+  const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
     !(assetId && assetId === item.asset_id && image !== item.image_file_id) &&
-    !storyboardImpact(draft, [scene.id]).requiresReview
+    !storyboardImpact(draft, affected).requiresReview
   useEffect(() => {
     if (!autoSaving) return
     const timer = window.setTimeout(() => void save('auto'), 800)
     return () => window.clearTimeout(timer)
-  }, [name, description, identity, choice, assetId, image, autoSaving, draft])
+  }, [name, description, profile, identity, choice, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
     name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
     waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
@@ -310,7 +352,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       {review && !auto && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
-        onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
+        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
       </>}
     </header>
     <div className="storyboard-member-fields">
@@ -352,7 +394,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
           <Button disabled={busy || !editingAppearance.name.trim()} onClick={() => void finishAppearance()}>{uiText("确定")}</Button>
           <Button disabled={busy} onClick={() => editAppearance(undefined)}>{uiText("取消")}</Button>
         </> : <>
-          <Select aria-label={uiText("形象")} style={{ flex: 1, minWidth: 0 }} value={appearanceId} disabled={busy || candidateText?.busy}
+          <Select aria-label={uiText("形象")} style={{ flex: 1, minWidth: 0 }} value={appearanceId} disabled={busy || candidateText?.busy || (!shared && profileChanged)}
             options={[{ value: 'default', label: uiText("默认形象") },
               ...Object.entries(options).filter(([key]) => key !== 'default').map(([value, entry]) => ({ value, label: entry.name })),
               ...(appearanceId === 'new' ? [{ value: 'new', label: appearanceName }] : []),
@@ -368,6 +410,19 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     </div>}
     </div>
     {(!!name || !!candidateText) && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
+    <div className="storyboard-appearance-description">
+      <div>
+        <span>{uiText("形象描述")}</span>
+        <Popover trigger="click" content={<div role="region" aria-label={uiText("共享场次")} className="storyboard-member-context">
+          {sharing.map(row => <div key={row.id}>{row.title}</div>)}
+        </div>}>
+          <Button size="small" type="link">{uiText("共享 {{count}} 场", { count: sharing.length })}</Button>
+        </Popover>
+      </div>
+      <Input.TextArea aria-label={uiText("形象描述")} maxLength={2000} value={profile}
+        disabled={busy || !!(shared && appearanceId !== originalAppearance)}
+        onChange={event => editProfile(event.target.value)} />
+    </div>
     <label>{uiText("本场描述")}
       <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
         onChange={event => {
@@ -422,7 +477,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     {!groupHeading && <Space>
       <strong>{uiText("所属分组")}</strong>
       <span>{own?.name || draft.story_names?.[identity] || name || uiText("独立为新分组")}</span>
-      <CandidateMove item={member} groups={groups} group={own} icon={SwapOutlined}
+      <CandidateMove item={member} adding={adding} groups={groups} group={own} icon={SwapOutlined}
         name={row => row.candidate.name} scenes={draft.scenes} disabled={busy || !!previous}
         locate={id => {
           const conflict = draft.contexts?.[scene.id]?.objects?.find(other => other.id === id)

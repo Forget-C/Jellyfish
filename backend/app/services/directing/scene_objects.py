@@ -58,6 +58,39 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
     return objects
 
 
+def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
+    """章节提取允许同段多形象，场内临时分组不作为持久身份。"""
+    members, assignments, groups, occupied = {}, {}, {}, {}
+    for row in result.objects:
+        candidate = object_candidates(SceneObjectExtraction(objects=[row]), args)[0]
+        group = (row.kind, row.local_group or candidate.id)
+        story = row.story_id or groups.setdefault(group, candidate.id)
+        known = (args.get('known_appearances') or {}).get(story, {})
+        name = row.appearance_name.strip() if row.appearance_kind and row.appearance_name else ''
+        appearance = row.appearance_id
+        if appearance and appearance != 'default' and appearance not in known:
+            raise ValueError('形象必须来自对应故事身份')
+        if not appearance and name:
+            appearance = next((key for key, label in known.items() if label == name), None)
+            if not appearance:
+                appearance = sha256(f'{story}:{name}'.encode()).hexdigest()[:32]
+        appearance = appearance or 'default'
+        slot = row.kind, story, appearance
+        if slot in occupied:
+            if not row.story_id and occupied[slot] != (row.local_group, row.name if not row.local_group else None):
+                raise ValueError('同一出处存在不同对象，请分别标明出处')
+            continue
+        occupied[slot] = row.local_group, row.name if not row.local_group else None
+        if appearance != 'default':
+            candidate.id = sha256(f'{candidate.id}:{appearance}'.encode()).hexdigest()
+        if candidate.id in members:
+            raise ValueError('同类型同形象对象必须使用可独立定位的原文出处')
+        members[candidate.id] = candidate.model_dump(mode='json')
+        if row.local_group or appearance != 'default':
+            assignments[candidate.id] = {'story': story, 'appearance': appearance, 'name': known.get(appearance, name)}
+    return {'objects': list(members.values()), 'assignments': assignments}
+
+
 class SceneObjectService(SceneCanvasService):
     """真实场次及项目为读写边界，任务和人工准备有各自的持久化职责。"""
 
