@@ -64,7 +64,7 @@ try {
   const open = async () => {
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=link&draft=' + id + '&step=configure')
     await button('全场对象管理').click()
-    await page.getByText('已采用 1 · 未采用 4').waitFor()
+    await button('已确认 1/5').waitFor()
   }
   await open()
   const groups = page.getByRole('navigation', { name: '对象分组' })
@@ -73,7 +73,7 @@ try {
   const singleDetail = page.getByRole('region', { name: '对象详情' })
   await singleDetail.waitFor({ timeout: 3000 })
   assert.equal(await singleDetail.getByRole('button', { name: '林舟', exact: true }).count(), 0)
-  assert.equal(await singleDetail.getByRole('checkbox', { name: /选择.*林舟/ }).count(), 1)
+  assert.equal(await singleDetail.getByRole('checkbox', { name: /选择.*林舟/ }).count(), 0)
   const renameSingle = async value => {
     await button('分组操作').click({ timeout: 3000 })
     await page.getByText('修改故事身份名称', { exact: true }).click()
@@ -109,7 +109,7 @@ try {
   await move.waitFor({ state: 'hidden' })
   await page.getByRole('heading', { name: /林舟 .*场景3/ }).getByRole('button').click({ timeout: 4000 })
   assert.equal(await filter.inputValue(), '林医生')
-  await button('重置筛选').click()
+  await filter.fill('')
   await open()
   const after = (await send(review)).items.filter(row => !row.adopted)
   assert.deepEqual(after.map(row => row.story_id), [first, second, first, first].map(row => row.candidate.id))
@@ -204,8 +204,17 @@ try {
   const { contexts } = await send(other + query)
   assert.deepEqual(contexts.s3.objects, [{ ...state.contexts.s3.objects[0], story_id: state.contexts.s2.objects[0].id }])
   assert.deepEqual(contexts.s1, state.contexts.s1)
+  // 已有分镜时，移动才需要核对影响，可以放弃本轮修改。
+  const current = () => send(other + query)
+  const started = await page.request.post(other + '/generate' + query, {
+    headers: { 'X-Storyboard-Window': (await saved).request().headers()['x-storyboard-window'] },
+    data: { revision: (await current()).revision, scene_id: 's3' },
+  })
+  assert.ok(started.ok(), await started.text())
+  for (let i = 0; i < 100 && (await current()).runs[0]?.status !== 'succeeded'; i++) await delay(150)
+  assert.equal((await current()).runs[0].status, 'succeeded')
   await page.reload()
-  await button('重置筛选').click()
+  await filter.fill('')
   await button('定位场景3 · 林主任').click()
   await moveHead('甲医生')
   await button('返回').click()
@@ -265,7 +274,7 @@ try {
   await groups.getByRole('button', { name: '定位场景3 · 林医生' }).waitFor({ timeout: 3000 })
   await filter.fill('林医生')
   await filter.clear()
-  assert.deepEqual(await groups.locator('[aria-current] strong').allTextContents(), ['林医生', '林舟'])
+  assert.deepEqual((await groups.locator('[aria-current] strong').allTextContents()).sort(), ['林医生', '林舟'])
   await page.reload()
   await groups.getByRole('button', { name: /林医生.*第 4 场/ }).waitFor()
   const separated = (await send(pairReview)).items
@@ -291,10 +300,11 @@ try {
   await moveA.click()
   await page.getByRole('region', { name: '移动「林舟」到分组' }).getByRole('button', { name: /林医生/ }).click()
   await groups.getByRole('button', { name: /林医生.*2 场/ }).waitFor({ timeout: 4000 })
+  if (await button('展开成员').isVisible()) await button('展开成员').click()
+  await button('定位场景0 · 林舟').click()
   await panel.getByRole('button', { name: '已有角色 · 1 场' }).click()
   await preview.getByRole('button', { name: /^选 *用$/ }).click()
-  await button('保存修改').click()
-  await button('保存修改').waitFor({ state: 'hidden' })
+  for (let i = 0; i < 50 && !(await send(mixed + query)).contexts.s0.objects[0].asset_id; i++) await delay(100)
   const updated = await send(mixed + query)
   assert.equal(updated.story_names[later.candidate.id], '林医生')
   assert.equal(updated.contexts.s0.objects[0].story_id, later.candidate.id)

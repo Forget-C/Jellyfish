@@ -89,11 +89,12 @@ async def deliver(db, task, original, groups, result):
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     for group in groups:
-        if any(key in assignments or key not in original or original[key] != current.get(key) for key in group.members):
+        keys = set(group.members)
+        if len(keys) != len(group.members) or not keys.issubset(original) or keys.intersection(assignments):
             continue
-        entries = [item for key, item in original.items() if key in group.members]
+        entries = [item for key, item in original.items() if key in keys and item == current.get(key)]
         plan = group_plan(group, entries)
-        if not plan or len(entries) != len(group.members):
+        if not plan:
             continue
         story, name = plan
         names.setdefault(story, name)
