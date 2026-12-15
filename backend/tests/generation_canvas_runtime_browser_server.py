@@ -137,6 +137,17 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if any(obj['name'] == '桥客' for obj in args['organization_members']):
+                by_name = {o['name']: o['id'] for o in args['organization_members']}
+                chain = ['北客', '东客', '桥客', '南客', '西客']
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    {'members': [by_name[name] for name in chain], 'evidence': '同一运送任务',
+                     'links': [{'left': by_name[a], 'right': by_name[b], 'basis': 'action',
+                                'left_quote': a + '交接', 'right_quote': b + '交接'}
+                               for a, b in zip(chain, chain[1:])]},
+                    {'members': [by_name[name] for name in ('学徒', '小工', '工人')], 'evidence': '同一枚银章'},
+                    {'members': [by_name[name] for name in ('老张', '张师傅')], 'evidence': '左手金表'},
+                ]}))
             if any(obj['name'] == '快递员' for obj in args['organization_members']):
                 actors = [o for o in args['organization_members'] if o['name'] != '保安']
                 guards = [o['id'] for o in args['organization_members'] if o['name'] == '保安']

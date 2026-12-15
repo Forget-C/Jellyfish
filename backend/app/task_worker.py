@@ -616,15 +616,16 @@ class TaskWorker:
                 row, original = await organization.members(db, task)
             candidates = organization.proposals(original)
             groups = []
+            context = organization.scene_context(row) if candidates else []
             if candidates:
                 payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates,
-                           'scene_context': organization.scene_context(row)}
+                           'scene_context': context}
                 response = await self._run_script(task, llm, payload, stopped, execute=operation.invoke)
                 groups = response.groups
             result = {'assignments': {}}
 
             async def publish_groups(db, current):
-                await organization.deliver(db, current, original, groups, result)
+                await organization.deliver(db, current, original, groups, result, context)
 
             async with self.sessions.begin() as db:
                 await TaskService(db).finish(task.id, result=result, deliver=publish_groups if groups else None)
