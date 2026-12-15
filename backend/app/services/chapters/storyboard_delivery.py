@@ -310,6 +310,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     row.temporary_edits = None
     row.candidate_edits = None
     row.story_names = None
+    row.appearances = None
     row.delivery_request = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()

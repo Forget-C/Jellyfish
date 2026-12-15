@@ -1,4 +1,4 @@
-import { SwapOutlined } from '@ant-design/icons'
+import { EditOutlined, SwapOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
@@ -18,7 +18,8 @@ import type { ReferenceTarget } from './StoryboardReferences'
 
 type TextField = 'name' | 'description'
 type Choice = 'keep' | 'new' | 'custom'
-export type MemberText = Record<TextField, string> & {
+export type AppearanceChange = { appearance_id?: string; appearance_name?: string }
+export type MemberText = Record<TextField, string> & AppearanceChange & {
   choices?: Partial<Record<TextField, Choice>>
   custom?: Partial<Record<TextField, string>>
 }
@@ -107,7 +108,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
-  const auto = review && !previous && onStaged ? local.editor(review) : undefined
+  const auto = review && !previous && !groupHeading && onStaged ? local.editor(review) : undefined
   const candidateText = sharedText ?? auto
   const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
   const confirmImpact = useStoryboardImpact(draft)
@@ -140,11 +141,45 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     choose(id)
     auto?.change({ name, description }, { reference_changed: true, asset_id: id, image_file_id: resource?.main_image_file_id })
   }
+  const story = identity || item.id
+  const options = draft.appearances?.[story] ?? {}
+  const originalAppearance = staged?.appearance_id || item.appearance_id || review?.appearance_id || 'default'
+  const [choice, setChoice] = useState<AppearanceChange>()
+  const appearance = candidateText ? candidateText.initial : choice
+  const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
+  const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
+  const [editingAppearance, editAppearance] = useState<{ rename: boolean; name: string }>()
+  const changeAppearance = (next: AppearanceChange) => {
+    setError('')
+    if (candidateText) candidateText.change({ name, description }, next)
+    else setChoice(next.appearance_id === originalAppearance ? undefined : next)
+  }
+  const finishAppearance = async () => {
+    if (!editingAppearance?.name.trim() || busy) return
+    const title = editingAppearance.name.trim()
+    if (!editingAppearance.rename) {
+      changeAppearance({ appearance_name: title, appearance_id: undefined })
+      editAppearance(undefined)
+      return
+    }
+    setBusy(true)
+    try {
+      const { data } = await StudioChaptersService.renameStoryboardIdentity({
+        projectId, chapterId, draftId: draft.id, storyId: story, xStoryboardWindow,
+        requestBody: { revision: draft.revision, appearance_id: appearanceId, name: title },
+      })
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      onStaged?.(data)
+      editAppearance(undefined)
+      setError('')
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
   const duplicate = draft.contexts?.[scene.id]?.objects?.find(other => other.id !== item.id &&
-    other.kind === item.kind && (other.story_id || other.id) === identity)
+    other.kind === item.kind && (other.story_id || other.id) === story && (other.appearance_id || 'default') === appearanceId)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
+  const dirty = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, description, asset?.name ?? assetId,
       identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
@@ -192,7 +227,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
-          object_name: name.trim(), object_description: description.trim(),
+          object_name: name.trim(), object_description: description.trim(), ...choice,
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
           object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
@@ -202,6 +237,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
       if (action === 'auto' && onAutosaved) {
         const updated = data.contexts?.[scene.id]?.objects?.find(row => row.id === item.id)
         if (updated && identityChanged) setIdentity(updated.story_id || '')
+        setChoice(undefined)
         onAutosaved(data)
       } else onSaved(data)
       return true
@@ -232,7 +268,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
     if (!autoSaving) return
     const timer = window.setTimeout(() => void save('auto'), 800)
     return () => window.clearTimeout(timer)
-  }, [name, description, identity, assetId, image, autoSaving, draft])
+  }, [name, description, identity, choice, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
     name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
     waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
@@ -297,6 +333,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
         <Radio value="custom">{uiText("自定义描述")}</Radio>
       </Radio.Group>
     </div>}
+    <div className="storyboard-appearance-row">
     <label>{uiText("本场名称")}
       <Input status={!name.trim() && (name || candidateText) ? "error" : undefined} maxLength={255} disabled={busy} value={name} onBlur={candidateText?.flush}
         onChange={event => {
@@ -304,6 +341,32 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
           candidateText?.change({ name: event.target.value, description })
         }} />
     </label>
+    {!previous && <div>
+      <span>{uiText("形象")}</span>
+      <Space.Compact block>
+        {editingAppearance ? <>
+          <Input autoFocus aria-label={uiText("形象名称")} value={editingAppearance.name} maxLength={64}
+            disabled={busy} onChange={event => editAppearance({ ...editingAppearance, name: event.target.value })}
+            onPressEnter={event => { if (!event.nativeEvent.isComposing) void finishAppearance() }}
+            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); editAppearance(undefined) } }} />
+          <Button disabled={busy || !editingAppearance.name.trim()} onClick={() => void finishAppearance()}>{uiText("确定")}</Button>
+          <Button disabled={busy} onClick={() => editAppearance(undefined)}>{uiText("取消")}</Button>
+        </> : <>
+          <Select aria-label={uiText("形象")} style={{ flex: 1, minWidth: 0 }} value={appearanceId} disabled={busy || candidateText?.busy}
+            options={[{ value: 'default', label: uiText("默认形象") },
+              ...Object.entries(options).filter(([key]) => key !== 'default').map(([value, entry]) => ({ value, label: entry.name })),
+              ...(appearanceId === 'new' ? [{ value: 'new', label: appearanceName }] : []),
+              { value: 'create', label: uiText("新建形象") }]}
+            onChange={value => value === 'create' ? editAppearance({ rename: false, name: '' })
+              : changeAppearance({ appearance_id: value, appearance_name: undefined })} />
+          {appearanceName && <Button icon={<EditOutlined />} disabled={busy || candidateText?.busy}
+            aria-label={uiText("重命名形象")} title={uiText("重命名形象")}
+            onClick={() => editAppearance({ rename: appearanceId !== 'new', name: appearanceName })} />}
+        </>}
+      </Space.Compact>
+      {editingAppearance?.rename && <small>{uiText("重命名将同步所有使用者")}</small>}
+    </div>}
+    </div>
     {(!!name || !!candidateText) && !name.trim() && <span role="alert">{uiText("请填写本场名称")}</span>}
     <label>{uiText("本场描述")}
       <Input.TextArea maxLength={2000} onBlur={candidateText?.flush} disabled={busy} value={description} readOnly={decision !== 'custom'}
@@ -368,7 +431,7 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
         move={target => move(target.members[0].story_id!)}
         separate={identity ? () => move('') : undefined} />
     </Space>}
-    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
+    {duplicate && <Alert type="warning" message={uiText("本场已有同一身份的相同形象，请选择其他形象")}
       action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
     {adding ? <>
       <h4>{uiText("本场原文")} · {uiText("可选")}</h4>

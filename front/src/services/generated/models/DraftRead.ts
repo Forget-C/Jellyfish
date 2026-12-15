@@ -29,6 +29,10 @@ export type DraftRead = {
     delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;
     /**
+     * 按故事身份 ID 和形象 ID 索引共享形象资料，未命名形象使用 default。
+     */
+    appearances?: Record<string, Record<string, Record<string, string>>>;
+    /**
      * 草稿内独立维护的故事身份名称，按故事身份 ID 索引。
      */
     story_names?: Record<string, string>;

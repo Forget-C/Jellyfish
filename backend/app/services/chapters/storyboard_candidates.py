@@ -3,9 +3,10 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from app.core.contracts.directing.common import Contract, Identity, Text
+from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance
 
 
-class CandidateEdit(Contract):
+class CandidateEdit(AppearanceChoice):
     """缺省字段沿用提取结果，明确清空参考时只使用文字。"""
 
     selected: bool | None = None
@@ -18,7 +19,7 @@ class CandidateEdit(Contract):
 
     def changed(self) -> bool:
         """仅调整勾选不属于待保护的修改。"""
-        return self.name is not None or self.description is not None or self.story_id is not None or self.reference_changed
+        return self.name is not None or self.description is not None or self.story_id is not None or self.appearance_id is not None or self.reference_changed
 
 
 class CandidateBatch(Contract):
@@ -106,6 +107,12 @@ def save(row, draft, review, body: CandidateSave):
                 raise HTTPException(409, '请重新核对本场对象的故事身份')
             if 'story_id' in patch.model_fields_set:
                 reassigned[key] = patch.story_id
+            if patch.appearance_id or patch.appearance_name:
+                if context and any(obj.id == key for obj in context.objects):
+                    raise HTTPException(409, '请在正式对象中修改形象')
+                story = patch.story_id or item.story_id or key
+                current['appearance_id'] = choose_appearance(draft, story, patch)
+                reassigned[key] = story
             if patch.reference_changed and patch.asset_id and (
                     not patch.image_file_id or images.get((kind, patch.asset_id)) != patch.image_file_id):
                 raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')
@@ -119,14 +126,15 @@ def save(row, draft, review, body: CandidateSave):
             changed = True
     # 用整批暂存后的身份核对同场冲突，允许同批次先移出再加入。
     if reassigned:
-        occupied = {(item.scene_id, item.candidate.kind, item.story_id) for key, item in items.items()
+        occupied = {(item.scene_id, item.candidate.kind, item.story_id, item.appearance_id) for key, item in items.items()
                     if key not in reassigned and item.story_id}
         for key, story in reassigned.items():
             if not story:
                 continue
-            slot = (items[key].scene_id, items[key].candidate.kind, story)
+            appearance = edits[items[key].scene_id]['items'][key].get('appearance_id') or items[key].appearance_id
+            slot = (items[key].scene_id, items[key].candidate.kind, story, appearance)
             if slot in occupied:
-                raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+                raise HTTPException(409, '本场已有同一身份的相同形象，请选择其他形象')
             occupied.add(slot)
     row.candidate_edits = edits
     if changed:
@@ -141,4 +149,5 @@ def save(row, draft, review, body: CandidateSave):
             if story := change.get('story_id'):
                 names.setdefault(story, change.get('name') or item.candidate.name)
         row.story_names = names
+        row.appearances = draft.appearances
         row.revision += 1
