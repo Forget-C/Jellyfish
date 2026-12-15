@@ -116,6 +116,21 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if division := control.get('sample_division'):
+            if 'division_baseline' in args:
+                return SimpleNamespace(content=json.dumps(division))
+            script = args.get('script_text', '').strip()
+            if 'existing_assets' in args:
+                control.setdefault('note_objects', []).append(args)
+                return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][script]}))
+            if 'mode' in args and script and 'storyboard_draft' not in args and 'organization_inputs' not in args:
+                import re
+                control.setdefault('group_designs', []).append(args)
+                cuts = [m.start() for m in re.finditer(r'1-0[1-5]-0[2-4]', script)]
+                shots = [{'id': f's{i}', 'excerpt': script[a:b], 'estimated_seconds': 5,
+                          'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] in script[a:b]]}
+                         for i, (a, b) in enumerate(zip([0, *cuts], [*cuts, len(script)]))]
+                return SimpleNamespace(content=json.dumps({'shots': shots}))
         if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
             prior = args.get('prior_members', [])
             hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
@@ -145,6 +160,15 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
+            if control.get('sample_division'):
+                rows = args['organization_members']
+                return SimpleNamespace(content=json.dumps({'groups': [{
+                    'members': [item['id'] for item in rows], 'formal_name': '林渡',
+                    'evidence': '同一主人公连续行动',
+                    'links': [{'left': first['id'], 'right': second['id'], 'basis': 'action',
+                               'left_quote': first['excerpt'], 'right_quote': second['excerpt']}
+                              for first, second in zip(rows, rows[1:])],
+                }]}))
             deadline = monotonic() + 45
             while control.get('hold_organization') and monotonic() < deadline:
                 sleep(.03)
@@ -829,7 +853,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
