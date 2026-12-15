@@ -1761,7 +1761,7 @@ try {
     await search.fill('同名00')
     const nav = page.getByRole('navigation', { name: '对象分组' })
     await nav.getByRole('button', { name: '移动到分组' }).last().click()
-    await page.getByRole('region', { name: '移动「同名00」到分组' }).getByRole('button', { name: /首见第 1 场/ }).click()
+    await page.getByRole('region', { name: '移动「同名00」到分组' }).getByRole('button', { name: /同名00 首见第 1 场/ }).click()
     await nav.getByRole('button', { name: /同名00.*2 场/ }).waitFor()
     await search.clear()
     await button('返回').press('Escape')
