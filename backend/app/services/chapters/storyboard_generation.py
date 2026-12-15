@@ -325,6 +325,24 @@ def _task_evidence(task_id, snapshot):
                 prepared_reference_ids=snapshot.get('prepared_reference_ids'))
 
 
+def _shot_participation(candidate):
+    """组装器按审查稿顺序生成镜头，逐个模型卡读取实际参考，不从摘录反推。"""
+    index = (candidate.get('document') or {}).get('storyboard') or {}
+    shots = index.get('shots', [])
+    result = []
+    for position, design in enumerate(candidate['review_draft']['shots']):
+        shot = shots[position] if position < len(shots) else design
+        segments = []
+        for segment in shot.get('segments', []):
+            references = [use['object_id'] for use in shot.get('reference_uses', [])
+                          if use['model_card_id'] == segment['model_card_id'] and use.get('active')]
+            segments.append(storyboards.StoryboardSegmentParticipation(
+                occurrence_id=segment['occurrence_id'], object_ids=segment['object_ids'], reference_object_ids=references))
+        result.append(storyboards.StoryboardShotParticipation(
+            shot_id=design['id'], object_ids=shot.get('object_ids', []), segments=segments))
+    return result
+
+
 async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
     """任务记录是运行状态与待办的唯一来源。"""
     draft = read_draft(row)
@@ -366,6 +384,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],
+            shot_participation=_shot_participation(candidate) if candidate else [],
             shot_timings=[storyboards.StoryboardShotTiming(
                 estimated_seconds=item.get('estimated_seconds'), segment_seconds=production.get(item['id'], []),
             ) for item in candidate['review_draft']['shots']] if candidate else [],
@@ -827,6 +846,11 @@ def _dependent_basis(draft, scene):
     basis = [draft.source_version, scene.model_dump(exclude={'title', 'selected'}),
              context.model_dump(include={'model_id', 'note', 'objects'}, mode='json'),
              [note.model_dump(mode='json') for note in storyboard_context.applicable_notes(draft.shooting_notes, scene)]]
+    appearances = {item.id: description for item in context.objects
+                   if (description := draft.appearances.get(item.story_id or item.id, {}).get(
+                       item.appearance_id, {}).get('description'))}
+    if appearances:
+        basis.append(appearances)
     return sha256(dumps(basis, sort_keys=True).encode()).hexdigest()
 
 

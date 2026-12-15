@@ -623,6 +623,8 @@ export type { StoryboardRetry } from './models/StoryboardRetry';
 export type { StoryboardRetryBasis } from './models/StoryboardRetryBasis';
 export type { StoryboardReviewIssue } from './models/StoryboardReviewIssue';
 export type { StoryboardReviewReport } from './models/StoryboardReviewReport';
+export type { StoryboardSegmentParticipation } from './models/StoryboardSegmentParticipation';
+export type { StoryboardShotParticipation } from './models/StoryboardShotParticipation';
 export type { StoryboardShotTiming } from './models/StoryboardShotTiming';
 export type { StoryboardStructureOption } from './models/StoryboardStructureOption';
 export type { StoryboardTargetedRepair } from './models/StoryboardTargetedRepair';
