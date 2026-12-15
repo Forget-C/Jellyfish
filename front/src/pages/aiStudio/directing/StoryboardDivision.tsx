@@ -460,7 +460,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </div>
             {!span ? <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
-              : <div className="chapter-selection-actions">
+              : <><div className="chapter-selection-actions">
                 <Button disabled={locked || !!conflict || !chars.slice(span.start, span.end).join('').trim()}
                   onClick={() => {
                     const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
@@ -482,10 +482,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                   <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
                     {uiText("并入场次 {{n}}", { n: index + 1 })}
                   </Button>)}
-                <Button aria-label={uiText("复制选区")} title={uiText("复制选区")} icon={<CopyOutlined />} onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
+              </div>
+                <Button className="selection-utility" aria-label={uiText("复制选区")} title={uiText("复制选区")} icon={<CopyOutlined />} onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
                   .catch(cause => setError(apiErrorMessage(cause)))} />
-                <Button aria-label={uiText("取消选区")} title={uiText("取消选区")} icon={<CloseOutlined />} onClick={() => select(undefined)} />
-              </div>}
+                <Button className="selection-utility" aria-label={uiText("取消选区")} title={uiText("取消选区")} icon={<CloseOutlined />} onClick={() => select(undefined)} />
+              </>}
           </>} />
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">
