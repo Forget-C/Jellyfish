@@ -13,7 +13,7 @@ from app.core.contracts.directing.shooting_preparation import ShootingCheckRepor
 from app.core.contracts.directing.common import Source
 from app.core.contracts.directing.design import SceneDesign
 from app.core.contracts.directing.production import ReviewPacket
-from app.core.contracts.directing.scene_objects import ChapterClues, OrganizationResult, SceneObjectExtraction
+from app.core.contracts.directing.scene_objects import ChapterClues, OrganizationResult, ReviewedExtraction, SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
@@ -25,7 +25,7 @@ from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
 from app.services.directing.division_coverage import checked_division, restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates, storyboard_extraction
+from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, extraction_scope, object_candidates, repair_extraction, storyboard_extraction
 from app.services.directing.workspace import WorkspaceService
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -133,6 +133,19 @@ def generate_directing_result(kind: str, llm, args: dict):
         "directing_review": "以六部门分别审查本轮每个镜头出现项。严格保留提供的 roles 和 occurrences，不得减少、更换、合并。同一镜头不同单元分别检查。每行给出 pass 或 revise、具体理由及可执行修改建议。检查共同空间、先后反应、参考绑定、摄影、声音和相邻衔接。模型不能授权用户执行。",
     }[kind]
     if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is not None:
+        if 'repair_objects' in args:
+            instruction += (
+                "只返回 repair_issues 涉及的修正对象，替换 repair_objects 并补齐遗漏，不重复未涉及的对象。"
+                "仅使用各问题 excerpt 内的原文作为出处。普通细节并入关联主体描述，单纯多拆的路线等无需返回。"
+            )
+        else:
+            contract = ReviewedExtraction
+            instruction += (
+                "提取后同轮核对重要遗漏 missing、过度拆分 split、别称重复 alias 和分类差异 category。"
+                "没有具体问题 issues 留空，否则写明理由、覆盖所有相关对象的本场逐字 excerpt、从零开始的 objects 下标 indices，遗漏填空数组。"
+                "后场举起的旧椅子若本场已有出处则独立保留。按实际用途区分流水线设备和拍摄空间，勿以名称决定类别。"
+                "过道和侧门仅在有独立构图、交互、状态变化、连续性或配图价值时单列，普通细节归入主体描述。"
+            )
         instruction += (
             "按独立叙事、交互、视觉连续性、构图和参考图价值提取对象。chapter_clues 和 object_notes 只用于理解本场身份、动作、道具和空间，不可替代正文出场证据。"
             "保留后场关键道具在本场首次出现的出处，但不得从其他场次或说明引入本场未出现的对象、状态或未来情节。"
@@ -179,6 +192,7 @@ def generate_directing_result(kind: str, llm, args: dict):
     if structure_saved:
         from app.services.directing.storyboard_structure import structure_feedback
         messages.append(HumanMessage(content=structure_feedback(structure_saved)))
+    repair_scope = None
     structure_failed = None
     if structure_saved:
         structure_failed = {**structure_saved, 'attempt_issues': []}
@@ -223,7 +237,9 @@ def generate_directing_result(kind: str, llm, args: dict):
             if kind == STORYBOARD_ORGANIZATION:
                 validate_organization(result, args)
             if kind == OBJECT_EXTRACTION_KIND:
-                if args.get('known_appearances') is not None:
+                if isinstance(result, ReviewedExtraction) and result.issues:
+                    repair_scope = extraction_scope(result, args['script_text'])
+                elif args.get('known_appearances') is not None:
                     storyboard_extraction(result, args)
                 else:
                     object_candidates(result, args)
@@ -275,6 +291,12 @@ def generate_directing_result(kind: str, llm, args: dict):
                 if not issue.note_id or issue.note_id in updates:
                     raise ValueError('修改建议必须指向不同的已有解释')
                 updates.add(issue.note_id)
+    if isinstance(result, ReviewedExtraction):
+        if repair_scope:
+            if budget := getattr(llm, 'budget', None):
+                budget.correct('semantic')
+            return repair_extraction(result, args, repair_scope, lambda patch: generate_directing_result(kind, llm, patch))
+        return SceneObjectExtraction(objects=result.objects)
     if kind == 'directing_chapter_clues':
         texts = {item['scene_id']: item['text'] for item in args['chapter_scenes']}
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):

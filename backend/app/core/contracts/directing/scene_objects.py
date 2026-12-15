@@ -98,6 +98,21 @@ class SceneObjectExtraction(Contract):
     objects: list[ExtractedSceneObject] = Field(max_length=100)
 
 
+class ExtractionIssue(Contract):
+    """仅凭本场可核实的原文授权一次局部修正。"""
+
+    kind: Literal['missing', 'split', 'alias', 'category']
+    indices: list[int] = Field(max_length=100)
+    excerpt: Text = Field(max_length=1500)
+    reason: Text = Field(max_length=500)
+
+
+class ReviewedExtraction(SceneObjectExtraction):
+    """章节提取首轮同时检查制作价值，独立场次沿用原契约。"""
+
+    issues: list[ExtractionIssue] = Field(default_factory=list, max_length=100)
+
+
 class SceneObjectCandidate(Contract):
     """服务端建立故事对象身份，独立保存当前项目资源选用。"""
 
