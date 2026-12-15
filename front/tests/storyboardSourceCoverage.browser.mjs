@@ -49,6 +49,8 @@ try {
     }
     assert.fail('划分未完成')
   }
+  const requestsAfterGap = (await send(controls)).model_invocations
+  assert.equal(requestsAfterGap, 3)
   const first = '第1场 门外\n镜1 推门。\n场记：右手。\n镜2 推门。'
   const next = '第2场 门内\n镜3 转身。'
   const script = first + '\n' + next
@@ -70,13 +72,24 @@ try {
     ['第3场\n阿玉：来。\n   来。', '第2场\n转身。'])
   assert.deepEqual(reordered.uncertain_scene_ids, [reordered.candidates[1].id])
 
+  assert.equal((await send(controls)).model_invocations, requestsAfterGap + 2)
   const duplicate = await analyze('duplicate', '来。转身。', { scenes: [scene('来。'), scene('来。转身。')] })
   assert.equal(duplicate.status, 'failed')
   const structure = await analyze('empty', '第3章\n正文\n———', { scenes: [] })
   assert.equal(structure.status, 'succeeded')
   assert.deepEqual(structure.candidates, [])
   assert.equal(structure.source_notes.length, 3)
-  assert.equal((await send(controls)).model_invocations, 5)
+  const before = (await send(controls)).model_invocations
+  assert.equal(before, requestsAfterGap + 5)
+  const middle = '第2场 门口。'
+  const third = '第3场 屋里。'
+  const fixed = await analyze('middle', ['第1场 走近。', middle, third].join('\n'), {
+    scenes: [scene('第1场 走近。'), { ...scene(third), predecessor_number: 1, continuity_reason: '呼应' }],
+    local: { scenes: [scene(middle)] },
+  })
+  assert.equal(fixed.candidates.length, 3)
+  assert.equal(fixed.candidates[2].predecessor_id, fixed.candidates[0].id)
+  assert.equal((await send(controls)).model_invocations, before + 2)
 } finally {
   await cleanup()
 }

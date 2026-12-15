@@ -9,7 +9,7 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
-from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.directing.workspace import DivisionClue, SourceSpan
 from app.services.chapters.explanations import selected_notes
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
@@ -98,6 +98,7 @@ class SceneContext(Contract):
     partial_object_task: str | None = None
     independent_pairs: list[list[str]] = Field(default_factory=list, exclude_if=lambda value: not value)
     merged_sources: dict[Identity, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    division_clues: list[DivisionClue] = Field(default_factory=list, exclude_if=lambda value: not value)
     division_summary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     matched_objects: dict[Identity, Identity] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_object_ids: list[Identity] | None = None
@@ -195,6 +196,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         if edit.shooting_notes is not None:
             affected.update(_stage_notes(row, draft, edit.shooting_notes))
     context.division_summary = previous.division_summary
+    context.division_clues = previous.division_clues
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         affected.add(scene.id)
     if edit.appearance_description is not None:

@@ -382,6 +382,7 @@ export type { DisconnectCardsEdit } from './models/DisconnectCardsEdit';
 export type { DivisionAnalysis } from './models/DivisionAnalysis';
 export type { DivisionAnalysisDetail } from './models/DivisionAnalysisDetail';
 export type { DivisionBaseline } from './models/DivisionBaseline';
+export type { DivisionClue } from './models/DivisionClue';
 export type { DivisionDraft } from './models/DivisionDraft';
 export type { DivisionEdit } from './models/DivisionEdit';
 export type { DivisionExplanation } from './models/DivisionExplanation';

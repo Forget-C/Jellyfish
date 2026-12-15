@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_identity, storyboard_objects, storyboards
-from app.services.chapters.explanations import explanation_digest, scene_explanations, storyboard_explanations
+from app.services.chapters.explanations import explanation_digest, scene_explanations, scene_narrative, storyboard_explanations
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft, revision_created_at
@@ -157,13 +157,21 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         if analysis and (analysis.task_id != body.confirmed_analysis_id or analysis.status != 'succeeded'):
             raise HTTPException(409, '请重新核对当前划分候选')
     saved = await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
-    if analysis and analysis._summaries:
+    if analysis and analysis.candidates:
         row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
         contexts = dict(row.contexts or {})
         spans = {item.id: item.span for item in saved.scenes}
         for item in analysis.candidates:
-            if item.id in analysis._summaries and spans.get(item.id) == item.span:
-                contexts[item.id] = dict(contexts.get(item.id, {}), division_summary=analysis._summaries[item.id])
+            if spans.get(item.id) != item.span:
+                continue
+            narrative = scene_narrative(saved, item)
+            explanations = {note['id']: note['text'] for note in scene_explanations(saved, item)}
+            clues = [clue.model_dump() for clue in analysis._clues[item.id]
+                     if clue.excerpt in narrative
+                     and (clue.kind != 'fact' or clue.summary in clue.excerpt)
+                     and (clue.kind != 'explanation' or clue.summary in explanations.get(clue.explanation_id, ''))]
+            contexts[item.id] = dict(contexts.get(item.id, {}), division_summary=analysis._summaries.get(item.id),
+                                     division_clues=clues)
         row.contexts = contexts
         await db.flush()
     if analysis and analysis.shooting_notes:

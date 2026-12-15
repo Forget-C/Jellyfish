@@ -105,12 +105,22 @@ class ChapterOverview(Contract):
     sequences: list[SequenceOverview]
 
 
+class DivisionClue(Contract):
+    """场内正文是出处；解释须另外关联同版原意解释。"""
+
+    kind: Literal['fact', 'explanation', 'inference', 'question']
+    excerpt: Text
+    summary: Text = Field(max_length=480)
+    explanation_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class DivisionSuggestion(Contract):
     """模型返回原文逐字摘录，由服务转换字符范围，避免模型算错索引。"""
 
     title: Text
     excerpt: Text
     purpose: Text
+    clues: list[DivisionClue] = Field(default_factory=list)
     predecessor_number: int | None = None
     continuity_reason: str | None = None
     needs_review: bool = False
@@ -176,6 +186,7 @@ class DivisionTaskInput(Contract):
     chapter_id: Identity
     source_version: Identity
     division_baseline: dict[str, int]
+    storyboard_division: bool = False
     source_explanations: list[dict] = Field(default_factory=list)
 
 
