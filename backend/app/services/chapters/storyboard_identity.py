@@ -14,6 +14,7 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
+from app.services.chapters.explanations import identity_basis, object_explanations, object_notes
 from app.services.chapters.storyboard_appearances import (
     AppearanceChoice, SharedAppearanceEdit, choose_appearance, copy_appearance, set_description, validate_appearances,
 )
@@ -77,6 +78,7 @@ class CrossSceneAdoption(Contract):
 
 
 class CrossSceneItem(Contract):
+    basis_changed: bool = Field(default=False, exclude_if=lambda value: not value)
     scene_id: str
     task_id: str | None
     candidate: SceneObjectCandidate | AdoptedObject
@@ -155,7 +157,11 @@ async def overview(db, project_id, draft):
             confirmed[item.kind, _name_key(item.name)].add(item.story_id or item.id)
         task_id, status = draft.object_task_ids.get(scene.id), draft.object_task_statuses.get(scene.id)
         task = tasks.get(sources.get(scene.id))
+        changed = False
         if task:
+            inputs = task.input_snapshot.get('agent_input', {})
+            changed = identity_basis(inputs.get('source_explanations', []), inputs.get('object_notes', [])) != identity_basis(
+                object_explanations(draft, scene), object_notes(draft, scene))
             for label, identities in task.input_snapshot.get('prior_object_names', {}).items():
                 kind, _, name = label.partition(':')
                 prior[task.id, kind, _name_key(name)].update(identities)
@@ -169,7 +175,7 @@ async def overview(db, project_id, draft):
             image = images.get((candidate.kind, asset_id))
             if not old and asset_id:
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
-            item = CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
+            item = CrossSceneItem(scene_id=scene.id, basis_changed=changed, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
                 candidate=old if adopted and old.manual_scene_id else SceneObjectCandidate.model_validate(
                     candidate.model_dump(exclude={'story_id', 'image_file_id', 'appearance_id'})),

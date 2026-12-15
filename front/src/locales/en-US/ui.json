@@ -5471,6 +5471,8 @@
   "解释范围需核对": "Review note scope",
   "原指定场次": "Previously selected scenes",
   "原排除场次": "Previously excluded scenes",
+  "归属依据有变化": "Grouping evidence changed",
+  "解释已更新，以下对象的归属与相关分镜需核对。可保留现状、手动调整或重新整理。": "Notes changed. Review these objects and their storyboards. Keep the current groups, adjust them manually or regroup.",
   "范围变化": "Changed ranges",
   "可复用": "Reusable",
   "需重新核对": "Review again",

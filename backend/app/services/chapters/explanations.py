@@ -81,13 +81,31 @@ def selected_notes(notes, scene):
             and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
 
 
+def camera_note(text):
+    """摄影表达仅作拍摄参考，不单独作为对象身份线索。"""
+    return any(word in text.lower() for word in (
+        '色调', '灯光', '摄影', '机位', '打光', '镜头', '景别', '运镜', 'lighting', 'camera angle', 'color grading'))
+
+
+def object_explanations(draft, scene):
+    """提取和归组共用本场有效的原意解释。"""
+    return [item for item in scene_explanations(draft, scene) if not camera_note(item['text'])]
+
+
+def identity_basis(explanations, notes):
+    """比较依据内容与原文位置，不把解释顺序或记录编号变化当作身份变化。"""
+    positions = sorted((item.get('start') or 0, item.get('end') or 0, item['text'].strip())
+                       for item in explanations if not camera_note(item['text']))
+    return source_version(json.dumps([positions, sorted(notes)], ensure_ascii=False))
+
+
 def object_notes(draft, scene):
     """确认过的身份和场记说明辅助理解对象，拍法、跨集与未决信息不参与身份判断。"""
     excluded = {item.id for item in draft.source_notes
                 if item.category in ('production', 'cross_episode', 'pending', 'shooting')}
     return [note.text for note in selected_notes(draft.shooting_notes, scene)
             if note.choice == 'adopt' and not excluded.intersection(note.source_note_ids)
-            and not any(word in note.text for word in ('色调', '灯光', '摄影', '机位', '打光', '镜头', '景别', '运镜'))]
+            and not camera_note(note.text)]
 
 
 def scene_narrative(draft, scene):
