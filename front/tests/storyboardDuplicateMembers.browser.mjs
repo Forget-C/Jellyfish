@@ -19,9 +19,13 @@ try {
     '甲组。林渡放下箱子。': [actor('林渡放下箱子。')],
     '甲组。林渡举手。林渡继续举手。': [actor('林渡举手。'), actor('林渡继续举手。', '换上外套')],
   }
+  sources['甲组。船长挥手。老周随后离船。'] = [
+    { ...actor('船长挥手。', '白帽'), name: '船长' }, { ...actor('老周随后离船。', '拄杖'), name: '老周' },
+  ]
+  sources['甲组。老周拄杖上岸。'] = [{ ...actor('老周拄杖上岸。', '白帽'), name: '老周' }]
   const texts = Object.keys(sources)
   const controls = data => page.request.post(api + '/test/runtime-controls', { data })
-  await controls({ organization_sources: sources, report_mode: 'empty' })
+  await controls({ organization_sources: sources, report_mode: 'automatic_duplicates' })
   const raw = texts.join('')
   await send(studio + '/chapters', { id: 'dup-members', project_id: project, title: '交接', index: 0, raw_text: raw })
   const scenes = texts.map((text, i) => {
@@ -36,7 +40,7 @@ try {
   await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
   assert.equal((await calls()).model_invocations || 0, 0)
   await button('批量提取对象').click()
-  await button('提取所选（3 场）').click()
+  await button('提取所选（5 场）').click()
   const until = async check => {
     for (let i = 0; i < 100; i++) {
       if (await check()) return
@@ -48,6 +52,14 @@ try {
   const overview = () => send(path + '/cross-scene-objects' + query)
   await until(async () => (await overview()).report)
   const original = await overview()
+  assert.equal(original.items.length, 7)
+  const captain = original.items.find(item => item.scene_id === 'd')
+  assert.ok(captain.story_id)
+  assert.equal(captain.story_id, original.items.find(item => item.scene_id === 'e').story_id)
+  assert.equal(captain.candidate.description, '白帽；拄杖')
+  const context = (await send(path + query)).contexts.d
+  assert.deepEqual(context.merged_sources[captain.candidate.id], ['老周随后离船。'])
+  assert.deepEqual(context.merged_aliases[captain.candidate.id], ['老周'])
   const saved = await send(path + '/cross-scene-objects' + query, { revision: original.revision,
     decisions: Object.fromEntries([original.items[0], original.items[3]].map(item => [item.candidate.id,
       { story_id: item.candidate.id, task_id: item.task_id }])) })
@@ -61,8 +73,7 @@ try {
   await button('最近整理报告').click()
   const report = page.getByRole('region', { name: '最近整理报告' })
   const after = await overview()
-  assert.equal(original.items.length, 5)
-  assert.equal(after.items.length, 3)
+  assert.equal(after.items.length, 5)
   const state = await send(path + query)
   assert.deepEqual(state.contexts.a.objects, saved.contexts.a.objects)
   assert.deepEqual(state.contexts.c.objects, saved.contexts.c.objects)
@@ -71,7 +82,7 @@ try {
   assert.equal(after.items[2].candidate.description, '换上外套')
   assert.equal(after.items[2].candidate.id, saved.contexts.c.objects[0].id)
   assert.deepEqual(state.contexts.a.merged_sources[after.items[0].candidate.id], ['林渡继续提箱。'])
-  await report.getByText(/5 组 → 2 组/).waitFor()
+  await report.getByText(/6 组 → 3 组/).waitFor()
 } finally {
   await cleanup()
 }

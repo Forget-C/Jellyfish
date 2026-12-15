@@ -60,6 +60,9 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
                               requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
+        if scene in contexts and obj.id in contexts[scene].merged_sources:
+            result[obj.id].update(aliases=contexts[scene].merged_aliases.get(obj.id, []),
+                                  other_excerpts=contexts[scene].merged_sources[obj.id])
     return row, result
 
 
@@ -84,13 +87,14 @@ def proposals(inputs):
         for other in by_kind[item['kind']])]
 
 
-def _supported_parts(group, entries):
+def _supported_parts(group, entries, redirects, originals):
     """移除失效关系后，只保留可独立核实的连通分量，并按原场次顺序选择组名。"""
     members = {item['id']: item for item in entries}
     names = {item['name'] for item in entries}
 
     def quoted(item, text):
-        return text.strip() not in names and (text in item['excerpt'] or text in item['description'])
+        return (text.strip() != item['name'] and text.strip() not in names
+                and (text in item['excerpt'] or text in item['description'] or text in item.get('other_excerpts', [])))
 
     if not group.links:
         sources = [item for item in entries if quoted(item, group.evidence)]
@@ -99,12 +103,13 @@ def _supported_parts(group, entries):
         return
     edges = defaultdict(set)
     for link in group.links:
-        left, right = members.get(link.left), members.get(link.right)
+        left = members.get(redirects.get(link.left, link.left))
+        right = members.get(redirects.get(link.right, link.right))
         if not left or not right or left['scene'] == right['scene'] or left['kind'] != right['kind']:
             continue
-        if quoted(left, link.left_quote) and quoted(right, link.right_quote):
-            edges[link.left].add(link.right)
-            edges[link.right].add(link.left)
+        if quoted(originals[link.left], link.left_quote) and quoted(originals[link.right], link.right_quote):
+            edges[left['id']].add(right['id'])
+            edges[right['id']].add(left['id'])
     visited = set()
     for start in members:
         if start in visited or start not in edges:
@@ -194,12 +199,13 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
 
 def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
     """只处理双端逐字对应且明确同形象的同场重复，不用姓名推断重复。"""
-    entries = {item['id']: item for item in valid}
+    entries = {item['id']: item.copy() for item in valid}
+    redirects = {}
     for link in group.links:
         left, right = entries.get(link.left), entries.get(link.right)
         if link.basis != 'duplicate' or not left or not right or left == right:
             continue
-        if not left['requested'] or not right['requested']:
+        if not (left['requested'] and right['requested'] or left['fresh'] and right['fresh']):
             continue
         if any(left[field] != right[field] for field in ('scene', 'kind', 'appearance', 'label')):
             continue
@@ -231,14 +237,18 @@ def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
         context.pending_object_ids = sorted(pending) or None
         if not pending:
             context.reviewed_task = batch
-        sources = context.merged_sources.setdefault(key, [])
-        if other['excerpt'] not in sources:
-            sources.append(other['excerpt'])
+        context.merge_evidence(key, keep['name'], extra, other['name'], other['excerpt'])
+        if not keep['adopted'] and not keep['edited'] and other['description'] and other['description'] != keep['description']:
+            keep['description'] = '；'.join(filter(None, (keep['description'], other['description'])))
+        for source, target in redirects.items():
+            if target == extra:
+                redirects[source] = key
+        redirects[extra] = key
         positions.pop(extra)
         entries.pop(extra)
         reasons[extra] = 'merged'
         reasons[key] = 'existing'
-    return list(entries.values())
+    return list(entries.values()), redirects
 
 
 async def deliver(db, task, original, groups, result, context):
@@ -271,9 +281,13 @@ async def deliver(db, task, original, groups, result, context):
             continue
         valid = [item for key, item in original.items() if key in keys and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
-        if targets:
-            valid = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
-        for entries in _supported_parts(group, [item for item in valid if not item['protected']]):
+        valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
+        for item in valid:
+            key = item['id']
+            if item['description'] != original[key]['description']:
+                assignments[key] = dict(story=item['story'], appearance=item['appearance'],
+                                        description=item['description'], task=item['task'])
+        for entries in _supported_parts(group, [item for item in valid if not item['protected']], redirects, original):
             if targets and _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
             # 无法追溯来源时仅允许上面的人工合并建议，不以该成员为自动归组依据。

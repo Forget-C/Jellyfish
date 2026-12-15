@@ -186,6 +186,8 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
             appearance = edit.get('appearance_id') or assignment.get('appearance', 'default')
         profile = draft.appearances.get(story, {}).get(appearance, {})
         origins.append({'id': item.id, 'kind': item.kind, 'name': item.name, 'story': story,
+                        'aliases': context.merged_aliases.get(item.id, []) if context else [],
+                        'other_excerpts': context.merged_sources.get(item.id, []) if context else [],
                         'excerpt': item.excerpt, 'description': edit.get('description', item.description),
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
@@ -514,6 +516,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.matched_objects = previous.matched_objects
         context.independent_pairs = previous.independent_pairs
         context.merged_sources = previous.merged_sources
+        context.merged_aliases = previous.merged_aliases
         context.manual_memberships = previous.manual_memberships
     if edit.object_action == 'saved':
         validate_assets(options.assets, context.objects)
