@@ -100,6 +100,8 @@ class StoryboardObject(Contract):
     kind: Literal['character', 'scene', 'prop']
     name: Text = Field(max_length=255)
     excerpt: Text = Field(max_length=1500)
+    importance: Literal['detail', 'optional', 'required'] = Field(default='optional', exclude_if=lambda value: value == 'optional')
+    appearance: Text | None = Field(default=None, max_length=32, exclude_if=lambda value: value is None)
 
 
 class StoryboardDesign(Contract):

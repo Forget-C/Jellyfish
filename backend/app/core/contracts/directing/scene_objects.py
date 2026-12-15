@@ -122,6 +122,7 @@ class SceneObjectCandidate(Contract):
     description: str
     excerpt: str
     span: SourceSpan
+    backfill_task_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     suggested_asset_id: Identity | None = None
     suggested_story_id: Identity | None = None
     asset_id: Identity | None = None
@@ -214,7 +215,7 @@ class StoryLink(Contract):
 
     left: Identity
     right: Identity
-    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation', 'duplicate']
+    basis: Literal['alias', 'action', 'continuity', 'space', 'identity', 'explanation', 'duplicate', 'detail']
     left_quote: Text
     right_quote: Text
 

@@ -16,7 +16,7 @@ from app.services.chapters.storyboards import read_draft
 
 async def members(db, task, *, lock=False, positions=None, reviewed=None):
     """失败场次的回退候选不作为本轮成功结果。"""
-    row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock)
+    row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock, populate_existing=lock)
     if not row or row.stage != 'configure':
         return row, {}
     draft = read_draft(row)
@@ -28,6 +28,8 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     automatic = (row.organization_state or {}).get('automatic_names', {})
     staged = dict(draft.candidate_edits)
     contexts = dict(draft.contexts)
+    waiting = row.waiting_by_scene
+    latest_tasks = dict(draft.object_task_ids)
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
@@ -62,6 +64,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
                               requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
+        # 只在 Worker 内比对，参考图和授权内容不交给文本模型。
+        result[obj.id]['guard'] = (item.asset_id, item.image_file_id, item.reason_code == 'image_changed',
+                                   appearances.get(story), (row.task_ids or {}).get(scene), waiting.get(scene),
+                                   latest_tasks.get(scene))
         if story in names and automatic.get(story) == names[story]:
             result[obj.id]['automatic_name'] = True
         if scene in contexts and obj.id in contexts[scene].merged_sources:
@@ -100,7 +106,17 @@ def proposals(inputs):
               and any(not other['protected'] and item['story'] != other['story']
                       and (item['scene'] != other['scene'] or (item['requested'] and other['requested']))
                       for other in by_kind[item['kind']])}
-    return [item for item in candidates if item['kind'] in active]
+    # 手动整理时，环境和细节可以属于不同类型。
+    requested = defaultdict(list)
+    for item in inputs.values():
+        if item['requested']:
+            requested[item['scene']].append(item)
+    comparable = {item['id'] for item in candidates if item['kind'] in active}
+    for rows in requested.values():
+        if len({item['kind'] for item in rows}) > 1:
+            comparable.update(item['id'] for item in rows)
+    return [{key: value for key, value in item.items() if key != 'guard'}
+            for item in inputs.values() if item['id'] in comparable]
 
 
 def _supported_parts(group, entries, redirects, originals):
@@ -227,6 +243,25 @@ def _suggestions(entries, positions, draft, reasons, suggestions):
     return True
 
 
+def _detail_pair(group, valid, draft):
+    """细节只能收回到同场且同时核对的所属对象，不参与身份合并。"""
+    if len(valid) != 2 or len(group.links) != 1:
+        return False
+    link = group.links[0]
+    entries = {item['id']: item for item in valid}
+    if {link.left, link.right} != entries.keys():
+        return False
+    owner, part = entries[link.left], entries[link.right]
+    if owner['scene'] != part['scene'] or (part['adopted'] and not owner['adopted']):
+        return False
+    if not (owner['requested'] and part['requested'] or owner['fresh'] and part['fresh']):
+        return False
+    if link.left_quote not in owner['excerpt'] or link.right_quote not in part['excerpt']:
+        return False
+    context = draft.contexts.get(owner['scene'])
+    return not context or sorted(group.members) not in context.independent_pairs
+
+
 def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
     """只处理双端逐字对应且明确同形象的同场重复，不用姓名推断重复。"""
     entries = {item['id']: item.copy() for item in valid}
@@ -333,6 +368,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     targets = task.input_snapshot.get('manual_targets')
     snapshot = storyboard_undo.capture(row) if targets else None
     outside = {value[0] for key, value in initial.items() if targets and key not in targets}
+    details = {}
     duplicates = {}
     suggestions = {}
     participants = set(result.get('participants', []))
@@ -362,6 +398,13 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             continue
         valid = [item for key, item in original.items() if key in keys and len(proposed[key]) == 1 and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
+        if any(link.basis == 'detail' for link in group.links):
+            if _detail_pair(group, valid, draft):
+                link = group.links[0]
+                details[link.right] = link.left
+                reasons[link.left] = 'existing'
+                reasons[link.right] = 'suggestion'
+            continue
         decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
         if decision == 'independent':
             reasons.update((item['id'], decision) for item in valid)
@@ -458,6 +501,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'ambiguous'
         elif initial[key] != positions[key]:
             reason = 'changed'
+        if key in details:
+            reason = 'suggestion'
         if key in duplicates:
             reason = 'conflict'
         if key in failed and reason not in ('protected', 'expired', 'invalid'):
@@ -466,7 +511,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'existing'
         if key in omitted:
             reason = 'capacity'
-        entries.append(dict(duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
+        entries.append(dict(detail_of=details.get(key), duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
@@ -511,11 +556,12 @@ async def latest_report(db, row, items):
         entry.stale = not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
-        if entry.duplicate_of:
-            peer = next((other for other in report.entries if other.id == entry.duplicate_of), None)
+        related = entry.detail_of or entry.duplicate_of
+        if related:
+            peer = next((other for other in report.entries if other.id == related), None)
             entry.stale |= not peer or peer.stale
             context = (row.contexts or {}).get(entry.scene, {})
-            if sorted([entry.id, entry.duplicate_of]) in context.get('independent_pairs', []):
+            if sorted([entry.id, related]) in context.get('independent_pairs', []):
                 entry.stale = True
         if entry.anchor:
             anchor = latest.get(entry.anchor)

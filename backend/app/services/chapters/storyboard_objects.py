@@ -5,7 +5,7 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import Field, PrivateAttr, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import aliased, load_only
 
 from app.core.contracts.directing.common import Contract
@@ -294,6 +294,15 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
                               organization_task=organization.task_id if organization else None)
 
 
+def _candidate_sources(draft, keys):
+    """分镜任务也能发布候选批次，只投影事务内核对过的同版场次。"""
+    return or_(
+        and_(Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
+             Task.target_id.in_(keys)),
+        and_(Task.target_type == 'storyboard_draft', Task.target_id == draft.id, Task.status == 'succeeded',
+             Task.result['backfill_key'].as_string().in_(keys)))
+
+
 def extraction_order():
     """MySQL 的秒级创建时间可能相同，用受理时刻区分同秒内的重提。"""
     return Task.created_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()
@@ -310,10 +319,10 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
         draft.candidate_edits = {}
         return {}
     rows = await db.execute(select(
-        Task.target_id, Task.id, Task.status, Task.result['objects'][0]['id'].as_string(),
+        case((Task.target_type == 'storyboard_draft', Task.result['backfill_key'].as_string()),
+             else_=Task.target_id), Task.id, Task.status, Task.result['objects'][0]['id'].as_string(),
         Task.input_snapshot['fallback_object_task'].as_string(), Task.result['assignments']).where(
-        Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
-        Task.project_id == project_id, Task.target_id.in_(scenes))
+        Task.project_id == project_id, _candidate_sources(draft, list(scenes)))
         .order_by(*extraction_order()))
     nonempty = set()
     sources = {}
@@ -393,8 +402,7 @@ def object_blocker(draft, scene_id):
 async def last_extraction(db, project_id, draft, scene):
     """仅当前场次同版本范围的提取可采用。"""
     return await db.scalar(select(Task).where(
-        Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
-        Task.project_id == project_id, Task.target_id == scene_key(draft, scene))
+        Task.project_id == project_id, _candidate_sources(draft, [scene_key(draft, scene)]))
         .order_by(*extraction_order()).limit(1))
 
 

@@ -1,4 +1,5 @@
 {
+  "分镜补漏": "Found during storyboarding",
   "归属有歧义": "Ambiguous identity",
   "未完成判断": "Not assessed",
   "无可比较关系": "No comparable relationships",
@@ -5890,6 +5891,10 @@
   "归入{{name}}": "Assign to {{name}}",
   "请重新核对整理建议": "Review the organization suggestions again.",
   "已整合": "Consolidated",
+  "收回到{{name}}的描述": "Move into the description of {{name}}",
+  "核对收回到描述": "Review detail",
+  "收回到描述": "Move into description",
+  "收回后不再单列该对象，保留原文出处，解除该项参考图关联，项目资源保留。": "The separate entry and its image link will be removed. Source passages and project assets will be kept.",
   "核对重复对象": "Review duplicates",
   "确认整合": "Consolidate",
   "整合后描述": "Combined description",

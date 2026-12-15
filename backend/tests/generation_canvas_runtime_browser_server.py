@@ -213,6 +213,9 @@ class ControlledModel:
                 control.setdefault('organization_evidence', []).append(json.loads(messages[-1].content))
             else:
                 control.setdefault('repairs', []).append(data)
+                deadline = monotonic() + 45
+                while control.get('report_mode') == 'hold-repair' and monotonic() < deadline:
+                    sleep(.03)
                 if control.get('report_mode') == 'repair':
                     control['repair_tools'] = [tool['function']['name'] for tool in getattr(self, 'tools', [])]
                     return AIMessage(content='', tool_calls=[dict(id='lookup', name='read_organization_scene',
@@ -262,6 +265,12 @@ class ControlledModel:
                 raise RuntimeError('controlled organization failure')
             if not control.get('organization_sources'):
                 return SimpleNamespace(content='{"groups":[]}')
+            if control.get('report_mode') == 'detail':
+                owner, detail = args['organization_members']
+                link = dict(left=owner['id'], right=detail['id'], basis='detail',
+                            left_quote=owner['excerpt'], right_quote=detail['excerpt'])
+                return SimpleNamespace(content=json.dumps({'groups': [
+                    dict(members=[owner['id'], detail['id']], evidence='环境照明', links=[link])]}))
             if control.get('report_mode') in ('duplicates', 'automatic_duplicates'):
                 automatic = control.get('report_mode') == 'automatic_duplicates'
                 rows = args['organization_members']
@@ -658,7 +667,8 @@ class ControlledModel:
             if control.get('group_members'):
                 control['group_instruction'] = messages[0].content.split('JSON Schema')[0]
             if shots := control.get('group_shots', {}).get(args['script_text']):
-                return SimpleNamespace(content=json.dumps({'shots': shots}, ensure_ascii=False))
+                missed = control.get('group_missed', {}).get(args['script_text'], [])
+                return SimpleNamespace(content=json.dumps({'shots': shots, 'missed_objects': missed}, ensure_ascii=False))
             shot = {'id': 'group', 'excerpt': args['script_text'], 'object_ids': [obj['id'] for obj in args['objects'][:1]]}
             if args['script_text'] == '甲组。阿玉。小春。起身。':
                 shot['visible_result'] = {'state': 'fact', 'text': '起身。', 'excerpt': '起身。'}
@@ -1027,7 +1037,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

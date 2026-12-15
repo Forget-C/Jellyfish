@@ -13,6 +13,7 @@ export type SceneObjectCandidate = {
     description: string;
     excerpt: string;
     span: SourceSpan;
+    backfill_task_id?: (string | null);
     suggested_asset_id?: (string | null);
     suggested_story_id?: (string | null);
     asset_id?: (string | null);
