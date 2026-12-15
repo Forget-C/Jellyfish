@@ -3,6 +3,7 @@ import { Button, Input, Popover } from 'antd'
 import { useRef, useState, type ElementType } from 'react'
 import type { CrossSceneItem, DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
+import type { AppearanceChange } from './StoryboardObjectDetail'
 import { compareName, type objectGroups } from './useCrossSceneNavigation'
 
 type Group = ReturnType<typeof objectGroups>[number]
@@ -16,15 +17,19 @@ type Props = {
   scenes: DraftRead['scenes']
   disabled: boolean
   locate: (id: string) => void
-  move: (target: Group) => void
+  appearances?: DraftRead['appearances']
+  appearanceName?: string
+  story: (item: CrossSceneItem) => string
+  move: (target: Group, choice?: AppearanceChange) => void
   separate?: () => void
 }
 
-export function CandidateMove({ item, adding, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate }: Props) {
+export function CandidateMove({ item, adding, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate, appearances, appearanceName, story }: Props) {
   const uiText = useUiText()
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [choosing, setChoosing] = useState<string>()
   const label = uiText("移动「{{name}}」到分组", { name: item.candidate.name })
   const query = compareName(search)
   const targets = open ? groups.filter(target => target !== group && target.kind === item.candidate.kind &&
@@ -34,11 +39,14 @@ export function CandidateMove({ item, adding, group, groups, icon: Icon, name, s
       if (!names.some(value => value.includes(query))) return []
       const first = target.members[0]
       // 手动添加先选归属，详情再按所选形象检查同场冲突。
-      const conflict = !adding && target.members.find(row => row.scene_id === item.scene_id && row.candidate.id !== item.candidate.id)
+      const conflict = !adding && !appearanceName && target.members.find(row => row.scene_id === item.scene_id &&
+        row.candidate.id !== item.candidate.id && (row.appearance_id || 'default') === 'default')
+      const matches = !adding && appearanceName ? Object.entries(appearances?.[story(first)] ?? {})
+        .filter(([, profile]) => profile.name === appearanceName) : []
       const exact = names.includes(query || compareName(item.candidate.name))
       const suggested = item.candidate.suggested_story_id === (first.story_id || first.candidate.id)
       const rank = conflict ? 3 : !target.confirmed ? 2 : exact || suggested ? 0 : 1
-      return [{ target, conflict, rank, index: scenes.findIndex(scene => scene.id === first.scene_id) + 1 }]
+      return [{ target, conflict, matches, rank, index: scenes.findIndex(scene => scene.id === first.scene_id) + 1 }]
     }).sort((a, b) => a.rank - b.rank || a.index - b.index) : []
   const panel = <section aria-label={label} className="storyboard-move-panel"
     onKeyDown={event => {
@@ -52,16 +60,37 @@ export function CandidateMove({ item, adding, group, groups, icon: Icon, name, s
       aria-label={uiText("搜索分组或本场称呼")} onChange={event => setSearch(event.target.value)} />
     <div className="storyboard-move-list">
       {!targets.length && <small>{uiText(query ? "没有匹配的对象" : "没有可用分组")}</small>}
-      {targets.map(({ target, conflict, index }) => <div key={target.key}>
+      {targets.map(({ target, conflict, matches, index }) => <div key={target.key}>
         <Button type="text" disabled={disabled || !!conflict} onClick={() => {
+          if (matches.length) return setChoosing(target.key)
           setOpen(false)
-          move(target)
+          move(target, !adding && appearanceName ? { appearance_name: appearanceName } : undefined)
         }}>
           <Icon aria-hidden />
           <span><strong>{target.name}</strong>
             <small>{uiText("首见第 {{index}} 场", { index })} · {uiText("{{count}} 场", { count: target.count })}</small>
           </span>
         </Button>
+        {choosing === target.key && !!matches.length && <div>
+          <strong>{uiText("同名形象")} · {appearanceName}</strong>
+          {matches.map(([key, profile]) => {
+            const users = target.members.filter(row => (row.appearance_id || 'default') === key)
+            const duplicate = users.some(row => row.scene_id === item.scene_id)
+            return <div key={key}>
+              <small>{users.map(name).join('、')}</small>
+              {profile.description && <small>{profile.description}</small>}
+              <Button disabled={disabled || duplicate} onClick={() => {
+                setOpen(false)
+                move(target, { appearance_id: key })
+              }}>{uiText("复用形象")}</Button>
+              {duplicate && <small>{uiText("本场已有同一身份的相同形象，请选择其他形象")}</small>}
+            </div>
+          })}
+          <Button disabled={disabled} onClick={() => {
+            setOpen(false)
+            move(target, { appearance_name: appearanceName })
+          }}>{uiText("独立保留")}</Button>
+        </div>}
         {conflict && <small>{uiText("本场已有成员")}
           <Button size="small" type="link" onClick={() => {
             setOpen(false)
@@ -81,7 +110,7 @@ export function CandidateMove({ item, adding, group, groups, icon: Icon, name, s
     <Button size="small" disabled={!search} onClick={() => setSearch('')}>{uiText("清除搜索")}</Button>
   </section>
   return <Popover placement="right" trigger="click" open={open} destroyOnHidden
-    onOpenChange={value => { setSearch(''); setOpen(value) }} content={panel}>
+    onOpenChange={value => { setSearch(''); setChoosing(undefined); setOpen(value) }} content={panel}>
     <Button ref={trigger} type="text" className="storyboard-move-trigger" icon={<SwapOutlined aria-hidden />} title={uiText("移动到分组")}
       aria-label={uiText("移动到分组")} aria-description={name(item)} disabled={disabled} />
   </Popover>

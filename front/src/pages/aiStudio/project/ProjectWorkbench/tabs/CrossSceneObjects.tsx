@@ -3,7 +3,7 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
+import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
 import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
@@ -72,6 +72,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const [shared, setShared] = useState<SharedAppearanceEdit[]>([])
   const sharedScenes = shared.flatMap(edit => formalAppearanceScenes(draft, edit.story_id, edit.appearance_id))
   const [formal, setFormal] = useState<Record<string, MemberText>>({})
+  const [moves, setMoves] = useState<Record<string, AppearanceChange | undefined>>({})
   const [stories, setStories] = useState<Record<string, string>>({})
   // 保留用户选用时的主图，刷新项目资源后仍需按原图核对和提交。
   const [assets, setAssets] = useState<Record<string, AssetSummary | null>>({})
@@ -118,6 +119,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           setFormal(keep)
           setAssets(keep)
           setStories(keep)
+          setMoves(keep)
 
         }
         setReview(data)
@@ -203,9 +205,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   }
   const needsReview = (item: CrossSceneItem) => previous(item) ? pendingUpdate(item) || imageConflict(item) : !!unresolved(item)
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
-  const appearance = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ? id(row)
-    : formal[id(row)]?.appearance_id || row.appearance_id || 'default'
-  const appearanceName = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ||
+  const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
+  const appearance = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ? id(row)
+    : appearanceChoice(row)?.appearance_id || row.appearance_id || 'default'
+  const appearanceName = (row: CrossSceneItem) => appearanceChoice(row)?.appearance_name ||
     draft.appearances?.[story(row)]?.[appearance(row)]?.name || undefined
   const {
     allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal, matches, filtering,
@@ -345,6 +348,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     (asset(row) !== (row.asset_id ?? null) || expectedImage(row) !== (row.image_file_id ?? undefined))))
   const adjustment = grouped.length > 0
   const resetMembership = () => {
+    setMoves({})
     setStories({})
     setNames({})
     setAssets(values => Object.fromEntries(Object.entries(values).filter(([key]) =>
@@ -574,7 +578,9 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
       const fields = formal[id(item)]
-      return [id(item), { appearance_id: fields?.appearance_id, appearance_name: fields?.appearance_name,
+      // 同时提交文字和归属时，形象只由 group_changes 建立一次。
+      const choice = moves[id(item)] ? undefined : fields
+      return [id(item), { appearance_id: choice?.appearance_id, appearance_name: choice?.appearance_name,
         name: fields?.name, description: fields?.description, review_update: !!previous(item) && !!fields,
         reference_changed: id(item) in assets,
         task_id: item.task_id, story_id: story(item),
@@ -586,7 +592,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       // 连续合并、拆分和移动仅提交最终差异，不把途经的分组或未勾选候选纳入采用。
       const group_changes = Object.fromEntries(grouped.map(row => {
         const dependent = !inUse(row) && id(row) in assets && !decisions[id(row)]
-        return [id(row), { task_id: row.task_id, story_id: story(row), ...(dependent && {
+        return [id(row), { task_id: row.task_id, story_id: story(row), ...moves[id(row)], ...(dependent && {
           reference_changed: true, asset_id: asset(row), image_file_id: expectedImage(row),
         }) }]
       }))
@@ -651,7 +657,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     if (!autoSaving) return
     const timer = window.setTimeout(() => void save(edits, false), 800)
     return () => window.clearTimeout(timer)
-  }, [formal, shared, assets, stories, names, draft, review, autoSaving, adoptedChanges])
+  }, [formal, shared, assets, stories, moves, names, draft, review, autoSaving, adoptedChanges])
   const destinations = allGroups.filter(group => group.confirmed && group !== current)
   const destination = destinations.find(group => group.key === merge?.target)
   const combined = [...groupMembers, ...(destination?.members ?? [])]
@@ -806,7 +812,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       name={name} scenes={draft.scenes} disabled={saving || awaitingTakeover || !!failedStage || review?.revision !== draft.revision ||
         !!splitting}
       separate={group.members.length > 1 ? () => void adjust([item], undefined, group) : undefined}
-      locate={clear} move={target => {
+      appearances={draft.appearances} appearanceName={appearanceName(item)} story={story}
+      locate={clear} move={(target, choice) => {
         const next = story(target.members[0])
         const follow = () => {
           if (detail) {
@@ -821,6 +828,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           }
         }
         if (inUse(item) || id(item) in stories || target.members.some(row => id(row) in stories)) {
+          setMoves(current => ({ ...current, [id(item)]: next === item.story_id ? undefined : choice }))
           if (!target.confirmed) setNames(values => ({ ...values, [next]: target.name }))
           setStories(values => {
             const updated = { ...values }
@@ -832,7 +840,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           follow()
         } else {
           const moved = target.confirmed ? [item] : [item, target.members[0]]
-          void stage(moved, () => candidates.save(moved.map(row => [row, { story_id: next }])), follow)
+          void stage(moved, () => candidates.save(moved.map(row => [row, { story_id: next, ...(row === item ? choice : {}) }])), follow)
         }
       }} />
   }
@@ -1196,16 +1204,28 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         value: formal[id(detail)], change: value => setFormal(current => ({ ...current, [id(detail)]: value })),
       } : undefined}
       candidateText={detail.adopted ? {
-        initial: formal[id(detail)], busy: false,
-        change: (value, choice) => setFormal(current => {
-          const next = { ...current }
-          const fields = { ...current[id(detail)], ...value, appearance_id: choice ? choice.appearance_id ?? undefined : current[id(detail)]?.appearance_id,
-            appearance_name: choice ? choice.appearance_name ?? undefined : current[id(detail)]?.appearance_name }
-          if (value.name.trim() === detail.candidate.name && value.description.trim() === detail.candidate.description &&
-            !fields.appearance_name && (!fields.appearance_id || fields.appearance_id === detail.appearance_id)) delete next[id(detail)]
-          else next[id(detail)] = fields
-          return next
-        }),
+        initial: moves[id(detail)] ? {
+          name: formal[id(detail)]?.name ?? detail.candidate.name,
+          description: formal[id(detail)]?.description ?? detail.candidate.description,
+          ...moves[id(detail)],
+        } : formal[id(detail)], busy: false,
+        change: (value, choice) => {
+          if (choice && moves[id(detail)]) {
+            setMoves(current => ({ ...current, [id(detail)]: {
+              appearance_id: choice.appearance_id ?? undefined, appearance_name: choice.appearance_name ?? undefined,
+            } }))
+            return
+          }
+          setFormal(current => {
+            const next = { ...current }
+            const fields = { ...current[id(detail)], ...value, appearance_id: choice ? choice.appearance_id ?? undefined : current[id(detail)]?.appearance_id,
+              appearance_name: choice ? choice.appearance_name ?? undefined : current[id(detail)]?.appearance_name }
+            if (value.name.trim() === detail.candidate.name && value.description.trim() === detail.candidate.description &&
+              !fields.appearance_name && (!fields.appearance_id || fields.appearance_id === detail.appearance_id)) delete next[id(detail)]
+            else next[id(detail)] = fields
+            return next
+          })
+        },
       } : previous(detail) ? undefined : text.editor(detail)}
       busy={saving || blocked || awaitingTakeover || review?.revision !== draft.revision} setBusy={setSaving} onDirty={setDetailDirty} retain={browsing ? retain : undefined}
       locateConflict={row => leave(() => closeDetail(row.id))} back={() => closeDetail()}

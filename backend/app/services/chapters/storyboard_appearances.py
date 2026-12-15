@@ -14,9 +14,17 @@ class AppearanceChoice(Contract):
     appearance_name: Text | None = Field(default=None, max_length=64)
 
 
-def choose_appearance(draft, story, choice: AppearanceChoice, current='default'):
+def choose_appearance(draft, story, choice: AppearanceChoice, current='default', source=None):
     """只在目标身份中复用 ID，禁止按同名自动合并。"""
     options = draft.appearances.setdefault(story, {})
+    if source and source != story and not choice.appearance_id and not choice.appearance_name:
+        name = draft.appearances.get(source, {}).get(current, {}).get('name')
+        if name:
+            if any(profile.get('name') == name for profile in options.values()):
+                raise HTTPException(409, '请选择复用同名形象或独立保留')
+            choice = AppearanceChoice(appearance_name=name)
+        elif current != 'default':
+            raise HTTPException(409, '请重新核对所属分组和形象')
     if choice.appearance_name:
         if choice.appearance_id:
             raise HTTPException(422, '请选择已有形象或填写新形象名称')

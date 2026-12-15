@@ -141,9 +141,13 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const initial = linked || currentStory !== item.id ? currentStory : ''
   const [localIdentity, setIdentity] = useState(initial)
   const identity = groupHeading ? initial : localIdentity
-  const move = (id: string) => {
+  const move = (id: string, next?: AppearanceChange) => {
     setIdentity(id)
-    auto?.change({ name, description }, { story_id: id || item.id })
+    if (!adding) {
+      setChoice(next)
+      setLocalProfile(undefined)
+      auto?.change({ name, description }, { story_id: id || item.id, ...next })
+    }
   }
   const bind = (id: string | null, resource?: AssetSummary) => {
     choose(resource ?? null)
@@ -325,7 +329,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const related = peers.filter(peer => peer.value === identity)
   const groups = groupHeading ? [] : objectGroups(draft.scenes.flatMap(other =>
     (draft.contexts?.[other.id]?.objects ?? []).map(candidate => ({
-      candidate, scene_id: other.id, story_id: candidate.story_id || candidate.id, task_id: null, adopted: true,
+      candidate, appearance_id: candidate.appearance_id, scene_id: other.id, story_id: candidate.story_id || candidate.id, task_id: null, adopted: true,
     }))), draft)
   const own = groups.find(group => group.members.some(row => row.story_id === (identity || item.id)))
   const member = review ?? { candidate: { ...item, name }, scene_id: scene.id, adopted: saved, task_id: null }
@@ -483,7 +487,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
           const conflict = draft.contexts?.[scene.id]?.objects?.find(other => other.id === id)
           if (conflict) locateConflict(conflict)
         }}
-        move={target => move(target.members[0].story_id!)}
+        appearances={draft.appearances} appearanceName={appearanceName} story={row => row.story_id!}
+        move={(target, next) => move(target.members[0].story_id!, next)}
         separate={identity ? () => move('') : undefined} />
     </Space>}
     {duplicate && <Alert type="warning" message={uiText("本场已有同一身份的相同形象，请选择其他形象")}

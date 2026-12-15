@@ -389,7 +389,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
         if assigned and assigned != 'default':
             draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
         current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or assigned or 'default'
-        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current)
+        source_story = (old.story_id or old.id) if old else None
+        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current, source_story)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')
         if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':
