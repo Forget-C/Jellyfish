@@ -491,7 +491,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </Button>}
             {notesOpen && analysis?.shooting_notes.map(item => item.source_note_ids?.every(id => notes.some(note => note.id === id))
               && <div key={item.id} className="storyboard-explanation-preview">
-                <div>{uiText(item.choice === 'adopt' ? "确认后生效" : "待采用")} · {item.text}</div>
+                <div>{uiText(item.conflict_span ? "正文冲突" : item.choice === 'adopt' ? "确认后生效" : "待采用")} · {item.text}</div>
                 <small>{item.scene_ids ? scenes.filter(scene => item.scene_ids!.includes(scene.id)).map(scene => scene.title).join('、')
                   || uiText("待核对") : uiText("全章")}</small>
                 {notes.map((note, i) => item.source_note_ids?.includes(note.id) &&

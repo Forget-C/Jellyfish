@@ -90,6 +90,8 @@ def generate_directing_result(kind: str, llm, args: dict):
             'scene_numbers 为适用场次在 scene_titles 中的序号列表或 chapter，均从 1 开始。'
             '逐字摘自说明、确切且无冲突的要求标 explicit。推断或新增拍法标 suggestion，'
             '不确定事项标 pending，矛盾标 conflict。未确定依据不得视作事实。不要重新划分场次。'
+            '核对正文与说明，conflict_excerpt 逐字引用发生冲突的正文，scene_numbers 指明受影响场次。'
+            '跨集说明仅提炼本集明确的末镜衔接，单独标 handoff，未来剧情标 future，严禁混入衔接。'
         ),
         'directing_chapter_clues': (
             '在既定场次内概括有助于识别关键对象的跨场线索：主要称谓和身份、空间、道具变化、关键事件和连续性。'

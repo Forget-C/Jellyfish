@@ -51,6 +51,8 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    'source_numbers 是对应 source_notes 的序号列表，scene_numbers 是适用场次序号列表或 chapter，'
                                    '均从 1 开始。无冲突的明示要求或事实为 explicit，text 须逐字摘自对应说明。'
                                    '新增拍法和推断是 suggestion，待定问题是 pending，与正文冲突是 conflict，不能作为明示事实。'
+                                   '核对正文与说明，conflict_excerpt 逐字引用发生冲突的正文，scene_numbers 指明受影响场次。'
+                                   '跨集说明仅提炼本集明确的末镜衔接，单独标 handoff，未来剧情标 future，严禁混入衔接。'
                                    '仅在原文明示动作延续、时间连续或结束状态依赖时，'
                                    '给出直接前场序号 predecessor_number（从 1 开始，可跨插叙）和简短依据 continuity_reason。'
                                    '仅相邻、同名、同场所、共用资源或关系不确定时不建立承接。'))

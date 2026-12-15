@@ -133,14 +133,16 @@ class DivisionExplanation(Contract):
     text: Text = Field(max_length=10000)
     source_numbers: list[int] = Field(min_length=1)
     scene_numbers: Literal['chapter'] | list[int]
-    kind: Literal['explicit', 'suggestion', 'pending', 'conflict']
+    kind: Literal['explicit', 'suggestion', 'pending', 'conflict', 'handoff', 'future']
+    conflict_excerpt: str = ''
 
 
 class NoteExtractionInput(Contract):
-    """只给出用户选定的说明及按序排列的场次标题。"""
+    """仅提供所选说明、按序排列的场次标题及相关正文片段。"""
 
     selected_notes: list[DivisionNoteSuggestion] = Field(min_length=1)
     scene_titles: list[str]
+    scene_evidence: list[list[str]] = Field(default_factory=list)
 
 
 class NoteExtractionResult(Contract):
