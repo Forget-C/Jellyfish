@@ -126,7 +126,7 @@ try {
     assert.equal(await toast.count(), 0)
     assert.equal((await request(path + query)).scenes[0].selected, false)
     await action('确认采用').click()
-    const adopted = panel.getByRole('tab', { name: '已采用 1' })
+    const adopted = panel.getByRole('tab', { name: '已确认 1' })
     await adopted.click()
     await request(control, { hold_reference_update: true })
     await action('重新提取').click()
@@ -144,7 +144,7 @@ try {
     assert.equal(await field.inputValue(), '保持本场输入')
     assert.equal((await field.boundingBox()).y, top)
     await button('保存修改').click()
-    await panel.getByRole('tab', { name: '已采用 1', selected: true }).waitFor()
+    await panel.getByRole('tab', { name: '已确认 1', selected: true }).waitFor()
   }
   const generate = button('生成分镜（1 场）')
   const batch = button('批量提取对象')

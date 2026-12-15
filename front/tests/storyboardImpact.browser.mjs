@@ -371,7 +371,7 @@ try {
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=notes&draft=' + draft)
     await button('批量提取对象').click()
     await button('提取所选（1 场）').click()
-    const candidate = page.getByRole('article', { name: '阿青 · 待采用' })
+    const candidate = page.getByRole('article', { name: '阿青 · 待确认' })
     await candidate.waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
     const editLighting = async text => {
@@ -419,7 +419,7 @@ try {
     const image = images + '/' + (await request(images)).items[0].id
     await request(image, 'PATCH', { file_id: 'costume-image' })
     await page.reload()
-    const expired = page.getByRole('article', { name: options.candidates[0].name + ' · 已采用' }).getByText('参考图失效', { exact: true })
+    const expired = page.getByRole('article', { name: options.candidates[0].name + ' · 已确认' }).getByText('参考图失效', { exact: true })
     await expired.waitFor()
     await button('原文与解释').click()
     await editLighting('自然光偏暖')

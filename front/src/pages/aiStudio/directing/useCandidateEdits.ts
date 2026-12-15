@@ -25,6 +25,16 @@ export function useCandidateLoss(draft: DraftRead) {
   }
 }
 
+/** 两入口只确认指定场次的原批次成员，不带入其他分组或未提交修改。 */
+export function candidateConfirmation(revision: number, rows: CrossSceneItem[]) {
+  return {
+    scope: 'references' as const, revision, scene_id: rows[0].scene_id, object_action: 'adopt' as const,
+    object_task: rows[0].task_id, choices: Object.fromEntries(rows.map(row => [row.candidate.id, row.asset_id ?? null])),
+    story_ids: Object.fromEntries(rows.map(row => [row.candidate.id, row.story_id ?? row.candidate.id])),
+    expected_images: Object.fromEntries(rows.flatMap(row => row.image_file_id ? [[row.candidate.id, row.image_file_id]] : [])),
+  }
+}
+
 export function candidateChoices(rows: CrossSceneItem[], stories: Record<string, string>,
   choices: Record<string, string | null> = {}, assets: AssetSummary[] = []): [CrossSceneItem, CandidateEdit][] {
   const changes: [CrossSceneItem, CandidateEdit][] = []

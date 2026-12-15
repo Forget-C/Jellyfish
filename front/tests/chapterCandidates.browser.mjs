@@ -90,7 +90,7 @@ try {
   const initial = await read()
   const open = async (p, name) => {
     await button(p, '查看场次 · 乙组').click()
-    await p.getByRole('tab', { name: '待采用 1' }).click()
+    await p.getByRole('tab', { name: '待确认 1' }).click()
     await button(p, '查看' + name + '详情').click()
   }
   const generate = p => button(p, '生成分镜（2 场）')
@@ -112,8 +112,8 @@ try {
   assert.equal(await page.getByText('有未采用修改', { exact: true }).count(), 0)
   assert.equal((await read()).revision, initial.revision)
   await button(page, '查看场次 · 乙组').click()
-  await refs.getByRole('tab', { name: '待采用 1', selected: true }).waitFor()
-  assert.deepEqual(await refs.getByRole('tab').allTextContents(), ['待采用 1', '已采用 1'])
+  await refs.getByRole('tab', { name: '待确认 1', selected: true }).waitFor()
+  assert.deepEqual(await refs.getByRole('tab').allTextContents(), ['待确认 1', '已确认 1'])
   assert.equal(await refs.getByText('本次生成仅使用已采用对象').count(), 0)
   const select = await refs.getByRole('checkbox', { name: /^全选(匹配项)?$/ }).boundingBox()
   const submit = await button(page, '确认采用').boundingBox()
@@ -247,7 +247,7 @@ try {
   await page.getByText('道具', { exact: true }).last().click()
   await page.getByRole('group', { name: '筛选', exact: true }).getByRole('button', { name: '清除筛选' }).click()
   await page.keyboard.press('Escape')
-  const readonlyCard = page.getByRole('article', { name: '李师傅 · 待采用' })
+  const readonlyCard = page.getByRole('article', { name: '李师傅 · 待确认' })
   await readonlyCard.waitFor()
   assert.equal(await readonlyCard.getByRole('button', { name: /编辑|选用|创建|清除关联/ }).count(), 0)
   assert.ok(await readonlyCard.getByRole('checkbox').isDisabled())
@@ -283,7 +283,7 @@ try {
   assert.equal(await button(page, '移除关联').count(), 0)
   await button(page, '确认采用').click()
   await button(page, '确认改稿').click()
-  await page.getByRole('article', { name: '李师傅 · 已采用' }).waitFor()
+  await page.getByRole('article', { name: '李师傅 · 已确认' }).waitFor()
   const final = await read()
   const confirmed = final.contexts.b.objects[1]
   assert.equal(confirmed.story_id, initial.contexts.a.objects[0].id)

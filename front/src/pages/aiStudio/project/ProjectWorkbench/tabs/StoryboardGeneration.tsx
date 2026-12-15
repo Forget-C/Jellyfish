@@ -3,7 +3,7 @@ import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { StoryboardReading } from '../../../directing/StoryboardReading'
 import { ArrowLeftOutlined, InfoCircleOutlined, LoadingOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
-import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
+import { candidateConfirmation, candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -566,13 +566,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (!progress && !submitting && target?.startsWith('resolve-')) resolveIssue(target)
   })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
-    if (rows.length && !await confirmImpact([scene.id])) return
-    await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
-      scope: 'references', revision: draft.revision, scene_id: scene.id, object_action: 'adopt',
-      object_task: rows[0]?.task_id, choices: Object.fromEntries(rows.map(row => [row.candidate.id, row.asset_id ?? null])),
-      story_ids: Object.fromEntries(rows.flatMap(row => row.story_id ? [[row.candidate.id, row.story_id]] : [])),
-      expected_images: Object.fromEntries(rows.flatMap(row => row.image_file_id ? [[row.candidate.id, row.image_file_id]] : [])),
-    } }))
+    if (!rows.length || !await confirmImpact([scene.id])) return
+    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft.revision, rows) }))
+    if (confirmed && rows.length === 1) addedCard.current = rows[0].candidate.id
   }
   const submission =
     <div className="storyboard-submission">

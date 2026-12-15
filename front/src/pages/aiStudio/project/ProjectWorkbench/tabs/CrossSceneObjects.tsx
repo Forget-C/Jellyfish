@@ -6,7 +6,7 @@ import { useCandidateText } from './useCandidateText'
 import { StoryboardObjectDetail, type MemberText } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
-import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
 import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
@@ -875,10 +875,23 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         }}>
         <span>{current?.name || uiText("切换对象")}</span>
       </Button>
+  const confirmMember = async (row: CrossSceneItem) => {
+    if (disabled || row.read_only || !await confirmImpact([row.scene_id])) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.saveStoryboardContext({
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: candidateConfirmation(draft.revision, [row]),
+      })
+      if (data) onUpdate(data)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
   const detailActions = detail && current && <>
-    {inUse(detail) ? <Tag color="success">{uiText("已采用")}</Tag>
-      : !comparing && <Checkbox id={'identity-' + id(detail)} disabled={disabled || detail.read_only} aria-label={uiText("选择{{name}}", { name: name(detail) })}
-        checked={chosen.includes(detail)} onChange={event => setAdoption([detail], event.target.checked)} />}
+    {inUse(detail) ? <Tag color="success">{uiText("已确认")}</Tag>
+      : <Button type="primary" disabled={disabled || detail.read_only || moving(detail) || !detail.candidate.name.trim()}
+        title={detail.read_only ? uiText("正在重新提取，上一批候选暂时只读") : undefined}
+        onClick={() => void confirmMember(detail)}>{uiText("确认对象")}</Button>}
     {adjustment && <Button disabled={saving} onClick={resetMembership}>{uiText("取消调整")}</Button>}
     {single && naming?.id === (identity ?? story(single)) ? nameInput : !blocked && <StoryboardMenu menu={{ items: [
       { key: 'scene', label: uiText("前往本场"), disabled: saving && staging !== 'pending',
