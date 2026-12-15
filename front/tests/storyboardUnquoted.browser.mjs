@@ -60,7 +60,7 @@ try {
     const confirm = button('添加并采用')
     assert.ok(await confirm.isEnabled())
     await confirm.click()
-    const selected = page.getByRole('article', { name: '小玉 · 已采用' })
+    const selected = page.getByRole('article', { name: '小玉 · 已确认' })
     await selected.getByRole('button', { name: '选用', exact: true }).click()
     await button('选择换装参考').click()
     await button('确认选用').click()
