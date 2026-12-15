@@ -191,8 +191,15 @@ try {
   await section.getByRole('tab', { name: '待确认 2' }).waitFor()
   await button('清除筛选').click()
   await startBatch.click()
+  const revision = (await request(path + query)).revision
+  await page.route('**/context?*', async route => {
+    const committed = await route.fetch()
+    assert.ok(committed.ok())
+    await route.abort()
+  }, { times: 1 })
   await submit(2).click()
   await section.getByText('已确认 20', { exact: true }).waitFor()
+  assert.equal((await request(path + query)).revision, revision + 1)
   assert.equal(await section.getByRole('tab').count(), 0)
   await filter(0, '道具')
   await button('添加对象').click()

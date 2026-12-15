@@ -406,8 +406,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
     batch = draft.candidate_edits.get(edit.scene_id)
     staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
     for identity, asset_id in edit.choices.items():
-        if edit.object_action == 'adopt' and identity in objects and (
-                edit.scope != 'object' or edit.object_id != identity or edit.object_description is None):
+        if edit.object_action == 'adopt' and identity in objects:
             raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')

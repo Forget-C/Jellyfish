@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useUiText } from '../../../uiText'
-import { StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
+import { ApiError, StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
 import { xStoryboardWindow } from './storyboardWindow'
 
 export const candidateChanged = (item?: CandidateEdit) =>
@@ -24,8 +24,41 @@ export function useCandidateLoss(draft: DraftRead) {
   }
 }
 
+export type ConfirmationScope = { known: Set<string>; allowed: Set<string> }
+
+/** 只保留进入批量时核对过且仍未变化的成员，重提复用 ID 也不能沿用原选择。 */
+export function confirmationRange(rows: CrossSceneItem[], scope?: ConfirmationScope) {
+  const key = (row: CrossSceneItem) => JSON.stringify([row.scene_id, row.task_id, row.candidate, row.story_id,
+    row.appearance_id, row.asset_id, row.image_file_id])
+  const known = new Set(rows.map(key))
+  if (!scope) return { valid: rows, changed: false, snapshot: () => ({ known, allowed: known }) }
+  const valid = rows.filter(row => scope.allowed.has(key(row)))
+  const changed = known.size !== scope.known.size || [...known].some(id => !scope.known.has(id))
+  return { valid, changed, snapshot: () => ({ known, allowed: new Set(valid.map(key)) }) }
+}
+
 /** 两入口只确认指定场次的原批次成员，不带入其他分组或未提交修改。 */
-export function candidateConfirmation(draft: DraftRead, rows: CrossSceneItem[]) {
+export async function confirmCandidates(projectId: string, chapterId: string, draft: DraftRead, rows: CrossSceneItem[],
+  refresh: (draft: DraftRead) => void) {
+  const location = { projectId, chapterId, draftId: draft.id }
+  const requestBody = candidateConfirmation(draft, rows)
+  const send = () => StudioChaptersService.saveStoryboardContext({ ...location, xStoryboardWindow, requestBody })
+  try { return await send() } catch (cause) {
+    const rejected = cause instanceof ApiError && cause.status < 500
+    if (rejected && cause.status !== 409) throw cause
+    const { data } = await StudioChaptersService.storyboardDraft(location)
+    if (data) {
+      // 只用原范围、原修订领取回执，不把失败请求自动套用到新草稿。
+      if (!rejected && data.revision === draft.revision + 1) {
+        try { return await send() } catch (error) { refresh(data); throw error }
+      }
+      refresh(data)
+    }
+    throw cause
+  }
+}
+
+function candidateConfirmation(draft: DraftRead, rows: CrossSceneItem[]) {
   return {
     scope: 'references' as const, revision: draft.revision, expected_impact: draft.object_impact, scene_id: rows[0].scene_id, object_action: 'adopt' as const,
     object_task: rows[0].task_id, choices: Object.fromEntries(rows.map(row => [row.candidate.id, row.asset_id ?? null])),

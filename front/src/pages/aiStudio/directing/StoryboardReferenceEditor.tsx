@@ -1,4 +1,4 @@
-import { candidateConfirmation, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
+import { confirmCandidates, candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { StoryboardObjectCards, type SceneBatch } from './StoryboardObjectCards'
 import { xStoryboardWindow } from './storyboardWindow'
@@ -179,8 +179,9 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
         })
       })
       if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return false }
-      const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
-        requestBody: selected ? candidateConfirmation(draft, selected) : removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
+      const { data } = selected ? await confirmCandidates(projectId, chapterId, draft, selected, onStaged)
+        : await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
+        requestBody: removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
           : { revision: draft.revision, scene_id: scene.id, scope: 'references',
           object_action: action, object_task: references?.candidate_task_id, choices, expected_images: expectedImages,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })

@@ -3,13 +3,13 @@ import { StoryboardReferenceSummary, useReferencePreview } from './StoryboardRef
 import { AppstoreOutlined, ArrowRightOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, InboxOutlined, MoreOutlined, RightOutlined, UserOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { useCandidateText } from './useCandidateText'
-import { formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
+import { updateIncomplete, formalAppearanceScenes, StoryboardObjectDetail, type MemberText, type AppearanceChange } from './StoryboardObjectDetail'
 import { sourceSlice } from '../../../directing/sourceSelection'
 import { createPortal } from 'react-dom'
-import { candidateConfirmation, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { confirmCandidates, confirmationRange, type ConfirmationScope, candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { Alert, Badge, Modal, Radio, Input, Popover, Button, Checkbox, Empty, Image, Select, Space, Spin, Tag, Tooltip } from 'antd'
-import { ObjectResourceControls, objectKinds } from '../../../directing/StoryboardObjectCards'
+import { ObjectResourceControls, objectKinds, ScopeReview } from '../../../directing/StoryboardObjectCards'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -67,7 +67,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [awaitingTakeover, setAwaitingTakeover] = useState(false)
-  const [confirmationScope, setConfirmationScope] = useState<Set<string>>()
+  const [confirmationScope, setConfirmationScope] = useState<ConfirmationScope>()
   const confirming = !!confirmationScope
   const [selected, select] = useState<string[]>([])
   const [shared, setShared] = useState<SharedAppearanceEdit[]>([])
@@ -139,8 +139,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const expectedImage = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)]?.main_image_file_id : item.image_file_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const comparisonKey = (row: CrossSceneItem) => row.task_id + ':' + id(row)
-  const confirmable = items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim() &&
-    (!confirmationScope || confirmationScope.has(comparisonKey(item))))
+  const range = confirmationRange(items.filter(item => !inUse(item) && !item.read_only && item.candidate.name.trim()), confirmationScope)
+  const confirmable = range.valid
   const additions = confirmable.filter(item => selected.includes(id(item)))
   const reloadAssets = async () => {
     const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
@@ -204,7 +204,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const pendingUpdate = (item: CrossSceneItem) => {
     const old = previous(item)
     const value = formal[id(item)]
-    return !!old && (!value || (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key]))
+    return !!old && updateIncomplete(old, item.candidate, item.extracted_appearance_id, value)
   }
   const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
   const appearanceChoice = (row: CrossSceneItem) => moves[id(row)] ?? formal[id(row)]
@@ -374,6 +374,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       original === story(item) && source === target ? source : source + ' → ' + target,
       resource(asset(item))?.name ?? uiText("纯文字"),
       choice?.name && uiText(choice.name === 'keep' ? "保留当前名称" : choice.name === 'new' ? "使用新名称" : "自定义名称"),
+      choice?.appearance && uiText(choice.appearance === 'keep' ? "保留当前形象" : "使用新形象"),
       choice?.description && uiText(choice.description === 'keep' ? "保留当前描述" : choice.description === 'new' ? "使用新描述" : "自定义描述"),
     ].filter(Boolean).join(' · ') }
   }
@@ -566,7 +567,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     !storyboardImpact(draft, [...sharedScenes, ...modified.filter(inUse).map(row => row.scene_id)]).requiresReview
   const leave = useWorkspaceDraft({
     name: uiText("全场对象管理"), busy: autoSaving || saving || !!queued || text.busy, dirty: !browsing && (!!text.failed || !!text.invalid.length || !!failedStage || !!modified.length || !!shared.length),
-    saveBlockedReason: incomplete ? uiText("请核对变化的名称和描述") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
+    saveBlockedReason: incomplete ? uiText("请逐项核对变化的字段") : invalidName || text.invalid.length ? uiText("请填写本场名称") : undefined,
     retry: text.failed ? text.retry : failedStage?.retry, waitOnExit: autoSaving || formalSave === 'saving' || !!queued || text.busy || staging === 'pending',
     feedback: text.failed ? uiText("暂存失败") + ' · ' + text.failed : text.invalid.length ? uiText("待修正") + ' · ' + text.invalid.length
       : failedStage ? uiText("暂存失败") : text.busy || staging === 'pending' ? uiText("正在暂存") : modified.length || shared.length ? uiText("未保存修改")
@@ -606,6 +607,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         const old = previous(row)
         const value = formal[id(row)]
         return !old || !value || value.name.trim() !== old.name || value.description.trim() !== old.description ||
+          (value.appearance_id && value.appearance_id !== old.appearance_id) ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
       if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
@@ -619,6 +621,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
         // 仅核实原提交，不把旧决定套到新的修订或提取批次。
         if (!rejected && latest?.revision === review.revision + 1) return submit()
+        if (confirming && latest && latest.revision !== review.revision) {
+          const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+          if (data) onUpdate(data)
+        }
         if (latest && latest.revision === review.revision) {
           const changed = items.filter(item => {
             const reference = asset(item)
@@ -930,9 +936,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     setSaving(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.saveStoryboardContext({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: candidateConfirmation(draft, [row]),
-      })
+      const { data } = await confirmCandidates(projectId, chapterId, draft, [row], onUpdate)
       if (data) onUpdate(data)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
@@ -1150,7 +1154,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       {(!!text.invalid.length || invalidName || incomplete) && !browsing && <Button onClick={() => openDetail(invalidName ?? incomplete ?? text.invalid[0].row)}>{uiText("定位")}</Button>}
       {adoptedChanges || confirming ? <>
           {!adoptedChanges && <Button aria-label={uiText("取消")} disabled={saving} onClick={exitConfirmation}>{uiText("取消")}</Button>}
-          <Button type="primary" disabled={disabled || selecting || !!duplicate || (adoptedChanges && submission.some(unresolved)) || (!submission.length && !adjustment && !shared.length)}
+          <Button type="primary" disabled={disabled || range.changed || selecting || !!duplicate || (adoptedChanges && submission.some(unresolved)) || (!submission.length && !adjustment && !shared.length)}
             onClick={async () => {
               if (await save(submission, !adoptedChanges && allSafe) && confirming && !adoptedChanges) exitConfirmation()
             }}>{label}</Button>
@@ -1158,7 +1162,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
           <Button type="primary" disabled={!canStart} onClick={() => {
             select(matching.map(id))
             rememberBrowse()
-            setConfirmationScope(new Set(confirmable.map(comparisonKey)))
+            setConfirmationScope(range.snapshot())
           }}>
             <span>{complete && '✓ '}{progress}</span>
             {canStart && <span>{uiText("批量确认（{{count}}）", { count: confirmable.length })}</span>}
@@ -1270,6 +1274,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     <WorkspaceScrollPanel ref={panel} onScroll={event => rememberTop(':panel', event.currentTarget.scrollTop)}
       className="storyboard-cross-scene">
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
+    {range.changed && <ScopeReview disabled={disabled} accept={() => {
+      select(additions.map(id))
+      setConfirmationScope(range.snapshot())
+    }} />}
     {detail ? <StoryboardObjectDetail readingPositions={readingPositions.current} key={id(detail) + ':' + (detail.adopted ? 'saved' : detail.task_id) + ':' + imageConflict(detail) + ':' + awaitingTakeover} groupHeading={{ name: current?.name ?? detail.candidate.name,
         scene: sceneHeading(detail), single: !!single, actions: <>
           {!confirming && mobile && current && moveButton(detail, current)}

@@ -3,7 +3,7 @@ import { useSceneContinuity } from '../../../directing/useSceneContinuity'
 import { StoryboardReading } from '../../../directing/StoryboardReading'
 import { ArrowLeftOutlined, InfoCircleOutlined, LoadingOutlined, MoreOutlined, ReadOutlined, WarningOutlined } from '@ant-design/icons'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
-import { candidateConfirmation, candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
+import { confirmCandidates, candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -570,7 +570,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[], batch = false) => {
     if (!rows.length || !await confirmImpact([scene.id])) return false
-    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft, rows) }))
+    const confirmed = await update(() => confirmCandidates(projectId, chapterId, draft, rows, onUpdate))
     if (confirmed && !batch) addedCard.current = rows[0].candidate.id
     return !!confirmed
   }

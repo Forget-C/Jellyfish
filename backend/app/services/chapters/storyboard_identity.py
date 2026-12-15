@@ -388,18 +388,23 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                 old = objects[obj.id]
                 if choice.story_id != (old.story_id or old.id):
                     raise HTTPException(409, '请重新核对成员归属')
+                update_appearance = choice.review_update and entry.extracted_appearance_id != old.appearance_id
+                allowed = (old.appearance_id, entry.extracted_appearance_id) if update_appearance else (None, old.appearance_id)
+                if choice.appearance_name or choice.appearance_id not in allowed:
+                    raise HTTPException(409, '请重新核对所属分组和形象')
                 if not choice.reference_changed:
                     if (choice.asset_id, choice.image_file_id) != (old.asset_id, old.image_file_id):
                         raise HTTPException(409, '请重新核对对象参考')
                     objects[obj.id] = old.model_copy(update={
-                        'name': choice.name.strip(), 'description': choice.description.strip()})
+                        'name': choice.name.strip(), 'description': choice.description.strip(),
+                        'appearance_id': choose_appearance(draft, choice.story_id, choice, old.appearance_id)})
                     continue
             keeping_reference = (not entry.adopted and not updating and not choice.reference_changed
                                  and (choice.asset_id, choice.image_file_id) == (entry.asset_id, entry.image_file_id))
             if choice.asset_id and not keeping_reference and (
                     not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
-            # 核对只处理文字，原有选段和对象身份不从重提结果覆盖。
+            # 核对只处理明确选择的字段，原有选段和对象身份不从重提结果覆盖。
             source = objects[obj.id] if updating else obj
             value = AdoptedObject(**source.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,

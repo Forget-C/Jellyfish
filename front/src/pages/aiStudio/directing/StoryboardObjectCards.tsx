@@ -1,4 +1,5 @@
 import { LoadingOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons'
+import { confirmationRange, type ConfirmationScope } from './useCandidateEdits'
 import { StoryboardMenu } from './StoryboardSecondary'
 import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Modal, Select, Space, Tag } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -90,10 +91,16 @@ export function ObjectUpdateComparison({ previous, item }: { previous: Candidate
   </>} />
 }
 
+export function ScopeReview({ disabled, accept }: { disabled: boolean; accept: () => void }) {
+  const uiText = useUiText()
+  return <Alert type="warning" message={uiText("对象范围已变化，仅保留未变化的选择。请重新核对后确认。")}
+    action={<Button disabled={disabled} onClick={accept}>{uiText("已核对范围")}</Button>} />
+}
+
 export type SceneBatch = {
   view: typeof defaultObjectFilters
   top: number
-  scope: string[]
+  scope: ConfirmationScope
   checked: string[]
   previous?: typeof defaultObjectFilters
 }
@@ -110,8 +117,9 @@ export function sceneBatchControls({ uiText, section, batch, setBatch, view, set
     pageSize: number
   }) {
   const key = (row: CrossSceneItem) => row.task_id + ':' + row.candidate.id
-  const safe = review?.filter(row => !row.adopted && !row.read_only && row.candidate.name.trim() &&
-    !adopted.some(obj => obj.id === row.candidate.id) && (!batch || batch.scope.includes(key(row)))) ?? []
+  const range = confirmationRange(review?.filter(row => !row.adopted && !row.read_only && row.candidate.name.trim() &&
+    !adopted.some(obj => obj.id === row.candidate.id)) ?? [], batch?.scope)
+  const safe = range.valid
   const selected = safe.filter(row => batch?.checked.includes(key(row)))
   const select = (items: CrossSceneItem[], checked: boolean) => {
     if (!batch) return
@@ -137,7 +145,7 @@ export function sceneBatchControls({ uiText, section, batch, setBatch, view, set
     requestAnimationFrame(() => document.getElementById('view-object-' + id)?.focus())
   }
   const startBatch = () => setBatch({ view, top: section.current?.closest('.app-workspace-scroll')?.scrollTop ?? 0,
-    scope: safe.map(key), checked: eligible.map(key) })
+    scope: range.snapshot(), checked: eligible.map(key) })
   const endBatch = () => {
     if (!batch) return
     setView(batch.view)
@@ -149,6 +157,8 @@ export function sceneBatchControls({ uiText, section, batch, setBatch, view, set
   }
   const filtering = [view.kind, view.image, view.association].some(value => value !== 'all')
   const controls = !batch ? <Button disabled={disabled || !safe.length} onClick={startBatch}>{uiText("批量确认")}</Button> : <>
+    {range.changed && <ScopeReview disabled={disabled} accept={() => setBatch({ ...batch,
+      scope: range.snapshot(), checked: selected.map(key) })} />}
     <Checkbox disabled={disabled || !eligible.length} checked={!!marked && marked === eligible.length}
       indeterminate={!!marked && marked < eligible.length} onChange={event => select(eligible, event.target.checked)}>
       {uiText(filtering ? "全选匹配项" : "全选")}
@@ -158,7 +168,7 @@ export function sceneBatchControls({ uiText, section, batch, setBatch, view, set
       {batch.previous ? uiText("返回原列表") : uiText("筛选外 {{count}}", { count: hidden.length })}
     </Button>}
     <Button aria-label={uiText("取消")} disabled={disabled} onClick={endBatch}>{uiText("取消")}</Button>
-    <Button type="primary" disabled={disabled || !selected.length}
+    <Button type="primary" disabled={disabled || range.changed || !selected.length}
       onClick={async () => { if (await confirm(selected)) endBatch() }}>
       {uiText("确认（{{count}}）", { count: selected.length })}
     </Button>
