@@ -114,6 +114,7 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
 
 
 class StoryNameEdit(Contract):
+    appearance_id: Identity | None = None
     revision: int = Field(ge=0)
     name: Text = Field(max_length=255)
 
@@ -125,6 +126,19 @@ async def rename_identity(db, project_id, chapter_id, draft_id, story_id, body: 
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     draft = read_draft(row)
     await storyboard_objects.load_object_statuses(db, project_id, draft)
+    if body.appearance_id:
+        appearance = draft.appearances.get(story_id, {}).get(body.appearance_id)
+        if not appearance or body.appearance_id == 'default':
+            raise HTTPException(409, '请重新核对所属分组和形象')
+        if len(body.name.strip()) > 64:
+            raise HTTPException(422, '形象名称不能超过 64 字')
+        if appearance['name'] != body.name.strip():
+            appearance['name'] = body.name.strip()
+            row.appearances = draft.appearances
+            row.revision += 1
+            row.record_action()
+            await db.flush()
+        return await progress(db, row, project_id)
     adopted = any((obj.story_id or obj.id) == story_id for scene in draft.contexts for obj in draft.contexts[scene].objects)
     staged = any(edit.story_id == story_id for scene in draft.candidate_edits
                  for edit in draft.candidate_edits[scene].items.values())

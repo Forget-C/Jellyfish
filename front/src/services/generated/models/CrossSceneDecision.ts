@@ -6,6 +6,8 @@
  * 正式采用时再次核对用户所见的候选与参考图。
  */
 export type CrossSceneDecision = {
+    appearance_id?: (string | null);
+    appearance_name?: (string | null);
     task_id: (string | null);
     review_update?: boolean;
     reference_changed?: boolean;

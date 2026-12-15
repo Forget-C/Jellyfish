@@ -183,6 +183,8 @@ class DraftRead(DivisionFields):
     delivered: bool = False
     delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
+    appearances: dict[str, dict[str, dict[str, str]]] = Field(
+        default_factory=dict, description='按故事身份 ID 和形象 ID 索引共享形象资料，未命名形象使用 default。')
     story_names: dict[str, str] = Field(default_factory=dict, description='草稿内独立维护的故事身份名称，按故事身份 ID 索引。')
     candidate_edits: dict[str, CandidateBatch] = Field(default_factory=dict)
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
@@ -256,6 +258,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+                     appearances={key: dict(values) for key, values in (row.appearances or {}).items()},
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      object_impact=dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {}),

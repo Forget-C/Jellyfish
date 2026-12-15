@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type StoryNameEdit = {
+    appearance_id?: (string | null);
     revision: number;
     name: string;
 };
