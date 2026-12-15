@@ -427,6 +427,14 @@ async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id:
         db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
+             operation_id='retry_storyboard_object_organization')
+async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
+                                               db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """仅重试失败的对象整理，不重新提取对象。"""
+    return success_response(await storyboard_generation.retry_organization(db, project_id, chapter_id, draft_id, task_id))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
 async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draft_id: UUID,
                                           body: storyboard_objects.ObjectBatch,

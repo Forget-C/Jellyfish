@@ -5,8 +5,8 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import Field, PrivateAttr, model_validator
-from sqlalchemy import select
-from sqlalchemy.orm import load_only
+from sqlalchemy import or_, select
+from sqlalchemy.orm import aliased, load_only
 
 from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.scene_objects import OrganizationInput, SceneObjectCandidate, SceneObjectExtractionInput
@@ -16,6 +16,7 @@ from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboard_appearances import choose_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
+from app.services.task_service import WAITING_EXTRACTIONS
 from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
 
 
@@ -149,6 +150,7 @@ def extraction_order():
 async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
     """投影各场提取进度与核对状态，返回未核对批次。仅为已有采用项的场次对比重提内容。"""
     scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
+    draft.organization_tasks = {}
     draft.object_task_ids = {}
     draft.object_task_statuses = {}
     draft.object_review_states = {}
@@ -201,6 +203,15 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
                 carry_identities(draft, key, task, candidates)
     pending = {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
     storyboard_candidates.restore(draft, pending)
+    if pending:
+        retry = aliased(Task)
+        rows = await db.execute(select(Task.id, Task.status, Task.input_snapshot['organization_sources'],
+            Task.result).where(Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
+            Task.project_id == project_id, Task.stage != WAITING_EXTRACTIONS, Task.status != 'succeeded',
+            ~select(retry.id).where(retry.retry_of_task_id == Task.id).exists()))
+        for key, status, retry_sources, completed in rows:
+            if any(pending.get(scene) == task for scene, task in (retry_sources or completed or {}).items()):
+                draft.organization_tasks[key] = 'running' if status in ('queued', 'running') else 'failed'
     return pending
 
 
@@ -281,7 +292,11 @@ async def organized_items(db, tasks):
     if not parents:
         return {}
     sources = {task.id for task in tasks}
-    results = await db.scalars(select(Task.result).where(Task.id.in_(parents), Task.status == 'succeeded'))
+    drafts = {task.input_snapshot['task_public_metadata']['draft_id'] for task in tasks
+              if task.input_snapshot.get('organization_task')}
+    results = await db.scalars(select(Task.result).where(
+        Task.target_type == 'storyboard_organization', Task.target_id.in_(drafts), Task.status == 'succeeded',
+        or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents))))
     return {key: assignment for result in results for key, assignment in result.get('assignments', {}).items()
             if assignment['task'] in sources}
 

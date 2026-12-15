@@ -16,7 +16,7 @@ async def members(db, task, *, lock=False):
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
-    batch = task.result or {}
+    batch = task.input_snapshot.get('organization_sources') or task.result or {}
     result = {}
     for item in review.items:
         obj = item.candidate

@@ -44,6 +44,10 @@ export type DraftRead = {
     comparison_evidence?: Record<string, SceneTaskEvidence>;
     comparison_shots?: Record<string, Array<string>>;
     analysis_task_id?: (string | null);
+    /**
+     * 仍有候选的整理任务，按任务 ID 提供进度或单独重试入口。
+     */
+    organization_tasks?: Record<string, 'running' | 'failed'>;
     object_task_ids?: Record<string, string>;
     object_review_states?: Record<string, 'empty' | 'pending' | 'reviewed'>;
     object_task_statuses?: Record<string, string>;

@@ -129,6 +129,10 @@ class TaskService:
                 raise HTTPException(409, detail="task_target_busy")
         snapshot = {key: value for key, value in source.input_snapshot.items() if key != "agent_request_id"}
         snapshot["retry_request_id"] = request_id
+        if source.target_type == 'storyboard_organization':
+            snapshot.pop('await_extractions', None)
+            snapshot.setdefault('organization_root', source.id)
+            snapshot.setdefault('organization_sources', source.result)
         input_files = (await self.db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
                        .where(TaskInput.task_id == source.id))).all()
         try:
