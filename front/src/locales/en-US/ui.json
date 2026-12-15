@@ -5468,6 +5468,7 @@
   "分析任务已变化，请刷新后核对": "The analysis task has changed. Refresh to review it.",
   "未覆盖部分本次不生成分镜。画布仍保留整章原文，交付后可用画布助手追加。": "Unassigned text will be skipped. The canvas will keep the full chapter text so you can add shots later with the canvas assistant.",
   "离开将放弃未保存的修改或选区。": "Leaving will discard unsaved changes and selections.",
+  "范围变化": "Changed ranges",
   "可复用": "Reusable",
   "需重新核对": "Review again",
   "需重新生成": "Regeneration required",
@@ -5814,5 +5815,16 @@
   "应用建议（{{count}}）": "Apply suggestions ({{count}})",
   "归入{{name}}": "Assign to {{name}}",
   "请重新核对整理建议": "Review the organization suggestions again.",
-  "已整合": "Consolidated"
+  "已整合": "Consolidated",
+  "核对重复对象": "Review duplicates",
+  "确认整合": "Consolidate",
+  "整合后描述": "Combined description",
+  "整合对象": "Consolidate objects",
+  "区分形象": "Different appearances",
+  "保留第 {{index}} 个对象": "Keep object {{index}}",
+  "使用第 {{index}} 张参考图": "Use reference {{index}}",
+  "沿用描述": "Use description",
+  "新形象名称": "New appearance name",
+  "请重新核对重复对象": "Review duplicates again.",
+  "请保留已确认对象": "Keep the confirmed object."
 }

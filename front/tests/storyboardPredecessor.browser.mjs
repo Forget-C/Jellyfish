@@ -130,6 +130,9 @@ try {
     await button('放弃候选').waitFor()
   }
   await redivide('renumber')
+  await button('查看影响范围').click()
+  await page.getByText(/范围变化.*开门.*插叙/).waitFor({ timeout: 3000 })
+  await button('查看影响范围').click()
   await node(2).click()
   await panel.getByText('手动设置').waitFor()
   await panel.getByText('无承接', { exact: true }).waitFor()
