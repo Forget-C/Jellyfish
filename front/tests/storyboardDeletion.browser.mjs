@@ -103,6 +103,16 @@ try {
   assert.equal(empty.contexts.a.skipped_objects, false)
   assert.deepEqual((await send(cross)).items, [])
   assert.deepEqual(await send(asset), resource)
+  await extract()
+  assert.deepEqual((await send(cross)).items.map(item => item.candidate.name), [])
+  await page.reload()
+  await button('返回').click()
+  await button('更多操作').click()
+  const allowed = page.waitForResponse(response => response.url().includes('/context?') && response.request().method() === 'PUT')
+  await page.getByRole('menuitem', { name: '允许重新识别本场已删除对象' }).click()
+  await button('允许重新识别').click()
+  assert.equal((await allowed).status(), 200)
+  assert.deepEqual((await send(cross)).items, [])
   await send(api + '/test/runtime-controls', { group_members: [
     { kind: 'character', name: '小张', excerpt: '小张。', appearance_name: '少年', appearance_kind: 'age' }, '老李',
   ] })
@@ -111,7 +121,6 @@ try {
   const rediscovered = (await send(cross)).items
   assert.equal(rediscovered.length, 2)
   assert.ok(rediscovered.every(row => !row.adopted && row.candidate.description !== '红色外套'))
-  await button('返回').click()
   const undo = button('撤销')
   await timeoutAfterWrite(page, 'context')
   await remove('更多操作：小张')

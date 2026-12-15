@@ -251,6 +251,18 @@ def _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates):
     return list(entries.values()), redirects
 
 
+def _separation(row, stories, basis):
+    """保护同一建议链内各身份，不因更换锚点或经第三个身份串联而失效。"""
+    changed = False
+    for decision in (row.organization_state or {}).get('separate', []):
+        if len(stories.intersection(decision['stories'])) < 2:
+            continue
+        if all(basis.get(key) == value for key, value in decision['basis'].items()):
+            return 'independent'
+        changed = True
+    return 'review' if changed else None
+
+
 async def deliver(db, task, original, groups, result, context):
     """锁内重读本轮成员，跳过已编辑、换批、删除或已确认的候选。"""
     positions = {}
@@ -268,6 +280,7 @@ async def deliver(db, task, original, groups, result, context):
     reasons = {}
     before = {item['scene']: item for item in context}
     unchanged = {item['scene'] for item in scene_context(row) if before.get(item['scene']) == item}
+    basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
     assignments = result['assignments']
     draft = read_draft(row)
     appearances = dict(draft.appearances)
@@ -281,7 +294,13 @@ async def deliver(db, task, original, groups, result, context):
             continue
         valid = [item for key, item in original.items() if key in keys and key in positions and key not in assignments
                  and item['scene'] in unchanged and item == current.get(key)]
-        valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
+        decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
+        if decision == 'independent':
+            reasons.update((item['id'], decision) for item in valid)
+            continue
+        redirects = {}
+        if not decision:
+            valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
         for item in valid:
             key = item['id']
             if item['description'] != original[key]['description']:
@@ -291,7 +310,7 @@ async def deliver(db, task, original, groups, result, context):
             if targets and _suggestions(entries, positions, draft, reasons, suggestions):
                 continue
             # 无法追溯来源时仅允许上面的人工合并建议，不以该成员为自动归组依据。
-            if any(item['unknown'] for item in entries):
+            if decision or any(item['unknown'] for item in entries):
                 continue
             plan = group_plan(group, entries)
             if not plan:
@@ -370,7 +389,7 @@ async def deliver(db, task, original, groups, result, context):
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
         stories[story].add(scene)
-    result['identity_basis'] = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
+    result['identity_basis'] = basis
     result['report'] = dict(entries=entries, before=len({p[0] for p in initial.values()}), after=len(stories),
                             reused=sum(len(scenes) > 1 for scenes in stories.values()),
                             independent=sum(len(scenes) == 1 for scenes in stories.values()), scope=task.input_snapshot.get('manual_scope', 'batch'))
@@ -412,7 +431,20 @@ async def latest_report(db, row, items):
         if entry.anchor:
             anchor = latest.get(entry.anchor)
             entry.stale |= not anchor or not anchor.adopted or anchor.story_id != entry.target or anchor.appearance_id != entry.look
+    for chain in _chains(report.entries):
+        if _separation(row, {chain[0].target, *(entry.story for entry in chain)}, current) == 'independent':
+            for entry in chain:
+                entry.reason = 'independent'
+                entry.anchor = entry.target = entry.look = None
     return report
+
+
+def _chains(entries):
+    groups = defaultdict(list)
+    for entry in entries:
+        if entry.reason == 'suggestion' and entry.anchor:
+            groups[entry.anchor].append(entry)
+    return groups.values()
 
 
 async def check_suggestions(db, row, draft, review, body):
@@ -420,15 +452,33 @@ async def check_suggestions(db, row, draft, review, body):
     report = await latest_report(db, row, review.items)
     changes = body.group_changes
     mixed = any((body.decisions, body.adjustment, body.delete_group, body.shared_descriptions, body.group_names))
+    if body.revision != row.revision or row.stage != 'configure' or body.safe_only:
+        raise HTTPException(409, '请重新核对整理建议')
     if not report or report.id != body.report_id or not changes or body.expected_impact is None or mixed:
         raise HTTPException(409, '请重新核对整理建议')
     entries = {entry.id: entry for entry in report.entries if entry.reason == 'suggestion'}
     adopted = {item.candidate.id for item in review.items if item.adopted}
     for key, change in changes.items():
         entry = entries.get(key)
-        if not entry or entry.stale or key not in adopted or key in draft.contexts[entry.scene].manual_memberships:
+        if not entry or entry.stale or change.task_id != entry.task or key not in adopted or key in draft.contexts[entry.scene].manual_memberships:
             raise HTTPException(409, '请重新核对整理建议')
         incomplete = any(other.anchor == entry.anchor and other.id not in changes for other in entries.values())
         if (change.story_id != entry.target or change.appearance_id != entry.look or change.appearance_name
                 or change.reference_changed or incomplete):
             raise HTTPException(409, '请重新核对整理建议')
+
+    if body.keep_separate:
+        state = dict(row.organization_state or {})
+        separate = list(state.get('separate', []))
+        basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in scene_context(row)}
+        scenes = {item.candidate.id: item.scene_id for item in review.items}
+        for chain in _chains(report.entries):
+            if chain[0].id not in changes:
+                continue
+            stories = sorted({chain[0].target, *(item.story for item in chain)})
+            affected = {scenes[chain[0].anchor], *(item.scene for item in chain)}
+            separate = [item for item in separate if item['stories'] != stories]
+            separate.append(dict(stories=stories, basis={key: basis[key] for key in affected}))
+        row.organization_state = {**state, 'separate': separate}
+        row.revision += 1
+        row.record_action()

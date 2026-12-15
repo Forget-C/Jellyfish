@@ -7,7 +7,7 @@ import { useUiText } from '../../../../../uiText'
 export function OrganizationSummary({ report, draft, close, inspect, apply, resolve, undo, disabled }: {
   undo?: () => void
   resolve: (entry: OrganizationEntry) => void
-  disabled: boolean; apply: (entries: OrganizationEntry[]) => void
+  disabled: boolean; apply: (entries: OrganizationEntry[], separate?: boolean) => void
   report: OrganizationReport; draft: DraftRead; close: () => void; inspect: (id: string) => void
 }) {
   const uiText = useUiText()
@@ -19,6 +19,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
     !storyboardImpact(draft, suggested.filter(item => item.anchor === anchor).map(item => item.scene)).requiresReview)
   const pending = suggested.filter(item => selected(item.anchor!))
   const labels: Record<string, string> = {
+    independent: uiText("已决定保持独立"),
     failed: uiText("整理失败，可重试"),
     capacity: uiText("容量不足，未处理"),
     merged: uiText("已整合"), protected: uiText("人工保护"), invalid: uiText("来源失效"), expired: uiText("已过期"),
@@ -45,9 +46,11 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
     {!!count('capacity') && <p role="status">{labels.capacity} {count('capacity')}</p>}
     <Space wrap>{options.map(([key, label]) => <Button key={key} size="small" aria-pressed={filter === key}
       type={filter === key ? 'primary' : 'default'} onClick={() => setFilter(key)}>{label}</Button>)}</Space>
-    {!!suggested.length && <Button type="primary" disabled={disabled || !pending.length} onClick={() => apply(pending)}>
+    {!!suggested.length && <Space wrap><Button disabled={disabled || !pending.length} onClick={() => apply(pending, true)}>
+      {uiText("保持独立（{{count}}）", { count: pending.length })}
+    </Button><Button type="primary" disabled={disabled || !pending.length} onClick={() => apply(pending)}>
       {uiText("应用建议（{{count}}）", { count: pending.length })}
-    </Button>}
+    </Button></Space>}
     {rows.map(item => <article key={item.id} style={{ paddingBlock: 12, borderBottom: '1px solid var(--ant-color-border-secondary)' }}>
       <Space wrap><strong>{item.name} · {scenes.get(item.scene)}</strong><span>{labels[item.reason]}</span>
         {item.stale ? <span>{uiText("已过期")}</span> : item.reason !== 'merged' && <Button type="link" onClick={() => inspect(item.id)}>{uiText("查看对象")}</Button>}

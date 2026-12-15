@@ -922,6 +922,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                     ...(compactObjects === 'narrow' ? [{ key: 'add', label: uiText("添加对象"), disabled: busy || supplement !== undefined,
                       onClick: () => addObject(document.getElementById('context-' + scene.id)) }] : []),
                     { key: 'references', disabled: browsing, label: uiText("核对身份与参考"), onClick: () => onContext(scene.id) },
+                    ...(!browsing && context?.rejected_objects && Object.keys(context.rejected_objects).length ? [{
+                      key: 'rediscover', label: uiText("允许重新识别本场已删除对象"), disabled: extracting,
+                      onClick: () => Modal.confirm({ title: uiText("允许重新识别本场已删除对象"),
+                        content: uiText("下次提取可再次识别：{{names}}", { names: Object.values(context.rejected_objects ?? {}).join('、') }),
+                        okText: uiText("允许重新识别"), cancelText: uiText("取消"),
+                        onOk: () => update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: {
+                          scope: 'allow_rediscovery', revision: draft.revision, scene_id: scene.id,
+                        } })),
+                      }),
+                    }] : []),
                     ...(candidateTask || !context?.skipped_objects ? [{ type: 'divider' as const }] : []),
                     ...(!browsing && candidateTask ? [{ key: 'discard', label: uiText("放弃剩余候选"), disabled: extracting,
                       title: extracting ? uiText("正在重新提取，上一批候选暂时只读") : undefined,
