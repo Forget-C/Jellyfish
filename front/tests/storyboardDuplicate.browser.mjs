@@ -66,7 +66,7 @@ try {
   await cards.getByRole('button', { name: /小张.*黑衣/ }).click()
   await detail.getByRole('button', { name: /更多操作$/ }).click()
   await page.getByRole('menuitem', { name: '删除对象' }).click()
-  await button('确认删除').click()
+  await button('撤销').waitFor()
   await page.getByText('已采用 1 · 未采用 2').waitFor()
   await open()
   await page.getByText('已采用 1 · 未采用 2').waitFor()

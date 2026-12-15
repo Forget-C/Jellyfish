@@ -416,7 +416,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   </Button>
   const moving = (item: CrossSceneItem) => adjusted.some(row =>
     row === item || story(row) === story(item) || row.story_id === story(item))
-  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft, onUpdate)
   const discard = async (item: CrossSceneItem) => {
     if (disabled || item.read_only || moving(item)) return
     const key = id(item)

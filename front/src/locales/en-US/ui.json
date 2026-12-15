@@ -3994,6 +3994,8 @@
   "确认保存原文": "Confirm source save",
   "确认入库": "Confirm import to library",
   "确认关联变更": "Confirm link changes",
+  "已删除「{{name}}」": "Deleted “{{name}}”",
+  "本次删除已无法撤销，请刷新后继续": "This deletion can no longer be undone. Refresh to continue.",
   "删除对象": "Delete object",
   "删除对象 · {{name}}": "Delete object · {{name}}",
   "只删除本场对象及其关联，保留项目资源与其他成员。": "Delete this object and its links in this scene. Keep project resources and other members.",
