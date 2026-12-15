@@ -1151,8 +1151,9 @@ class SceneStoryboardService(SceneObjectService):
             row = await lock_draft(self.db, self.project_id, snapshot['chapter_id'], UUID(task.target_id), opening=True)
             canvas = await self.db.get(GenerationCanvas, snapshot['canvas_id'], with_for_update=True)
             if (not canvas or canvas.project_id != self.project_id or canvas.kind != 'creating'
-                    or row.canvas_id != canvas.id or canvas.revision != snapshot['interactive_initial_revision']
-                    or row.stage != 'configure' or not active_candidate(row, task.id)
+                    or row.canvas_id != canvas.id or canvas.revision != snapshot['interactive_initial_revision']):
+                raise RevisionConflict('画布已变化，已保留草案。')
+            if (row.stage != 'configure' or not active_candidate(row, task.id)
                     or row.task_ids.get(snapshot['scene_id']) != task.id):
                 raise RevisionConflict('分镜依据已变化，已保留草案。')
             return

@@ -991,7 +991,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           </section>}
           {run.status === 'succeeded' && <>
             {run.issues?.map((issue, i) => <div key={i}>
-              <strong>{issue.kind === 'suggestion' ? uiText("普通建议") : uiText("待确认事项")}</strong>
+              <strong>{issue.kind === 'suggestion' ? uiText("普通建议")
+                : run.review_status === 'pending' ? uiText("待确认事项")
+                  : issue.kind === 'conflict' ? uiText("设计冲突") : uiText("依据不足")}</strong>
               <p>{issue.requirements}</p>
               <p>{uiText("影响镜头")} · {issue.shot_ids.join('、')}</p>
               <p>{uiText("推荐方案")} · {issue.suggestion}</p>

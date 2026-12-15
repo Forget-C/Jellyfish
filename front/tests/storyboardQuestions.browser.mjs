@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-questions-', port: 5937, apiPort: 9937,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1' },
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: 'unused.mp4' },
 })
 try {
   const page = await device({ viewport: { width: 1366, height: 768 } })
@@ -48,8 +48,10 @@ try {
   assert.equal(await button('创建画布').count(), 0)
   const run = (await pending()).runs[0]
   assert.ok(run.history.messages.some(message => message.question_id === question.id && message.text.includes('拒绝建议')))
+  await page.getByText('待确认事项', { exact: true }).waitFor()
   await button('确认本场警告').click()
   await button('创建画布').waitFor()
+  assert.equal(await page.getByText('待确认事项', { exact: true }).count(), 0)
   for (const action of ['同意建议', '提交意见', '采用备选方案 1']) {
     const current = await generate('conflict')
     await button('同意建议').waitFor()
