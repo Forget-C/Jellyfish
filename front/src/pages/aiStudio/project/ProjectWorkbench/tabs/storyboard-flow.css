@@ -684,15 +684,19 @@
 .storyboard-member-grid :is(h3, strong) { display: block; font-size: 13px; margin: 0; }
 .storyboard-member-grid .ant-tag { margin: 0; }
 .storyboard-member-body { gap: 10px; }
-.storyboard-member-body > .anticon { font-size: 18px; }
+.storyboard-member-body .storyboard-gallery-trigger { flex: 0 0 100px; }
 .storyboard-member-placeholder {
   flex: 0 0 100px;
   height: 100px;
   display: grid;
   place-items: center;
   background: var(--app-selected, #e4edfb);
-  font-size: 22px;
+  border: 1px dashed currentColor;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 14px;
 }
+button.storyboard-member-placeholder:enabled { cursor: pointer; }
 .storyboard-member-open { text-align: start; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; }
 .storyboard-member-open > span {
   display: -webkit-box;

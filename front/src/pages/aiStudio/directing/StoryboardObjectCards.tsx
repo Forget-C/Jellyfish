@@ -193,7 +193,8 @@ export function StoryboardObjectCards({ focusId, onCross, projectId, candidates,
   </section>
 }
 
-export function ObjectResourceControls({ emptyReference, projectId, item, assets, assetId, groupReferences, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+export function ObjectResourceControls({ pickerForm, emptyReference, projectId, item, assets, assetId, groupReferences, disabled, onChoose, reloadAssets, compact, expired, remove }: {
+  pickerForm?: string
   emptyReference?: boolean
   groupReferences?: AssetSummary[]
   remove?: () => void
@@ -288,8 +289,12 @@ export function ObjectResourceControls({ emptyReference, projectId, item, assets
     onClick: () => unpictured ? setUnpictured(undefined) : void direct(),
   })
   return <>
+    {pickerForm && <form id={pickerForm} hidden onSubmit={event => {
+      event.preventDefault()
+      if (!disabled) choose.onClick()
+    }} />}
     {emptyReference && <Button className="storyboard-reference-frame" type="dashed" disabled={disabled}
-      onClick={choose.onClick}>{uiText("选用参考")}</Button>}
+      onClick={choose.onClick}>{uiText(expired ? "参考失效，重新绑定" : "选用参考")}</Button>}
     {compact ? <>
       <div ref={controls} className="storyboard-resource-actions" data-unpictured={!!unpictured}>
         {actions.slice(0, capacity).map(action => <Button key={action.label} aria-label={action.label}

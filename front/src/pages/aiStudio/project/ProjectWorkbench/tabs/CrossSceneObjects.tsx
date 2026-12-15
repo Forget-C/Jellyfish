@@ -232,7 +232,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   })
   const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
   const groupReferences = [...new Set(members.map(validReference).filter((row): row is AssetSummary => !!row))]
-  const illustrated = groupReferences.length > 0
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
   const hidden = additions.filter(item => !shown.has(item))
   const focusTarget = useRef<string>()
@@ -1293,11 +1292,12 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
       const changed = imageConflict(item)
       const projectAsset = resource(asset(item))
       const { candidate } = item
-      const Icon = kindIcons[candidate.kind]
+      const pickerForm = 'reference-picker-' + value
       const selectedHere = additions.includes(item)
       const toggle = (checked: boolean) => setAdoption([item], checked)
       const readOnly = unavailableDraft || item.read_only
       const locked = readOnly || !!failedStage
+      const referenceDisabled = readOnly || (!!failedStage && failedStage.referenceMember !== value)
       const description = candidate.description || (candidate.excerpt
         ? uiText("原文摘录") + ' · ' + candidate.excerpt : uiText("暂无描述"))
       const heading = sceneHeading(item)
@@ -1321,8 +1321,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             onClick={event => openPreview(members, item, event.currentTarget)}>
             <img width={100} height={100} alt={reference.name} src={buildFileDownloadUrl(reference.main_image_file_id!)}
               onError={() => setFailed(current => [...current, reference.main_image_file_id!])} />
-          </button> : illustrated ?
-            <span className="storyboard-member-placeholder" aria-label={uiText("暂无参考图")}><Icon /></span> : <Icon />}
+          </button> : <button type="submit" form={pickerForm} className="storyboard-member-placeholder"
+            disabled={referenceDisabled}>
+            {uiText(changed ? "参考失效，重新绑定" : "绑定参考图")}
+          </button>}
           <button type="button" id={item.adopted ? 'identity-' + value : undefined} className="storyboard-member-open" onClick={() => openDetail(item)}>
             <strong title={candidate.name}>{candidate.name}</strong>
             <span title={description}>{description}</span>
@@ -1350,9 +1352,9 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         {!blocked ? <footer>
           {changed && <Button disabled={locked}
             onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
-          <ObjectResourceControls compact groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
+          <ObjectResourceControls compact pickerForm={pickerForm} groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
             assetId={asset(item)} expired={changed}
-            disabled={readOnly || (!!failedStage && failedStage.referenceMember !== value)}
+            disabled={referenceDisabled}
             reloadAssets={reloadAssets} onChoose={(_, reference) => attach([item], reference)} />
         </footer> : <footer>{current?.name}</footer>}
       </article>
