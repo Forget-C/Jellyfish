@@ -9,6 +9,7 @@ import type { SceneContinuity } from './SceneContinuity';
 export type GenerationRequest = {
     revision: number;
     continuity?: (SceneContinuity | null);
+    confirm_continuity?: boolean;
     scene_id?: (string | null);
     retry_task_id?: (string | null);
     request_id?: (string | null);
