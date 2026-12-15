@@ -126,7 +126,17 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         raise HTTPException(422, '场次只有说明，请先核对正文范围')
     context = draft.contexts.get(scene.id)
     clues_for_scene = []
-    if context and context.division_summary:
+    if context and context.division_clues:
+        labels = {'fact': '原文明示', 'explanation': '有效解释', 'inference': '推断，需核实'}
+        for clue in context.division_clues:
+            if clue.kind == 'question' or clue.excerpt not in narrative:
+                continue
+            if clue.kind == 'explanation' and not any(
+                    note['id'] == clue.explanation_id and clue.summary in note['text'] for note in explanations):
+                continue
+            clues_for_scene.append({'summary': f'{labels[clue.kind]}：{clue.summary}',
+                                    'evidence': [{'scene_id': scene.id, 'excerpt': clue.excerpt}]})
+    elif context and context.division_summary:
         clues_for_scene.append({'summary': context.division_summary,
                                 'evidence': [{'scene_id': scene.id, 'excerpt': narrative.strip()}]})
     inputs = SceneObjectExtractionInput(

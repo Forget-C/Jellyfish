@@ -23,7 +23,7 @@ from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
-from app.services.directing.division_coverage import restore_division_excerpts
+from app.services.directing.division_coverage import checked_division, restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates, storyboard_extraction
 from app.services.directing.workspace import WorkspaceService
@@ -280,6 +280,13 @@ def generate_directing_result(kind: str, llm, args: dict):
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
             raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
+        if args.get('storyboard_division'):
+            def correct(patch):
+                if budget := getattr(llm, 'budget', None):
+                    budget.correct('semantic')
+                return generate_directing_result(kind, llm, {**patch, 'storyboard_division': False})
+
+            return checked_division(args, result, correct)
         restore_division_excerpts(args, result)
     if kind == "directing_review":
         if result.occurrences != ReviewPacket.model_validate(args["packet"]).occurrences or result.roles != args["packet"]["roles"]:

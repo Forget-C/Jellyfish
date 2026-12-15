@@ -70,8 +70,11 @@ try {
   await page.getByText('正在分析原文…').waitFor()
   await button('重试划分').waitFor()
   await fail(null)
+  const count = async () => (await (await page.request.get(controls)).json()).model_invocations
+  const before = await count()
   await button('重试划分').click()
   await button('放弃候选').click()
+  assert.equal(await count(), before + 1)
   const reader = page.getByRole('region', { name: '完整章节原文' })
   const text = reader.getByText(/镜1 雨落/).first()
   await text.hover()
@@ -109,6 +112,12 @@ try {
   const read = async () => (await (await page.request.get(studio + '/chapters/preview/storyboard-drafts/' + id +
     '?project_id=canvas-project')).json()).data
   const initial = await read()
+  assert.deepEqual(initial.contexts[initial.scenes[0].id].division_clues, [
+    { kind: 'fact', excerpt: '雨落。', summary: '雨落。' },
+    { kind: 'inference', excerpt: '窗外', summary: '窗外可能有人' },
+  ])
+  assert.deepEqual(initial.shooting_notes[0].source_note_ids, [initial.source_notes[0].id])
+  assert.deepEqual(initial.shooting_notes[0].scene_ids, [initial.scenes[0].id, initial.scenes[4].id])
   await button('重新划分').click()
   await button('放弃候选').waitFor()
   assert.equal(await button('说明 1 · 拍摄要求').count(), 1)

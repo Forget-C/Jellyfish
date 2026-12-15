@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptedObject } from './AdoptedObject';
+import type { DivisionClue } from './DivisionClue';
 /**
  * 按场次保存用户已确认的选择。
  */
@@ -19,6 +20,7 @@ export type SceneContext = {
     partial_object_task?: (string | null);
     independent_pairs?: Array<Array<string>>;
     merged_sources?: Record<string, any>;
+    division_clues?: Array<DivisionClue>;
     division_summary?: (string | null);
     matched_objects?: Record<string, any>;
     pending_object_ids?: (Array<string> | null);

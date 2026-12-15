@@ -136,6 +136,10 @@ class ControlledModel:
         args = json.loads(messages[1].content)
         if division := control.get('sample_division'):
             if 'division_baseline' in args or 'selected_notes' in args:
+                if 'local' in division:
+                    if args['script_text'] == '第2场 门口。':
+                        return SimpleNamespace(content=json.dumps(division['local']))
+                    division = {key: value for key, value in division.items() if key != 'local'}
                 return SimpleNamespace(content=json.dumps(division))
             script = args.get('script_text', '').strip()
             if 'existing_assets' in args:
@@ -358,7 +362,13 @@ class ControlledModel:
             *scenes, note = args['script_text'].splitlines()
             return SimpleNamespace(content=json.dumps({
                 'scenes': [{'title': text.split('｜')[0], 'excerpt': text, 'purpose': '画面叙事',
-                            'needs_review': index == 2} for index, text in enumerate(scenes)],
+                            'needs_review': index == 2,
+                            'clues': [{'kind': 'fact', 'excerpt': '雨落。', 'summary': '雨落。'},
+                                      {'kind': 'inference', 'excerpt': '窗外', 'summary': '窗外可能有人'},
+                                      {'kind': 'fact', 'excerpt': '雨伞', 'summary': '雨伞'}]}
+                           for index, text in enumerate(scenes)],
+                'shooting_notes': [{'kind': 'explicit', 'text': '雨伞始终留在门口。', 'source_numbers': [1],
+                                    'scene_numbers': [1, 5]}],
                 'source_notes': [{'excerpt': note, 'category': 'continuity'}],
             }, ensure_ascii=False))
         if args.get('script_text') == '甲组。阿玉。乙组。阿玉。' and 'division_baseline' in args:

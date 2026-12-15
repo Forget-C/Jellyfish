@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract
-from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput, SourceSpan
+from app.core.contracts.directing.workspace import DivisionClue, DivisionResult, DivisionTaskInput, SourceSpan
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.storyboard_context import DraftShootingNote
@@ -30,6 +30,7 @@ class DivisionAnalysis(Contract):
     source_notes: list[SourceNote]
     shooting_notes: list[DraftShootingNote]
     uncertain_scene_ids: list[str]
+    _clues: dict[str, list[DivisionClue]] = PrivateAttr(default_factory=dict)
     _summaries: dict[str, str] = PrivateAttr(default_factory=dict)
 
 
@@ -44,7 +45,7 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
                                source_explanations=[item.model_dump(mode='json') for item in draft.current_explanations],
-                               division_baseline={}, instruction=(
+                               division_baseline={}, storyboard_division=True, instruction=(
                                    '明确场号和剧本结构优先，其次时空转换和剧情变化，最后看整体语义。镜号不单独拆场。'
                                    '场次 scenes 保留有画面旁白、闪回、回忆、动作、对白和运镜，勿因标题含说明而排除。'
                                    '归属不明时优先留在场次并标 needs_review。制作说明、背景设定、拍摄要求、连续性说明、'
@@ -57,6 +58,10 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    '新增拍法和推断是 suggestion，待定问题是 pending，与正文冲突是 conflict，不能作为明示事实。'
                                    '核对正文与说明，conflict_excerpt 逐字引用发生冲突的正文，scene_numbers 指明受影响场次。'
                                    '跨集说明仅提炼本集明确的末镜衔接，单独标 handoff，未来剧情标 future，严禁混入衔接。'
+                                   '各场 clues 保留称谓、空间、事件、部件与主体、道具变化、连续性和剧情揭示边界。'
+                                   'excerpt 逐字引用本场正文，不能引用场记。fact 的 summary 逐字摘自 excerpt，'
+                                   'explanation 引用有效 source_explanations 的 explanation_id 和原话。'
+                                   '推断标 inference，未决疑问标 question，不作为已知事实。'
                                    '每场 purpose 在 500 字内说明剧情作用、人物身份与别称、空间、道具及前后场连续性，'
                                    '参考相关说明，后场关键物件在首次出现的场次标明，不把推断当作明示事实。'
                                    '仅在原文明示动作延续、时间连续或结束状态依赖时，'
@@ -133,6 +138,7 @@ def _check_boundaries(raw, result, notes, current):
                 and not _has_narrative(raw, cursor, start, notes)
                 and _has_narrative(raw, previous, cursor, notes)):
             merged[-1].excerpt = raw[previous:end]
+            merged[-1].clues.extend(scene.clues)
             merged[-1].needs_review |= scene.needs_review
         else:
             if headings:
@@ -201,7 +207,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                 candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
                                              span=SourceSpan(start=start, end=cursor)))
             candidate = candidates[-1]
-            if scene.needs_review:
+            if scene.needs_review or any(clue.kind == 'question' for clue in scene.clues):
                 uncertain.append(candidate.id)
             # 同范围沿用身份。旧草稿的实际前场也保留，但不推测其来源。
             manual = candidate.continuity_source == 'manual' or (
@@ -222,6 +228,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
             candidate.continuity_source = 'smart' if predecessor else None
             candidate.continuity_reason = reason[:255] if predecessor else None
         explanations = extracted_notes(task.id, result.shooting_notes, draft.raw_text, sources, candidates)
+        clues = {item.id: scene.clues for item, scene in zip(candidates, suggestions, strict=True)}
         purposes = {item.id: scene.purpose for item, scene in zip(candidates, suggestions, strict=True)
                     if len(scene.purpose) <= 500 and not scene.needs_review}
         removed = {scene.id for scene in candidates if not _has_narrative(
@@ -236,5 +243,6 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
     analysis = DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
                                 source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)
     if candidates:
+        analysis._clues = {item.id: clues[item.id] for item in candidates}
         analysis._summaries = {item.id: purposes[item.id] for item in candidates if item.id in purposes}
     return analysis
