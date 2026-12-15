@@ -40,6 +40,21 @@ storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTU
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
+if os.getenv('CANVAS_TEST_SCALE'):
+    from sqlalchemy import event
+    from threading import Lock
+    scale_lock = Lock()
+    seen_queries = set()
+    control.update(sql_queries=0, repeated_reads=0, extraction_active=0, extraction_peak=0, repairs=0)
+
+    @event.listens_for(engine.sync_engine, 'before_cursor_execute')
+    def count_queries(_conn, _cursor, statement, params, _context, _many):
+        control['sql_queries'] += 1
+        if statement.startswith('SELECT'):
+            query = hash((statement, repr(params)))
+            control['repeated_reads'] += int(query in seen_queries)
+            seen_queries.add(query)
+
 if storyboard_video_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
@@ -116,6 +131,35 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if division := control.get('sample_division'):
+            if 'division_baseline' in args:
+                return SimpleNamespace(content=json.dumps(division))
+            script = args.get('script_text', '').strip()
+            if 'existing_assets' in args:
+                control.setdefault('note_objects', []).append(args)
+                return SimpleNamespace(content=json.dumps({'objects': control['organization_sources'][script]}))
+            if 'mode' in args and script and 'storyboard_draft' not in args and 'organization_inputs' not in args:
+                import re
+                control.setdefault('group_designs', []).append(args)
+                cuts = [m.start() for m in re.finditer(r'1-0[1-5]-0[2-4]', script)]
+                shots = [{'id': f's{i}', 'excerpt': script[a:b], 'estimated_seconds': 5,
+                          'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] in script[a:b]]}
+                         for i, (a, b) in enumerate(zip([0, *cuts], [*cuts, len(script)]))]
+                return SimpleNamespace(content=json.dumps({'shots': shots}))
+        if os.getenv('CANVAS_TEST_SCALE'):
+            with scale_lock:
+                control['repairs'] += int(len(messages) > 2)
+            if 'existing_assets' in args:
+                with scale_lock:
+                    control['extraction_active'] += 1
+                    control['extraction_peak'] = max(control['extraction_active'], control['extraction_peak'])
+                sleep(.08)
+                with scale_lock:
+                    control['extraction_active'] -= 1
+        if args.get('script_text', '').startswith('夜幕降临，领奖人') and 'division_baseline' in args:
+            scenes = [{'title': title, 'excerpt': text, 'purpose': '领奖人手持同一座金色奖杯'}
+                      for title, text in zip(('离馆', '归家'), control['organization_sources'])]
+            return SimpleNamespace(content=json.dumps({'scenes': scenes}))
         if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
             prior = args.get('prior_members', [])
             hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
@@ -145,6 +189,15 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
+            if control.get('sample_division'):
+                rows = args['organization_members']
+                return SimpleNamespace(content=json.dumps({'groups': [{
+                    'members': [item['id'] for item in rows], 'formal_name': '林渡',
+                    'evidence': '同一主人公连续行动',
+                    'links': [{'left': first['id'], 'right': second['id'], 'basis': 'action',
+                               'left_quote': first['excerpt'], 'right_quote': second['excerpt']}
+                              for first, second in zip(rows, rows[1:])],
+                }]}))
             deadline = monotonic() + 45
             while control.get('hold_organization') and monotonic() < deadline:
                 sleep(.03)
@@ -508,7 +561,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': '甲成员06', 'excerpt': '甲成员06。', 'story_id': known['id']},
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
-        if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
+        if (args.get('script_text', '').startswith(('甲组。', '乙组。')) or
+                args.get('script_text') in control.get('organization_sources', {})) and 'mode' not in args:
             text = args['script_text']
             if text.startswith('甲组。开门。'):
                 control['inline_text'] = text
@@ -839,7 +893,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
