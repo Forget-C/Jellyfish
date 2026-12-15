@@ -593,7 +593,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   </small> : null
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && organization && createPortal(organization, actions)}
-    <CrossSceneObjects focusId={focusId} onReturn={() => onScene(configured.id, true)} onScene={(scene, member) => onScene(scene, true, undefined, member)} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+    <CrossSceneObjects focusId={focusId}
+      onAdd={draft.object_task_statuses?.[configured.id] === 'succeeded' ? () => {
+        addObject(null)
+        onScene(configured.id, true)
+      } : undefined}
+      onReturn={() => onScene(configured.id, true)} onScene={(scene, member) => onScene(scene, true, undefined, member)} blocked={busy} browsing={browsing} retain={retain} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       actions={actions} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">

@@ -41,6 +41,19 @@ try {
     }
     assert.fail('等待提取超时')
   }
+  await send(api + '/test/runtime-controls', { organization_sources: { [text]: [] } })
+  await button('提取对象').click()
+  await button('重新提取').waitFor()
+  await button('全场对象管理').click()
+  await button('添加对象').click({ timeout: 4000 })
+  await page.getByRole('region', { name: '对象详情' }).getByLabel('本场名称').fill('旁白')
+  await button('添加并确认').click()
+  await button('查看旁白详情').waitFor()
+  await button('更多操作：旁白').click()
+  await page.getByRole('menuitem', { name: '删除对象' }).click()
+  await button('确认删除').click()
+  await button('查看旁白详情').waitFor({ state: 'hidden' })
+  await send(api + '/test/runtime-controls', { organization_sources: {} })
   await extract()
   const { revision, items: [candidate, confirmed] } = await send(cross)
   const asset = studio + '/entities/character/object-browser-character'
@@ -81,6 +94,8 @@ try {
   await page.getByText(/保留项目资源/).waitFor()
   await button('确认删除').click()
   await page.getByText('暂无对象', { exact: true }).first().waitFor()
+  await page.getByRole('navigation', { name: '对象分组' }).waitFor()
+  await button('添加对象').waitFor()
   await page.reload()
   const empty = await read()
   assert.deepEqual(empty.contexts.a.objects, [])
