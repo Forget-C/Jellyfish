@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models.task import Task
 from app.models.directing import StoryboardDraft
-from app.services.chapters.explanations import object_notes, scene_explanations
+from app.services.chapters.explanations import object_notes, scene_explanations, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
 from app.services.chapters.storyboards import read_draft
 
@@ -49,7 +49,7 @@ def scene_context(row):
     """每场原文和有效解释只传一份，不按对象重复。"""
     draft = read_draft(row)
     return [dict(scene=scene.id, title=scene.title, predecessor=scene.predecessor_id,
-                 text=draft.raw_text[scene.span.start:scene.span.end], source_start=scene.span.start,
+                 text=scene_narrative(draft, scene), source_start=scene.span.start,
                  explanations=scene_explanations(draft, scene),
                  notes=object_notes(draft, scene))
             for scene in draft.scenes]

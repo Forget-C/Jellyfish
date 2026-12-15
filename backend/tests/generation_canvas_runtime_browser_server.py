@@ -460,6 +460,11 @@ class ControlledModel:
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
             text = args['script_text']
+            if text.startswith('甲组。开门。'):
+                control['inline_text'] = text
+                return SimpleNamespace(content=json.dumps({'objects': [
+                    {'kind': 'character', 'name': word, 'excerpt': word} for word in ('开门', '阿旧', '关门')
+                    if word in text]}))
             if text in ('甲组。阿玉。', '乙组。阿玉。'):
                 control.setdefault('basis_extractions', []).append(args)
             deadline = monotonic() + 45

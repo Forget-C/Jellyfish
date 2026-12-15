@@ -88,3 +88,14 @@ def object_notes(draft, scene):
     return [note.text for note in selected_notes(draft.shooting_notes, scene)
             if note.choice == 'adopt' and not excluded.intersection(note.source_note_ids)
             and not any(word in note.text for word in ('色调', '灯光', '摄影', '机位', '打光', '镜头', '景别', '运镜'))]
+
+
+def scene_narrative(draft, scene):
+    """保留场内正文的原始偏移，让穿插说明仅通过有效解释参与对象提取和归组。"""
+    start, end = scene.span.start, scene.span.end
+    text = draft.raw_text[start:end]
+    for note in draft.source_notes:
+        left, right = max(start, note.span.start), min(end, note.span.end)
+        if left < right:
+            text = text[:left - start] + ' ' * (right - left) + text[right - start:]
+    return text
