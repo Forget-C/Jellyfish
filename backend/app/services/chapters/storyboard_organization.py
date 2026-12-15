@@ -16,6 +16,7 @@ async def members(db, task, *, lock=False):
     appearances = dict(draft.appearances)
     names = dict(draft.story_names)
     staged = dict(draft.candidate_edits)
+    confirmed = {obj.id for context in dict(draft.contexts).values() for obj in context.objects}
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
     result = {}
     for item in review.items:
@@ -24,10 +25,10 @@ async def members(db, task, *, lock=False):
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
         if scene in batch and not fresh:
             continue
-        if item.read_only or item.reason_code == 'updated':
+        if item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
-        if edits and obj.id in edits.items and edits.items[obj.id].changed():
+        if fresh and edits and obj.id in edits.items and edits.items[obj.id].changed():
             continue
         story = item.story_id or obj.id
         profile = appearances.get(story, {}).get(item.appearance_id, {})
@@ -104,11 +105,14 @@ async def deliver(db, task, original, groups, result):
             profiles['default'] = {'description': shared}
         else:
             shared = ''
+        known = {item['appearance'] for item in entries if not item['fresh']}
         for item in entries:
             if not item['fresh']:
                 continue
             key = item['appearance']
-            if item['label']:
+            if key == 'default' and len(known) == 1:
+                key = next(iter(known))
+            elif item['label']:
                 key = next((k for k, profile in profiles.items() if profile.get('name') == item['label']), key)
                 profiles.setdefault(key, {'name': item['label']})
             local = item['description'].replace(shared, '', 1).strip(' ，,。；;') if shared else item['description']

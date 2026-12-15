@@ -205,8 +205,8 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
     draft = read_draft(row)
+    await storyboard_objects.load_object_statuses(db, project_id, draft)
     if scene_id in draft.candidate_edits:
-        await storyboard_objects.load_object_statuses(db, project_id, draft)
         confirmed = {scene_id} if discard_candidate_revision == row.revision else set()
         storyboard_candidates.confirm_loss(draft, {scene_id}, confirmed)
     return await storyboard_objects.extract_objects(db, project_id, draft, scene_id, request_id)

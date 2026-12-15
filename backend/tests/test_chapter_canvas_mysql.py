@@ -478,7 +478,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 for _ in range(100):
                     await worker.tick()
                     state = await read()
-                    if state['object_task_statuses'][scene] == 'succeeded':
+                    if (state['object_task_statuses'][scene] == 'succeeded'
+                            and 'running' not in state['organization_tasks'].values()):
                         return state['object_task_ids'][scene]
                     await asyncio.sleep(.05)
                 pytest.fail('提取未完成')
