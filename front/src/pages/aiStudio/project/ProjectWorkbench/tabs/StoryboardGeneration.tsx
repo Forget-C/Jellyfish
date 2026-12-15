@@ -89,7 +89,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       ? [{ scene: run.scene_id, number: i + 1 }] : []
   }) ?? []) ?? []
   for (const run of draft.runs ?? []) {
-    if (opinions[run.task_id]?.text.trim()) unsavedShots.push({ scene: run.scene_id, number: 0 })
+    if (opinions[run.task_id]?.text.trim() || Object.keys(opinions[run.task_id]?.decisions ?? {}).length) unsavedShots.push({ scene: run.scene_id, number: 0 })
   }
   for (const [scene, numbers] of Object.entries(draft.unselected_edits ?? {})) {
     for (const number of numbers.length ? numbers : [0]) unsavedShots.push({ scene, number })
@@ -437,7 +437,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
   }
-  const [choices, setChoices] = useState<Record<string, StoryboardAnswer>>({})
+  const [deferred, setDeferred] = useState<string>()
+  const choices = run && opinions[run.task_id]?.question_id === run.question?.id ? opinions[run.task_id]?.decisions ?? {} : {}
+  const reply = (card: { id: string; draft_revision: string }) => ({
+    ...choices[card.id], question_id: card.id, draft_revision: card.draft_revision,
+  })
   const answer = (run: SceneRun, action: StoryboardAnswer['action'], alternative?: number) => {
     const question = run.question
     if (!question) return
@@ -980,12 +984,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {['failed', 'cancelled'].includes(run.status) &&
             <BudgetRetry scene taskId={run.task_id} disabled={toolsBlocked || busy || localChanged || !!unknown}
               onRetry={() => generate(run.scene_id, run.task_id)} />}
-          {!!run.question?.independent?.length && <section aria-label={uiText("创作取舍")}>
+          {run.question && <Button type="link" disabled={temporary.pending}
+            onClick={() => setDeferred(deferred === run.question!.id ? undefined : run.question!.id)}>
+            {deferred === run.question.id ? uiText("继续答复") : uiText("暂时搁置")}
+          </Button>}
+          {!!run.question?.independent?.length && deferred !== run.question.id && <section aria-label={uiText("创作取舍")}>
             {[run.question, ...run.question.independent].map(card => {
               const choice = choices[card.id]
-              const select = (action: StoryboardAnswer['action'], opinion?: string) => setChoices(previous => ({
-                ...previous, [card.id]: { action, opinion, question_id: card.id, draft_revision: card.draft_revision },
-              }))
+              const select = (action: StoryboardAnswer['action'], opinion?: string) => temporary.change({
+                opinions: { ...opinions, [run.task_id]: {
+                  question_id: run.question!.id, draft_revision: run.question!.draft_revision, text: '',
+                  decisions: { ...choices, [card.id]: { action, opinion } },
+                } },
+              })
               return <div key={card.id} style={{ overflowWrap: 'anywhere' }}>
                 <h4>{card.question}</h4>
                 <p>{uiText("影响范围")} · {card.impact}</p>
@@ -1003,10 +1014,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <Button disabled={busy || [run.question, ...run.question.independent].some(card =>
               !choices[card.id] || (choices[card.id].action === 'opinion' && !choices[card.id].opinion?.trim()))}
               onClick={() => void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
-                requestBody: { ...choices[run.question!.id], independent: run.question!.independent!.map(item => choices[item.id]) },
+                requestBody: { ...reply(run.question!), independent: run.question!.independent!.map(reply) },
               }))}>{uiText("提交全部答复")}</Button>
           </section>}
-          {run.question && !run.question.independent?.length && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
+          {run.question && deferred !== run.question.id && !run.question.independent?.length && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
             <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
             <h4>{run.question.question}</h4>
             <p>{uiText("影响范围")} · {run.question.impact}</p>

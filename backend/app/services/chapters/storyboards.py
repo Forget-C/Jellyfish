@@ -196,12 +196,20 @@ class SceneRun(SceneTaskEvidence):
     descriptions: list[str] = Field(default_factory=list)
 
 
+class TemporaryChoice(Contract):
+    """填写中的独立答复允许保留尚未写完的意见。"""
+
+    action: Literal['agree', 'reject', 'opinion']
+    opinion: str | None = Field(default=None, max_length=16000)
+
+
 class TemporaryOpinion(Contract):
     """意见同时绑定任务、问题和提问时的修订。"""
 
     question_id: str
     draft_revision: str
     text: str = Field(max_length=16000)
+    decisions: dict[str, TemporaryChoice] = Field(default_factory=dict, max_length=8)
 
 
 def without_legacy_choices(payload: dict) -> dict:
@@ -284,7 +292,7 @@ class DraftRead(DivisionFields):
             changed = [i + 1 for i, text in enumerate(run.descriptions)
                        if str(i) in edits and edits[str(i)] != text]
             opinion = self.temporary_edits.opinions.get(run.task_id)
-            if changed or (opinion and opinion.text.strip()):
+            if changed or (opinion and (opinion.text.strip() or opinion.decisions)):
                 result[run.scene_id] = changed
         return result
 
@@ -295,9 +303,13 @@ def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str
     result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={})
     for task_id, opinion in inputs.opinions.items():
         run = runs.get(task_id)
-        if (run and run.question and run.question.id == opinion.question_id
-                and run.question.draft_revision == opinion.draft_revision):
-            result.opinions[task_id] = opinion
+        question = run.question if run else None
+        if not question or (question.id, question.draft_revision) != (opinion.question_id, opinion.draft_revision):
+            continue
+        if opinion.decisions and (not question.independent or
+                                  opinion.decisions.keys() - {question.id, *(item.id for item in question.independent)}):
+            continue
+        result.opinions[task_id] = opinion
     for task_id, edits in inputs.descriptions.items():
         run = runs.get(task_id)
         if run and run.status == 'succeeded':

@@ -987,9 +987,10 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage != 'configure' or not active_candidate(row, task_id):
         raise HTTPException(409, '问题已变化，请刷新后继续')
-    row.record_action()
-    await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
-    _consume_input(row, task_id)
+    _, accepted = await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
+    if accepted:
+        row.record_action()
+        _consume_input(row, task_id)
     return await progress(db, row, project_id)
 
 

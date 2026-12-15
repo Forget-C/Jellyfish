@@ -6,8 +6,9 @@ import type { TemporaryOpinion } from './TemporaryOpinion';
 /**
  * 任务 ID 定位意见与镜头。
  */
-export type TemporaryInputs = {
+export type TemporaryInputs_Input = {
     version: number;
     opinions: Record<string, TemporaryOpinion>;
     descriptions: Record<string, Record<string, string>>;
 };
+

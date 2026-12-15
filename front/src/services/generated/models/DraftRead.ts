@@ -11,7 +11,7 @@ import type { SceneRun } from './SceneRun';
 import type { SceneTaskEvidence } from './SceneTaskEvidence';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceNote } from './SourceNote';
-import type { TemporaryInputs } from './TemporaryInputs';
+import type { TemporaryInputs_Output } from './TemporaryInputs_Output';
 /**
  * 本次流程采用的整章正文与场次范围。
  */
@@ -73,7 +73,7 @@ export type DraftRead = {
     object_impact?: Record<string, (string | null)>;
     retained_scene_ids?: Array<string>;
     runs?: Array<SceneRun>;
-    temporary_edits?: (TemporaryInputs | null);
+    temporary_edits?: (TemporaryInputs_Output | null);
     outdated_edits?: boolean;
     unselected_edits?: Record<string, Array<number>>;
 };
