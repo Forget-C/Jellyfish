@@ -40,11 +40,11 @@ try {
   const members = []
   for (const [kind, name, alias, young, old, shared, first, second] of [
     ['character', '林渡', '小渡', '少年', '老年', '黑发束起', '穿青衣提灯', '穿青衣进庙'],
-    ['scene', '破庙', '古庙', '残破', '修复', '', '青瓦灰墙', '青瓦灰墙'],
+    ['scene', '破庙', '古庙', null, '修复', '', '青瓦灰墙', '青瓦灰墙'],
     ['prop', '提灯', '灯笼', '点亮', '熄灭', '红纸灯罩', '灯芯摇曳', '灯芯摇曳'],
   ]) {
     const span = { start: parts[0].indexOf(name), end: parts[0].indexOf(name) + name.length }
-    const main = await add('s0', kind, name, first, null, { appearance_name: young, appearance_description: shared }, span)
+    const main = await add('s0', kind, name, first, null, { appearance_name: young || undefined, appearance_description: shared }, span)
     const other = await add('s0', kind, name, '另一种' + name, main, { appearance_name: old }, span)
     const later = await add('s1', kind, alias, second, main, { appearance_id: main.appearance_id })
     members.push({ main, other, later, name, alias, young, old, shared, first, second })
@@ -80,7 +80,17 @@ try {
     const pair = objects.filter(row => row.story_id === main.id)
     assert.ok(pair.every(row => row.story_name === name))
     assert.deepEqual(pair.map(row => row.appearance_id), [main.appearance_id, other.appearance_id])
-    assert.deepEqual(pair.map(row => row.appearance_name), [young, old])
+    assert.deepEqual(pair.map(row => row.appearance_name), [young ?? undefined, old])
+    const titles = [young ? name + '-' + young : name, name + '-' + old]
+    assert.deepEqual(pair.map(row => card(row.description_card_id).name), titles)
+    assert.deepEqual(pair.map(row => card(row.reference_card_id).name), titles)
+    const stack = document.groups.find(group => group.card_ids.includes(pair[0].description_card_id))
+    const pos = stack.card_ids.indexOf(pair[0].description_card_id)
+    assert.equal(stack.card_ids[pos + 1], pair[1].description_card_id)
+    const points = await Promise.all(pair.map(row => page.locator(`[data-card-id="${row.description_card_id}"]`)
+      .evaluate(el => [parseFloat(el.style.left), parseFloat(el.style.top)])))
+    assert.equal(points[0][1], points[1][1])
+    assert.ok(points[0][0] < points[1][0])
     assert.deepEqual(pair[0].scene_names, { s0: name, s1: alias })
     assert.deepEqual(pair[1].scene_names, { s0: name })
     const key = pair[0].description_card_id
@@ -102,6 +112,15 @@ try {
       assert.deepEqual(origin.applicability.shot_ids, [shots[i].shot_id])
     }
   }
+  const [young, old] = objects.filter(row => row.story_id === members[0].main.id)
+  const open = row => page.locator(`[data-card-id="${row.description_card_id}"]`).press('Enter')
+  const text = page.getByRole('textbox', { name: '对象描述正文', exact: true })
+  await open(young)
+  await text.fill('青衫黑发')
+  await open(old)
+  assert.equal(await text.inputValue(), card(old.description_card_id).text)
+  await open(young)
+  assert.equal(await text.inputValue(), '青衫黑发')
   const after = await send(controls)
   assert.deepEqual(after.group_designs, before.group_designs)
   assert.deepEqual(after.organization_calls, before.organization_calls)

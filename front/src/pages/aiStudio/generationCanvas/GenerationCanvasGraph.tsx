@@ -386,7 +386,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const fallback = initial
       ? initialLayout.arrange(cards, sizes, width, anchorId, retained)
       : document.storyboard && saved
-        ? placeStoryboardCards(arranged, saved, groups, document.storyboard.origins, sizes)
+        ? placeStoryboardCards(arranged, saved, groups, document.storyboard, sizes)
         : arranged
     const base = !initial && saved && layoutPolicy?.placeAdditions ? layoutPolicy.placeAdditions(fallback, saved, sizes, width) : fallback
     return completeArrangement(base, sizes, viewGroups, visibleCardIds, retained)
