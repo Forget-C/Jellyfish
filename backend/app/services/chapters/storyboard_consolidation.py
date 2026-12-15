@@ -70,13 +70,23 @@ def _display_name(names, kind, story, appearance):
         number = f'（{count}）'
 
 
+def delivery_members(draft, scene_id, task):
+    """仅确认的补漏也交付对象卡，不把确认倒写进生成时的任务输入。"""
+    members = {obj['id']: obj for obj in (task.input_snapshot.get('scene_context') or {}).get('objects', [])}
+    additions = {item['member_id'] for item in task.result.get('backfill_decisions', []) if item.get('choice') == 'confirm'}
+    if additions:
+        for obj in draft.contexts[scene_id].objects:
+            if obj.id in additions:
+                members.setdefault(obj.id, obj.model_dump())
+    return members
+
+
 def consolidate(document: CanvasDocument, tasks, draft):
     """先确定共享描述，按场次保留不同参考，再一起改写边与引用。"""
     index = document.storyboard
     cards = {card.id: card for card in document.cards}
-    confirmed = {(scene.task_id, obj['id']): obj
-                 for scene in index.scenes if scene.task_id
-                 for obj in (tasks[scene.task_id].input_snapshot.get('scene_context') or {}).get('objects', [])}
+    confirmed = {scene.task_id: delivery_members(draft, scene.scene_id, tasks[scene.task_id])
+                 for scene in index.scenes if scene.task_id}
     canonical, identities, redirects = {}, {}, {}
     references, descriptions = {}, {}
     kept = []
@@ -91,7 +101,7 @@ def consolidate(document: CanvasDocument, tasks, draft):
             scene = next(scene for scene in index.scenes if scene.scene_id == origin.manual_scene_ids[0])
         else:
             scene = next(scene for scene in index.scenes if scene.start <= origin.sources[0].start < scene.end)
-        member = confirmed[scene.task_id, item.object_id]
+        member = confirmed[scene.task_id][item.object_id]
         story = member.get('story_id') or member['id']
         appearance = member.get('appearance_id') or 'default'
         shared = canonical.setdefault((description.type, story, appearance), item)

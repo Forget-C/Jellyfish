@@ -359,7 +359,17 @@ class StoryboardAssembly:
                                           'reference_card_id': reference['id'],
                                           'origin': 'missed' if 'semantic_id' in row else 'prepared'})
             self.objects[row.get('semantic_id', object_id)] = (description, reference)
-        self._group('common', '原文与共享对象', members)
+        common = next((group for group in self.document['groups'] if group['id'] == self._id('common')), None)
+        if common:
+            common['card_ids'].extend(members[1:])
+        else:
+            self._group('common', '原文与共享对象', members)
+
+    def append_confirmed(self) -> CanvasDocument:
+        """交付时仅为已确认但未授权续修的补漏建卡，不修改任何镜头或制作片段。"""
+        self.document['storyboard'] = self.index = self.baseline.storyboard.model_dump()
+        self._prepare_objects([])
+        return CanvasDocument.model_validate(self.document)
 
     @staticmethod
     def _field(note: StoryboardField) -> dict:
