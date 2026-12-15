@@ -18,6 +18,7 @@ export type SceneContext = {
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
     merged_sources?: Record<string, any>;
+    division_summary?: (string | null);
     matched_objects?: Record<string, any>;
     pending_object_ids?: (Array<string> | null);
 };
