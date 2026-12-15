@@ -13,7 +13,7 @@ from app.core.contracts.directing.scene_objects import OrganizationInput, SceneO
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
-from app.services.chapters.storyboard_appearances import choose_appearance, validate_appearances
+from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
 from app.services.task_service import WAITING_EXTRACTIONS
@@ -429,7 +429,11 @@ async def adopt_objects(db, project_id, draft, edit, context):
             draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
         current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or assigned or 'default'
         source_story = (old.story_id or old.id) if old else None
-        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current, source_story)
+        target_story = item.story_id or item.id
+        if old and story_id == identity and source_story != target_story:
+            copy_appearance(draft, source_story, target_story, current)
+            source_story = target_story
+        item.appearance_id = choose_appearance(draft, target_story, edit, current, source_story)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')
         if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':
