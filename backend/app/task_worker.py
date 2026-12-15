@@ -893,9 +893,13 @@ class TaskWorker:
             reason = ('已确认方案未能在预算内完成，已保留草案。' if isinstance(error, TimeoutError) else
                       '已同意的视频模型不可用，已保留草案。' if isinstance(error, HTTPException) else str(error))
             async with self.sessions.begin() as db:
-                await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
-                    task, {**prior, 'review_state': 'incomplete', 'decision_reason': reason,
-                           'approved_change_question': question['id'], 'unresolved_replan': True})
+                result = {**prior, 'review_state': 'incomplete', 'decision_reason': reason,
+                          'approved_change_question': question['id'], 'unresolved_replan': True}
+                if task.target_type == 'storyboard_draft':
+                    from app.services.chapters.storyboard_generation import finish_draft_task
+                    await finish_draft_task(db, task, result)
+                else:
+                    await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(task, result)
             return None
         return checkpoint
 
@@ -1201,7 +1205,7 @@ class TaskWorker:
         async with self.sessions.begin() as db:
             await TaskService(db).pause_storyboard(task.id, self.worker_id, draft=draft,
                 question=pending['question'], question_scope=pending['scope'],
-                budget_usage=getattr(harness.budget, 'usage', None),
+                budget_usage=getattr(harness.budget, 'usage', None), alternatives=pending.get('alternatives'),
                 used_seconds=harness.budget.used_seconds, phase=phase, proposal=pending.get('proposal'), capability=pending.get('capability'))
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None):

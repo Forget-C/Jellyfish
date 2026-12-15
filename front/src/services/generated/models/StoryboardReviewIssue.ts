@@ -7,7 +7,7 @@ import type { StoryboardRepairTarget } from './StoryboardRepairTarget';
  * Semantic findings cite existing draft shots and give a concrete remedy.
  */
 export type StoryboardReviewIssue = {
-    kind: 'conflict' | 'insufficient_basis';
+    kind: 'conflict' | 'insufficient_basis' | 'suggestion';
     shot_ids: Array<string>;
     requirements: string;
     suggestion: string;

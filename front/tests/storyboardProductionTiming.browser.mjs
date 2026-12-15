@@ -8,7 +8,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 try {
   const page = await device()
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, headers } = storyboardRequests(page, controls)
   const query = '?project_id=canvas-project'
   const first = '甲组。她提灯向前走，第7秒站定。'
   const second = '镜头缓推，她停顿后说：“到了。”雨声不停。'
@@ -67,6 +67,9 @@ try {
   await page.getByText(/分段未保留镜头预计总时长/).first().waitFor()
   const [run] = (await send(blocked)).runs
   assert.equal(run.review_status, 'blocked')
+  assert.equal(await page.getByRole('button', { name: '确认本场警告' }).count(), 0)
+  const review = blocked.split('?')[0] + '/tasks/' + run.task_id + '/review' + query + '&candidate=' + run.candidate_revision
+  assert.equal((await page.request.post(review, { headers: headers() })).status(), 409)
   assert.deepEqual(run.shots, [raw_text])
   assert.deepEqual(run.shot_timings, [{ estimated_seconds: 12, segment_seconds: [] }])
   assert.deepEqual((await send(controls)).media_calls, [])

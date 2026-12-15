@@ -188,7 +188,7 @@ class StoryboardDecision:
         self.parked = False
 
     def _finding(self, index):
-        if 0 <= index < len(self.review.issues):
+        if 0 <= index < len(self.review.issues) and self.review.issues[index].kind != 'suggestion':
             return self.review.issues[index]
         return None
 
@@ -336,14 +336,15 @@ class StoryboardDecision:
                                          self.harness.max_input_tokens)
 
     async def ask_storyboard_question(self, issue: int, question: str, suggestion: str,
-                                      change: StoryboardChangeProposal | None = None) -> dict:
-        """向创作者提问。拆镜、合镜或重排，换模、改时长、拍法或参考均须附具体的 change。"""
+                                      change: StoryboardChangeProposal | None = None,
+                                      alternatives: list[StoryboardChangeProposal] | None = None) -> dict:
+        """向创作者提问。拆镜、合镜或重排，换模、改时长、拍法或参考均须附具体的 change。其他同范围可执行变更放入 alternatives。"""
         async with self.tool_lock:
             if self.parked:
                 raise ToolException('任务已暂停等待答复')
-            return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change)
+            return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change, alternatives)
 
-    def _ask_about_finding(self, issue, question, suggestion, change):
+    def _ask_about_finding(self, issue, question, suggestion, change, alternatives=None):
         finding = self._finding(issue)
         if finding is None or not question or not suggestion or max(len(question), len(suggestion)) > 1200:
             raise ToolException('请选择当前问题并提供完整的问题和一项建议')
@@ -373,10 +374,27 @@ class StoryboardDecision:
         impacts = [f'镜头 {draft_ids.index(shot) + 1}' for shot in shot_ids if shot in draft_ids]
         if self.checkpoint.get('production_conflicts'):
             question = finding.requirements
+        # 备选与推荐方案使用同一校验和影响范围。答复只提交序号，不接受客户端重写操作。
+        choices = {}
+        for option in alternatives or ():
+            if set(option.shot_ids) != set(shot_ids):
+                continue
+            try:
+                label = self._describe_change(option, finding, drafts)
+            except ValueError:
+                continue
+            effect = option.effect()
+            if label == suggestion or effect == proposal or any(item.get('proposal') == effect for item in answers):
+                continue
+            choices[label] = {'proposal': effect, 'capability': self.models[option.model_id]['capability']
+                              if option.kind == 'change_model' else None}
+        excerpts = [shot['excerpt'] for shot in drafts if shot['id'] in shot_ids and shot.get('excerpt')]
         card = StoryboardQuestion(id=uuid4().hex, draft_revision=revision, question=question,
-            impact='、'.join(impacts) or finding.requirements, suggestion=suggestion, shot_ids=shot_ids)
+            impact='、'.join(impacts) or finding.requirements, suggestion=suggestion, shot_ids=shot_ids,
+            evidence=' · '.join([finding.requirements, *excerpts]), alternatives=list(choices))
         self.parked = True
-        pending = {'question': card.model_dump(mode='json'), 'scope': scope, 'proposal': proposal}
+        pending = {'question': card.model_dump(mode='json'), 'scope': scope, 'proposal': proposal,
+                   'alternatives': list(choices.values())}
         if change and change.kind == 'change_model':
             pending['capability'] = self.models[change.model_id]['capability']
         return interrupt(pending)

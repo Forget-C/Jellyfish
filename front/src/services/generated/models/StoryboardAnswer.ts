@@ -11,4 +11,5 @@ export type StoryboardAnswer = {
     action: 'agree' | 'reject' | 'opinion';
     opinion?: (string | null);
     feedback_id?: (string | null);
+    alternative?: (number | null);
 };

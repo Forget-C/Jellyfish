@@ -430,11 +430,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
   }
-  const answer = (run: SceneRun, action: StoryboardAnswer['action']) => {
+  const answer = (run: SceneRun, action: StoryboardAnswer['action'], alternative?: number) => {
     const question = run.question
     if (!question) return
     void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
-      requestBody: { action, question_id: question.id, draft_revision: question.draft_revision,
+      requestBody: { action, alternative, question_id: question.id, draft_revision: question.draft_revision,
         opinion: action === 'opinion' ? opinions[run.task_id]?.text : null },
     }))
   }
@@ -967,11 +967,18 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <Button disabled={toolsBlocked || busy || localChanged || !!unknown} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
-          {run.question && <>
+          {run.question && <section aria-label={uiText("创作取舍")} style={{ overflowWrap: 'anywhere' }}>
+            <strong>{uiText("创作取舍")} · {draft.scenes.find(item => item.id === run.scene_id)?.title}</strong>
             <h4>{run.question.question}</h4>
-            <p>{run.question.impact}</p>
-            <p>{uiText("影响镜头")} · {run.question.shot_ids.join('、')}</p>
-            <p>{run.question.suggestion}</p>
+            <p>{uiText("影响范围")} · {run.question.impact}</p>
+            {run.question.evidence && <p>{uiText("判断依据")} · {run.question.evidence}</p>}
+            <p>{uiText("推荐方案")} · {run.question.suggestion}</p>
+            <p>{uiText("同意后按所选方案继续处理本场，拒绝则保留原要求。答复不创建画布，也不生成图片或视频。")}</p>
+            {run.question.alternatives?.map((label, index) => <p key={label}>{label}{' '}
+              <Button disabled={busy} onClick={() => answer(run, 'agree', index)}>
+                {uiText("采用备选方案 {{number}}", { number: index + 1 })}
+              </Button>
+            </p>)}
             <Space wrap>
               <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
               <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
@@ -981,16 +988,20 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 } } })} />
               <Button disabled={busy || !opinions[run.task_id]?.text.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
             </Space>
-          </>}
+          </section>}
           {run.status === 'succeeded' && <>
-            {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements}
-              description={<>{issue.suggestion}<p>{uiText("影响镜头")} · {issue.shot_ids.join('、')}</p></>} />)}
+            {run.issues?.map((issue, i) => <div key={i}>
+              <strong>{issue.kind === 'suggestion' ? uiText("普通建议") : uiText("待确认事项")}</strong>
+              <p>{issue.requirements}</p>
+              <p>{uiText("影响镜头")} · {issue.shot_ids.join('、')}</p>
+              <p>{uiText("推荐方案")} · {issue.suggestion}</p>
+            </div>)}
             {run.review_status === 'pending' && <Button disabled={busy}
               onClick={() => void update(() => StudioChaptersService.confirmStoryboardReview({
                 ...location, taskId: run.task_id, candidate: run.candidate_revision!,
               }))}>{uiText("确认本场警告")}</Button>}
-            {run.review_status === 'blocked' && <Alert type="error" message={uiText("请先修正结构错误或重做本场")} />}
-            {run.review_status === 'passed' && !!run.issues?.length && <p>{uiText("本场警告已确认")}</p>}
+            {run.review_status === 'blocked' && <p><strong>{uiText("必须解决")}</strong> · {uiText("请先修正结构错误或重做本场")}</p>}
+            {run.review_status === 'passed' && run.issues?.some(issue => issue.kind !== 'suggestion') && <p>{uiText("本场警告已确认")}</p>}
             <h4>{uiText("镜头草案")}</h4>
             <CandidateShots draft={draft} downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
               inputDisabled={submitting || blocked}

@@ -3,7 +3,7 @@
 from app.services.chapters.explanations import explanation_basis
 from hashlib import sha256
 from types import SimpleNamespace
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -1146,6 +1146,16 @@ class SceneStoryboardService(SceneObjectService):
     async def validate_replan_basis(self, task: Task) -> None:
         """Recheck an approved replan before the Worker calls the creative model."""
         snapshot = task.input_snapshot
+        if task.target_type == 'storyboard_draft':
+            from app.services.chapters.storyboard_generation import active_candidate, lock_draft
+            row = await lock_draft(self.db, self.project_id, snapshot['chapter_id'], UUID(task.target_id), opening=True)
+            canvas = await self.db.get(GenerationCanvas, snapshot['canvas_id'], with_for_update=True)
+            if (not canvas or canvas.project_id != self.project_id or canvas.kind != 'creating'
+                    or row.canvas_id != canvas.id or canvas.revision != snapshot['interactive_initial_revision']
+                    or row.stage != 'configure' or not active_candidate(row, task.id)
+                    or row.task_ids.get(snapshot['scene_id']) != task.id):
+                raise RevisionConflict('分镜依据已变化，已保留草案。')
+            return
         sequence, chapter = await self._scene(snapshot['chapter_id'], task.target_id, lock=True)
         canvas = await CanvasStore(self.db, self.project_id).get(snapshot['canvas_id'])
         if (canvas.sequence_id != task.target_id or canvas.revision != snapshot['interactive_initial_revision']

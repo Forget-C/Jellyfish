@@ -395,7 +395,8 @@ class TaskService:
             await self.db.flush()
 
     async def pause_storyboard(self, task_id: str, worker_id: str, *, draft: dict, question: dict,
-                               question_scope: str, used_seconds: float, budget_usage: dict | None = None, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
+                               question_scope: str, used_seconds: float, alternatives: list | None = None,
+                               budget_usage: dict | None = None, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
         """Release the Worker slot and keep the current draft and question in one commit."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
@@ -408,7 +409,7 @@ class TaskService:
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
-                               pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
+                               pending_scope=question_scope, pending_alternatives=alternatives, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
                                resume=None, repair=None, budget_usage=budget_usage, used_seconds=used_seconds, claim_start_used_seconds=None)
         self._publish_status(row)
         await self.db.flush()
@@ -439,16 +440,27 @@ class TaskService:
             raise HTTPException(409, '画布版本已更新，请刷新后重新核对')
         cursor = len(state.get('events', []))
         label = {'agree': '同意建议', 'reject': '拒绝建议', 'opinion': '其他意见'}[command.action]
+        proposal, capability = state.get('pending_proposal'), state.get('pending_capability')
+        if command.alternative is not None:
+            choices = state.get('pending_alternatives') or []
+            labels = question.get('alternatives') or []
+            if len(choices) != len(labels) or command.alternative >= len(choices):
+                raise HTTPException(409, '备选方案已变化，请重新核对')
+            option = choices[command.alternative]
+            proposal, capability = option['proposal'], option['capability']
+            question = {**question, 'suggestion': labels[command.alternative]}
+            label = '同意备选方案'
         text = f"「{question['question']}」：{label}。"
+        if command.action != 'opinion':
+            text += question['suggestion']
         if command.opinion:
             text = f"{text} {command.opinion}"
         message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=command.question_id,
                                             question_resolved=True)
         resume = {'answer': answer, 'question': question, 'scope': state['pending_scope'],
-                  'phase': state.get('pending_phase', 'review'), 'cursor': cursor, 'proposal': state.get('pending_proposal'),
-                  'capability': state.get('pending_capability')}
+                  'phase': state.get('pending_phase', 'review'), 'cursor': cursor, 'proposal': proposal, 'capability': capability}
         self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'),
-                               pending=None, pending_proposal=None, pending_capability=None, resume=resume, answers={**answers, command.question_id: resume})
+                               pending=None, pending_proposal=None, pending_capability=None, pending_alternatives=None, resume=resume, answers={**answers, command.question_id: resume})
         paused = next((event['payload'] for event in reversed(state.get('events', [])) if event['type'] == 'tool.paused'), None)
         if paused:
             self._storyboard_event(row, 'tool.completed', {**paused, 'state': 'completed'})
@@ -474,7 +486,7 @@ class TaskService:
             failed_suggestion=failed_suggestion or state.get('failed_suggestion'))
         if pending:
             self._storyboard_event(task, 'storyboard.question', pending['question'], pending=pending['question'],
-                                   pending_proposal=pending['proposal'], pending_capability=pending.get('capability'),
+                                   pending_proposal=pending['proposal'], pending_capability=pending.get('capability'), pending_alternatives=None,
                                    pending_phase=pending.get('phase') or state.get('pending_phase', 'review'))
         await self.db.flush()
         return cursor
