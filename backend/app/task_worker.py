@@ -659,6 +659,11 @@ class TaskWorker:
                 from app.services.directing.scene_objects import match_reextraction, storyboard_extraction
                 result = storyboard_extraction(generated, task.input_snapshot["agent_input"])
                 match_reextraction(result, task.input_snapshot.get("prior_members", []))
+
+                async def deliver(db, current):
+                    from app.services.chapters.storyboard_objects import supplement_manual_sources
+                    await supplement_manual_sources(db, current, result)
+
             elif task.kind == "directing_object_extract":
                 from app.services.directing.scene_objects import SceneObjectService
 

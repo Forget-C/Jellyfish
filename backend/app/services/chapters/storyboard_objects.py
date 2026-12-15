@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased, load_only
 from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.scene_objects import OrganizationInput, SceneObjectCandidate, SceneObjectExtractionInput
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
+from app.models.directing import StoryboardDraft
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
@@ -106,15 +107,27 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                if edit.changed()} if batch else {}
     prior = {}
     context = draft.contexts.get(scene_id)
-    members = {item.id: item for item in context.objects if not item.manual_scene_id} if context else {}
+    members = {item.id: item for item in context.objects} if context else {}
+    assignments = {}
     if fallback:
         source = previous if fallback == previous.id else await db.get(Task, fallback)
-        for item in pending_candidates(source, draft.contexts.get(scene_id)):
+        assignments = source.result.get('assignments', {})
+        for item in pending_candidates(source, context):
             prior.setdefault(f'{item.kind}:{item.name}', []).append(item.id)
             members.setdefault(item.id, item)
-    origins = [{'id': item.id, 'kind': item.kind, 'name': item.name, 'span': item.span.model_dump(),
-                'story': getattr(item, 'story_id', None) or item.suggested_story_id or item.id}
-               for item in members.values()]
+    origins = []
+    for item in members.values():
+        assignment = assignments.get(item.id, {})
+        edit = carried.get(item.id, {})
+        if isinstance(item, AdoptedObject):
+            story, appearance = item.story_id or item.id, item.appearance_id
+        else:
+            story = edit.get('story_id') or assignment.get('story') or item.suggested_story_id or item.id
+            appearance = edit.get('appearance_id') or assignment.get('appearance', 'default')
+        profile = draft.appearances.get(story, {}).get(appearance, {})
+        origins.append({'id': item.id, 'kind': item.kind, 'name': item.name, 'story': story,
+                        'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
+                        'span': item.span.model_dump() if item.span else None})
     if payload is None:
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None)
         organization_task = organization.task_id if organization else None
@@ -125,6 +138,31 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                            'prior_candidate_edits': carried, 'prior_object_names': prior, 'prior_members': origins,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
+
+
+async def supplement_manual_sources(db, task, result):
+    """仅在成功事务内补齐无摘录的手动成员，不改写提取期间另行编辑的归属或名称。"""
+    snapshot = task.input_snapshot
+    prior = {item['id']: item for item in snapshot.get('prior_members', []) if not item['span']}
+    matches = {item['id']: item for item in result['objects'] if item['id'] in prior}
+    if not matches:
+        return
+    scene = snapshot['agent_input']['sequence_id']
+    row = await db.get(StoryboardDraft, snapshot['task_public_metadata']['draft_id'], with_for_update=True)
+    if not row or row.stage != 'configure':
+        return
+    context = (row.contexts or {}).get(scene, {})
+    objects = []
+    for obj in context.get('objects', []):
+        match = matches.get(obj['id'])
+        if match and obj.get('manual_scene_id') == scene and not obj.get('span'):
+            old = prior[obj['id']]
+            if (obj['name'] == old['name'] and (obj.get('story_id') or obj['id']) == old['story']
+                    and obj.get('appearance_id', 'default') == old['appearance']):
+                obj = dict(obj, span=match['span'], excerpt=match['excerpt'])
+        objects.append(obj)
+    if objects != context.get('objects', []):
+        row.contexts = {**row.contexts, scene: dict(context, objects=objects)}
 
 
 async def queue_organization(db, project_id, draft, request_id, scenes, payload):

@@ -140,7 +140,7 @@ async def overview(db, project_id, draft):
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
             item = CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
-                candidate=old if old and old.manual_scene_id else SceneObjectCandidate.model_validate(
+                candidate=old if adopted and old.manual_scene_id else SceneObjectCandidate.model_validate(
                     candidate.model_dump(exclude={'story_id', 'image_file_id', 'appearance_id'})),
                 appearance_id=old.appearance_id if old else 'default',
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
