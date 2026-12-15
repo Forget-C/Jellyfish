@@ -125,6 +125,8 @@ def generate_directing_result(kind: str, llm, args: dict):
             "人物、场所和道具的同一身份可在同一摘录同时出现多种形象，例如镜中少年和镜外老人。"
             "同一身份多形象逐项列出并使用相同的场内临时 local_group；同一身份同一形象只列一次。"
             "优先沿用 known_appearances 中该 story_id 下的 appearance_id，保留其名称。"
+            "姿态、局部出镜、普通光照、大屏雪花或黑屏等短暂变化保留在本场描述，复用原形象。"
+            "如需分列状态，标 temporary 并沿用原 local_group 和已有形象 ID。持续换装、明显伤势或屏幕玻璃破裂才区分形象。"
             "仅为可独立复用的年龄 age、服装 costume、完损 condition、形态 form 填写 appearance_kind "
             "及简短 appearance_name，如少年、老年、制服、便装、正常、受损；不使用场次号或描述长句。"
             "动作、表情、角度、别称和普通光照不区分形象。无明确差异留空使用默认形象。"

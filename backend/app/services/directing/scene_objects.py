@@ -118,25 +118,36 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
         group = (row.kind, row.local_group or candidate.id)
         story = row.story_id or groups.setdefault(group, candidate.id)
         known = (args.get('known_appearances') or {}).get(story, {})
-        name = row.appearance_name.strip() if row.appearance_kind and row.appearance_name else ''
+        name = row.appearance_name.strip() if row.appearance_kind not in (None, 'temporary') and row.appearance_name else ''
         appearance = row.appearance_id
         if appearance and appearance != 'default' and appearance not in known:
             raise ValueError('形象必须来自对应故事身份')
         if not appearance and name:
-            appearance = next((key for key, label in known.items() if label == name), None)
+            matches = [key for key, label in known.items() if label == name]
+            if len(matches) > 1:
+                # 同名形象尚无唯一归属，保留独立候选供用户核对。
+                story = candidate.id
+                candidate.suggested_story_id = None
+            elif matches:
+                appearance = matches[0]
             if not appearance:
                 appearance = sha256(f'{story}:{name}'.encode()).hexdigest()[:32]
         appearance = appearance or 'default'
         slot = row.kind, story, appearance
         if slot in occupied:
-            if not row.story_id and occupied[slot] != (row.local_group, row.name if not row.local_group else None):
+            prior, prior_key = occupied[slot]
+            if not row.story_id and prior != (row.local_group, row.name if not row.local_group else None):
                 raise ValueError('同一出处存在不同对象，请分别标明出处')
+            member = members[prior_key]
+            detail = row.description or (row.excerpt if row.appearance_kind == 'temporary' else '')
+            if detail and detail not in member['description']:
+                member['description'] = '；'.join(filter(None, (member['description'], detail)))
             continue
-        occupied[slot] = row.local_group, row.name if not row.local_group else None
         if appearance != 'default':
             candidate.id = sha256(f'{candidate.id}:{appearance}'.encode()).hexdigest()
         if candidate.id in members:
             raise ValueError('同类型同形象对象必须使用可独立定位的原文出处')
+        occupied[slot] = (row.local_group, row.name if not row.local_group else None), candidate.id
         members[candidate.id] = candidate.model_dump(mode='json')
         if row.local_group or appearance != 'default':
             assignments[candidate.id] = {'story': story, 'appearance': appearance, 'name': known.get(appearance, name)}
