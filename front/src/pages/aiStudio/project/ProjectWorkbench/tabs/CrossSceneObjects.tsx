@@ -1,3 +1,4 @@
+import { useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
 import { DuplicateReview } from './DuplicateReview'
 import { OrganizationSummary } from './OrganizationReport'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
@@ -71,6 +72,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const [organize, setOrganize] = useState<{ request: string; baseline: string }>()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const [organizationScope, setScope] = useState<'all' | 'filtered' | 'custom'>('all')
   const [chosen, choose] = useState<string[]>([])
   const compactOrganization = !Grid.useBreakpoint().xl
@@ -1274,7 +1276,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         finally { setReviewPair(undefined); setSaving(false) }
       }} />}
     {organize && <Modal open title={uiText("重新整理")} okText={uiText("开始整理")} confirmLoading={saving}
-      okButtonProps={{ disabled: disabled || organizing || !participants.length || organize.baseline !== baseline }}
+      okButtonProps={{ disabled: toolsBlocked || disabled || organizing || !participants.length || organize.baseline !== baseline }}
       onCancel={() => setOrganize(undefined)} onOk={startOrganization}>
       {!!changedBasis.length && <div style={{ maxHeight: '20dvh', overflowY: 'auto' }}>
         <strong>{uiText("解释已更新，以下对象的归属与相关分镜需核对。可保留现状、手动调整或重新整理。")}</strong>
@@ -1302,11 +1304,11 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </Modal>}
     {actions && createPortal(<>
       {!!items.length && !confirming && !adoptedChanges && (compactOrganization ? <StoryboardMenu menu={{ items: [
-        { key: 'run', label: organizeLabel, disabled: disabled || organizing || !targets.length,
+        { key: 'run', label: organizeLabel, disabled: toolsBlocked || disabled || organizing || !targets.length,
           onClick: openOrganization },
         { key: 'report', label: uiText("最近整理报告"), disabled: detailDirty || !review?.report, onClick: () => showReport(true) },
       ] }}><Button ref={reportTrigger} aria-label={uiText("整理操作")} icon={<MoreOutlined />} /></StoryboardMenu> : <>
-        <Button disabled={disabled || organizing || !targets.length} onClick={openOrganization}>{organizeLabel}</Button>
+        <Button disabled={toolsBlocked || disabled || organizing || !targets.length} onClick={openOrganization}>{organizeLabel}</Button>
         {review?.report && <Button ref={reportTrigger} disabled={detailDirty} onClick={() => showReport(true)}>{uiText("最近整理报告")}</Button>}
       </>)}
       {lostMember && <Space size="small">

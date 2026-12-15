@@ -30,6 +30,7 @@ from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
+from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.llm.task_execution import freeze_model_execution
@@ -754,6 +755,10 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if not body.scene_id:
                 waiting.update(scene.id for scene in ready if scene.predecessor_id in selected_ids)
             ready = [scene for scene in ready if scene.predecessor_id not in selected_ids]
+        # 仅授权等待前场时不会立即入队，也需在保存授权前核对工具能力。
+        if not ready and waiting != set(row.waiting_by_scene):
+            model = await get_model_by_category(db, ModelCategoryKey.text)
+            await require_storyboard_tools(db, model.id)
         if waiting != set(row.waiting_by_scene) and body.request_id:
             row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
         target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None

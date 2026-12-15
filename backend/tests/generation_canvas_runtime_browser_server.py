@@ -339,6 +339,11 @@ class ControlledModel:
             }, ensure_ascii=False))
         if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
             deadline = monotonic() + 75
+            if failure := control.get('division_failure'):
+                import httpx
+                if failure == 'timeout':
+                    raise httpx.ReadTimeout('controlled timeout')
+                httpx.Response(429, request=httpx.Request('POST', 'https://fixture.test/v1/chat/completions')).raise_for_status()
             while control.get('hold_division') and monotonic() < deadline:
                 sleep(.03)
             *scenes, note = args['script_text'].splitlines()
@@ -883,6 +888,16 @@ async def import_failed_storyboard_fixture(task_id: str):
     return {'task_id': task_id}
 
 
+@app.post('/test/tools/chat/completions')
+async def incomplete_tool_provider(body: dict = Body(...)):
+    """受控接入能发起工具调用，但不会使用工具回传的令牌。"""
+    control['tool_probes'] = control.get('tool_probes', 0) + 1
+    if body['messages'][-1]['role'] == 'tool':
+        return {'choices': [{'message': {'role': 'assistant', 'content': 'unused'}}]}
+    call = {'id': 'probe', 'type': 'function', 'function': {'name': 'verify_capability', 'arguments': '{}'}}
+    return {'choices': [{'message': {'role': 'assistant', 'tool_calls': [call]}}]}
+
+
 @app.get('/test/runtime-controls')
 async def read_control():
     return control
@@ -905,7 +920,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_shots', 'group_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

@@ -133,6 +133,12 @@ try {
   const revised = (await read()).runs[0]
   assert.notEqual(revised.task_id, original.task_id)
   assert.deepEqual(revised.shot_participation[0], run.shot_participation[0])
+  await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  await page.reload()
+  await page.getByText(/工具结果回传/).waitFor()
+  await button('重做本场').waitFor()
+  assert.ok(await button('重做本场').isDisabled())
+  assert.equal((await send(llm)).default_video_model_id, 'story-video-model')
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + after.canvas_id)
   const { document } = await send(studio + '/generation-canvases/' + after.canvas_id + query)

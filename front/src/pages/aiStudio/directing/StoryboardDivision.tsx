@@ -1,3 +1,4 @@
+import { useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { useSceneContinuity } from './useSceneContinuity'
 import { candidateChanged, useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
@@ -53,6 +54,7 @@ type DivisionProps = {
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
 export function DivisionEditor({ actions, initial, initialFocus, projectId, chapterId, onConfigure, onUpdate, onSaved, onEditing, autosave, readOnly, blocked }: DivisionProps) {
   const uiText = useUiText()
+  const toolsBlocked = useStoryboardToolsBlocked()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
   useEffect(() => {
@@ -359,7 +361,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       label: candidate ? uiText("放弃候选") : uiText("放弃修改"), disabled: locked || !!edit || !!span, onClick: discard,
     }
     return { label: confirmed ? uiText("重新划分") : uiText("智能划分"),
-      disabled: !valid || locked || !!span || !!edit, onClick: () => void analyze() }
+      disabled: toolsBlocked || !valid || locked || !!span || !!edit, onClick: () => void analyze() }
   }
   const convert = async (id: string) => {
     const scene = scenes.find(item => item.id === id)
@@ -434,7 +436,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(<>
       {!running && <StoryboardSecondary actions={[secondary()]} />}
-      <Button id="confirm-storyboard-division" type="primary" disabled={locked || running || !valid || !!span || !!edit || (!automatic && !saveNotes && !!invalid)}
+      <Button id="confirm-storyboard-division" type="primary" disabled={(automatic && toolsBlocked) || locked || running || !valid || !!span || !!edit || (!automatic && !saveNotes && !!invalid)}
         onClick={() => automatic ? void analyze() : saveNotes ? void save('division') : confirmed ? onConfigure() : submit('configure')}>
         {primary()}
       </Button>

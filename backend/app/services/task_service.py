@@ -22,6 +22,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
 from app.schemas.interaction import ChatToolCall
+from app.services.llm.model_capabilities import require_storyboard_tools
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
@@ -67,6 +68,9 @@ class TaskService:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
+        if target_type in {'storyboard_division', 'storyboard_notes', 'storyboard_clues', 'storyboard_objects',
+                            'storyboard_organization', 'storyboard_draft'}:
+            await require_storyboard_tools(self.db, snapshot['model_execution_basis']['model_id'])
         mode = TaskExecutionMode(execution_mode)
         if mode is TaskExecutionMode.remote and kind not in MEDIA_KINDS:
             raise ValueError("only media tasks support remote execution")

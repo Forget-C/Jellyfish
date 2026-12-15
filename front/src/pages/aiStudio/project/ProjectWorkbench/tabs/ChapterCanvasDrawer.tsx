@@ -4,6 +4,7 @@ import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { rememberCanvas } from '../recentCanvas'
 import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
+import { StoryboardToolAdmission } from '../../../directing/StoryboardToolAdmission'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
@@ -314,7 +315,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
         ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
           ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
         action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
-      {draft && view && <>
+      {draft && view && <StoryboardToolAdmission>
         {confirmed && pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
           {uiText("查看待答复问题")}
         </Button>}
@@ -357,7 +358,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 }
               }} />}
         </fieldset>
-      </>}
+      </StoryboardToolAdmission>}
     </ResourceEditorFrame>
   }
   return <ResourceEditorFrame id="chapter-canvases" open drawer drawerWidth={720}
