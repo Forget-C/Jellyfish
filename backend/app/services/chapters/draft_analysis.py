@@ -46,7 +46,7 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
                                    '归属不明时优先留在场次并标 needs_review。制作说明、背景设定、拍摄要求、连续性说明、'
                                    '跨集说明、待定事项、其他说明分别归入 source_notes 的 production、background、shooting、'
                                    'continuity、cross_episode、pending、other。章末场记回顾不单独成场。穿插在同场动作间的说明同时保留在连续场次摘录中，不能拆场或改变承接。'
-                                   '两类摘录分别按原文顺序逐字返回，共同完整覆盖全章。'
+                                   '两类摘录分别按原文顺序逐字返回，共同完整覆盖全章。全章仅有说明时 scenes 返回空数组，不虚构场次。'
                                    '在 shooting_notes 中提炼拍摄相关说明，制作版本等无关信息只保留原文。'
                                    'source_numbers 是对应 source_notes 的序号列表，scene_numbers 是适用场次序号列表或 chapter，'
                                    '均从 1 开始。无冲突的明示要求或事实为 explicit，text 须逐字摘自对应说明。'

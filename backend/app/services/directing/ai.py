@@ -268,6 +268,8 @@ def generate_directing_result(kind: str, llm, args: dict):
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
             raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
+        if not result.scenes and ('division_baseline' not in args or not result.source_notes):
+            raise ValueError('请返回有效的场次或说明')
         for entries in (result.scenes, result.source_notes):
             cursor = 0
             for entry in entries:

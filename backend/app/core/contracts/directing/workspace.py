@@ -154,7 +154,7 @@ class NoteExtractionResult(Contract):
 class DivisionResult(Contract):
     """AI 划场只是建议，用户确认前不建立正式场次。"""
 
-    scenes: list[DivisionSuggestion] = Field(min_length=1)
+    scenes: list[DivisionSuggestion]
     source_notes: list[DivisionNoteSuggestion] = Field(default_factory=list)
     shooting_notes: list[DivisionExplanation] = Field(default_factory=list, max_length=100)
 
