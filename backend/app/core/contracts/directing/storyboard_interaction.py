@@ -24,6 +24,8 @@ class StoryboardQuestion(BaseModel):
     impact: str
     suggestion: str
     shot_ids: list[str]
+    evidence: str = Field(default='', exclude_if=lambda value: not value)
+    alternatives: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class StoryboardAnswer(BaseModel):
@@ -36,10 +38,13 @@ class StoryboardAnswer(BaseModel):
     action: Literal['agree', 'reject', 'opinion']
     opinion: str | None = Field(default=None, min_length=1, max_length=16000)
     feedback_id: Identity | None = None
+    alternative: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
     def check_opinion(self):
         """Require authored text only for the opinion action."""
         if (self.action == 'opinion') != (self.opinion is not None):
             raise ValueError('opinion is required only for the opinion action')
+        if self.alternative is not None and self.action != 'agree':
+            raise ValueError('only agreement can select an alternative')
         return self
