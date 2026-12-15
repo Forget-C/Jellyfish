@@ -13,6 +13,7 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate, Sce
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
+from app.services.chapters.storyboard_appearances import choose_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
 from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
@@ -25,6 +26,7 @@ class AdoptedObject(SceneObjectCandidate):
     manual_scene_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     image_file_id: str | None = None
     story_id: str | None = None
+    appearance_id: str = 'default'
 
     @model_validator(mode='after')
     def validate_source(self):
@@ -341,11 +343,10 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 raise HTTPException(409, '请重新核对已采用对象')
             return
     # 已核对的候选可先于其他成员采用，暂存关系仅对原提取批次生效。
-    available = {(obj.story_id or obj.id, obj.kind) for key, other in draft.contexts.items()
-                 if key != edit.scene_id for obj in other.objects}
+    available = {(obj.story_id or obj.id, obj.kind) for other in draft.contexts.values()
+                 for obj in other.objects if obj.id != edit.object_id}
     batch = draft.candidate_edits.get(edit.scene_id)
     staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
-    used = set()
     for identity, asset_id in edit.choices.items():
         if edit.object_action == 'adopt' and identity in objects and (
                 edit.scope != 'object' or edit.object_id != identity or edit.object_description is None):
@@ -367,10 +368,13 @@ async def adopt_objects(db, project_id, draft, edit, context):
             item.story_id = uuid4().hex
         elif story_id and story_id != identity:
             confirmed = edit.object_action == 'adopt' and identity in staged and staged[identity].story_id == story_id
-            if (not confirmed and (story_id, item.kind) not in available) or story_id in used:
+            if not confirmed and (story_id, item.kind) not in available:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
-            used.add(story_id)
             item.story_id = story_id
+        old = objects.get(identity)
+        staged_item = staged.get(identity)
+        current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or 'default'
+        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')
         if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':
@@ -396,8 +400,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
     context.objects = list(objects.values())
     if context.objects:
         context.skipped_objects = False
-    if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
-        raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+    validate_appearances(context.objects)
 
 
 async def expired_references(db, project_id, draft):

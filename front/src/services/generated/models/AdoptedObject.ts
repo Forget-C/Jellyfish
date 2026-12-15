@@ -19,4 +19,5 @@ export type AdoptedObject = {
     manual_scene_id?: (string | null);
     image_file_id?: (string | null);
     story_id?: (string | null);
+    appearance_id?: string;
 };

@@ -8,7 +8,7 @@ type Text = { name: string; description: string }
 type Pending = { row: CrossSceneItem; text: Text; choice?: CandidateEdit; failed?: boolean }
 
 export type CandidateTextEditor = {
-  initial?: Text
+  initial?: Text & Pick<CandidateEdit, 'appearance_id' | 'appearance_name'>
   change: (text: Text, choice?: CandidateEdit) => void
   flush?: () => void
   busy: boolean
@@ -61,7 +61,7 @@ export function useCandidateText(save: ReturnType<typeof useCandidateEdits>['sav
     return true
   }
   const editor = (row: CrossSceneItem): CandidateTextEditor => ({
-    initial: pending[key(row)]?.text,
+    initial: pending[key(row)] && { ...pending[key(row)].choice, ...pending[key(row)].text },
     busy,
     flush,
     change: (text, choice) => {

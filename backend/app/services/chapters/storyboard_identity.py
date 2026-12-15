@@ -14,6 +14,7 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
+from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance, validate_appearances
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
@@ -21,7 +22,7 @@ from app.services.chapters.storyboard_objects import (
 from app.services.directing.workspace import WorkspaceService
 
 
-class CrossSceneDecision(Contract):
+class CrossSceneDecision(AppearanceChoice):
     """正式采用时再次核对用户所见的候选与参考图。"""
     task_id: Identity | None
     review_update: bool = False
@@ -66,6 +67,7 @@ class CrossSceneItem(Contract):
     scene_id: str
     task_id: str | None
     candidate: SceneObjectCandidate | AdoptedObject
+    appearance_id: str = 'default'
     adopted: bool
     selected: bool | None = None
     read_only: bool = False
@@ -124,7 +126,8 @@ async def overview(db, project_id, draft):
             item = CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
                 candidate=old if old and old.manual_scene_id else SceneObjectCandidate.model_validate(
-                    candidate.model_dump(exclude={'story_id', 'image_file_id'})),
+                    candidate.model_dump(exclude={'story_id', 'image_file_id', 'appearance_id'})),
+                appearance_id=old.appearance_id if old else 'default',
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
             if old and not adopted:
@@ -164,6 +167,8 @@ async def overview(db, project_id, draft):
         if not change:
             continue
         item.selected = change.selected
+        if change.appearance_id and item.candidate.id not in updates:
+            item.appearance_id = change.appearance_id
         if change.story_id and item.candidate.id not in updates:
             # 暂存时已按草稿和类型校验，恢复时只依赖本成员的有效批次。
             item.story_id = change.story_id
@@ -288,7 +293,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
                                      image_file_id=change.image_file_id if change.asset_id else None)
             item.story_id = story
         if story:
-            slot = (item.scene_id, story)
+            slot = (item.scene_id, story, item.appearance_id)
             if slot in used or kinds.setdefault(story, kind) != kind:
                 raise HTTPException(409, '同一场次不能重复采用同一故事身份')
             used.add(slot)
@@ -368,12 +373,12 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                     value.name = choice.name.strip()
                 if choice.description is not None:
                     value.description = choice.description.strip()
+            value.appearance_id = choose_appearance(draft, choice.story_id, choice, entry.appearance_id)
             names.setdefault(choice.story_id, source.name)
             objects[obj.id] = value
         context.objects = list(objects.values())
         context.skipped_objects = False
-        if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
-            raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+        validate_appearances(context.objects)
         if completed:
             record_adoption(context, target[0].task_id, [item.candidate for item in entries if not item.adopted], completed)
         if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
@@ -381,6 +386,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         contexts[scene.id] = context.model_dump(mode='json')
     invalidate_runs(row, draft.scenes, affected, body.expected_impact)
     row.story_names = names
+    row.appearances = draft.appearances
     row.contexts = contexts
     row.revision += 1
     row.record_action()

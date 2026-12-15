@@ -272,8 +272,10 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const allSafe = ready.length === additions.length && ready.every(item => chosen.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(inUse).length
+  const appearance = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ? id(row)
+    : formal[id(row)]?.appearance_id || row.appearance_id || 'default'
   const duplicate = items.find(item => (inUse(item) || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
-    other.candidate.kind === item.candidate.kind && (inUse(other) || additions.includes(other)) && story(other) === story(item)))
+    other.candidate.kind === item.candidate.kind && (inUse(other) || additions.includes(other)) && story(other) === story(item) && appearance(other) === appearance(item)))
   const unavailableReason = (row: CrossSceneItem) => {
     if (row.read_only) return uiText("重提中 · 只读")
     if (story(row) !== identity) return uiText("待核对")
@@ -577,7 +579,8 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     const decisions: CrossSceneAdoption['decisions'] = Object.fromEntries(rows.map(item => {
       const reference = asset(item)
       const fields = formal[id(item)]
-      return [id(item), { name: fields?.name, description: fields?.description, review_update: !!previous(item) && !!fields,
+      return [id(item), { appearance_id: fields?.appearance_id, appearance_name: fields?.appearance_name,
+        name: fields?.name, description: fields?.description, review_update: !!previous(item) && !!fields,
         reference_changed: id(item) in assets,
         task_id: item.task_id, story_id: story(item),
         asset_id: reference, image_file_id: expectedImage(item) }]
@@ -1190,18 +1193,22 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         references: current?.confirmed ? groupReferences.map(resource => ({ resource,
           scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],
         attach: reference => attach([detail], reference) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
-      image_file_id: expectedImage(detail), story_id: detail.story_id }, saved: detail.adopted,
+      image_file_id: expectedImage(detail), story_id: story(detail), appearance_id: detail.appearance_id }, saved: detail.adopted,
         review: detail.adopted ? undefined : detail, trigger: null }}
       projectId={projectId} chapterId={chapterId} draft={draft} scene={draft.scenes.find(row => row.id === detail.scene_id)!}
+      onStaged={onUpdate}
       updateEditor={previous(detail) ? {
         value: formal[id(detail)], change: value => setFormal(current => ({ ...current, [id(detail)]: value })),
       } : undefined}
       candidateText={detail.adopted ? {
         initial: formal[id(detail)], busy: false,
-        change: value => setFormal(current => {
+        change: (value, choice) => setFormal(current => {
           const next = { ...current }
-          if (value.name.trim() === detail.candidate.name && value.description.trim() === detail.candidate.description) delete next[id(detail)]
-          else next[id(detail)] = value
+          const fields = { ...current[id(detail)], ...value, appearance_id: choice ? choice.appearance_id ?? undefined : current[id(detail)]?.appearance_id,
+            appearance_name: choice ? choice.appearance_name ?? undefined : current[id(detail)]?.appearance_name }
+          if (value.name.trim() === detail.candidate.name && value.description.trim() === detail.candidate.description &&
+            !fields.appearance_name && (!fields.appearance_id || fields.appearance_id === detail.appearance_id)) delete next[id(detail)]
+          else next[id(detail)] = fields
           return next
         }),
       } : previous(detail) ? undefined : text.editor(detail)}

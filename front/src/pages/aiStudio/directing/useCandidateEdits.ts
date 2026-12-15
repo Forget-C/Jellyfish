@@ -5,7 +5,7 @@ import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { xStoryboardWindow } from './storyboardWindow'
 
 export const candidateChanged = (item?: CandidateEdit) =>
-  !!item && (typeof item.name === 'string' || typeof item.description === 'string' || !!item.story_id || !!item.reference_changed)
+  !!item && (typeof item.name === 'string' || typeof item.description === 'string' || !!item.story_id || !!item.appearance_id || !!item.reference_changed)
 
 export const hasCandidateChanges = (draft: DraftRead) => Object.values(draft.candidate_edits ?? {}).some(batch =>
   Object.values(batch.items).some(candidateChanged))

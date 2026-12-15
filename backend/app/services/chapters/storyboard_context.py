@@ -10,6 +10,7 @@ from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
 from app.core.contracts.directing.workspace import SourceSpan
+from app.services.chapters.storyboard_appearances import AppearanceChoice
 from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, object_options, record_adoption, validate_assets
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -32,7 +33,7 @@ class DraftAnalysis(Contract):
     error: str | None = None
 
 
-class SceneContextEdit(Contract):
+class SceneContextEdit(AppearanceChoice):
     """references 只处理对象参考，note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。"""
 
     revision: int
@@ -144,6 +145,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     if edit.object_action in ('add', 'adopt', 'refresh'):
         names = {obj.story_id or obj.id: obj.name for obj in context.objects}
         row.story_names = names | draft.story_names
+        row.appearances = draft.appearances
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
     row.revision += 1
     await db.flush()

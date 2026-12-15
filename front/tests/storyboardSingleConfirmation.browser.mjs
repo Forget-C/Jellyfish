@@ -47,7 +47,7 @@ try {
   const li = items.find(row => row.candidate.name === '老李')
   await send(path + '/candidate-edits' + query, { revision: state.revision,
     changes: {
-      a: { task_id: zhang.task_id, items: { [zhang.candidate.id]: { story_id: zhang.candidate.id, description: '' } } },
+      a: { task_id: zhang.task_id, items: { [zhang.candidate.id]: { story_id: zhang.candidate.id, description: '', appearance_name: '少年' } } },
       b: { task_id: wang.task_id, items: {
         [li.candidate.id]: { story_id: zhang.candidate.id },
         [wang.candidate.id]: {
@@ -79,6 +79,8 @@ try {
   assert.equal(current.contexts.b.objects[0].image_file_id, 'object-browser-image')
   assert.deepEqual(current.expired_reference_ids, ['b'])
   assert.equal(current.contexts.a.objects[0].description, '')
+  const zhangAppearance = current.contexts.a.objects[0].appearance_id
+  assert.equal(current.appearances[zhang.candidate.id][zhangAppearance].name, '少年')
   assert.deepEqual((await send(cross)).items.filter(row => !row.adopted), [before])
 } finally {
   await cleanup()
