@@ -80,7 +80,7 @@ try {
   await button(page, '查看场次 · 乙组').click()
   await refs.getByRole('tab', { name: '待确认 1', selected: true }).waitFor()
   assert.deepEqual(await refs.getByRole('tab').allTextContents(), ['待确认 1', '已确认 1'])
-  assert.equal(await refs.getByText('本次生成仅使用已采用对象').count(), 0)
+  assert.equal(await refs.getByText('本次生成仅使用已确认对象').count(), 0)
   const select = await refs.getByRole('checkbox', { name: /^全选(匹配项)?$/ }).boundingBox()
   const submit = await button(page, '确认采用').boundingBox()
   assert.ok(Math.abs(select.y + select.height / 2 - submit.y - submit.height / 2) <= 2 && select.x < submit.x)
