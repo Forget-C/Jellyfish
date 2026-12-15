@@ -291,14 +291,10 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             batch={batch} setBatch={setBatch} disabled={saving || readOnly || (!editingSaved && dirty)}
             confirm={rows => save(undefined, false, rows)}
-            onChoices={value => {
-              if (!editingSaved) void stage(candidateChoices(review, storyIds, value, references.assets ?? []))
-              setChoices(value)
-              setAction(editingSaved ? 'refresh' : 'adopt')
-            }}
-            onStoryIds={value => {
-              if (!editingSaved) void stage(candidateChoices(review, value, choices, references.assets ?? []))
-              setStoryIds(value)
+            onChange={(nextChoices, nextStories) => {
+              if (!editingSaved) void stage(candidateChoices(review, nextStories, nextChoices, references.assets ?? []))
+              setChoices(nextChoices)
+              setStoryIds(nextStories)
               setAction(editingSaved ? 'refresh' : 'adopt')
             }}
             reloadAssets={reloadAssets} />
