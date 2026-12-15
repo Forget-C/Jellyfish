@@ -465,6 +465,8 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' in args:
             control.setdefault('group_designs', []).append(args)
+            if control.get('group_members'):
+                control['group_instruction'] = messages[0].content.split('JSON Schema')[0]
             if shots := control.get('group_shots', {}).get(args['script_text']):
                 return SimpleNamespace(content=json.dumps({'shots': shots}, ensure_ascii=False))
             shot = {'id': 'group', 'excerpt': args['script_text'], 'object_ids': [obj['id'] for obj in args['objects'][:1]]}
