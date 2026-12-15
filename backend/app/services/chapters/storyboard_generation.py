@@ -524,6 +524,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
                       for plan in candidate.get('review_production', [])} if candidate else {}
         runs.append(SceneRun(
             **_task_evidence(task_id, task.input_snapshot), status=task.status, error=task.error_message,
+            stage=task.stage if task.status == 'running' else None,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
             backfill=(candidate or {}).get('backfill_decisions', []),

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Button, Select, Space, Tag } from 'antd'
 import { WorkbenchChatToolCalls } from '../../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../../../components/workbench/WorkbenchConversation'
@@ -8,6 +9,17 @@ import { appliedNotes, notesChanged } from '../../../directing/StoryboardNotes'
 import { objectKinds } from '../../../directing/StoryboardObjectCards'
 import { ReferencePreview } from './StoryboardReferences'
 import { StoryboardFailureSections } from '../../../directing/StoryboardFailureSections'
+
+const runningStages: Record<string, string> = {
+  extracting_storyboard: "设计分镜",
+  assembling_storyboard: "规划制作片段",
+  repairing_structure: "修正镜头结构",
+  replanning_storyboard: "调整拍摄方案",
+  repairing_storyboard: "局部修复",
+  writing_video_prompts: "撰写片段提示词",
+  reviewing_storyboard: "最终检查",
+  rechecking_storyboard: "复查修复结果",
+}
 
 export function useSceneProgress(draft: DraftRead, selected: DraftScene[], sceneId: string | undefined, choose: (id: string) => void) {
   const uiText = useUiText()
@@ -27,7 +39,7 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
       : run?.question ? uiText("待答复") : run?.review_status === 'blocked' ? uiText("待修正") : review ? uiText("待核对")
         : failed ? (run.status === 'failed' ? uiText("生成失败") : uiText("已取消"))
           : done ? uiText("已完成") : run?.status === 'queued' ? uiText("排队中")
-            : run ? uiText("生成中") : draft.blocked_scenes?.[scene.id] ? uiText("配置受阻")
+            : run ? uiText(runningStages[run.stage ?? ''] ?? "生成中") : draft.blocked_scenes?.[scene.id] ? uiText("配置受阻")
             : draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status !== 'passed'
               ? uiText("已授权等待") : waiting ? uiText("待承接") : uiText("待生成")
     const todo = !!(missing || expired || run?.question || review || failed ||
@@ -171,6 +183,31 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
         {changedModel && <p>{current?.model_name || uiText("仅生成分镜设计")}</p>}
       </section>
     </details>}
+  </details>
+}
+
+export function SceneRecord({ run, status, deliverable }: { run: SceneRun; status: string; deliverable: boolean }) {
+  const uiText = useUiText()
+  const [expanded, setExpanded] = useState(false)
+  const shots = run.shots ?? []
+  const segments = run.shot_timings?.reduce((sum, item) => sum + item.segment_seconds.length, 0)
+  const changes = new Set(run.history.messages.flatMap(message => message.result_details ?? []))
+  const next = run.question?.question ?? (run.review_status === 'blocked' ? uiText("请先修正结构错误或重做本场")
+    : run.review_status === 'pending' ? uiText("确认本场警告")
+    : run.status === 'failed' || run.status === 'cancelled' ? uiText("可以修改配置，或只重试本场。")
+    : deliverable ? uiText("核对镜头后可创建画布") : '')
+  return <details onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{uiText("处理记录")}</summary>
+    {expanded && <section className="storyboard-task-evidence" aria-label={uiText("本场处理记录")}>
+      <strong>{status}</strong>
+      {shots.length > 0 && <p>{uiText("已生成 {{count}} 镜", { count: shots.length })}
+        {!!segments && ' · ' + uiText("{{count}} 个制作片段", { count: segments })}</p>}
+      {Array.from(changes, change => <p key={change}>{change}</p>)}
+      {run.backfill?.map(item => <p key={item.missed_id}>{item.name} · {uiText(item.choice === 'repair' ? "已更新镜头引用"
+        : item.choice === 'reject' ? "不作为独立对象处理" : item.choice === 'confirm' ? "已确认对象，草案尚未更新" : "补漏待核对")}</p>)}
+      <CanvasTextPreview lines={2} label={uiText("原文依据")} text={run.question?.evidence || run.source_text} />
+      {next && <><h4>{uiText("下一步")}</h4><p>{next}</p></>}
+    </section>}
   </details>
 }
 

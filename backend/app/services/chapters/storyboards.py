@@ -184,6 +184,7 @@ class SceneRun(SceneTaskEvidence):
     review_status: Literal["passed", "pending", "blocked"] | None = None
     candidate_revision: str | None = None
     history: StoryboardHistory
+    stage: str | None = None
     status: str
     cancel_requested: bool = False
     error: str | None = None

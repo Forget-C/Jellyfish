@@ -31,6 +31,7 @@ export type SceneRun = {
     review_status?: ('passed' | 'pending' | 'blocked' | null);
     candidate_revision?: (string | null);
     history: StoryboardHistory;
+    stage?: (string | null);
     status: string;
     cancel_requested?: boolean;
     error?: (string | null);
