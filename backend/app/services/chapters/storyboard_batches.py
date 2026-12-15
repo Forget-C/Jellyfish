@@ -1,13 +1,13 @@
 """按模型输入容量保留完整出处，跨批关系通过共同成员核对。"""
+import re
 from collections import defaultdict
 from hashlib import sha256
 from itertools import combinations
 from json import dumps
-import re
 
-from httpx import HTTPError
+from httpx import HTTPError, RequestError
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
-from openai import APIError
+from openai import APIConnectionError, APIError
 
 from app.core.contracts.directing.scene_objects import OrganizationResult, StoryGroup
 
@@ -82,6 +82,10 @@ def combine(groups):
                     continue
                 if not keys.intersection(other.members):
                     continue
+                if any(link.basis in ('related', 'detail') for link in group.links + other.links):
+                    continue
+                if group.formal_name and other.formal_name and group.formal_name != other.formal_name:
+                    continue
                 if not (group.links and other.links) and (group.evidence != other.evidence or group.links or other.links):
                     continue
                 joined.remove(other)
@@ -150,6 +154,12 @@ def timeout_result(inputs, budget):
     return groups, result
 
 
+def _unresolved(error):
+    # 超时、连接中断和服务端错误均不能证明调用未生效。
+    status = getattr(getattr(error, 'response', None), 'status_code', 0)
+    return isinstance(error, (RequestError, APIConnectionError, TimeoutError)) or status == 408 or status >= 500
+
+
 def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
@@ -171,10 +181,10 @@ def organize(llm, inputs):
         try:
             prior = saved['batches'].get(str(index))
             response = OrganizationResult.model_validate(prior) if prior else inputs['invoke'](llm, batch)
-        except (HTTPError, APIError, RuntimeError, ValueError, ChapterModelChanged) as error:
+        except (HTTPError, APIError, TimeoutError, RuntimeError, ValueError, ChapterModelChanged) as error:
             failed.append(keys)
             failure = error
-            if isinstance(error, (BudgetExceeded, ChapterModelChanged)):
+            if isinstance(error, (BudgetExceeded, ChapterModelChanged)) or _unresolved(error):
                 failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
                 break
             continue
@@ -187,6 +197,8 @@ def organize(llm, inputs):
     if failure and not finished and not isinstance(failure, BudgetExceeded):
         raise failure
     groups, result = _summary(finished, omitted, failed)
+    if _unresolved(failure):
+        result['pending_request'] = True
     if isinstance(failure, ChapterModelChanged):
         result.update(model_changed=str(failure), completed_batches=len(finished))
     if isinstance(failure, BudgetExceeded):
@@ -241,8 +253,10 @@ def _repair(llm, inputs, groups, result, saved):
         except ChapterModelChanged as error:
             result.update(model_changed=str(error), failed_batches=[sorted(allowed or members)])
             break
-        except (HTTPError, APIError, RuntimeError, ValueError) as error:
+        except (HTTPError, APIError, TimeoutError, RuntimeError, ValueError) as error:
             result['failed_batches'] = [sorted(allowed or members)]
+            if _unresolved(error):
+                result['pending_request'] = True
             if isinstance(error, BudgetExceeded):
                 result.update(stop_reason=str(error), completed_batches=len(inputs['finished']),
                               request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)

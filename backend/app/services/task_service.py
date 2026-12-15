@@ -174,12 +174,15 @@ class TaskService:
             )
         except ValueError as error:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
-        if source.target_type == 'storyboard_organization' and source.error_code == 'chapter_request_unknown':
-            # 只有显式重试才可继续未决请求。累计额度沿用，原任务的阶段回执不再计入新任务。
+        if source.target_type == 'storyboard_organization' and not snapshot['budget_extension']:
+            # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = source.storyboard_interaction or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
-            used = state.get('used_seconds', 0)
-            child.storyboard_interaction = dict(organization=state.get('organization'), budget_usage=usage,
+            # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
+            measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
+            used = max(state.get('used_seconds', 0), measured)
+            saved = state.get('organization') if source.error_code == 'chapter_request_unknown' else None
+            child.storyboard_interaction = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
         return child, False
 

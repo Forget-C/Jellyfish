@@ -112,12 +112,19 @@ try {
   assert.equal(identities(after.slice(0, 5)), 1)
   assert.equal(identities(after), 2)
   assert.equal((await request(retry + query)).story_names[after[0].story_id], '江远')
-  for (const mode of ['unique', 'suggest', 'overlap']) {
+  for (const mode of ['continuous', 'unique', 'suggest', 'overlap']) {
     retry = studio + '/chapters/retry/storyboard-drafts/' + crypto.randomUUID()
     await create()
     await request(controls, { fail_object_text: parts[2] })
     const rows = await extract(initialTargets)
     const story = rows[0].story_id
+    if (mode === 'continuous') {
+      await request(controls, { fail_object_text: '', report_mode: mode })
+      const updated = await extract({ s2: (await request(retry + query)).object_task_ids.s2 })
+      assert.equal(identities(updated.slice(0, 5)), 1)
+      await request(controls, { report_mode: 'unique' })
+      continue
+    }
     const chosen = mode === 'unique' ? [rows[0]] : [rows[0], rows[2]]
     const cross = retry + '/cross-scene-objects' + query
     const saved = await request(cross, { revision: (await request(cross)).revision,
@@ -152,6 +159,13 @@ try {
       source_version: createHash('sha256').update(raw_text).digest('hex') }, 'PUT')
     return retry + '/cross-scene-objects' + query
   }
+  await setupCase('with-detail', 6, {
+    '工程师查看终端。手表亮起。': [actor('工程师', '工程师查看终端。'), { kind: 'prop', name: '手表', excerpt: '手表亮起。', description: '亮起' }],
+    '工程师关闭终端。屏幕熄灭。': [actor('工程师', '工程师关闭终端。'), { kind: 'prop', name: '屏幕', excerpt: '屏幕熄灭。', description: '熄灭' }],
+  }, 'with-detail')
+  const withDetail = await extract({ s0: null, s1: null })
+  assert.equal(identities(withDetail.filter(row => row.candidate.name === '工程师')), 1)
+  assert.equal(identities(withDetail), 3)
   const machines = await setupCase('line', 2, sources, 'machine')
   const equipment = await extract({ s0: null, s1: null })
   assert.deepEqual(equipment.map(row => row.candidate.kind), ['prop', 'prop'])

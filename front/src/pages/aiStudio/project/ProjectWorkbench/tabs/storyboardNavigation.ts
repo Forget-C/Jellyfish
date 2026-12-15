@@ -73,6 +73,8 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
   const context = view?.context
   const cross = view?.cross
   const question = params.get('question')
+  const taskId = draft?.runs?.find(run => run.scene_id === scene)?.task_id
+  const reopen = step === 'progress' && !params.has('scene') && !params.has('task') && !question
   const wasDetail = useRef(false)
   const persisted = !!draft?.revision
   useLayoutEffect(() => {
@@ -88,9 +90,7 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     }
     const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
     if (!panel) return
-    const taskId = draft?.runs?.find(run => run.scene_id === scene)?.task_id
     const scrollKey = JSON.stringify([key, step, context, cross, scene, taskId])
-    const reopen = step === 'progress' && !params.has('scene') && !params.has('task') && !question
     const target = question ? document.getElementById('storyboard-question-' + question)
       : scene && (document.getElementById('storyboard-run-' + scene) ?? document.getElementById('storyboard-scene-' + scene))
     if (target && !wasDetail.current && !reopen) {
@@ -104,7 +104,7 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     }
     panel.addEventListener('scroll', remember)
     return () => panel.removeEventListener('scroll', remember)
-  }, [key, step, context, scene, cross, question])
+  }, [key, step, context, scene, cross, question, taskId, reopen])
   useLayoutEffect(() => {
     // 从详情返回时保留原阅读位置；主动换场时才滚动到选中项。
     const returning = wasDetail.current
