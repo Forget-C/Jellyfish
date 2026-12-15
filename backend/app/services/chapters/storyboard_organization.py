@@ -304,6 +304,7 @@ async def deliver(db, task, original, groups, result, context):
         row.revision += 1
 
     entries = []
+    omitted = set(result.get('omitted', []))
     for key, item in original.items():
         if targets and key not in targets:
             continue
@@ -319,6 +320,8 @@ async def deliver(db, task, original, groups, result, context):
             reason = 'changed'
         if key in duplicates:
             reason = 'conflict'
+        if key in omitted:
+            reason = 'capacity'
         entries.append(dict(duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
     stories = defaultdict(set)

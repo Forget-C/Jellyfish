@@ -613,18 +613,14 @@ class TaskWorker:
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == 'directing_object_organize':
-            from app.services.chapters import storyboard_organization as organization
+            from app.services.chapters import storyboard_batches, storyboard_organization as organization
             async with self.sessions() as db:
                 row, original = await organization.members(db, task)
             candidates = organization.proposals(original)
-            groups = []
             context = organization.scene_context(row) if row else []
-            if candidates:
-                payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates,
-                           'scene_context': context}
-                response = await self._run_script(task, llm, payload, stopped, execute=operation.invoke)
-                groups = response.groups
-            result = {'assignments': {}}
+            payload = dict(candidates=candidates, context=context, max_tokens=capability.max_input_tokens,
+                           invoke=operation.invoke, stopped=stopped)
+            groups, result = await self._run_script(task, llm, payload, stopped, execute=storyboard_batches.organize)
 
             async def publish_groups(db, current):
                 await organization.deliver(db, current, original, groups, result, context)

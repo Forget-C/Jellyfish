@@ -1015,7 +1015,8 @@ async def prepare():
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
-                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else None))
+                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
+                     {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
                 or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
             db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
