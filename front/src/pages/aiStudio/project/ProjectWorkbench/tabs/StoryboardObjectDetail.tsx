@@ -352,7 +352,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {review && !auto && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
-        onClick={() => void save()}>{uiText(adding ? "添加并采用" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
+        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
       </>}
     </header>
     <div className="storyboard-member-fields">
@@ -477,7 +477,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     {!groupHeading && <Space>
       <strong>{uiText("所属分组")}</strong>
       <span>{own?.name || draft.story_names?.[identity] || name || uiText("独立为新分组")}</span>
-      <CandidateMove item={member} groups={groups} group={own} icon={SwapOutlined}
+      <CandidateMove item={member} adding={adding} groups={groups} group={own} icon={SwapOutlined}
         name={row => row.candidate.name} scenes={draft.scenes} disabled={busy || !!previous}
         locate={id => {
           const conflict = draft.contexts?.[scene.id]?.objects?.find(other => other.id === id)

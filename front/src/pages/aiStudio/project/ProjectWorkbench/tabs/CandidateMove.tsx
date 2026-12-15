@@ -8,6 +8,7 @@ import { compareName, type objectGroups } from './useCrossSceneNavigation'
 type Group = ReturnType<typeof objectGroups>[number]
 type Props = {
   item: CrossSceneItem
+  adding?: boolean
   group?: Group
   groups: Group[]
   icon: ElementType
@@ -19,7 +20,7 @@ type Props = {
   separate?: () => void
 }
 
-export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate }: Props) {
+export function CandidateMove({ item, adding, group, groups, icon: Icon, name, scenes, disabled, locate, move, separate }: Props) {
   const uiText = useUiText()
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -32,7 +33,8 @@ export function CandidateMove({ item, group, groups, icon: Icon, name, scenes, d
       const names = [target.name, ...target.members.map(row => row.candidate.name)].map(compareName)
       if (!names.some(value => value.includes(query))) return []
       const first = target.members[0]
-      const conflict = target.members.find(row => row.scene_id === item.scene_id && row.candidate.id !== item.candidate.id)
+      // 手动添加先选归属，详情再按所选形象检查同场冲突。
+      const conflict = !adding && target.members.find(row => row.scene_id === item.scene_id && row.candidate.id !== item.candidate.id)
       const exact = names.includes(query || compareName(item.candidate.name))
       const suggested = item.candidate.suggested_story_id === (first.story_id || first.candidate.id)
       const rank = conflict ? 3 : !target.confirmed ? 2 : exact || suggested ? 0 : 1

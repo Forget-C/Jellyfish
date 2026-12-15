@@ -57,7 +57,7 @@ try {
     await detail.getByLabel('本场描述').fill('换上雨衣')
     await detail.getByLabel('移动到分组').click()
     await page.getByRole('button', { name: /阿玉.*首见第 1 场/ }).click()
-    const confirm = button('添加并采用')
+    const confirm = button('添加并确认')
     assert.ok(await confirm.isEnabled())
     await confirm.click()
     const selected = page.getByRole('article', { name: '小玉 · 已确认' })
