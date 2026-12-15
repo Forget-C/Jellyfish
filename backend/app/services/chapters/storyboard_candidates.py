@@ -107,11 +107,12 @@ def save(row, draft, review, body: CandidateSave):
                 raise HTTPException(409, '请重新核对本场对象的故事身份')
             if 'story_id' in patch.model_fields_set:
                 reassigned[key] = patch.story_id
-            if patch.appearance_id or patch.appearance_name:
+            source = item.story_id or key
+            if patch.appearance_id or patch.appearance_name or (patch.story_id and patch.story_id != source):
                 if context and any(obj.id == key for obj in context.objects):
                     raise HTTPException(409, '请在正式对象中修改形象')
                 story = patch.story_id or item.story_id or key
-                current['appearance_id'] = choose_appearance(draft, story, patch)
+                current['appearance_id'] = choose_appearance(draft, story, patch, item.appearance_id, source)
                 reassigned[key] = story
             if patch.reference_changed and patch.asset_id and (
                     not patch.image_file_id or images.get((kind, patch.asset_id)) != patch.image_file_id):

@@ -4,18 +4,19 @@ from time import time_ns
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
-from sqlalchemy import select
-from sqlalchemy.orm import load_only
+from pydantic import Field, PrivateAttr, model_validator
+from sqlalchemy import or_, select
+from sqlalchemy.orm import aliased, load_only
 
 from app.core.contracts.directing.common import Contract
-from app.core.contracts.directing.scene_objects import SceneObjectCandidate, SceneObjectExtractionInput
+from app.core.contracts.directing.scene_objects import OrganizationInput, SceneObjectCandidate, SceneObjectExtractionInput
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboard_appearances import choose_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
-from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
+from app.services.one_shot_agents import OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
+from app.services.task_service import WAITING_EXTRACTIONS
 from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
 
 
@@ -52,6 +53,7 @@ class ObjectOptions(Contract):
     """当前场次最后一次提取进度及可供核对的项目资产。"""
 
     task_id: str | None = None
+    _organized: dict = PrivateAttr(default_factory=dict)
     candidate_task_id: str | None = None
     status: str | None = None
     error: str | None = None
@@ -72,7 +74,7 @@ def scene_key(draft, scene):
     return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
 
 
-async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None):
+async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None, organization_task=None):
     """沿用对象提取 Worker，结果仅作为候选提供。"""
     scene = resolve_scene(draft, scene_id)
     key = scene_key(draft, scene)
@@ -103,7 +105,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     return await submit_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
-        snapshot_metadata={'object_order': str(time_ns()), 'fallback_object_task': fallback,
+        snapshot_metadata={'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
                            'confirmed_object_stories': stories, 'prior_object_names': prior,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
@@ -116,6 +118,13 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     await load_object_statuses(db, project_id, draft)
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json', exclude_defaults=True)
+    organization = None
+    if len(body.targets) > 1:
+        organization = await submit_one_shot_task(
+            db, operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=payload,
+            inputs=OrganizationInput(scenes=list(body.targets)), target_type='storyboard_organization',
+            target_id=draft.id, project_id=project_id, reject_active=False, title='整理全场对象',
+            metadata={'draft_id': draft.id}, snapshot_metadata={'await_extractions': True})
     for scene_id, previous in body.targets.items():
         scene = resolve_scene(draft, scene_id)
         if not scene.selected:
@@ -129,7 +138,8 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
                 continue
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
-        await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload)
+        await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload,
+                              organization_task=organization.task_id if organization else None)
 
 
 def extraction_order():
@@ -140,6 +150,7 @@ def extraction_order():
 async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
     """投影各场提取进度与核对状态，返回未核对批次。仅为已有采用项的场次对比重提内容。"""
     scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
+    draft.organization_tasks = {}
     draft.object_task_ids = {}
     draft.object_task_statuses = {}
     draft.object_review_states = {}
@@ -192,6 +203,15 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
                 carry_identities(draft, key, task, candidates)
     pending = {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
     storyboard_candidates.restore(draft, pending)
+    if pending:
+        retry = aliased(Task)
+        rows = await db.execute(select(Task.id, Task.status, Task.input_snapshot['organization_sources'],
+            Task.result).where(Task.target_type == 'storyboard_organization', Task.target_id == draft.id,
+            Task.project_id == project_id, Task.stage != WAITING_EXTRACTIONS, Task.status != 'succeeded',
+            ~select(retry.id).where(retry.retry_of_task_id == Task.id).exists()))
+        for key, status, retry_sources, completed in rows:
+            if any(pending.get(scene) == task for scene, task in (retry_sources or completed or {}).items()):
+                draft.organization_tasks[key] = 'running' if status in ('queued', 'running') else 'failed'
     return pending
 
 
@@ -266,6 +286,21 @@ def record_adoption(context, task_id, candidates, choices):
         context.reviewed_task = task_id
 
 
+async def organized_items(db, tasks):
+    """只投影当前来源任务，失败和取消沿用各自的上一批归属。"""
+    parents = {task.input_snapshot.get('organization_task') for task in tasks} - {None}
+    if not parents:
+        return {}
+    sources = {task.id for task in tasks}
+    drafts = {task.input_snapshot['task_public_metadata']['draft_id'] for task in tasks
+              if task.input_snapshot.get('organization_task')}
+    results = await db.scalars(select(Task.result).where(
+        Task.target_type == 'storyboard_organization', Task.target_id.in_(drafts), Task.status == 'succeeded',
+        or_(Task.id.in_(parents), Task.input_snapshot['organization_root'].as_string().in_(parents))))
+    return {key: assignment for result in results for key, assignment in result.get('assignments', {}).items()
+            if assignment['task'] in sources}
+
+
 async def object_options(db, project_id, draft, scene_id):
     """刷新时恢复本场提取任务，不覆盖已有选择。"""
     task = await last_extraction(db, project_id, draft, resolve_scene(draft, scene_id))
@@ -277,6 +312,10 @@ async def object_options(db, project_id, draft, scene_id):
         if options.candidate_task_id:
             source = await db.get(Task, options.candidate_task_id)
             options.candidates = pending_candidates(source, context)
+            options._organized = await organized_items(db, [source])
+            for candidate in options.candidates:
+                if candidate.id in options._organized:
+                    candidate.description = options._organized[candidate.id]['description']
             carry_identities(draft, scene_id, source, options.candidates)
             batch = draft.candidate_edits.get(scene_id)
             if batch and batch.task_id == options.candidate_task_id:
@@ -346,7 +385,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 record_adoption(context, options.candidate_task_id, [], {})
             return
         source = await db.get(Task, options.candidate_task_id)
-        assignments = source.result.get('assignments', {})
+        assignments = {**source.result.get('assignments', {}), **options._organized}
         candidates = {item.id: item for item in options.candidates}
         record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
         if edit.object_action == 'keep':
@@ -386,10 +425,11 @@ async def adopt_objects(db, project_id, draft, edit, context):
         old = objects.get(identity)
         staged_item = staged.get(identity)
         assigned = assignment.get('appearance') if story_id == assignment.get('story') else None
-        if assigned and assigned != 'default':
+        if assigned and assigned != 'default' and 'name' in assignment:
             draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
         current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or assigned or 'default'
-        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current)
+        source_story = (old.story_id or old.id) if old else None
+        item.appearance_id = choose_appearance(draft, item.story_id or item.id, edit, current, source_story)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')
         if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':

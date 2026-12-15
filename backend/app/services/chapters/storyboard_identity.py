@@ -19,6 +19,7 @@ from app.services.chapters.storyboard_appearances import (
 )
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
+    organized_items,
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
 )
 from app.services.directing.workspace import WorkspaceService
@@ -44,7 +45,7 @@ class StoryAdjustment(Contract):
     name: Text | None = Field(default=None, max_length=255)
 
 
-class MemberChange(Contract):
+class MemberChange(AppearanceChoice):
     """同一请求中具有相同目标身份的成员归入同组。"""
     task_id: Identity | None
     story_id: Identity = Field(description='本草稿同类型身份，或仅本次请求有效的 new: 临时标识，后者须在 group_names 中命名。')
@@ -101,6 +102,7 @@ async def overview(db, project_id, draft):
     tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(sources.values())))}
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
+    organized = await organized_items(db, tasks.values())
     confirmed = defaultdict(set)
     prior = defaultdict(set)
     updates = set()
@@ -134,6 +136,9 @@ async def overview(db, project_id, draft):
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
             assigned = task.result.get('assignments', {}).get(candidate.id) if task and not old else None
+            if not old and candidate.id in organized:
+                assigned = organized[candidate.id]
+                item.candidate.description = assigned['description']
             if assigned:
                 item.story_id = assigned['story']
                 item.appearance_id = assigned['appearance']
@@ -287,15 +292,20 @@ def _apply_membership(row, draft, items, body, decisions, assets):
                 decisions[key] = decisions[key].model_copy(update={'story_id': fresh.get(target, target)})
             if story:
                 removed.add(story)
+            source = story or key
             story = fresh.get(target, target)
+            if source != story:
+                item.appearance_id = choose_appearance(draft, story, change, item.appearance_id, source)
             if member:
                 if (member.story_id or key) != story:
                     member.story_id = story if story != key else None
+                    member.appearance_id = item.appearance_id
                     affected.add(item.scene_id)
             else:
                 batch = edits.setdefault(item.scene_id, {'task_id': item.task_id, 'items': {}})
                 candidate = batch['items'].setdefault(key, {})
                 candidate['story_id'] = story
+                candidate['appearance_id'] = item.appearance_id
                 if change.reference_changed:
                     candidate.update(reference_changed=True, asset_id=change.asset_id,
                                      image_file_id=change.image_file_id if change.asset_id else None)

@@ -239,6 +239,20 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
+async def retry_organization(db, project_id, chapter_id, draft_id, task_id):
+    """按失败回执重放一次整理，不能由客户端指定成员或提取任务。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    draft = read_draft(row)
+    await storyboard_objects.load_object_statuses(db, project_id, draft)
+    if draft.organization_tasks.get(task_id) == 'failed':
+        await TaskService(db).retry(task_id, request_id=task_id, reject_active=False)
+    elif not await db.scalar(select(Task.id).where(
+            Task.project_id == project_id, Task.target_type == 'storyboard_organization',
+            Task.target_id == draft.id, Task.retry_of_task_id == task_id)):
+        raise HTTPException(409, '请刷新并核对最新对象候选')
+    return await progress(db, row, project_id)
+
+
 async def extract_batch(db, project_id, chapter_id, draft_id, body):
     """只创建对象提取任务，沿用已确认的依据和现有分镜。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)

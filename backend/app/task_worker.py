@@ -86,7 +86,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatO
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
-    CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
+    CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_EXTRACTIONS, TaskService, utcnow,
 )
 
 logger = logging.getLogger(__name__)
@@ -259,7 +259,7 @@ class TaskWorker:
                     occupied.update(self.text_threads)
                 available = capacity - len(occupied)
                 for _ in range(max(0, available)):
-                    stmt = select(Task).where(Task.status == "queued", Task.kind.in_(kinds),
+                    stmt = select(Task).where(Task.status == "queued", Task.stage != WAITING_EXTRACTIONS, Task.kind.in_(kinds),
                         or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()), Task.cancel_requested_at.is_(None))
                     if occupied:
                         stmt = stmt.where(Task.id.not_in(occupied))
@@ -602,6 +602,24 @@ class TaskWorker:
                 used_seconds=(task.storyboard_interaction or {}).get('used_seconds', 0),
                 tools_available=capability.tool_results, max_input_tokens=capability.max_input_tokens) if interactive else None
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
+            return
+        if task.kind == 'directing_object_organize':
+            from app.services.chapters import storyboard_organization as organization
+            async with self.sessions() as db:
+                _, original = await organization.members(db, task)
+            candidates = organization.proposals(original)
+            groups = []
+            if candidates:
+                payload = {**task.input_snapshot['agent_input'], 'organization_members': candidates}
+                response = await self._run_script(task, llm, payload, stopped, execute=operation.invoke)
+                groups = response.groups
+            result = {'assignments': {}}
+
+            async def publish_groups(db, current):
+                await organization.deliver(db, current, original, groups, result)
+
+            async with self.sessions.begin() as db:
+                await TaskService(db).finish(task.id, result=result, deliver=publish_groups if groups else None)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
             assert operation is not None
