@@ -1,6 +1,7 @@
 {
   "preflight": "preflight.mjs",
   "cases": {
+    "storyboard-legacy-journey": { "file": "storyboardLegacyJourney.browser.mjs", "ports": [5547, 9547], "timeoutMs": 360000 },
     "lab-multimodal-chat": { "file": "labChat.browser.mjs", "ports": [4917], "timeoutMs": 90000 },
     "lab-chat-reset": { "file": "labChatReset.browser.mjs", "ports": [4928], "timeoutMs": 90000 },
     "canvas-assistant-approval": { "file": "canvasAssistantApproval.browser.mjs", "ports": [4462, 8462], "timeoutMs": 240000 },
@@ -251,7 +252,7 @@
   "suites": {
     "storyboard-semantic-regression": ["storyboard-semantic-regression"],
     "storyboard-scale": ["storyboard-scale"],
-    "storyboard-semantic": ["storyboard-fresh-journey", "storyboard-novel", "storyboard-group-confirmation", "storyboard-basis-change", "storyboard-batch-retry", "storyboard-capacity", "storyboard-chapter-clues", "storyboard-clue-failure", "storyboard-convert-notes", "storyboard-crowd", "storyboard-division-clues", "storyboard-division-notes", "storyboard-division-preview", "storyboard-duplicate-members", "storyboard-duplicate-review", "storyboard-extract-notes", "storyboard-identity-options", "storyboard-inline-notes", "storyboard-manual-notes", "storyboard-note-conflict", "storyboard-note-links", "storyboard-note-scenes", "storyboard-only-notes", "storyboard-organization-progress", "storyboard-organization-suggestions", "storyboard-overlap", "storyboard-partial-grouping", "storyboard-partial-undo", "storyboard-pending-match", "storyboard-reassign-notes", "storyboard-reorganize", "storyboard-semantic-grouping", "storyboard-semantic-layout", "storyboard-semantic-reextract", "storyboard-setting", "storyboard-source-basis", "storyboard-temporary-appearance"],
+    "storyboard-semantic": ["storyboard-novel", "storyboard-group-confirmation", "storyboard-basis-change", "storyboard-batch-retry", "storyboard-capacity", "storyboard-chapter-clues", "storyboard-clue-failure", "storyboard-convert-notes", "storyboard-crowd", "storyboard-division-clues", "storyboard-division-notes", "storyboard-division-preview", "storyboard-duplicate-members", "storyboard-duplicate-review", "storyboard-extract-notes", "storyboard-identity-options", "storyboard-inline-notes", "storyboard-manual-notes", "storyboard-note-conflict", "storyboard-note-links", "storyboard-note-scenes", "storyboard-only-notes", "storyboard-organization-progress", "storyboard-organization-suggestions", "storyboard-overlap", "storyboard-partial-grouping", "storyboard-partial-undo", "storyboard-pending-match", "storyboard-reassign-notes", "storyboard-reorganize", "storyboard-semantic-grouping", "storyboard-semantic-layout", "storyboard-semantic-reextract", "storyboard-setting", "storyboard-source-basis", "storyboard-temporary-appearance"],
     "chapter-canvas": ["chapter-canvas"],
     "chapter-delivery": ["chapter-delivery", "storyboard-evidence", "storyboard-mixed-delivery", "storyboard-object-journey", "storyboard-appearance-video", "storyboard-shot-appearance", "storyboard-appearance-delivery", "storyboard-delivery-scope", "storyboard-unquoted", "storyboard-manual", "storyboard-resource-create", "storyboard-single-identity", "storyboard-independent", "storyboard-split", "storyboard-single-confirmation", "storyboard-appearance-planning", "storyboard-confirmation-planning", "storyboard-partial", "storyboard-object-layout", "storyboard-gallery", "storyboard-merge", "storyboard-dissolve", "storyboard-member-move", "storyboard-member-reference", "storyboard-reference-repair", "storyboard-reference-batch", "storyboard-reference-scope", "storyboard-link", "storyboard-duplicate", "storyboard-identity", "chapter-delivery-progress", "chapter-delivery-repair", "chapter-identity", "chapter-reextract", "storyboard-reextract", "chapter-object", "chapter-object-filters", "chapter-object-picker", "chapter-object-description", "chapter-object-reading", "chapter-pending-groups", "chapter-candidates", "chapter-cross-edits", "chapter-candidate-protection", "chapter-object-batch"],
     "storyboard-evidence": ["storyboard-evidence"],
@@ -295,6 +296,8 @@
     "shellFocus.browser.mjs": "存量未登记；本批保留现状，接入状态尚未核验。"
   },
   "nonDefaultCases": {
+    "storyboard-fresh-journey": "仅限本机通过 CANVAS_TEST_SAMPLE 提供授权的隔离原文与场次范围。",
+    "storyboard-legacy-journey": "仅限本机通过 CANVAS_TEST_LEGACY_COPY 提供授权的历史草稿和提取任务白名单副本。",
     "managed-files-performance": "存量已登记但未加入任何套件；本批保留现状，默认执行接入状态尚未核验。",
     "project-files-performance": "存量已登记但未加入任何套件；本批保留现状，默认执行接入状态尚未核验。",
     "generation-canvas-card-status": "存量已登记但未加入任何套件；本批保留现状，默认执行接入状态尚未核验。",

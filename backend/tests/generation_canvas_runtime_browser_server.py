@@ -132,7 +132,7 @@ class ControlledModel:
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
         if division := control.get('sample_division'):
-            if 'division_baseline' in args:
+            if 'division_baseline' in args or 'selected_notes' in args:
                 return SimpleNamespace(content=json.dumps(division))
             script = args.get('script_text', '').strip()
             if 'existing_assets' in args:
@@ -189,6 +189,18 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_members' in args:
             control.setdefault('organization_calls', []).append(args)
+            if os.getenv('CANVAS_TEST_LEGACY_COPY'):
+                groups = []
+                for name in ('林渡', '工程师', '怪手', '异怪'):
+                    rows = [item for item in args['organization_members'] if item['name'] == name]
+                    if len(rows) < 2:
+                        continue
+                    groups.append(dict(members=[item['id'] for item in rows], evidence='连续出场', formal_name=name,
+                        links=[dict(left=rows[0]['id'], right=item['id'], left_quote=rows[0]['excerpt'],
+                                    right_quote=item['excerpt'],
+                                    basis='duplicate' if rows[0]['scene'] == item['scene'] else 'action')
+                               for item in rows[1:]]))
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('sample_division'):
                 rows = args['organization_members']
                 return SimpleNamespace(content=json.dumps({'groups': [{
@@ -1084,6 +1096,22 @@ async def prepare():
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if legacy_path := os.getenv('CANVAS_TEST_LEGACY_COPY'):
+            from app.models.directing import StoryboardDraft
+            from app.models.studio_projects import Chapter
+            from app.models.task import Task
+            assert not database_url
+            data = json.loads(Path(legacy_path).read_text(encoding='utf8'))
+            db.add(Chapter(id='planning', project_id=project_id, index=0, title='测试1',
+                           canvas_serial=1, raw_text=data['raw_text']))
+            await db.flush()
+            for task in data.pop('tasks'):
+                db.add(Task(project_id=project_id, **task))
+            video = dict(model_id='story-video-model', model_name='viduq2')
+            for context in data['contexts'].values():
+                context.update(video)
+            db.add(StoryboardDraft(chapter_id='planning', stage='configure', name='测试1 · 画布 01',
+                                   initial_video_model=video, **data))
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
                      params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
