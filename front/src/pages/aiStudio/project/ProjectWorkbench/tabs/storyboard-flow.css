@@ -471,6 +471,8 @@
   box-shadow: inset 3px 0 var(--app-accent, #245fc5);
 }
 .storyboard-groups .storyboard-group-child strong { font-weight: 400; }
+.storyboard-group-child strong span { font-size: 12px; color: var(--app-text-secondary); font-weight: 400; }
+.storyboard-group-child small span { color: var(--app-accent, #245fc5); }
 .storyboard-group-child .ant-btn[aria-pressed] > span { width: 100%; }
 .storyboard-groups strong, .storyboard-groups small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .storyboard-groups strong { font-size: 13px; font-weight: 500; }

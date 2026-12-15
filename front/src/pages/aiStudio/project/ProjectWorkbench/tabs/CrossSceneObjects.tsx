@@ -200,13 +200,17 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     return !!old && (!value || (['name', 'description'] as const).some(key => old[key] !== item.candidate[key] && !value.choices?.[key]))
   }
   const needsReview = (item: CrossSceneItem) => previous(item) ? pendingUpdate(item) || imageConflict(item) : !!unresolved(item)
-  const state = (item: CrossSceneItem) => inUse(item) ? '已采用' : needsReview(item) ? '待核对' : '待采用'
+  const imageState = (item: CrossSceneItem) => imageConflict(item) ? '参考失效' : asset(item) ? '已绑定' : '未绑定'
+  const appearance = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ? id(row)
+    : formal[id(row)]?.appearance_id || row.appearance_id || 'default'
+  const appearanceName = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ||
+    draft.appearances?.[story(row)]?.[appearance(row)]?.name || undefined
   const {
     allGroups, groups, outside, current, groupMembers, pending, affected, pendingTotal, matches, filtering,
-    kind, setKind, search, setSearch, scene, setScene, status, setStatus,
+    kind, setKind, search, setSearch, scene, setScene, status, setStatus, image, setImage, update, setUpdate,
     opened, setDetail, parents, selectedOnly, inspectSelection, returnToObjects, expanded, setExpanded, setMember, restoreMember, placeAfter,
     mobile, switching, setSwitching, switchButton, list, panel, rememberTop,
-  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, state })
+  } = useCrossSceneNavigation({ projectId, chapterId, draft, review, focusId, names, additions, stories, needsReview, inUse, imageState, pendingUpdate, appearanceName })
   const single = groupMembers.length === 1 ? groupMembers[0] : undefined
   const detail = single ?? groupMembers.find(row => opened && id(row) === id(opened))
   const eligible = (row: CrossSceneItem) => !row.adopted && !row.read_only && !previous(row) &&
@@ -243,12 +247,17 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     document.getElementById('identity-' + focusTarget.current)?.focus()
     focusTarget.current = undefined
   })
-  const clear = (target?: string) => {
-    if (selectedOnly && target) returnToObjects()
-    setSearch('')
+  const resetFilters = () => {
     setKind('')
     setScene('')
     setStatus('')
+    setImage('')
+    setUpdate('')
+  }
+  const clear = (target?: string) => {
+    if (selectedOnly && target) returnToObjects()
+    setSearch('')
+    resetFilters()
     if (target) {
       setMember(target)
       focusTarget.current = target
@@ -271,8 +280,6 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const allSafe = ready.length === additions.length && ready.every(item => additions.includes(item) && item.selected !== false &&
     !stories[id(item)] && !(id(item) in assets))
   const adopted = items.filter(inUse).length
-  const appearance = (row: CrossSceneItem) => formal[id(row)]?.appearance_name ? id(row)
-    : formal[id(row)]?.appearance_id || row.appearance_id || 'default'
   const duplicate = items.find(item => (inUse(item) || additions.includes(item)) && items.some(other => other !== item && other.scene_id === item.scene_id &&
     other.candidate.kind === item.candidate.kind && (inUse(other) || additions.includes(other)) && story(other) === story(item) && appearance(other) === appearance(item)))
   const unavailableReason = (row: CrossSceneItem) => {
@@ -776,15 +783,19 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
   const filterButton = useRef<HTMLButtonElement>(null)
   const [showFilters, setShowFilters] = useState(false)
   useEffect(() => setShowFilters(false), [mobile])
-  const count = [kind, scene, status].filter(Boolean).length
+  const count = [kind, scene, status, image, update].filter(Boolean).length
   const filterLabel = count ? uiText("筛选（{{count}}）", { count }) : uiText("筛选")
   const selectors = <>
       <Select aria-label={uiText("全部类型")} value={kind} onChange={changeFilter(setKind)}
         options={Object.entries({ '': '全部类型', ...objectKinds }).map(([value, label]) => ({ value, label: uiText(label) }))} />
       <Select aria-label={uiText("所属场次")} value={scene} onChange={changeFilter(setScene)}
         options={[{ value: '', label: uiText("全部场次") }, ...draft.scenes.map(row => ({ value: row.id, label: row.title }))]} />
-      <Select aria-label={uiText("处理状态")} value={status} onChange={changeFilter(setStatus)}
-        options={['', '已采用', '待采用', '待核对'].map(value => ({ value, label: uiText(value || "全部状态") }))} />
+      <Select aria-label={uiText("确认状态")} value={status} onChange={changeFilter(setStatus)}
+        options={['', '已确认', '待确认'].map(value => ({ value, label: uiText(value || "确认状态") }))} />
+      <Select aria-label={uiText("参考图片状态")} value={image} onChange={changeFilter(setImage)}
+        options={['', '未绑定', '已绑定', '参考失效'].map(value => ({ value, label: uiText(value || "全部图片状态") }))} />
+      <Select aria-label={uiText("更新状态")} value={update} onChange={changeFilter(setUpdate)}
+        options={['', '有更新', '无更新'].map(value => ({ value, label: uiText(value || "更新状态") }))} />
   </>
   const filters = <div className="storyboard-cross-filters">
       <Input allowClear aria-label={uiText("搜索对象")} placeholder={uiText("搜索对象")} value={search}
@@ -799,11 +810,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
             filterButton.current?.focus()
           }}>
           {selectors}
-          <Button disabled={!count} onClick={() => {
-            setKind('')
-            setScene('')
-            setStatus('')
-          }}>{uiText("重置筛选")}</Button>
+          <Button disabled={!count} onClick={resetFilters}>{uiText("重置筛选")}</Button>
         </div>}>
         <Button ref={filterButton} aria-label={filterLabel} aria-expanded={showFilters} aria-pressed={!!count}>
           {filterLabel}
@@ -933,6 +940,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
         {groups.map(group => {
           const Icon = kindIcons[group.kind]
           const only = group.members.length === 1 ? group.members[0] : undefined
+          const confirmedCount = group.members.filter(inUse).length
           const compact = only && !parents.has(group.key) && group.name === only.candidate.name
           const open = expanded.includes(group.key)
           const rows = group === current ? checked : group.members.filter(eligible)
@@ -976,6 +984,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               <small>{uiText(objectKinds[group.kind])} · {compact && !group.first
                 ? uiText("第 {{index}} 场", { index: sceneNumber(only) })
                 : uiText("{{count}} 场", { count: group.count })}
+                {' · '}<span>{uiText("已确认 {{used}}/{{total}}", { used: confirmedCount, total: group.members.length })}</span>
                 {!!group.first && <> · {uiText("首见第 {{index}} 场", { index: group.first })}</>}
               </small>
             </span>
@@ -1030,10 +1039,14 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               item.read_only && uiText("重提中"),
               imageConflict(item) && uiText("参考失效"),
               pendingUpdate(item) && uiText("有更新"),
-              uiText(inUse(item) ? "已采用" : "待采用"),
+              uiText(inUse(item) ? "已确认" : "待确认"),
             ].filter(Boolean)
             const number = uiText("第 {{index}} 场", { index })
-            const status = <small>{number} · {states[0]}
+            const look = appearanceName(item)
+            const showLook = look && look !== item.candidate.name
+            const status = <small>{number} · {states[states.length - 1]}
+              {filtering && matches.has(item) && <span> · {uiText("匹配筛选")}</span>}
+              {states.length > 1 && <> · {states[0]}</>}
               {unsaved && <span title={uiText("未保存修改")} aria-label={uiText("未保存修改")}> ●</span>}</small>
             return <div className="storyboard-group-child" key={id(item)}>
               {file && !broken ? <button type="button" aria-label={uiText("预览{{name}}", { name: name(item) })}
@@ -1043,12 +1056,12 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
               </button> : file && !imageConflict(item) ?
                 <button type="button" aria-label={uiText("重试图片")} onClick={() => retryImage(file)}>↻</button>
                 : <span title={uiText(broken ? "参考图已变化" : "暂无参考图")}>{broken ? '!' : <Icon />}</span>}
-              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name} · {title(item)}<br />
+              <Tooltip trigger={['hover', 'focus']} title={<>{item.candidate.name}{showLook && <> · {look}</>} · {title(item)}<br />
                 {number} · {states.join(' · ')}{unsaved && ' · ' + uiText("未保存修改")}</>}>
                 <Button type="text" disabled={saving} aria-label={uiText("定位{{name}}", { name: name(item) })}
                   aria-pressed={!!detail && id(detail) === id(item)} onClick={() => openDetail(item)}>
                   <span>
-                    <strong>{item.candidate.name}</strong>
+                    <strong>{item.candidate.name}{showLook && <span> · {look}</span>}</strong>
                     {status}
                   </span>
                 </Button>
@@ -1235,6 +1248,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     <div className="storyboard-group-summary">
       <strong title={current.name}>{current.name}</strong>
       <small>{uiText(objectKinds[current.kind])} · {uiText("{{count}} 场", { count: current.count })}
+        {' · '}{uiText("{{count}} 种形象", { count: new Set(members.map(appearance)).size })}
         {pendingMembers > 0 && <> · <span>{uiText("{{count}} 个对象待核对", { count: pendingMembers })}</span></>}
       </small>
     </div>
@@ -1294,7 +1308,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     </div>}
     {!!items.length && !groups.length && (selectedOnly && !additions.length
       ? <Empty description={uiText("暂无已选对象")} />
-      : <Empty description={uiText(status === '待核对' ? "没有待核对的对象" : "没有匹配的对象")}>
+      : <Empty description={uiText("没有匹配的对象")}>
         {search ? <Button onClick={() => setSearch('')}>{uiText("清除搜索")}</Button>
           : <Button onClick={() => clear()}>{uiText("重置条件")}</Button>}
       </Empty>)}
