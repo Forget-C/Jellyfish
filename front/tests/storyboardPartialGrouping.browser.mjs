@@ -94,6 +94,49 @@ try {
   await button('最近整理报告').click()
   await report.getByRole('article').filter({ hasText: '东客' }).getByText('已过期').waitFor()
   assert.equal((await calls()).model_invocations, count)
+  // 第二次整理已预演，人工给先前改过描述的桥客选图。剩余证据只能支撑两边各自的关系。
+  const hold = report_mode => page.request.post(api + '/test/runtime-controls', { data: { report_mode } })
+  await hold('hold-repair')
+  const current = await overview()
+  const request = { revision: current.revision, scope: 'all', request_id: crypto.randomUUID(),
+    members: Object.fromEntries(current.items.map(item => [item.candidate.id, item.task_id])) }
+  const repairs = (await calls()).repairs?.length || 0
+  await send(path + '/object-organization' + query, request)
+  await until(async () => (await calls()).repairs?.length > repairs)
+  const waiting = await overview()
+  assert.deepEqual(waiting.items, current.items)
+  const callsAtPreview = (await calls()).model_invocations
+  await send(path + '/candidate-edits' + query, { revision: waiting.revision, changes: {
+    c: { task_id: state.object_task_ids.c, items: { [bridge.id]: {
+      reference_changed: true, asset_id: 'costume-character', image_file_id: 'costume-image',
+    } } },
+  } }, 'PUT')
+  const removed = actor('小工').candidate.id
+  await send(path + '/context' + query, { revision: (await overview()).revision, scope: 'object',
+    scene_id: 'a', object_action: 'discard', object_task: state.object_task_ids.a, object_id: removed,
+    choices: { [removed]: null },
+  }, 'PUT')
+  const moved = actor('学徒').candidate.id
+  const confirmed = actor('老张').candidate.id
+  await send(path + '/cross-scene-objects' + query, { revision: (await overview()).revision,
+    decisions: { [confirmed]: { task_id: state.object_task_ids.d, story_id: story('老张') } },
+    group_changes: { [moved]: { task_id: state.object_task_ids.a, story_id: story('工人') } },
+  })
+  await hold('')
+  await until(async () => (await overview()).report.id !== current.report.id)
+  const applied = await overview()
+  const retained = applied.items.find(item => item.candidate.id === bridge.id)
+  assert.ok(!applied.items.some(item => item.candidate.id === removed))
+  assert.equal(applied.items.find(item => item.candidate.id === moved).story_id, story('工人'))
+  assert.ok(applied.items.find(item => item.candidate.id === confirmed).adopted)
+  assert.equal(applied.report.entries.find(entry => entry.id === removed).reason, 'invalid')
+  assert.equal(retained.image_file_id, 'costume-image')
+  assert.equal(retained.candidate.description, '人工决定')
+  assert.equal(applied.report.entries.find(entry => entry.id === bridge.id).reason, 'protected')
+  assert.equal(retained.story_id || retained.candidate.id, bridge.id)
+  await send(path + '/object-organization' + query, request)
+  assert.equal((await overview()).revision, applied.revision)
+  assert.equal((await calls()).model_invocations, callsAtPreview)
   for (const mode of ['empty', 'reject', 'coverage', 'single-group']) {
     await page.request.post(api + '/test/runtime-controls', { data: { report_mode: mode } })
     const other = path.replace(id, crypto.randomUUID())

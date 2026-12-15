@@ -36,6 +36,7 @@ try {
     const descriptions = ['林渡站在镜前', '倒影里是少年', '两人同时抬手']
     const advice = { ...conflict, kind: 'suggestion', requirements: '可再弱化反光', repair_targets: [] }
     await send(controls, { storyboard_repair_release: true, local_review: {
+      deplete: independent ? { input_tokens: 100, output_tokens: 65536, total_tokens: 65636 } : null,
       initial: independent ? [conflict, newIssue] : [conflict], recheck: independent ? [advice] : [newIssue],
     },
       group_shots: { [raw]: ['mirror', 'reflection', 'hands'].map((id, i) => ({
@@ -46,6 +47,15 @@ try {
     await button('画布').click()
     await page.getByRole('region', { name: '创建中' }).getByText(title).click()
     await button('生成本场分镜').click()
+    if (independent) {
+      await button('查看本场限额').click()
+      const scope = page.getByRole('dialog', { name: '本场达到限额' })
+      assert.match(await scope.innerText(), /拍摄要求固定机位/)
+      const { local_review } = await send(controls)
+      await send(controls, { local_review: { ...local_review, deplete: null } })
+      await scope.getByRole('button', { name: '追加额度并继续' }).click()
+      await button('查看本场限额').waitFor({ state: 'hidden' })
+    }
     for (let i = 0; i < 100; i++) {
       const run = (await read()).runs[0]
       if (run && !['pending', 'running', 'queued'].includes(run.status)) break
