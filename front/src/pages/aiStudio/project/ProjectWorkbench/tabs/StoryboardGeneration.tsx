@@ -532,7 +532,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     adding: true, saved: false, trigger,
     item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '', span: null },
   })
-  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft, onUpdate)
   const removeObject = async (item: CrossSceneItem) => {
     const submit = await confirmDeletion(item)
     if (submit) await update(submit)
@@ -540,7 +540,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const clearReferences = async (scene: DraftScene, action: 'discard' | 'skip', task?: string) => {
     const count = action === 'skip' ? draft.contexts?.[scene.id]?.objects?.length ?? 0 : 0
     const { message } = loss([scene.id])
-    const warning = [message, count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
+    const warning = [message, count && uiText("将清除本场已确认的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })]
       .filter(Boolean).join(' ')
     if (!await confirmImpact(count ? [scene.id] : [], undefined, warning, undefined, {
       title: uiText(action === 'skip' ? "跳过本场对象参考" : "放弃剩余候选"),

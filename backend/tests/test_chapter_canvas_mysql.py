@@ -654,6 +654,28 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                     'choices': {member['id']: None}})).raise_for_status()
             assert not (await read())['contexts']['a']['skipped_objects']
 
+            async def change_candidate(window, action, revision, source, identity):
+                return await client.put(path + '/context', params=query, headers=window, json={
+                    'revision': revision, 'scene_id': 'a', 'scope': 'object', 'object_action': action,
+                    'object_task': source, 'object_id': identity, 'choices': {identity: None}})
+
+            last = member['id']
+            rev = (await read())['revision']
+            undo = await change_candidate(new, 'undo_discard', rev, rediscovered, last)
+            assert undo.status_code == 200, undo.text
+            restored = (await client.get(path + '/objects', params={**query, 'scene_id': 'a'})).raise_for_status().json()['data']
+            assert restored['candidates'] == [member]
+            (await change_candidate(new, 'discard', rev + 1, rediscovered, last)).raise_for_status()
+            replacement = await extract(new)
+            assert (await change_candidate(new, 'undo_discard', rev + 2, rediscovered, last)).status_code == 409
+            (await change_candidate(new, 'discard', rev + 2, replacement, last)).raise_for_status()
+            access = (await client.post(path + '/editor', params=query, headers=old, json={'action': 'check'})).json()['data']
+            (await client.post(path + '/editor', params=query, headers=old,
+                               json={'action': 'take', 'epoch': access['epoch']})).raise_for_status()
+            for window in (new, old):
+                assert (await change_candidate(window, 'undo_discard', rev + 3, replacement, last)).status_code == 409
+            assert (await read())['revision'] == rev + 3
+
             # 同名整组来自独立提取批次。换批或移组后不得只写入范围中仍有效的那一场。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
             (await client.put(path, params=query, json=edit)).raise_for_status()

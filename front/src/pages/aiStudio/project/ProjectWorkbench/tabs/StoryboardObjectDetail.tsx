@@ -3,7 +3,7 @@ import { EditOutlined, SwapOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
 import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
-import { useCandidateEdits } from '../../../directing/useCandidateEdits'
+import { confirmCandidates, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Modal, Popover, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene, type SharedAppearanceEdit, type SourceSpan } from '../../../../../services/generated'
@@ -307,6 +307,14 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
         return true
       }
       if (!await confirmImpact(saved ? affected : [scene.id, ...affected])) return false
+      if (auto && review && onStaged) {
+        const { data } = await confirmCandidates(projectId, chapterId, draft, [{
+          ...review, asset_id: assetId, image_file_id: expectedImage, story_id: story,
+        }], onStaged)
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        onSaved(data)
+        return true
+      }
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
@@ -345,7 +353,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     setError('')
     setSpan(selected)
   }
-  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (expired && (!previous || referenceChanged)) ||
+  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!auto && expired && (!previous || referenceChanged)) ||
     !!previous && !updateEditor && updateIncomplete(previous, item, review?.extracted_appearance_id, localUpdate)
   const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
     !storyboardImpact(draft, affected).requiresReview
@@ -363,7 +371,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     exitLabels: local.failed ? { title: uiText("暂存失败"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       save: uiText("重试暂存"), description: uiText("放弃修改将丢弃未保存的输入，已暂存的候选不受影响。") }
       : { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
-      description: review && !previous ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
+      description: review && !previous ? uiText("保存只暂存候选修改，不会确认对象。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
   const groups = groupHeading ? [] : objectGroups(draft.scenes.flatMap(other =>
@@ -395,7 +403,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {review && !auto && !previous && <Button disabled={disabled || !dirty}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
       <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
-        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
+        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认对象")}</Button>
       </>}
     </header>
     <div className="storyboard-member-fields">

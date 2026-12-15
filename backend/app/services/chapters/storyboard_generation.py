@@ -13,7 +13,7 @@ from app.services.chapters import storyboard_context, storyboard_identity, story
 from app.services.chapters.explanations import explanation_basis, source_version
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
-from app.models.directing import StoryboardDraft
+from app.models.directing import StoryboardDraft, revision_created_at
 from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
@@ -165,17 +165,39 @@ async def save_candidates(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
+def _context_receipt(body):
+    return sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
+
+
+def _undoable_receipt(row, receipt):
+    """可撤销回执只对本次删除、该窗口轮次和原操作时间有效，不能靠重复请求续期。"""
+    return sha256(f'{receipt}:{row.editor_epoch}:{row.last_action_at}'.encode()).hexdigest()
+
+
 async def save_context(db, project_id, chapter_id, draft_id, body):
     """在同一草稿锁内保存依据并读取受影响的场次。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if (body.scope == 'remove_object' or body.scope == 'object' and body.object_action == 'discard'
+    discarding = body.scope == 'object' and body.object_action == 'discard'
+    undoing = body.object_action == 'undo_discard'
+    if (body.scope == 'remove_object' or discarding or undoing
             or body.scope in ('references', 'object') and body.object_action == 'adopt'):
-        receipt = sha256(dumps(body.model_dump(mode='json'), sort_keys=True).encode()).hexdigest()
-        if row.revision == body.revision + 1 and row.adoption_receipt == receipt:
+        receipt = _context_receipt(body)
+        if row.revision == body.revision + 1 and row.adoption_receipt in (receipt, _undoable_receipt(row, receipt)):
             return await progress(db, row, project_id)
+        if undoing:
+            original = body.model_copy(update={'revision': body.revision - 1, 'object_action': 'discard'})
+            if (body.scope != 'object' or row.stage != 'configure' or row.revision != body.revision
+                    or (revision_created_at() - row.last_action_at).total_seconds() > 5
+                    or row.adoption_receipt != _undoable_receipt(row, _context_receipt(original))):
+                raise HTTPException(409, '本次删除已无法撤销，请刷新后继续')
         row.adoption_receipt = receipt
     row.record_action()
     draft = read_draft(row)
+    if discarding:
+        await storyboard_objects.load_object_statuses(db, project_id, draft)
+        batch = draft.candidate_edits.get(body.scene_id)
+        if not batch or body.object_id not in batch.items or not batch.items[body.object_id].changed():
+            row.adoption_receipt = _undoable_receipt(row, receipt)
     if body.scope in ('context', 'references') and body.object_action == 'adopt':
         review = await storyboard_identity.overview(db, project_id, draft)
         for item in review.items:

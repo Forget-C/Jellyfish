@@ -147,11 +147,11 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
     Modal.confirm({
       title: uiText("跳过本场对象参考"), okText: uiText("确认跳过"), cancelText: uiText("取消"),
       content: <>{message && <p>{message}</p>}
-        {!!count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })}</>,
+        {!!count && uiText("将清除本场已确认的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })}</>,
       onOk: () => setAction('skip'),
     })
   }
-  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft)
+  const confirmDeletion = useStoryboardObjectDeletion(projectId, chapterId, draft, onStaged)
   const save = async (remove?: CrossSceneItem, continuing = false, selected?: CrossSceneItem[]) => {
     if (readOnly || saving || (!remove && action === 'adopt' && !selected?.length)) return false
     const deletion = remove && await confirmDeletion(remove)
