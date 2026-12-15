@@ -123,12 +123,14 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
   const [decision, setDecision] = useState(previous && (staged?.description === undefined || staged.description === null) ? 'keep' : 'custom')
   const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
   const description = decision === 'keep' && previous ? previous.description : decision === 'new' ? item.description : custom
-  const [localAsset, choose] = useState(item.asset_id ?? null)
-  const assetId = groupHeading ? item.asset_id ?? null : localAsset
+  const [localAsset, choose] = useState<AssetSummary | null>()
+  const reference = auto && staged?.reference_changed ? staged : item
+  const assetId = localAsset === undefined ? reference.asset_id ?? null : localAsset?.id ?? null
   const [saving, setSaving] = useState(false)
-  const expectedImage = auto && staged?.reference_changed ? staged.image_file_id : item.image_file_id
+  const expectedImage = localAsset === undefined ? reference.image_file_id : localAsset?.main_image_file_id
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
   const image = asset?.main_image_file_id
+  const expired = !!assetId && !!assets && (!image || image !== expectedImage)
   const [failedImage, setFailedImage] = useState<string>()
   useEffect(() => setFailedImage(undefined), [image])
   const peers = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
@@ -144,7 +146,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     auto?.change({ name, description }, { story_id: id || item.id })
   }
   const bind = (id: string | null, resource?: AssetSummary) => {
-    choose(id)
+    choose(resource ?? null)
     auto?.change({ name, description }, { reference_changed: true, asset_id: id, image_file_id: resource?.main_image_file_id })
   }
   const story = identity || item.id
@@ -203,15 +205,14 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     other.kind === item.kind && (other.story_id || other.id) === story && (other.appearance_id || 'default') === appearanceId)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || assetId !== (item.asset_id ?? null)
+  const referenceChanged = assetId !== (item.asset_id ?? null) || (!!localAsset && expectedImage !== item.image_file_id)
+  const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
   const dirty = memberChanged || (!shared && profileChanged)
-  const imageChanged = !!assets && (image ?? null) !== (item.image_file_id ?? null)
-  const affected = [...(profileChanged ? profileScenes : []), ...(!auto && (memberChanged || imageChanged) ? [scene.id] : [])]
+  const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
   useLayoutEffect(() => {
     if (dirty && retain) retain([scene.title, uiText(objectKinds[kind]), name, profile, description, asset?.name ?? assetId,
       identity, span && sourceSlice(raw, span)].filter(Boolean).join('\n'))
   }, [retain, dirty, scene.title, kind, name, profile, description, asset, assetId, identity, span, raw, uiText])
-  const changed = dirty || imageChanged
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
   useEffect(() => {
@@ -256,7 +257,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
           name: name.trim() !== current.name ? name.trim() : undefined,
           description: description.trim() !== current.description ? description.trim() : undefined,
           story_id: identityChanged ? identity || item.id : undefined,
-          ...(assetId !== (item.asset_id ?? null) || (assetId && image !== item.image_file_id)
+          ...(referenceChanged
             ? { reference_changed: true, asset_id: assetId, image_file_id: image } : {}),
         }]])
         if (!data) throw new Error(uiText("草稿保存失败"))
@@ -302,9 +303,8 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     setError('')
     setSpan(selected)
   }
-  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || expired
   const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
-    !(assetId && assetId === item.asset_id && image !== item.image_file_id) &&
     !storyboardImpact(draft, affected).requiresReview
   useEffect(() => {
     if (!autoSaving) return
@@ -349,9 +349,9 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
       {outdated && <span role="alert">{uiText("请刷新并核对最新对象候选")}</span>}
       {!groupHeading && <>
       {!!local.failed && !busy && <Button onClick={() => void local.retry()}>{uiText("重试暂存")}</Button>}
-      {review && !auto && <Button disabled={disabled || !changed}
+      {review && !auto && <Button disabled={disabled || !dirty}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed)}
+      <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
         onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认采用")}</Button>
       </>}
     </header>
@@ -436,9 +436,9 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
-    {image && assetId === (auto && staged?.reference_changed ? staged.asset_id : item.asset_id) && image !== expectedImage && <Alert type="warning" message={uiText("参考图已变化")} />}
+    {image && expired && <Alert type="warning" message={uiText("参考图已变化")} />}
     {review?.reason && review.reason_code !== 'image_changed' && <Alert type="warning" message={uiText(review.reason)} />}
-    {image && <div className="storyboard-reference-frame">
+    {image && !expired && <div className="storyboard-reference-frame">
       {failedImage === image
         ? <span role="img" aria-label={uiText("图片加载失败")}>{uiText("图片加载失败")}</span>
         : <Image width="100%" height="100%" style={{ objectFit: 'contain' }} onError={() => setFailedImage(image)}
@@ -447,7 +447,7 @@ export function StoryboardObjectDetail({ shared, readingPositions, updateEditor,
     {asset && <strong>{asset.name}</strong>}
     {!assets && <div className="storyboard-reference-frame" />}
     {assets && <div className="storyboard-reference-controls">
-      <ObjectResourceControls emptyReference={!image} compact={!!groupHeading} expired={!!image && image !== expectedImage} projectId={projectId} item={adding ? { ...item, name, description } : item}
+      <ObjectResourceControls emptyReference={!image || expired} compact={!!groupHeading} expired={expired} projectId={projectId} item={adding ? { ...item, name, description } : item}
         assets={assets} assetId={assetId} disabled={busy} onChoose={(id, resource) => {
           if (groupHeading) return groupHeading.attach(resource)
           bind(id, resource)

@@ -5416,6 +5416,8 @@
   "{{count}} 个对象": "{{count}} objects",
   "原文依据": "Source evidence",
   "项目参考不可用，请改选或清除关联": "Project reference unavailable. Choose another or clear the link.",
+  "绑定参考图": "Choose reference image",
+  "参考失效，重新绑定": "Reference expired. Choose again",
   "选用参考": "Choose reference",
   "选用资源": "Choose asset",
   "新建资源": "Create asset",
