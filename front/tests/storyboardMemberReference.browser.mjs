@@ -140,6 +140,6 @@ try {
   await assert.rejects(send(path + '/deliver' + query, {
     defer: true, canvas_id: generated.canvas_id, revision: generated.revision,
     task_ids: generated.runs.map(run => run.task_id),
-  }), /参考.*失效|失效.*参考/)
+  }), /场景0.*参考.*失效/)
   assert.deepEqual((await read()).expired_reference_ids, ['s0'])
 } finally { await cleanup() }

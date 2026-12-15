@@ -103,7 +103,13 @@ try {
   assert.equal((await send(controls)).model_invocations, initialRequests)
   await page.reload()
   assert.equal((await overview()).items.find(item => item.candidate.name === '怀表').adopted, true)
-  assert.equal((await read()).runs[0].task_id, run.task_id)
+  const confirmed = await read()
+  assert.equal(confirmed.runs[0].task_id, run.task_id)
+  const delivery = { revision: confirmed.revision, task_ids: [run.task_id], canvas_id: confirmed.canvas_id, defer: true }
+  await assert.rejects(send(path + '/deliver' + query, delivery), /未采用修改/)
+  await assert.rejects(send(path + '/deliver' + query, { ...delivery, discard_candidate_edits: ['s0'] }),
+    /镜前.*怀表.*必要引用/)
+  assert.equal((await read()).stage, 'configure')
   await button('查看怀表补漏详情').click()
   await button('继续修复').click()
   let repaired
@@ -149,4 +155,24 @@ try {
   await button('仅确认对象').waitFor({ state: 'detached' })
   assert.equal((await overview()).items.filter(item => item.candidate.name === '林渡').length, 1)
   assert.equal((await send(controls)).storyboard_recheck_calls, 2)
+  await page.reload()
+  await button('查看林渡 · 老年补漏详情').click()
+  await button('仅确认对象').click()
+  await page.getByText('已确认对象，草案尚未更新').waitFor()
+  await page.reload()
+  const before = await send(controls)
+  const ready = await read()
+  assert.equal(ready.stage, 'configure')
+  await button('创建画布').click()
+  await page.waitForURL('**/canvases/' + ready.canvas_id)
+  await page.reload()
+  const { document } = await send(studio + '/generation-canvases/' + ready.canvas_id + query)
+  const { objects, shots } = document.storyboard
+  const elderly = after.backfill.find(row => row.missed_id === 'old').member_id
+  assert.deepEqual(objects.map(item => item.object_id).sort(), [actor.candidate.id, watch, keys.candidate.id, elderly].sort())
+  assert.deepEqual(shots[0].object_ids.toSorted(), [watch, keys.candidate.id].sort())
+  assert.deepEqual(shots[1].object_ids, [])
+  for (const segment of shots[0].segments) assert.deepEqual(segment.object_ids.toSorted(), shots[0].object_ids.toSorted())
+  assert.equal((await send(controls)).model_invocations, before.model_invocations)
+  assert.deepEqual((await send(controls)).media_calls, [])
 } finally { await cleanup() }
