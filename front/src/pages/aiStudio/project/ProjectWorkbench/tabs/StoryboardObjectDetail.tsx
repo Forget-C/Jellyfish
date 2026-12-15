@@ -186,8 +186,11 @@ export function StoryboardObjectDetail({ readingPositions, updateEditor, candida
           story_ids: !previous && (identityChanged || staged?.story_id || !saved) ? { [item.id]: identity || item.id } : {} },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
-      if (action === 'auto' && onAutosaved) onAutosaved(data)
-      else onSaved(data)
+      if (action === 'auto' && onAutosaved) {
+        const updated = data.contexts?.[scene.id]?.objects?.find(row => row.id === item.id)
+        if (updated && identityChanged) setIdentity(updated.story_id || '')
+        onAutosaved(data)
+      } else onSaved(data)
       return true
     } catch (cause) {
       setError(apiErrorMessage(cause))

@@ -567,7 +567,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   })
   const adopt = async (scene: DraftScene, rows: CrossSceneItem[]) => {
     if (!rows.length || !await confirmImpact([scene.id])) return
-    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft.revision, rows) }))
+    const confirmed = await update(() => StudioChaptersService.saveStoryboardContext({ ...location, requestBody: candidateConfirmation(draft, rows) }))
     if (confirmed && rows.length === 1) addedCard.current = rows[0].candidate.id
   }
   const submission =

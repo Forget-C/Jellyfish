@@ -887,7 +887,7 @@ export function CrossSceneObjects({ focusId, onReturn, onScene, blocked, browsin
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardContext({
-        projectId, chapterId, draftId, xStoryboardWindow, requestBody: candidateConfirmation(draft.revision, [row]),
+        projectId, chapterId, draftId, xStoryboardWindow, requestBody: candidateConfirmation(draft, [row]),
       })
       if (data) onUpdate(data)
     } catch (cause) { setError(apiErrorMessage(cause)) }
