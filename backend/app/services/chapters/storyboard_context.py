@@ -119,7 +119,7 @@ def invalidate_runs(row, scenes, affected, expected_impact=None):
             affected.add(scene.id)
     # 生成与等待启动不递增草稿修订，锁内只复核本次变更实际波及的场次。
     if expected_impact is not None:
-        current = dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {})
+        current = dict.fromkeys(row.waiting_by_scene) | (row.task_ids or {})
         if any(current.get(key) != expected_impact.get(key) or (key in current) != (key in expected_impact)
                for key in affected):
             raise HTTPException(409, '分镜成果或等待授权已变化，请重新核对修改影响')

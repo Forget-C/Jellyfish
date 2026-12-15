@@ -5476,6 +5476,7 @@
   "原排除场次": "Previously excluded scenes",
   "归属依据有变化": "Grouping evidence changed",
   "解释已更新，以下对象的归属与相关分镜需核对。可保留现状、手动调整或重新整理。": "Notes changed. Review these objects and their storyboards. Keep the current groups, adjust them manually or regroup.",
+  "已有归属": "Existing assignment",
   "范围变化": "Changed ranges",
   "可复用": "Reusable",
   "需重新核对": "Review again",
@@ -5838,5 +5839,9 @@
   "撤销上次整理": "Undo last organization",
   "确认撤销": "Confirm undo",
   "可恢复 {{count}} 项，跳过 {{skipped}} 项": "Restore {{count}} items and skip {{skipped}}",
-  "可撤销的整理已变化，请重新核对": "The last reversible change has changed. Review again."
+  "可撤销的整理已变化，请重新核对": "The last reversible change has changed. Review again.",
+  "后续已修改": "Edited since organization",
+  "关联项冲突": "Dependent change conflict",
+  "参考图已失效": "Reference no longer available",
+  "删除或换批": "Deleted or replaced"
 }

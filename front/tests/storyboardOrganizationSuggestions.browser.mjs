@@ -19,8 +19,8 @@ try {
     return (await response.json()).data
   }
   const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
-  const sources = Object.fromEntries(['老李', '李医生', '老周', '周师傅'].map((name, index) => {
-    const excerpt = name + (index < 2 ? '左眉有疤' : '手持金色奖杯') + '。'
+  const sources = Object.fromEntries(['老李', '李医生', '李师傅', '老周', '周师傅'].map((name, index) => {
+    const excerpt = name + (index < 3 ? '左眉有疤' : '手持金色奖杯') + '。'
     return ['甲组。' + excerpt, [{ kind: 'character', name, excerpt, description: name + '站在台前' }]]
   }))
   const texts = Object.keys(sources)
@@ -40,7 +40,7 @@ try {
   await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
   assert.equal((await calls()).model_invocations || 0, 0)
   await button('批量提取对象').click()
-  await button('提取所选（4 场）').click()
+  await button('提取所选（5 场）').click()
   const until = async check => {
     for (let i = 0; i < 100; i++) {
       if (await check()) return
@@ -65,31 +65,41 @@ try {
   await button('最近整理报告').click()
   const report = page.getByRole('region', { name: '最近整理报告' })
   const checked = report.getByRole('checkbox', { checked: true })
-  assert.equal(await checked.count(), 2)
+  assert.equal(await checked.count(), 3)
+  await checked.first().uncheck()
+  assert.equal(await checked.count(), 1)
+  await report.getByRole('checkbox').first().check()
+  assert.equal(await checked.count(), 3)
   await checked.last().uncheck()
   await button('返回对象').click()
   assert.deepEqual((await send(path + query)).contexts, saved.contexts)
   await button('最近整理报告').click()
   await checked.last().uncheck()
   const submit = page.waitForRequest(req => req.url().includes('/cross-scene-objects') && req.method() === 'POST')
-  await button('应用建议（1）').click()
+  await button('应用建议（2）').click()
   const applied = (await submit).postDataJSON()
   await until(async () => (await overview()).revision > saved.revision)
   await page.reload()
   const after = await overview()
   assert.ok(after.items.every(item => item.adopted))
   assert.equal(after.items[0].story_id, after.items[1].story_id)
-  assert.notEqual(after.items[2].story_id, after.items[3].story_id)
+  assert.notEqual(after.items[3].story_id, after.items[4].story_id)
   const rejected = await page.request.post(path + '/cross-scene-objects' + query, {
     headers: { 'X-Storyboard-Window': windowId }, data: { ...applied, revision: after.revision },
   })
   assert.equal(rejected.status(), 409)
   assert.deepEqual((await overview()).items, after.items)
+  const member = after.items[1].candidate.id
+  const edited = await send(path + '/context' + query, { revision: after.revision, scope: 'object', scene_id: 'b',
+    object_action: 'refresh', object_id: member, choices: { [member]: null }, object_description: '人工保留' }, 'PUT')
+  const plan = (await overview()).undo
+  assert.deepEqual([plan.count, plan.skipped, plan.reasons.dependency], [0, 2, 1])
+  await page.reload()
   await button('最近整理报告').click()
   await button('应用建议（1）').click()
-  await until(async () => (await overview()).revision > after.revision)
+  await until(async () => (await overview()).revision > edited.revision)
   const complete = await overview()
-  assert.equal(complete.items[2].story_id, complete.items[3].story_id)
+  assert.equal(complete.items[3].story_id, complete.items[4].story_id)
   assert.deepEqual(after.items.map(item => [item.candidate, item.image_file_id]), original.items.map(item => [item.candidate, item.image_file_id]))
 } finally {
   await cleanup()

@@ -55,7 +55,9 @@ def production_scope(document, targets, request):
             continue
         scene = next((item for item in board.scenes if record.shot_id in item.shot_ids), None)
         if scene:
-            details[scene.card_id] = {'kind': 'scene', 'scene': scene.model_dump(mode='json', exclude_none=True)}
+            # 交付时追加的任务追溯信息不是新的提示词依据。
+            details[scene.card_id] = {'kind': 'scene', 'scene': scene.model_dump(
+                mode='json', exclude_none=True, exclude={'shooting_notes', 'source_explanations', 'grouping_sources'})}
         if document.fixed_source:
             original = details.setdefault(document.fixed_source.card_id, {'kind': 'original'})
             if scene and document.fixed_source.whole_chapter:

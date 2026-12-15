@@ -196,6 +196,13 @@ class ControlledModel:
                                           left_quote=first['excerpt'], right_quote=other['excerpt']))
                     groups.append(dict(members=[item['id'] for item in selected], evidence='动作延续', links=links))
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
+            if control.get('report_mode') == 'numbered':
+                groups = []
+                for number in range(18):
+                    text = f'第{number:02d}号旅客拿起旅行箱。'
+                    keys = [item['id'] for item in args['organization_members'] if item['excerpt'] == text]
+                    groups.append({'members': keys, 'evidence': text})
+                return SimpleNamespace(content=json.dumps({'groups': groups}))
             if control.get('report_mode') == 'pairs':
                 groups = []
                 for evidence in ('左眉有疤', '手持金色奖杯'):

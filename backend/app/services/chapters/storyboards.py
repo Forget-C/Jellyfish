@@ -310,8 +310,8 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                      appearances={key: dict(values) for key, values in (row.appearances or {}).items()},
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
-                     object_impact=dict.fromkeys(row.waiting_authorizations or []) | (row.task_ids or {}),
-                     waiting_scene_ids=list(row.waiting_authorizations or []), retained_scene_ids=list(row.task_ids or {}),
+                     object_impact=dict.fromkeys(row.waiting_by_scene) | (row.task_ids or {}),
+                     waiting_scene_ids=list(row.waiting_by_scene), retained_scene_ids=list(row.task_ids or {}),
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
                      verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
                      stage='configure' if row.stage in DELIVERY_STAGES else row.stage)

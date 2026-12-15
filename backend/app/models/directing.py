@@ -338,10 +338,11 @@ class StoryboardDraft(Base, TimestampMixin):
 
     @property
     def waiting_by_scene(self):
-        """旧草稿仅记录场次身份，首次调度时补齐仍有效的依据。"""
-        if isinstance(self.waiting_authorizations, dict):
-            return self.waiting_authorizations
-        return {key: {} for key in self.waiting_authorizations or []}
+        """只有已固定原文和解释依据的授权才能启动，旧 ID 列表需重新授权。 """
+        if not isinstance(self.waiting_authorizations, dict):
+            return {}
+        return {key: value for key, value in self.waiting_authorizations.items()
+                if value and {'basis', 'shooting_notes', 'source_explanations'} <= value.keys()}
 
     last_action_at: Mapped[datetime] = mapped_column(
         DateTime().with_variant(DATETIME(fsp=6), 'mysql'), default=revision_created_at,

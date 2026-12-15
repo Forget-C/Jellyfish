@@ -308,7 +308,12 @@ async def deliver(db, task, original, groups, result, context):
         row.revision += 1
 
     if targets:
-        storyboard_undo.remember(row, snapshot, task.id, assignments)
+        changed_scenes = {initial[key][1] for key in initial.keys() - positions.keys()}
+        sources = {item.scene_id: item.task_id for item in reviewed if item.scene_id in changed_scenes}
+        affected_members = {item.candidate.id: {**assignments[item.candidate.id], 'name': item.candidate.name,
+                                     'source': initial[item.candidate.id][0], 'asset': item.asset_id, 'image': item.image_file_id}
+                   for item in reviewed if item.candidate.id in assignments}
+        storyboard_undo.remember(row, snapshot, task.id, affected_members, sources=sources)
     entries = []
     omitted = set(result.get('omitted', []))
     failed = {key for batch in result.get('failed_batches', []) for key in batch}

@@ -254,6 +254,11 @@ async def test_storyboard_first_delivery(monkeypatch):
                 assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                 if index == 4:
                     obj = state['contexts']['rain']['objects'][0]
+                    organize = path + '/object-organization'
+                    request = {'revision': revision, 'request_id': str(uuid4()), 'members': {obj['id']: None}}
+                    submissions = await asyncio.gather(*(client.post(organize, params=query, json=request) for _ in range(2)))
+                    pending = [response.raise_for_status().json()['data']['organization_tasks'] for response in submissions]
+                    assert len(pending[0]) == 1 and pending[0] == pending[1]
                     rename = path + '/story-names/' + obj['id']
                     renamed = await client.patch(rename, params=query, json={'revision': revision, 'name': '旧伞'})
                     approved = renamed.raise_for_status().json()['data']
@@ -276,6 +281,19 @@ async def test_storyboard_first_delivery(monkeypatch):
                     doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
                     props = [card['name'] for card in doc['cards'] if card['type'] == 'content.prop']
                     assert props == ['新伞' if write.is_success else '旧伞']
+                    # 已交付后才执行整理。旧窗口不能重启编辑，交付回执及画布保持不变。
+                    status_url = 'http://test/api/v1/film/tasks/' + next(iter(pending[0])) + '/status'
+                    for _ in range(100):
+                        await worker.tick()
+                        status = (await client.get(status_url)).raise_for_status().json()['data']['status']
+                        if status in ('succeeded', 'cancelled', 'failed'):
+                            break
+                        await asyncio.sleep(.05)
+                    assert status == 'succeeded'
+                    assert (await client.post(organize, params=query, json=request)).status_code == 409
+                    assert (await client.post(target, params=query, json=payload)).raise_for_status().json()['data'] == receipt
+                    after = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']
+                    assert after['document'] == doc
                     total += 1
                     assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                     continue
@@ -1586,7 +1604,7 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
             query = {'project_id': project}
             scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 3, 'end': i * 3 + 3},
                        'selected': i != 1, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
-            for action in ('narrow', 'same', 'late', 'stop', 'replace', 'object', 'started', 'keep', 'sync'):
+            for action in ('legacy', 'narrow', 'same', 'late', 'stop', 'replace', 'object', 'started', 'keep', 'sync'):
                 path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
                 edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure', 'scenes': scenes}
                 draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
@@ -1634,6 +1652,13 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 calls.clear()
                 start = (await client.post(path + '/generate', params=query, json=body)).raise_for_status().json()['data']
                 assert start['waiting_scene_ids'] == ['2']
+                if action == 'legacy':
+                    # 仅布置历史数据，旧版本只保存等待 ID；所有行为观察均走公开 API。
+                    from sqlalchemy import text
+                    async with engine.begin() as historical:
+                        await historical.execute(text(
+                            "UPDATE storyboard_drafts SET waiting_authorizations=JSON_ARRAY('2') WHERE id=:id"
+                        ), {'id': draft['id']})
                 for _ in range(100):
                     await worker.tick()
                     if entered.is_set():
@@ -1725,6 +1750,18 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 replay = await asyncio.gather(*(client.post(path + '/generate', params=query, json=body) for _ in range(2)))
                 for response in replay:
                     assert response.raise_for_status().json()['data']['runs'] == state['runs']
+                if action == 'legacy':
+                    assert not state['waiting_scene_ids'] and not calls.count('挥手。')
+                    fresh = {**body, 'request_id': str(uuid4())}
+                    accepted = await client.post(path + '/generate', params=query, json=fresh)
+                    assert '2' in accepted.raise_for_status().json()['data']['retained_scene_ids']
+                    for _ in range(100):
+                        await worker.tick()
+                        latest = (await client.get(path, params=query)).raise_for_status().json()['data']
+                        if latest['runs'][-1]['review_status'] == 'passed':
+                            break
+                        await asyncio.sleep(.05)
+                    assert calls.count('挥手。') == 1
                 if action == 'started':
                     # 旧授权核对不能在首次交付前后改写已生效的后场。
                     payload = {'revision': state['revision'], 'task_ids': [run['task_id'] for run in state['runs']]}
@@ -1901,4 +1938,108 @@ async def test_concurrent_appearance_merge():
                 key: {'name': '少年', 'description': '林渡'}}
     finally:
         app.dependency_overrides.pop(get_db, None)
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_partial_organization_undo(monkeypatch):
+    """真实 Worker 提出十八项独立建议，换窗后仅撤销仍有效的十五项。 """
+    import json
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from app import task_worker
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'undo-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            members = json.loads(messages[1].content)['organization_members']
+            groups = [{'members': [item['id'] for item in members if item['excerpt'] == text], 'evidence': text}
+                      for text in parts]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps({'groups': groups})))])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            parts = [f'第{i:02d}号旅客拿起旅行箱。' for i in range(18)]
+            source = ''.join(parts)
+            raw = source * 2
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '核对',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': n * len(source), 'end': (n+1) * len(source)}}
+                               for n, key in enumerate('ab')]}
+            draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+            client.headers['X-Storyboard-Window'] = str(uuid4())
+            opened = await client.post(path + '/editor', params=query, json={'action': 'open'})
+
+            async def overview():
+                return (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+
+            async def change(scene_id, key, scope='object', **kwargs):
+                payload = dict(revision=draft['revision'], scene_id=scene_id, scope=scope, object_id=key,
+                               choices={key: None}, **kwargs)
+                return (await client.put(path + '/context', params=query, json=payload)).raise_for_status().json()['data']
+
+            for scene in 'ab':
+                for text in parts:
+                    start = source.index(text)
+                    draft = await change(scene, 'new', object_kind='character', object_action='add',
+                                         object_name=scene + text[:4], object_span={'start': start, 'end': start+len(text)})
+            before = await overview()
+            run = {'revision': draft['revision'], 'request_id': str(uuid4()),
+                   'members': {item['candidate']['id']: item['task_id'] for item in before['items']}}
+            (await client.post(path + '/object-organization', params=query, json=run)).raise_for_status()
+            for _ in range(120):
+                await worker.tick()
+                if (report := (await overview())['report']):
+                    break
+                await asyncio.sleep(.04)
+            assert report
+            changes = {item['id']: {'task_id': item['task'], 'story_id': item['target'], 'appearance_id': item['look']}
+                       for item in report['entries'] if item['reason'] == 'suggestion'}
+            assert len(changes) == 18
+            apply = {'revision': draft['revision'], 'report_id': report['id'], 'expected_impact': {},
+                     'decisions': {}, 'group_changes': changes}
+            draft = (await client.post(path + '/cross-scene-objects', params=query, json=apply)).raise_for_status().json()['data']
+            for key in list(changes)[:2]:
+                draft = await change('b', key, object_action='refresh', object_description='人工保留')
+            deleted = list(changes)[2]
+            draft = await change('b', deleted, 'remove_object')
+            plan = (await overview())['undo']
+            assert plan and (plan['count'], plan['skipped']) == (15, 3)
+            body = {'id': plan['id'], 'revision': draft['revision'], 'expected_impact': {}}
+            new = {'X-Storyboard-Window': str(uuid4())}
+            take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+            url = path + '/undo-organization'
+            responses = await asyncio.gather(*(client.post(url, headers=headers, params=query, json=body)
+                                               for headers in ({}, new, new)))
+            assert responses[0].status_code == 409
+            assert sorted(response.status_code for response in responses) == [200, 409, 409]
+            latest = (await client.get(path, params=query)).raise_for_status().json()['data']['contexts']['b']['objects']
+            assert len(latest) == 17 and all(item['id'] != deleted for item in latest)
+            assert all(item['description'] == '人工保留' and item['story_id'] for item in latest[:2])
+            assert all(not item['story_id'] for item in latest[2:])
+            assert not (await overview())['undo']
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
         await engine.dispose()

@@ -17,6 +17,8 @@ export type CanvasStoryboard = {
     origins: Record<string, CanvasStoryboardOrigin>;
     objects: Array<CanvasStoryboardObject>;
     shots: Array<CanvasStoryboardShot>;
+    source_notes?: Array<Record<string, any>>;
+    effective_notes?: Array<Record<string, any>>;
     scenes?: Array<CanvasStoryboardScene>;
     continuity_check_task_id?: (string | null);
     visual_continuity?: Record<string, CanvasVisualContinuity>;
