@@ -24,7 +24,7 @@ export const updateSource = (draft: DraftRead, row: CrossSceneItem) => row.adopt
 /** 同名仅提供核对入口。选项以身份和形象 ID 区分，已暂存的人工归属优先。 */
 export function identitySuggestions(draft: DraftRead, row: CrossSceneItem) {
   const candidate = row.candidate
-  if (row.adopted || row.read_only || updateSource(draft, row) ||
+  if (row.match_ids?.length || row.adopted || row.read_only || updateSource(draft, row) ||
     draft.candidate_edits?.[row.scene_id]?.items[candidate.id]?.story_id ||
     (row.story_id && row.story_id !== candidate.id && row.story_id !== candidate.suggested_story_id)) return []
   const seen = new Set<string>()
@@ -62,7 +62,7 @@ export function objectGroups(items: CrossSceneItem[], draft: DraftRead,
       groups.set(key, group)
       labels.set(label, (labels.get(label) ?? 0) + 1)
     }
-    group.pending ||= !row.adopted && !updateSource(draft, row)
+    group.pending ||= !row.match_ids?.length && !row.adopted && !updateSource(draft, row)
     group.members.push(row)
   }
   return [...groups.values()].map(group => ({ ...group,
@@ -103,7 +103,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const [kind, setKind] = useState(saved.kind ?? '')
   const [scene, setScene] = useState(saved.scene ?? '')
   const [status, setStatus] = useState(saved.status === '已采用' ? '已确认' : saved.status === '待采用' ? '待确认'
-    : saved.status === '已确认' || saved.status === '待确认' || saved.status === '有归属建议' ? saved.status : '')
+    : saved.status === '已确认' || saved.status === '待确认' || saved.status === '待匹配' || saved.status === '有归属建议' ? saved.status : '')
   const [image, setImage] = useState(saved.image ?? '')
   const [update, setUpdate] = useState(saved.update ?? '')
   const initialFocus = useRef(focusId ?? saved.member)
@@ -138,7 +138,10 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
   const matches = new Set(items.filter(item => {
     if (selectedOnly && !additions.includes(item)) return false
     if (kind && item.candidate.kind !== kind || scene && item.scene_id !== scene) return false
-    if (status === '有归属建议') {
+    if (status === '待匹配') {
+      if (!item.match_ids?.length) return false
+    } else if (status === '待确认' && item.match_ids?.length) return false
+    else if (status === '有归属建议') {
       if (!identitySuggestions(draft, item).length) return false
     } else if (status && (status === '已确认') !== inUse(item)) return false
     if (image && image !== imageState(item)) return false
@@ -167,7 +170,7 @@ export function useCrossSceneNavigation({ projectId, chapterId, draft, review, f
     }
   }
   const filtered = allGroups.filter(group => group.members.some(row => matches.has(row)))
-  const pending = filtered.filter(group => group.members.some(row => matches.has(row) && !inUse(row)))
+  const pending = filtered.filter(group => group.members.some(row => matches.has(row) && !row.match_ids?.length && !inUse(row)))
   const active = member ?? (previousOrder?.filter === filter ? previousOrder.active : undefined)
   const retainedGroup = previousOrder?.filter === filter && previousOrder.active && allGroups.find(group => group.members.some(row =>
     id(row) === active && previousOrder.ranks.get(active) === previousOrder.ranks.get(previousOrder.active!)))

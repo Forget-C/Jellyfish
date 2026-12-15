@@ -266,6 +266,9 @@ class ControlledModel:
                  **({'predecessor_number': link, 'continuity_reason': '延续开门后的动作'} if link else {})}
                 for title, text, link in zip(titles, excerpts, links, strict=True)
             ]}, ensure_ascii=False))
+        if args.get('script_text') == '背景设定：雨季。' and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({'scenes': [], 'source_notes': [
+                {'category': 'background', 'excerpt': args['script_text']}]}))
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))

@@ -235,7 +235,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       return
     }
     setMergeChoices(undefined)
-    const accepting = candidate && !discardAnalysis && stage === 'configure' ? analysis : undefined
+    const accepting = candidate && !discardAnalysis ? analysis : undefined
     const affected = initial.scenes.filter(old => accepting?.shooting_notes.some(note =>
       note.choice === 'adopt' && note.source_note_ids?.every(id => sourceNotes.some(item => item.id === id))
       && (!note.scene_ids || note.scene_ids.includes(old.id))) || !values.some(item =>
@@ -312,6 +312,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   }
   const select = (value?: SourceSpan) => { setLocate(undefined); setSpan(value) }
   const revised = initial.stage === 'configure' && dirty && !candidate
+  const onlyNotes = !scenes.length && !!notes.length
+  const saveNotes = onlyNotes && (candidate || revised)
   const automatic = failed || !scenes.length && !candidate && !revised
   const discard = () => {
     setShowImpact(false)
@@ -337,6 +339,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const primary = () => {
     if (running) return uiText("划分中…")
     if (automatic) return failed ? uiText("重试划分") : uiText("智能划分")
+    if (saveNotes) return uiText("保存说明")
     if (confirmed) return uiText("进入配置")
     return revised ? uiText("确认修改") : uiText("确认划分")
   }
@@ -352,8 +355,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(<>
       {!running && <StoryboardSecondary actions={[secondary()]} />}
-      <Button id="confirm-storyboard-division" type="primary" disabled={locked || running || !valid || !!span || !!edit || (!automatic && !!invalid)}
-        onClick={() => automatic ? void analyze() : confirmed ? onConfigure() : submit('configure')}>
+      <Button id="confirm-storyboard-division" type="primary" disabled={locked || running || !valid || !!span || !!edit || (!automatic && !saveNotes && !!invalid)}
+        onClick={() => automatic ? void analyze() : saveNotes ? void save('division') : confirmed ? onConfigure() : submit('configure')}>
         {primary()}
       </Button>
     </>, actions)}
@@ -445,7 +448,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           <div className="storyboard-division-scenes">
             {!scenes.length && !running && !failed && <div className="storyboard-division-empty">
               <PartitionOutlined aria-hidden />
-              <strong>{uiText("还没有场次")}</strong>
+              <strong>{uiText(onlyNotes ? "未识别到可拍摄内容" : "还没有场次")}</strong>
               <span>{uiText("可使用智能划分，或在原文中手动选段添加场次。")}</span>
             </div>}
             {scenes.map((scene, i) => <article key={scene.id} id={'division-row-' + scene.id}

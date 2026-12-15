@@ -89,7 +89,8 @@ class CrossSceneItem(Contract):
     story_id: str | None = None
     asset_id: str | None = None
     image_file_id: str | None = None
-    reason_code: Literal['image_changed', 'updated', 'shared_image', 'identity_unconfirmed'] | None = None
+    match_ids: list[Identity] = Field(default_factory=list)
+    reason_code: Literal['match_required', 'image_changed', 'updated', 'shared_image', 'identity_unconfirmed'] | None = None
     reason: str | None = None
 
 
@@ -179,12 +180,17 @@ async def overview(db, project_id, draft):
             if not old and candidate.id in organized:
                 assigned = organized[candidate.id]
                 item.candidate.description = assigned['description']
+            if not old and not assigned:
+                item.match_ids = storyboard_candidates.match_options(context, candidate)
+                if item.match_ids:
+                    item.reason_code = 'match_required'
             if assigned:
                 item.story_id = assigned['story']
                 item.appearance_id = assigned['appearance']
             if old and not adopted:
                 # 新旧描述须分开呈现。正式成员身份在核对完成前保持不变。
-                item.extracted_appearance_id = incoming['appearance'] if incoming else 'default'
+                item.extracted_appearance_id = (old.appearance_id if candidate.id in context.matched_objects.values()
+                                                else incoming['appearance'] if incoming else 'default')
                 updates.add(candidate.id)
             elif not old and batch:
                 if candidate.id in task.input_snapshot.get('prior_candidate_edits', {}):
@@ -198,6 +204,8 @@ async def overview(db, project_id, draft):
     files = Counter(item.image_file_id for item in items if item.image_file_id)
     for item, key in zip(items, keys):
         obj = item.candidate
+        if item.match_ids:
+            continue
         if item.asset_id and (not item.image_file_id or item.image_file_id != images.get((obj.kind, item.asset_id))):
             item.reason_code = 'image_changed'
         if item.adopted or item.reason_code:
@@ -229,6 +237,7 @@ async def overview(db, project_id, draft):
         if change.story_id and item.candidate.id not in updates:
             # 暂存时已按草稿和类型校验，恢复时只依赖本成员的有效批次。
             item.story_id = change.story_id
+            item.match_ids = []
             if item.reason_code not in ('updated', 'image_changed'):
                 item.reason_code = None
         if change.reference_changed:
@@ -239,7 +248,7 @@ async def overview(db, project_id, draft):
                 item.reason_code = 'updated'
             elif item.reason_code == 'image_changed':
                 item.reason_code = None if item.story_id else 'identity_unconfirmed'
-    labels = {'image_changed': '参考图已变化', 'updated': '有更新',
+    labels = {'match_required': '待匹配', 'image_changed': '参考图已变化', 'updated': '有更新',
               'shared_image': '共用参考图待核对', 'identity_unconfirmed': '同名或身份待核对'}
     for item in items:
         item.reason = labels.get(item.reason_code)
@@ -450,7 +459,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         for entry in target:
             obj = entry.candidate
             choice = decisions[obj.id]
-            if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
+            if entry.match_ids or entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
             updating = not entry.adopted and obj.id in objects
             if body.safe_only and (entry.adopted or entry.reason_code or choice.story_id != entry.story_id

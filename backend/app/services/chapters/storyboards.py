@@ -450,8 +450,16 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
-    if edit.confirmed_analysis_id and (analyzing or stage != 'configure' or row.analysis_revision != row.revision):
+    if edit.confirmed_analysis_id and (analyzing or row.analysis_revision != row.revision
+                                       or (stage != 'configure' and (scenes or not notes))):
         raise HTTPException(409, '请重新核对当前划分候选')
+    if stage == 'configure' and notes:
+        body = list(raw)
+        for note in notes:
+            start, end = note['span']['start'], note['span']['end']
+            body[start:end] = [' '] * (end - start)
+        if any(not ''.join(body[scene.span.start:scene.span.end]).strip() for scene in scenes):
+            raise HTTPException(422, '场次只有说明，请先核对正文范围')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
     retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
     if before and (lost := before.candidate_edits.keys() - retained):

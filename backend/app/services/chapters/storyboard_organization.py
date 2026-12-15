@@ -36,7 +36,7 @@ async def members(db, task, *, lock=False, positions=None):
             fresh = obj.id in targets and targets[obj.id] == item.task_id and not item.adopted
         elif scene in batch and not fresh:
             continue
-        if item.read_only or (not item.adopted and obj.id in confirmed):
+        if item.match_ids or item.read_only or (not item.adopted and obj.id in confirmed):
             continue
         edits = staged.get(scene)
         protected = bool(scene in draft.contexts and obj.id in draft.contexts[scene].manual_memberships)

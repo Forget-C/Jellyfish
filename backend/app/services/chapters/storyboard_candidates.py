@@ -77,6 +77,37 @@ def story_ids(items):
     return {(item.candidate.kind, item.story_id or item.candidate.id) for item in items}
 
 
+def match_options(context, candidate):
+    """仅同场同一身份的多个已确认形象需要用户定位。"""
+    matches = [obj for obj in context.objects if obj.kind == candidate.kind and obj.name == candidate.name]
+    if len(matches) > 1 and len({obj.story_id or obj.id for obj in matches}) == 1:
+        return [obj.id for obj in matches]
+    return []
+
+
+def match_existing(row, context, items, item, patch, target):
+    """把本批提取结果关联到正式成员，保留原文和正式资料直至核对。"""
+    if not patch.story_id or patch.story_id != items[item.match_ids[0]].story_id:
+        raise HTTPException(409, '请先匹配已有形象或新建形象')
+    if patch.appearance_name and not patch.appearance_id:
+        return False
+    existing = next((items[key] for key in item.match_ids if items[key].appearance_id == patch.appearance_id), None)
+    if not existing or not existing.adopted or patch.model_fields_set - {'story_id', 'appearance_id'}:
+        raise HTTPException(409, '请重新核对所属分组和形象')
+    if context.partial_object_task != item.task_id:
+        context.matched_objects = {}
+        context.partial_object_task = item.task_id
+    if existing.candidate.id in context.matched_objects.values():
+        raise HTTPException(409, '请重新核对所属分组和形象')
+    context.matched_objects[item.candidate.id] = existing.candidate.id
+    context.pending_object_ids = [context.matched_objects.get(key, key) for key, entry in items.items()
+                                  if entry.scene_id == item.scene_id and not entry.adopted]
+    row.contexts = {**row.contexts, item.scene_id: context.model_dump(mode='json')}
+    if change := target.pop(item.candidate.id, None):
+        target[existing.candidate.id] = change
+    return True
+
+
 def save(row, draft, review, body: CandidateSave):
     """行锁内按草稿修订、场次及候选来源增量合并。仅调整勾选不改变业务修订。"""
     edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
@@ -97,6 +128,9 @@ def save(row, draft, review, body: CandidateSave):
                 raise HTTPException(409, '请刷新并核对最新对象候选')
             if 'story_id' in patch.model_fields_set and context and any(obj.id == key for obj in context.objects):
                 raise HTTPException(409, '请在待采用对象详情中核对新旧描述')
+            if item.match_ids and match_existing(row, context, items, item, patch, target):
+                changed = True
+                continue
             current = target.setdefault(key, {})
             if patch.selected is not None:
                 current['selected'] = patch.selected
@@ -140,7 +174,7 @@ def save(row, draft, review, body: CandidateSave):
             if slot in occupied:
                 raise HTTPException(409, '本场已有同一身份的相同形象，请选择其他形象')
             occupied.add(slot)
-    row.candidate_edits = edits
+    row.candidate_edits = {key: batch for key, batch in edits.items() if batch['items']}
     if changed:
         # 首次比对以首位成员为目标，主动移入单成员时以指定的目标称呼命名。
         names = dict(draft.story_names)
