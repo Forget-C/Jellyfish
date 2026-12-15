@@ -8,6 +8,10 @@
   "预览转换": "Preview conversion",
   "转为场次": "Convert to scene",
   "转为说明": "Convert to note",
+  "待匹配": "Awaiting match",
+  "待匹配 {{count}}": "Awaiting match {{count}}",
+  "放弃匹配": "Discard result",
+  "请先匹配已有形象或新建形象": "Match an existing appearance or create one first",
   "保存说明": "Save notes",
   "未识别到可拍摄内容": "No filmable content identified",
   "正文冲突": "Conflicting passage",
@@ -5804,5 +5808,8 @@
   "已确认对象和人工调整的归属保持不变。": "Confirmed objects and manual assignments stay unchanged.",
   "当前筛选": "Current filter",
   "自选对象": "Custom selection",
-  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again."
+  "对象范围已变化，请重新核对": "Objects have changed. Review the scope again.",
+  "应用建议（{{count}}）": "Apply suggestions ({{count}})",
+  "归入{{name}}": "Assign to {{name}}",
+  "请重新核对整理建议": "Review the organization suggestions again."
 }

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 export type OrganizationEntry = {
+    anchor?: (string | null);
+    target?: (string | null);
+    look?: (string | null);
     id: string;
     name: string;
     scene: string;

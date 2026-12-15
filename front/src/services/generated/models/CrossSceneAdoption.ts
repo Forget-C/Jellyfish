@@ -6,6 +6,7 @@ import type { SharedAppearanceEdit } from './SharedAppearanceEdit';
 import type { StoryAdjustment } from './StoryAdjustment';
 import type { StoryGroupDeletion } from './StoryGroupDeletion';
 export type CrossSceneAdoption = {
+    report_id?: (string | null);
     revision: number;
     /**
      * 各场保留的任务 ID 或等待授权，与本场对象编辑使用相同的影响核对。
