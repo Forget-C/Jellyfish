@@ -149,6 +149,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
             appearance = edit.get('appearance_id') or assignment.get('appearance', 'default')
         profile = draft.appearances.get(story, {}).get(appearance, {})
         origins.append({'id': item.id, 'kind': item.kind, 'name': item.name, 'story': story,
+                        'excerpt': item.excerpt, 'description': edit.get('description', item.description),
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
     if payload is None:

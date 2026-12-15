@@ -115,6 +115,15 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text', '').startswith('甲组。怪手从屏幕探出。') and 'existing_assets' in args:
+            prior = args.get('prior_members', [])
+            hand = next((o for o in prior if o['excerpt'] == '怪手从屏幕探出。'), None)
+            match = {'previous_id': hand['id'], 'previous_quote': '从屏幕探出',
+                     'current_quote': '随即拉拽林渡', 'continuity': 'action'} if hand else {}
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': '怪手', 'excerpt': '那只手随即拉拽林渡。', 'description': '拉拽林渡', **match},
+                {'kind': 'character', 'name': '保安', 'excerpt': '远处保安惊叫。'},
+            ]}))
         if 'chapter_scenes' in args:
             control.setdefault('clue_calls', []).append(args)
             clues = []

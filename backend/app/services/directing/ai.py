@@ -129,6 +129,9 @@ def generate_directing_result(kind: str, llm, args: dict):
         instruction += (
             "按独立叙事、交互、视觉连续性、构图和参考图价值提取对象。chapter_clues 只用于理解本场。"
             "保留后场关键道具在本场首次出现的出处，但不得从其他场次或说明引入本场未出现的对象、状态或未来情节。"
+            "重提时 prior_members 仅供比较本场旧成员。新旧摘录不重叠但动作、别称或空间关系明确指向同一身份和形象时，"
+            "填写 previous_id 与 continuity，previous_quote 和 current_quote 分别逐字摘录两个出处中能证明连续性的内容。"
+            "仅同名、同职业或形象不明不匹配，不借用旧成员的描述。"
             "人物、场所和道具的同一身份可在同一摘录同时出现多种形象，例如镜中少年和镜外老人。"
             "同一身份多形象逐项列出并使用相同的场内临时 local_group；同一身份同一形象只列一次。"
             "优先沿用 known_appearances 中该 story_id 下的 appearance_id，保留其名称。"
