@@ -58,7 +58,9 @@ try {
   page.setDefaultNavigationTimeout(30000)
   page.on('request', req => { editor = req.headers()['x-storyboard-window'] || editor })
   const button = name => page.getByRole('button', { name, exact: true })
-  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=identity&draft=' + id + '&step=configure')
+  await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+  await button('画布').click()
+  await page.getByRole('region', { name: '创建中' }).getByText('配置分镜').click()
   await button('查看场次 · 第2场').click()
   await button('查看青衣详情').click()
   const chooseIdentity = async name => {
@@ -122,7 +124,7 @@ try {
   await button('独立为新分组').click()
   assert.deepEqual((await read()).contexts, changed)
   await button('保存修改').click()
-  await button('保存修改').waitFor({ state: 'hidden' })
+  await button('已确认 4/5').waitFor()
   const separated = (await read()).contexts
   const newStory = separated.s1.objects[0].story_id
   assert.ok(newStory && newStory !== actor.id)
@@ -142,10 +144,10 @@ try {
   const batch = page.getByRole('dialog', { name: '批量配置参考' })
   await batch.getByLabel('项目参考').click()
   await page.getByText('已有角色', { exact: true }).last().click()
-  await batch.getByText('全部场次', { exact: true }).click()
-  await button('应用到 1 场').click()
-  await button('保存修改').click()
-  await button('保存修改').waitFor({ state: 'hidden' })
+  await batch.getByText('全组', { exact: true }).click()
+  await button('应用到 1 个对象').click()
+  await batch.waitFor({ state: 'hidden' })
+  await button('已确认 4/5').waitFor()
   const together = (await read()).contexts
   assert.equal(together.s4.objects[0].story_id, newStory)
   assert.equal(together.s1.objects[0].image_file_id, 'object-browser-image')
