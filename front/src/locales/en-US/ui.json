@@ -5545,6 +5545,7 @@
   "依赖后场": "Dependent scenes",
   "保留成果": "Results to keep",
   "撤销等待授权": "Pending authorizations to revoke",
+  "进行中的任务仍按原依据执行，结果仅留作历史，不会启动后场。": "Active tasks will use their original inputs. Results will remain in history and will not start dependent scenes.",
   "变更场次的旧成果仅供对照。确认后不会自动重跑。": "Previous results for changed scenes will remain available for comparison only. Confirming will not start regeneration.",
   "更多 · {{name}}": "More · {{name}}",
   "将删除「{{name}}」及其运行记录，此操作不可撤销。": "“{{name}}” and its run history will be deleted. This cannot be undone.",

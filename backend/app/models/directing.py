@@ -311,7 +311,7 @@ class StoryboardDraft(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
-    waiting_authorizations: Mapped[list[str] | None] = mapped_column(JSON)
+    waiting_authorizations: Mapped[dict[str, dict[str, Any]] | list[str] | None] = mapped_column(JSON)
     authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
     source_explanations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     source_notes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
@@ -334,6 +334,13 @@ class StoryboardDraft(Base, TimestampMixin):
     contexts: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     task_ids: Mapped[dict[str, str] | None] = mapped_column(JSON)
     scenes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+
+    @property
+    def waiting_by_scene(self):
+        """旧草稿仅记录场次身份，首次调度时补齐仍有效的依据。"""
+        if isinstance(self.waiting_authorizations, dict):
+            return self.waiting_authorizations
+        return {key: {} for key in self.waiting_authorizations or []}
 
     last_action_at: Mapped[datetime] = mapped_column(
         DateTime().with_variant(DATETIME(fsp=6), 'mysql'), default=revision_created_at,

@@ -176,7 +176,7 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         if len(notes) != len(saved.shooting_notes):
             row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
             storyboard_context.update_notes(row, saved, notes)
-            saved.waiting_scene_ids = row.waiting_authorizations or []
+            saved.waiting_scene_ids = list(row.waiting_authorizations or [])
             await db.flush()
     if saved.stage == 'configure' and saved.waiting_scene_ids:
         # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
@@ -545,7 +545,8 @@ async def save_temporary_edits(db: AsyncSession, project_id: str, chapter_id: st
 
 
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
-                       continuity: SceneContinuity | None = None, *, revision: dict | None = None) -> Task:
+                       continuity: SceneContinuity | None = None, *, revision: dict | None = None,
+                       authorization: dict | None = None) -> Task:
     """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
@@ -558,6 +559,9 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': explanations,
         'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
+    if authorization:
+        args['shooting_notes'] = authorization['shooting_notes']
+        args['source_explanations'] = authorization['source_explanations']
     if revision and revision.get('chapter_reordered'):
         args['allow_shot_reorder'] = True
     if continuity:
@@ -698,7 +702,9 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             storyboard_corrections.carry(row, task, retry_revision)
             tasks[scene.id] = task.id
             waiting.discard(scene.id)
-        row.waiting_authorizations = [scene.id for scene in draft.scenes if scene.id in waiting]
+        previous = row.waiting_by_scene
+        row.waiting_authorizations = {scene.id: previous.get(scene.id) or _authorization(draft, scene)
+                                      for scene in draft.scenes if scene.id in waiting}
         row.record_action()
         row.task_ids = tasks
         await db.flush()
@@ -732,6 +738,14 @@ def _ending(scene, prior):
     return text if fact and 0 < len(text) <= 2000 and text in final['excerpt'] and source.count(text) == 1 else None
 
 
+def _authorization(draft, scene):
+    """固定实际解释快照，启动时只允许不改变有效输入的出处或范围修订。"""
+    context = draft.contexts.get(scene.id, SceneContext())
+    return {'basis': _dependent_basis(draft, scene),
+            'shooting_notes': storyboard_context.execution_notes(draft, scene, context),
+            'source_explanations': scene_explanations(draft, scene)}
+
+
 async def start_waiting(db, project_id, row):
     """调用者已锁定草稿。只处理尚获授权且前场仍为当前结果的依赖。"""
     if row.stage != 'configure' or not row.waiting_authorizations:
@@ -740,24 +754,28 @@ async def start_waiting(db, project_id, row):
     tasks = dict(row.task_ids or {})
     await check_scene_inputs(db, project_id, draft, tasks)
     selected = {scene.id for scene in draft.scenes if scene.selected}
-    waiting = []
+    authorized = row.waiting_by_scene
+    waiting = {}
     suspended = storyboards.missing_continuity(row.scenes)
     for scene in draft.scenes:
         if scene.id not in row.waiting_authorizations or scene.id in tasks or not scene.selected:
             continue
         if scene.id in suspended or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes:
             continue
+        snapshot = authorized[scene.id] or _authorization(draft, scene)
+        if snapshot['basis'] != _dependent_basis(draft, scene):
+            continue
         previous = tasks.get(scene.predecessor_id)
         prior = await db.get(Task, previous) if previous else None
         text = _ending(scene, prior) if prior else None
         if not text:
-            waiting.append(scene.id)
+            waiting[scene.id] = snapshot
             continue
         link = SceneContinuity(scene_id=scene.predecessor_id, task_id=previous, text=text)
         target = await generation_target(db, project_id, row.chapter_id, row, draft)
         try:
             async with db.begin_nested():
-                task = await submit_scene(db, draft, scene, target, link)
+                task = await submit_scene(db, draft, scene, target, link, authorization=snapshot)
         except HTTPException:
             # 执行期间依据失效不得把上游的成功结果回滚，也不得自动重试。
             continue
@@ -928,9 +946,10 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
 def _dependent_basis(draft, scene):
     """只核对影响后场候选的输入，排除改名、序号及未采用的提取结果。"""
     context = draft.contexts.get(scene.id, SceneContext())
-    basis = [draft.source_version, scene.model_dump(exclude={'title', 'selected'}),
+    basis = [draft.source_version, scene.model_dump(exclude={'title', 'selected', 'continuity_source', 'continuity_reason'}),
              context.model_dump(include={'model_id', 'note', 'objects'}, mode='json'),
-             [note.model_dump(mode='json') for note in storyboard_context.applicable_notes(draft.shooting_notes, scene)]]
+             storyboard_context.note_basis(draft.shooting_notes, scene),
+             sorted({(note['excerpt'], note['text'].strip()) for note in scene_explanations(draft, scene)})]
     appearances = {item.id: description for item in context.objects
                    if (description := draft.appearances.get(item.story_id or item.id, {}).get(
                        item.appearance_id, {}).get('description'))}

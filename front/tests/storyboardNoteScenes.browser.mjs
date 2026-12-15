@@ -72,6 +72,20 @@ try {
   }
   const received = parts.map(part => calls.find(item => item.script_text === part)?.shooting_notes.map(note => note.text))
   assert.deepEqual(received, [['保留窗框', '保持侧光'], ['窗外有影'], ['保持侧光', '窗外有影'], [], ['保持侧光']])
+  await button('分镜配置').click()
+  if (await button('原文与解释').isVisible()) await button('原文与解释').click()
+  await edit.click()
+  await button('适用全章').click()
+  await button('保存共享解释').click()
+  const impact = page.getByRole('dialog', { name: '核对改稿影响' })
+  await impact.waitFor()
+  assert.match(await impact.innerText(), /直接影响 · 正午、入夜/)
+  await impact.getByRole('button', { name: /取.*消/ }).click()
+  assert.equal((await read()).runs.length, 5)
+  await button('保存共享解释').click()
+  await impact.getByRole('button', { name: '确认改稿' }).click()
+  await edit.waitFor()
+  assert.deepEqual((await read()).runs.map(item => item.scene_id).sort(), ['s0', 's2', 's4'])
 } finally {
   await cleanup()
 }

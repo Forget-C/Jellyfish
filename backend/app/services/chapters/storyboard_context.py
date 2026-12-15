@@ -109,8 +109,9 @@ def invalidate_runs(row, scenes, affected, expected_impact=None):
                for key in affected):
             raise HTTPException(409, '分镜成果或等待授权已变化，请重新核对修改影响')
     if row.waiting_authorizations:
-        row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations
-                                      and scene.selected and scene.predecessor_id in selected and scene.id not in affected]
+        waiting = row.waiting_by_scene
+        row.waiting_authorizations = {scene.id: waiting[scene.id] for scene in scenes if scene.id in waiting
+                                      and scene.selected and scene.predecessor_id in selected and scene.id not in affected}
     row.task_ids = {key: task for key, task in (row.task_ids or {}).items() if key not in affected}
 
 
@@ -133,11 +134,12 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
                 notes = [*original, *notes]
             else:
                 raise HTTPException(422, '请核对解释身份与数量')
-        update_notes(row, draft, notes)
+        update_notes(row, draft, notes, edit.expected_impact)
         row.revision += 1
         await db.flush()
         return
     previous = draft.contexts.get(scene.id, SceneContext())
+    affected = set()
     if edit.scope == 'note':
         context = previous.model_copy(update={'note': edit.note.strip()})
     elif edit.scope == 'references':
@@ -176,8 +178,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.individual_model = previous.individual_model or edit.model_changed or previous.model_id != context.model_id
         context.batch_model = previous.batch_model and not context.individual_model
         if edit.shooting_notes is not None:
-            update_notes(row, draft, edit.shooting_notes)
-    affected = set()
+            affected.update(_stage_notes(row, draft, edit.shooting_notes))
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         affected.add(scene.id)
     if edit.appearance_description is not None:
@@ -253,8 +254,18 @@ def applicable_notes(notes, scene):
             and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
 
 
-def update_notes(row, draft, notes):
+def note_basis(notes, scene):
+    """本场仍适用时，范围和出处仅用于追溯。"""
+    return [(note.choice, note.text.strip()) for note in applicable_notes(notes, scene)]
+
+
+def update_notes(row, draft, notes, expected_impact=None):
     """只有真实参与生成的解释变化才使对应场次失效。"""
+    if affected := _stage_notes(row, draft, notes):
+        invalidate_runs(row, draft.scenes, affected, expected_impact)
+
+
+def _stage_notes(row, draft, notes):
     scene_ids = {scene.id for scene in draft.scenes}
     if len({note.id for note in notes}) != len(notes):
         raise HTTPException(422, '解释身份重复')
@@ -278,10 +289,9 @@ def update_notes(row, draft, notes):
         else:
             note.excerpt = draft.raw_text[span.start:span.end] if span else ''
     affected = {scene.id for scene in draft.scenes
-                if applicable_notes(draft.shooting_notes, scene) != applicable_notes(notes, scene)}
-    if affected:
-        invalidate_runs(row, draft.scenes, affected)
+                if note_basis(draft.shooting_notes, scene) != note_basis(notes, scene)}
     row.shooting_notes = [note.model_dump(mode='json') for note in notes]
+    return affected
 
 
 async def analyze_notes(db, project_id, draft, request_id):
@@ -302,6 +312,14 @@ async def latest_analysis(db, project_id, draft):
         .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
     return DraftAnalysis(status=task.status, report=task.result if task.status == 'succeeded' else None,
                          error=task.error_message) if task else DraftAnalysis(status='idle')
+
+
+def execution_notes(draft, scene, context):
+    """固定授权时命中的解释与本场补充。"""
+    notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
+             ] if context.note else []
+    notes.extend(note.model_dump(mode='json') for note in applicable_notes(draft.shooting_notes, scene))
+    return notes
 
 
 async def execution_inputs(db, project_id, draft, scene, context):
@@ -326,9 +344,6 @@ async def execution_inputs(db, project_id, draft, scene, context):
                         'story_id': story, 'appearance_id': item.appearance_id,
                         'appearance_name': profile.get('name', ''),
                         'appearance_description': profile.get('description', '')})
-    notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
-             ] if context.note else []
-    notes.extend(note.model_dump(mode='json') for note in applicable_notes(draft.shooting_notes, scene))
-    return {'shooting_notes': notes, 'objects': objects, 'production_model_id': context.model_id,
+    return {'shooting_notes': execution_notes(draft, scene, context), 'objects': objects, 'production_model_id': context.model_id,
             'pending_modality': 'video' if option else 'image', 'production_model_name': option.name if option else None,
             'production_capability': option.capability.model_dump(mode='json') if option else None}
