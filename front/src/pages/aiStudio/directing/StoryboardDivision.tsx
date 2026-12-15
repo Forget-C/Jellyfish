@@ -229,13 +229,16 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     return models.size > 1 ? [{ scene, sources }] : []
   })
   const merges = mergeChoices ? conflicts(scenes) : []
-  const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>, sourceNotes = notes) => {
+  const save = async (stage: DraftRead['stage'], values = scenes, choices?: Record<string, string>, sourceNotes = notes, discardAnalysis = false) => {
     if (stage === 'configure' && !choices && conflicts(values).length) {
       setMergeChoices({})
       return
     }
     setMergeChoices(undefined)
-    const affected = initial.scenes.filter(old => !values.some(item =>
+    const accepting = candidate && !discardAnalysis && stage === 'configure' ? analysis : undefined
+    const affected = initial.scenes.filter(old => accepting?.shooting_notes.some(note =>
+      note.choice === 'adopt' && note.source_note_ids?.every(id => sourceNotes.some(item => item.id === id))
+      && (!note.scene_ids || note.scene_ids.includes(old.id))) || !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
     const { ids, message } = lostCandidates(values)
     if (!await confirmImpact(affected.map(item => item.id), undefined, gaps.length ? '' : message, values)) return
@@ -244,7 +247,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     try {
       const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, source_notes: sourceNotes, stage,
-          merge_model_sources: choices, discard_candidate_scenes: ids } })
+          confirmed_analysis_id: accepting?.task_id, merge_model_sources: choices, discard_candidate_scenes: ids } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       if (stage === 'division') {
         setAnalysis(undefined)
@@ -316,7 +319,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setFocus(initialFocus)
     select(undefined)
     setNotes(initial.source_notes ?? [])
-    if (initial.analysis_task_id) void save(initial.stage, initial.scenes, undefined, initial.source_notes ?? [])
+    if (initial.analysis_task_id) void save(initial.stage, initial.scenes, undefined, initial.source_notes ?? [], true)
     else setScenes(initial.scenes)
   }
   const secondary = () => {
@@ -486,6 +489,14 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             {!!notes.length && <Button type="text" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>
               {uiText("说明 {{count}} 条", { count: notes.length })}{notes.some(note => note.needs_review) && ' · ' + uiText("待核对")}
             </Button>}
+            {notesOpen && analysis?.shooting_notes.map(item => item.source_note_ids?.every(id => notes.some(note => note.id === id))
+              && <div key={item.id} className="storyboard-explanation-preview">
+                <div>{uiText(item.choice === 'adopt' ? "确认后生效" : "待采用")} · {item.text}</div>
+                <small>{item.scene_ids ? scenes.filter(scene => item.scene_ids!.includes(scene.id)).map(scene => scene.title).join('、')
+                  || uiText("待核对") : uiText("全章")}</small>
+                {notes.map((note, i) => item.source_note_ids?.includes(note.id) &&
+                  <Button key={note.id} type="link" size="small" onClick={() => showSource(note.span, note.id)}>{noteLabel(i + 1)}</Button>)}
+              </div>)}
             {notesOpen && notes.map((note, i) => <article key={note.id} id={'division-row-' + note.id}
               aria-label={noteLabel(i + 1)} data-active={focus === note.id}>
               <button type="button" className="storyboard-scene-link" aria-pressed={focus === note.id}

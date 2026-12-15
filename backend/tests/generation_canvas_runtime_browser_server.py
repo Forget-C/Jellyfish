@@ -176,6 +176,18 @@ class ControlledModel:
                 'evidence': '小林就是林医生' if incremental else '林医生就是林渡',
                 'description': '微笑着挥手' if incremental else '左眉有疤',
             }]}))
+        if args.get('script_text', '').startswith('甲组。开机。乙组。关机。') and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({
+                'scenes': [{'title': title, 'excerpt': text, 'purpose': '工位操作'}
+                           for title, text in [('开机', '甲组。开机。'), ('关机', '乙组。关机。')]],
+                'source_notes': [{'excerpt': '场记：终端全程留在工位。', 'category': 'continuity'},
+                                 {'excerpt': '制作版本 2。', 'category': 'production'}],
+                'shooting_notes': [
+                    {'text': '终端全程留在工位', 'source_numbers': [1], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+                    {'text': '低机位跟拍', 'source_numbers': [1], 'scene_numbers': 'chapter', 'kind': 'suggestion'},
+                    {'text': '制作版本 2', 'source_numbers': [2], 'scene_numbers': 'chapter', 'kind': 'explicit'},
+                ],
+            }, ensure_ascii=False))
         if args.get('script_text', '').startswith('第1场｜雨夜') and 'division_baseline' in args:
             *scenes, note = args['script_text'].splitlines()
             return SimpleNamespace(content=json.dumps({

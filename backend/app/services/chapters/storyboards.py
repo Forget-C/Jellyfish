@@ -96,6 +96,7 @@ class DivisionFields(Contract):
 class DivisionEdit(DivisionFields):
     """合并时按新场次指定沿用哪个原场次的目标视频模型，服务端核对原范围和选择。"""
 
+    confirmed_analysis_id: Identity | None = Field(default=None, description='明确确认的本次智能划分任务，放弃时不传。')
     merge_model_sources: dict[str, Identity] = Field(default_factory=dict)
     discard_candidate_scenes: list[Identity] = Field(default_factory=list)
 
@@ -203,6 +204,14 @@ class TemporarySave(Contract):
     inputs: TemporaryInputs
 
 
+class ExplanationUpdate(Contract):
+    """同版正文的待同步解释和会改变实际生成依据的场次。"""
+
+    version: str
+    notes: list[SourceExplanation]
+    scene_ids: list[str]
+
+
 class DraftRead(DivisionFields):
     """本次流程采用的整章正文与场次范围。"""
 
@@ -224,6 +233,7 @@ class DraftRead(DivisionFields):
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
     current_explanations: list[SourceExplanation] = Field(default_factory=list, description='本草稿已采用的同版原文补充解释。')
+    explanation_update: ExplanationUpdate | None = None
     explanations_updated: bool = Field(default=False, description='同版正文的有效解释与草稿已采用的版本不同。')
     comparison_evidence: dict[str, SceneTaskEvidence] = Field(default_factory=dict)
     comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
@@ -440,6 +450,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                 and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
+    if edit.confirmed_analysis_id and (analyzing or stage != 'configure' or row.analysis_revision != row.revision):
+        raise HTTPException(409, '请重新核对当前划分候选')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
     retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
     if before and (lost := before.candidate_edits.keys() - retained):
