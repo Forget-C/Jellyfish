@@ -493,6 +493,7 @@ export type { ObjectExtractionRequest } from './models/ObjectExtractionRequest';
 export type { ObjectOptions } from './models/ObjectOptions';
 export type { ObjectReferencePayload } from './models/ObjectReferencePayload';
 export type { OrganizationEntry } from './models/OrganizationEntry';
+export type { OrganizationPreview } from './models/OrganizationPreview';
 export type { OrganizationReport } from './models/OrganizationReport';
 export type { OrganizationRequest } from './models/OrganizationRequest';
 export type { OrganizationUndo } from './models/OrganizationUndo';

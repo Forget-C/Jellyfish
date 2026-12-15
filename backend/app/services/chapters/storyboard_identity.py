@@ -114,7 +114,18 @@ class OrganizationEntry(Contract):
     stale: bool = False
 
 
+class OrganizationPreview(Contract):
+    """保存前在原始范围模拟得到的成员归属和阻塞原因。"""
+
+    id: str
+    story: str
+    appearance: str
+    reason: str
+    related: list[str]
+
+
 class OrganizationReport(Contract):
+    preview: list[OrganizationPreview] = Field(default_factory=list)
     id: str
     finished: str
     scope: str
