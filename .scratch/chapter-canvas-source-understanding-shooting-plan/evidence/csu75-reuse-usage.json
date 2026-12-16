@@ -1,0 +1,58 @@
+{
+  "stages": [
+    {
+      "stage": "复用章节并确认结构",
+      "elapsedMs": 1447,
+      "requests": 0
+    },
+    {
+      "stage": "一次反馈",
+      "elapsedMs": 2523,
+      "requests": 0
+    },
+    {
+      "stage": "暂缓、局部同步与新建核对",
+      "elapsedMs": 4980,
+      "requests": 0
+    },
+    {
+      "stage": "首场纯文字设计、交付重开",
+      "elapsedMs": 8065,
+      "requests": 2
+    },
+    {
+      "stage": "已交付画布只读比较",
+      "elapsedMs": 9536,
+      "requests": 2
+    }
+  ],
+  "independentAnalysis": false,
+  "manualCorrections": 1,
+  "directScenes": 1,
+  "choices": {
+    "adoptStructure": 2,
+    "selectScene": 1,
+    "adaptation": 1,
+    "skipReferences": 1,
+    "deliver": 1
+  },
+  "designs": 1,
+  "shots": 4,
+  "requests": 2,
+  "sizes": [
+    {
+      "input_bytes": 21383,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 960,
+      "output_bytes": 3195
+    },
+    {
+      "input_bytes": 15392,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 960,
+      "output_bytes": 14
+    }
+  ]
+}
