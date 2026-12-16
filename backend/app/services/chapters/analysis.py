@@ -4,7 +4,7 @@ from typing import get_args
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, Reading
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, Reading
 from app.models.studio import Chapter
 from app.schemas.source_explanations import SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
@@ -73,12 +73,18 @@ def analyze(llm, inputs):
               '场数统计属于剧本结构，时长估算、明示拍法、拍摄约束分别标为拍摄要求，逐项单列并填写 marker。'
               '统计和估算不新增镜头。章末场记标为连续性说明，跨集说明和待定事项各自分类，scope 写明适用范围。'
               '说明只供承接、限制或核对，不能把提及的事件直接当作要拍的场次或新增对象。'
-              '纯文档信息不参与后续判断。仅返回符合以下结构的 JSON：' +
+              '按行动或变化切分剧情片段并填写 events，同一出处可有多件事。story_time 写故事时间，未知写待定。'
+              '分别判断事实性质和叙述层次，计划、假设、否定、回顾不得当成本次实际发生，回忆和梦境只在各自范围成立。'
+              'participants 分列每个参与者的故事身份和作用，无制作对象也保留。递交者、接收者、所有者、物品共享一次事件。'
+              'beliefs 只写各角色当时所信，误认不改变事实。可借后文识别真名，未知沿用原称。'
+              'audience 只写此刻允许观众知道的内容，restriction 写明暂不揭示的内容、称谓和遮挡限制及解除时机。'
+              '文档信息不生成事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
               json.dumps(Reading.model_json_schema(), ensure_ascii=False))
     response = llm.invoke([SystemMessage(content=prompt), HumanMessage(content=inputs.model_dump_json())])
     try:
         reading = Reading.model_validate_json(response.text)
         rows = []
+        events = []
         cursor = 0
         for item in reading.classifications:
             start = inputs.raw_text.find(item.excerpt, cursor)
@@ -89,6 +95,12 @@ def analyze(llm, inputs):
             if len(set(item.keep)) != len(item.keep):
                 raise ValueError
             cursor = start + len(item.excerpt)
+            if item.category == '文档信息' and item.events:
+                raise ValueError
+            for event in item.events:
+                events.append(LocatedEvent(
+                    **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,
+                    is_fact=event.nature == '实际发生' and event.layer == '现实'))
             excluded = _excluded_uses(item)
             rows.append(SourceClassification(
                 id=f'auto-{start}-{cursor}', start=start, end=cursor, excerpt=item.excerpt, category=item.category,
@@ -98,7 +110,7 @@ def analyze(llm, inputs):
             raise ValueError
     except ValueError as error:
         raise DirectingOutputError('分析结果未能完整对应原文，请重新分析') from error
-    return AnalysisResult(classifications=rows)
+    return AnalysisResult(classifications=rows, events=events)
 
 
 async def deliver_analysis(db, task, result):
@@ -122,5 +134,8 @@ async def deliver_analysis(db, task, result):
                 rows.append({**row, 'id': f'auto-{start}-{stop}', 'start': start, 'end': stop, 'excerpt': excerpt})
             start = max(start, right)
     result['applied'] = True
-    chapter.understanding = {**(chapter.understanding or {}), 'classifications': sorted(
+    understanding = dict(chapter.understanding or {})
+    if result.get('events'):
+        understanding['events'] = result['events']
+    chapter.understanding = {**understanding, 'classifications': sorted(
         existing + rows, key=lambda row: row['start']), 'analyzed': True, '_pending': True}
