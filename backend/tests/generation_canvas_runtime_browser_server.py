@@ -1144,7 +1144,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -1323,6 +1323,24 @@ async def lifespan(_app):
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.
     worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
+    # 在真实回执事务提交后、同步线程拿回响应前注入退出，浏览器只通过公开任务结果验收。
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from app.models.task import Task
+
+    @event.listens_for(Session, 'after_flush')
+    def arm_interruption(session, _context):
+        if control.get('interrupt_received'):
+            for row in session.dirty:
+                if isinstance(row, Task) and (row.storyboard_interaction or {}).get('request_state') == 'received':
+                    session.info['interrupt_task'] = row.id
+
+    @event.listens_for(Session, 'after_commit')
+    def interrupt_received(session):
+        if task_id := session.info.pop('interrupt_task', None):
+            control.update(interrupt_received=False, restart_worker=True, pause_worker=True)
+            worker.jobs[task_id].cancel()
+
     async def tick():
         nonlocal worker
         while True:
