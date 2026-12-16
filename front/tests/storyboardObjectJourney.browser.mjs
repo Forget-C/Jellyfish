@@ -212,7 +212,16 @@ try {
   const files = doc => doc.storyboard.shots.map(shot => shot.segments.map(segment =>
     find(doc, segment.model_card_id).input_bindings.filter(row => row.input_port === 'subject_image')
       .map(row => find(doc, row.source.card_id).image_binding.file_id)))
-  assert.deepEqual(files(delivered), [[[side[1]], [side[1]]], [[side[1]]], [[]], [[front[1]]], [[side[1]]]])
+  const initialImages = [[[side[1]], [side[1]]], [[side[1]]], [[]], [[front[1]]], [[side[1]]]]
+  assert.deepEqual(files(delivered), initialImages)
+  const runUrl = suffix => studio + '/generation-canvases/' + canvasId + suffix + query
+  const { precheck, submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
+  // 默认图变更前，少年在不同场次使用不同图片。
+  for (const [i, shot] of shots.entries()) {
+    for (const [j, segment] of shot.segments.entries()) {
+      await precheck(find(delivered, segment.model_card_id), initialImages[i][j])
+    }
+  }
   await button('对象参考').click()
   const dialog = page.getByRole('dialog', { name: '对象参考', exact: true })
   const change = dialog.getByRole('region', { name: '林渡-少年默认参考', exact: true })
@@ -225,15 +234,17 @@ try {
   await until(async () => files((await canvas()).document)[0][1][0] === front[1])
   await page.reload()
   await button('对象参考').waitFor()
-  assert.deepEqual(files((await canvas()).document), [[[side[1]], [front[1]]], [[front[1]]], [[]], [[front[1]]], [[front[1]]]])
-  const runUrl = suffix => studio + '/generation-canvases/' + canvasId + suffix + query
-  const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
   const reopened = (await canvas()).document
-  const segments = reopened.storyboard.shots.flatMap(shot => shot.segments)
-  const expectedImages = [[side[1]], [front[1]], [front[1]], [], [front[1]], [front[1]]]
-  for (const [index, segment] of segments.entries()) {
-    await submit(find(reopened, segment.model_card_id), expectedImages[index])
-  }
-  assert.equal(history.size, expectedImages.length)
+  const expectedImages = [[[side[1]], [front[1]]], [[front[1]]], [[]], [[front[1]]], [[front[1]]]]
+  assert.deepEqual(files(reopened), expectedImages)
+  const units = reopened.storyboard.shots.flatMap((shot, i) => {
+    assert.equal(shot.shot_id, shots[i].shot_id)
+    assert.deepEqual(shot.segments, shots[i].segments)
+    return shot.segments.map((segment, j) => [find(reopened, segment.model_card_id), expectedImages[i][j]])
+  })
+  for (const [model, images] of units) await precheck(model, images)
+  assert.deepEqual((await send(controls)).media_calls, [])
+  for (const [model, images] of units) await submit(model, images)
+  assert.equal(history.size, 6)
   await verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side, offset: history.size })
 } finally { await cleanup() }

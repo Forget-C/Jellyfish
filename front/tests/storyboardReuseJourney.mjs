@@ -10,6 +10,7 @@ export async function reuseJourney({ page, button, send, controls, chapters, que
   const stages = []
   const mark = async stage => {
     const receipt = await send(controls)
+    assert.equal(receipt.media_calls.length, 0, stage)
     stages.push({ stage, elapsedMs: Date.now() - started, requests: receipt.model_invocations - baseline.model_invocations })
     return receipt
   }
