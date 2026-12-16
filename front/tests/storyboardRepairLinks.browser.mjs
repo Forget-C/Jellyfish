@@ -11,7 +11,7 @@ try {
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
-  const newPath = () => studio + '/chapters/chain/storyboard-drafts/' + crypto.randomUUID()
+  const newPath = (chapter = 'chain') => studio + '/chapters/' + chapter + '/storyboard-drafts/' + crypto.randomUUID()
   let path
   const query = '?project_id=canvas-project'
   const wait = async check => {
@@ -23,6 +23,51 @@ try {
     }
     assert.fail(JSON.stringify(draft.runs.map(r => [r.scene_id, r.status, r.review_status, r.error, r.backfill])))
   }
+  // 第二场的同一句话提到两件道具，只有其中一个能通过形象区分同名制作对象。
+  path = newPath('props')
+  const firstScene = '甲组。来客的怀表入镜。'
+  const second = '乙组。兄长回头，怀表和铜匣同时落地。'
+  const script = firstScene + second
+  await send(studio + '/chapters', { id: 'props', project_id: 'canvas-project', title: '道具', index: 2, raw_text: script,
+    source_identities: [{ id: 'guest', name: '来客', start: 3, end: 5, excerpt: '来客', mentioned_only: false,
+      source: 'manual', aliases: [{ start: firstScene.length + 3, end: firstScene.length + 5, excerpt: '兄长' }] }] })
+  let draft = await send(path + query, { revision: 0, name: '跨场补漏', stage: 'configure',
+    scenes: [{ id: '1', title: '前场', span: { start: 0, end: firstScene.length } },
+      { id: '2', title: '后场', span: { start: firstScene.length, end: script.length } }],
+    source_version: createHash('sha256').update(script).digest('hex') }, 'PUT')
+  for (const appearance_name of ['金色', '银色']) {
+    draft = await send(path + '/context' + query, { revision: draft.revision, scope: 'object', scene_id: '1',
+      object_action: 'add', object_id: 'watch', object_kind: 'prop', object_name: '怀表',
+      appearance_name, choices: { watch: null } }, 'PUT')
+  }
+  const silver = draft.contexts['1'].objects[1]
+  draft = await send(path + '/context' + query, { revision: draft.revision, scope: 'object', scene_id: '1',
+    object_action: 'add', object_id: 'guest', object_kind: 'character', object_name: '来客',
+    object_span: { start: 3, end: 5 }, choices: { guest: null } }, 'PUT')
+  const guest = draft.contexts['1'].objects[2]
+  await send(controls, {
+    storyboard_recheck_release: true, group_missed: { [second]: [...['怀表', '铜匣'].map((name, i) => ({ id: 'prop' + i, name, kind: 'prop',
+      excerpt: second, appearance: i ? undefined : '银色', importance: 'required' })),
+      { id: 'brother', name: '兄长', appearance: '青年', kind: 'character', excerpt: '兄长', importance: 'required' }] },
+    group_shots: { [second]: [{ id: 'fall', excerpt: second, estimated_seconds: 5, object_ids: ['prop0', 'prop1', 'brother'],
+      visible_result: { state: 'fact', text: second, excerpt: second } }] },
+  })
+  await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+  await button('画布').click()
+  await page.getByRole('region', { name: '创建中' }).getByText('跨场补漏').click()
+  await button('生成分镜（2 场）').click()
+  const result = await wait(d => d.runs.find(r => r.scene_id === '2')?.review_status === 'blocked')
+  const review = result.runs.find(r => r.scene_id === '2')
+  assert.equal(review.shots[0], second)
+  const { items } = await send(path + '/cross-scene-objects' + query)
+  const props = items.filter(row => row.scene_id === '2' && row.candidate.kind === 'prop')
+  assert.deepEqual(props.map(row => row.candidate.name).sort(), ['怀表', '铜匣'])
+  const watch = props.find(row => row.candidate.name === '怀表')
+  assert.equal(watch.adopted, false)
+  assert.equal(watch.story_id, silver.story_id || silver.id)
+  assert.equal(watch.appearance_id, silver.appearance_id)
+  const brother = items.find(row => row.candidate.name === '兄长')
+  assert.equal(brother.story_id, guest.story_id || guest.id)
   const first = '甲组。怀表落地。'
   const last = '小陈拿起铜匣。'
   const raw = first + last
