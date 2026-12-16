@@ -637,3 +637,69 @@ async def test_source_analysis_ignores_unresolved_matches_without_erasing_them(c
     chapter = (await client.get(path)).json()['data']
     assert chapter['source_identities'] == [identity]
     assert [row['excerpt'] for row in chapter['source_classifications']] == ['林渡', '林渡。他走了。']
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_keeps_script_labels_in_source_order(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    passages = [
+        dict(excerpt='🌙雨落。', category='剧情正文'),
+        dict(excerpt='场09B', category='剧本结构', marker='场号'),
+        dict(excerpt='镜03', category='剧本结构', marker='镜号'),
+        dict(excerpt='门开。', category='剧情正文'),
+        dict(excerpt='镜01', category='剧本结构', marker='镜号'),
+        dict(excerpt='门开。', category='剧情正文'),
+    ]
+    await client.patch(path, json={'raw_text': '🌙雨落。\n场09B 镜03 门开。\n镜01 门开。'})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'labels'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    rows = (await client.get(path)).json()['data']['source_classifications']
+    assert [(r['start'], r['excerpt'], r.get('marker')) for r in rows] == [
+        (0, '🌙雨落。', None), (5, '场09B', '场号'), (10, '镜03', '镜号'),
+        (14, '门开。', None), (18, '镜01', '镜号'), (22, '门开。', None)]
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_distinguishes_estimates_directions_and_notes(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    passages = [
+        dict(excerpt='共五场', category='剧本结构', marker='场数统计'),
+        dict(excerpt='预计三分钟', category='拍摄要求', marker='时长估算'),
+        dict(excerpt='推镜', category='拍摄要求', marker='明示拍法'),
+        dict(excerpt='必须十秒内', category='拍摄要求', marker='拍摄约束'),
+        dict(excerpt='场记：杯仍在手', category='连续性说明', keep=['连续性', '对象提取']),
+        dict(excerpt='第五集才揭面', category='跨集说明', scope='第五集前', keep=['分镜设计']),
+        dict(excerpt='帽子？', category='待定事项', question='是否保留？'),
+    ]
+    await client.patch(path, json={'raw_text': '\n'.join(p['excerpt'] for p in passages)})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'notes'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    chapter = (await client.get(path)).json()['data']
+    rows = chapter['source_classifications']
+    assert [r.get('marker') for r in rows[:4]] == ['场数统计', '时长估算', '明示拍法', '拍摄约束']
+    assert '分镜设计' in rows[0]['exclude']
+    assert rows[4]['keep'] == ['连续性']
+    assert rows[5]['scope'] == '第五集前' and rows[5]['keep'] == ['分镜设计']
+    assert rows[6]['question'] == '是否保留？'
+    assert not chapter['source_identities']
+    for row in rows[4:]:
+        assert {'场次划分', '对象提取'} <= set(row['exclude'])
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_rejects_shot_marker_in_notes(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '场记：沿用镜03的杯子'})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'invalid-marker'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='场记：沿用镜03的杯子', category='连续性说明', marker='镜号')]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'failed'
+    assert (await client.get(path)).json()['data']['understanding'] is None

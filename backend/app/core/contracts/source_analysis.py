@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.source_explanations import SourceClassification, SourceUse
+from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
 class AnalysisInput(BaseModel):
@@ -20,6 +20,8 @@ class Passage(BaseModel):
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
+    marker: SourceMarker | None = None
+    scope: str | None = Field(default=None, min_length=1, max_length=1000)
     keep: list[SourceUse] = []
     question: str | None = None
 
