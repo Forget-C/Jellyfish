@@ -1,12 +1,13 @@
 """Inspect an exact storyboard draft without granting permission to apply it."""
 
 import json
+import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
 from app.core.contracts.directing.diagnostics import DirectingOutputDiagnostics
-from app.core.contracts.directing.scene_storyboard import StoryboardReviewReport
+from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue, StoryboardReviewReport
 from app.core.contracts.task import TaskStatus
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.errors import diagnostic
@@ -52,6 +53,9 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         '冲突必须引用具体字段原文并解释为何无法同时满足；只因描述含糊、空间基准不明或可能省略扭身动作时标 insufficient_basis。不得因修正困难把真实冲突降级。'
         '没有问题返回空 issues。只返回符合以下结构的 JSON：'
     )
+    if inputs.get('original_shots'):
+        instruction += ('逐镜对照 original_shots，保留指定动作、对白、拍法、时长与切点。'
+                        '固定机位与运镜要求冲突时，指出具体镜号与取舍，不自行改动原稿或拆镜。')
     if 'interactive_basis' in inputs:
         instruction += ('结合已确认的拍摄依据。若角色身份、剧情含义、镜头结构或必要参考有多种合理解读，'
                         '不同取舍会实质影响结果时，标为 insufficient_basis，说明受影响镜头和需要用户确认的决定。'
@@ -103,6 +107,45 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         raise DirectingOutputError('审查结果包含不存在或重复的镜头引用，请重试审查',
             DirectingOutputDiagnostics(output=output, issues=[*errors, f'合法镜头：{sorted(known)}']))
     return report
+
+
+def _camera_notes(notes, shot, number, count):
+    """按本场序号、原镜号和参与对象限定拍摄要求的适用范围。"""
+    for note in notes:
+        if note.get('choice', 'adopt') != 'adopt' or note.get('last_shot_only') and number != count:
+            continue
+        if note.get('target_member_ids') and not set(note['target_member_ids']).intersection(shot['object_ids']):
+            continue
+        for sentence in re.split(r'[。；！\n]', note.get('implementation') or note['text']):
+            target = re.match(r'\s*(?:第(\d+)镜|(镜(?:头)?\s*[\d-]+[A-Za-z]?))', sentence)
+            if target and (int(target[1]) != number if target[1] else not shot['excerpt'].startswith(target[2])):
+                continue
+            yield sentence
+
+
+def check_fixed_camera(args, draft, report):
+    """原稿明确固定机位时，补查审查遗漏的直接运镜冲突，交由创作者取舍。"""
+    for number, shot in enumerate(draft['shots'], 1):
+        if len(report.issues) >= 100:
+            return
+        if not re.search(r'(?<!非)(?<!不)(?<!取消)固定机位', shot['excerpt']) or any(
+                shot['id'] in issue.shot_ids and '固定机位' in issue.requirements and issue.kind != 'suggestion'
+                for issue in report.issues):
+            continue
+        fields = [shot.get(key) for key in ('beat', 'visible_result', 'narrative_role')]
+        for design in shot.get('designs', []):
+            fields.extend(design['fields'].values())
+        texts = [field['text'] for field in fields if field and field.get('text')]
+        texts.extend(_camera_notes(args.get('shooting_notes', []), shot, number, len(draft['shots'])))
+        for clause in re.split(r'[。；，,！\n]', '。'.join(texts)):
+            if re.search(r'禁止|不得|不要|取消|不许|避免|无需|不做|不推|不跟', clause):
+                continue
+            if re.search(r'推镜|拉镜|跟拍|移镜|摇镜|镜头(?:缓慢|缓|向前|向后)?(?:推进|推近|后拉|横移|跟随)', clause):
+                report.issues.append(StoryboardReviewIssue(
+                    kind='conflict', shot_ids=[shot['id']],
+                    requirements=f'原稿要求固定机位，与「{clause[:500]}」的运镜要求冲突。',
+                    suggestion='保留固定机位并取消运镜，或确认接受拍法差异。改变切点须先选重新设计。'))
+                break
 
 
 def review_state(status: str, stored_state: str | None) -> str | None:

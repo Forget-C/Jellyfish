@@ -154,7 +154,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
             raise ValueError('沿用原稿必须逐镜保留原镜号、镜数、顺序和完整摘录')
         # 只采用明确标注的镜头时长，动作中的停顿和切点不等于整镜时长。
         for shot in result.shots:
-            timing = re.search(r'(?:时长\s*[:：]?\s*|^镜(?:头)?\s*[\d-]+[A-Za-z]?[\s｜|（(：:]+)(\d{1,3})\s*(?:秒|[sS]\b)',
+            timing = re.search(r'(?:时长\s*[:：]?\s*|^(?:镜(?:头)?\s*[\d-]+[A-Za-z]?|第\d+镜)[\s｜|（(：:]+)(\d{1,3})\s*(?:秒|[sS]\b)',
                                shot.excerpt)
             if timing and 0 < int(timing[1]) <= 600:
                 shot.estimated_seconds = int(timing[1])

@@ -11,7 +11,7 @@ try {
   const { send } = storyboardRequests(page, controls)
   const count = async () => (await (await page.request.get(api + '/test/runtime-controls')).json()).model_invocations
   const before = await count()
-  const first = '甲组。 镜03 时长 13 秒，固定机位。🌙雨落。\n镜01 门开。'
+  const first = '甲组。 镜03 时长 13 秒，固定机位。🌙雨落。\n镜01 固定机位。门开。'
   const second = '场02 风停。'
   const note = '场记：杯仍在手'
   const raw_text = [first, second, note].join('\n')
@@ -44,7 +44,7 @@ try {
   await strategy(1)
   await page.getByLabel('沿用原稿').check()
   await page.getByRole('dialog').getByText('镜03 时长 13 秒，固定机位。🌙雨落。').waitFor()
-  await page.getByRole('dialog').getByText('镜01 门开。').waitFor()
+  await page.getByRole('dialog').getByText('镜01 固定机位。门开。').waitFor()
   await button('保存策略').click()
   await button('保存策略').waitFor({ state: 'hidden' })
   await page.reload()
@@ -66,27 +66,34 @@ try {
     revision: draft.revision, stage: 'configure', source_version: draft.source_version,
     scenes: draft.scenes.map(scene => ({ ...scene, shooting_strategy: 'original' })),
   }, 'PUT'), /422/)
+  await send(path + '/context' + query, {
+    revision: draft.revision, scene_id: draft.scenes[0].id, note: '第1镜推镜。第2镜禁止跟拍。',
+  }, 'PUT')
+  await page.reload()
   await send(controls, { group_shots: { [first]: [
     { id: 'rain', excerpt: '镜03 时长 13 秒，固定机位。🌙雨落。', estimated_seconds: 5,
-      beat: { state: 'proposal', text: '雨声渐强' } },
-    { id: 'door', excerpt: '镜01 门开。', estimated_seconds: 3 },
+      beat: { state: 'proposal', text: '镜头向前推镜' } },
+    { id: 'door', excerpt: '镜01 固定机位。门开。', estimated_seconds: 3 },
   ] } })
   await button('查看场次 · 开场').click()
   await button('生成本场分镜').click()
   let run
   for (let i = 0; i < 60; i++) {
     run = (await send(path + query)).runs[0]
-    if (run?.review_status === 'passed' || run?.error) break
+    if (run?.review_status === 'pending' || run?.review_status === 'passed' || run?.error) break
     await page.waitForTimeout(200)
   }
-  assert.equal(run?.review_status, 'passed', run?.error)
-  assert.deepEqual(run.shots, ['镜03 时长 13 秒，固定机位。🌙雨落。', '镜01 门开。'])
+  assert.equal(run?.review_status, 'pending', run?.error)
+  assert.deepEqual(run.issues.map(issue => issue.shot_ids), [['rain']])
+  assert.match(run.issues[0].requirements, /固定机位.*推镜/)
+  await button('确认本场警告').click()
+  assert.deepEqual(run.shots, ['镜03 时长 13 秒，固定机位。🌙雨落。', '镜01 固定机位。门开。'])
   assert.deepEqual((await send(controls)).group_designs[0].original_shots, run.shots)
   assert.equal(run.shot_timings[0].estimated_seconds, 13)
-  assert.deepEqual(run.shot_supplements, [['雨声渐强'], []])
+  assert.deepEqual(run.shot_supplements, [['镜头向前推镜'], []])
   const shot = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '镜03' }) }).last()
   await shot.locator('summary').first().click()
-  await shot.getByText('模型补充 · 雨声渐强').waitFor({ timeout: 2500 })
+  await shot.getByText('模型补充 · 镜头向前推镜').waitFor({ timeout: 2500 })
   assert.equal(await button('拆镜').count(), 0)
   await assert.rejects(send(path + '/revise' + query, {
     revision: (await send(path + query)).revision, task_id: run.task_id, action: 'merge', number: 1,

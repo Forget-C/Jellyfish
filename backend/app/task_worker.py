@@ -59,7 +59,7 @@ from app.services.directing.storyboard_replan import (
     replan_storyboard, shared_scope_for_replan, storyboard_run_args,
 )
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
-from app.services.directing.storyboard_review import review_storyboard
+from app.services.directing.storyboard_review import check_fixed_camera, review_storyboard
 from app.services.directing.storyboard_review_basis import affected_shots, canvas_review_evidence, canvas_review_fingerprint
 from app.services.directing.storyboard_structure import diagnose_retained_structure, retained_draft_checks_available, shared_subject_scope_choice
 from app.services.directing.existing_storyboard_check import (
@@ -883,6 +883,8 @@ class TaskWorker:
                 checkpoint, review = await self._repair_storyboard_checkpoint(task, llm, stopped, generated, checkpoint, review, selected)
         if checkpoint is None:
             return
+        if args.get('original_shots'):
+            check_fixed_camera(args, checkpoint['review_draft'], review)
         details = checkpoint.get('repair_details')
         if details and details['status'] == 'applied':
             details['reason'] = ('修正已完成并通过复查。' if review.state == 'passed' else
@@ -1486,7 +1488,8 @@ class TaskWorker:
         origins = storyboard.get('origins', {})
         canvas_shot_ids = {shot['shot_id']: origins[shot['card_id']]['semantic_key'].removeprefix('shot:')
                            for shot in storyboard.get('shots', []) if shot['card_id'] in origins}
-        return {'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
+        return {**({'original_shots': args['original_shots']} if args.get('original_shots') else {}),
+                'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
                 **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),
