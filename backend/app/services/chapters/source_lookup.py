@@ -5,6 +5,9 @@ from typing import Literal
 from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetExceeded
+
 
 def summarize(data, text):
     """按本章有效身份和自动提及重建查证入口。"""
@@ -78,6 +81,7 @@ class SourceLookup:
 
     def __init__(self, inputs):
         self.people = {}
+        self.review_sources = {}
         self.sent = set()
         self.pending = set()
         ids = {row['id'] for row in inputs.identities}
@@ -127,7 +131,10 @@ class SourceLookup:
         """只发送模型在本轮上下文中尚未见过的部分。"""
         try:
             query = SourceQuery.model_validate(call['args'])
-            person = self.people[query.ref]
+            if query.ref in self.review_sources and query.sections == ['source']:
+                person = self.review_sources[query.ref]
+            else:
+                person = self.people[query.ref]
         except (KeyError, ValidationError):
             return {'error': '无权操作'}
         if call['name'] != 'lookup_source':
@@ -169,11 +176,14 @@ class SourceLookup:
 
     def run(self, llm, messages):
         """工具和模型请求共享 Worker 额度，无写操作或媒体入口。"""
-        if not self.people:
-            return llm.invoke(messages)
+        tools = [LOOKUP] if self.people or self.review_sources else []
         while True:
-            response = llm.invoke(messages, tools=[LOOKUP])
-            if not response.tool_calls:
+            if llm.budget.remaining_input(messages, tools) < 0:
+                raise BudgetExceeded('原文分析超过模型可用输入容量')
+            response = llm.invoke(messages, tools=tools)
+            if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
+                raise DirectingOutputError('原文分析输出被截断，未能完成核对')
+            if not tools or not response.tool_calls:
                 return response
             messages.append(response)
             available = llm.budget.remaining_input(messages, [LOOKUP])

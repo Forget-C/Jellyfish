@@ -1492,3 +1492,121 @@ async def test_unrelated_event_and_feature_survive_local_edit(chapter_task_clien
     assert edited['events'][1]['needs_review']
     assert edited['events'][0] == chapter['understanding']['events'][0]
     assert edited['features'] == chapter['understanding']['features']
+
+
+@pytest.mark.asyncio
+async def test_long_source_links_local_mentions_after_global_review(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    first = '第一场\n老人抬手，他没有露脸。' + '风吹过。' * 40 + '袖口有一枚银扣。' + '风吹过。' * 1510
+    last = '第二场\n老人转身，他正是林渡。' + '雨停了。' * 1550
+    await client.patch(path, json={'raw_text': first + '\n\n' + last})
+    calls = []
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            data = json.loads(messages[-1].content)
+            if 'review' in data:
+                from langchain_core.messages import AIMessage
+                from langchain_core.outputs import ChatGeneration, ChatResult
+
+                calls.append(data)
+                query = dict(ref='m1', sections=['source'])
+                requests = [dict(id=str(i), name='lookup_source', args=query) for i in (1, 2)]
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=requests))])
+            if messages[-1].type == 'tool':
+                assert '袖口有一枚银扣。' in messages[-2].content
+                assert data == {}
+                result = dict(links=[dict(source=2, target=1, quote='他正是林渡。', name='林渡')])
+            else:
+                calls.append(data)
+                part = data['raw_text'].strip()
+                events = [dict(action='抬手', nature='实际发生', story_time='首场', layer='现实',
+                               audience='只见老人抬手', restriction='末场前不得露脸')] if part == first else []
+                result = dict(classifications=[dict(excerpt=part, category='剧情正文', events=events,
+                    mentions=[dict(excerpt='老人', name='老人', kind='称谓')],
+                    references=[dict(excerpt='他', targets=[1], role='动作主体',
+                                     certainty='有倾向', reason='本场老人')])])
+            self._response = json.dumps(result, ensure_ascii=False)
+            return super()._generate(messages, **kwargs)
+
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'long'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    assert [call['raw_text'].strip() for call in calls[:-1]] == [first, last]
+    data = result['result']
+    one, two = data['mentions']
+    assert calls[-1]['events'][0]['restriction'] == '末场前不得露脸'
+    assert data['events'][0]['audience'] == '只见老人抬手'
+    assert two['start'] == len(first) + 6
+    assert one['name'] == two['name'] == '林渡'
+    assert one['identity_id'] == two['identity_id']
+    assert [ref['targets'] for ref in data['references']] == [[one['identity_id']]] * 2
+
+
+@pytest.mark.asyncio
+async def test_long_source_resumes_only_verified_ranges(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    first = '第一场\n老人招手，他离去。' + '风吹过。' * 1550
+    last = '第二场\n老人挥手，他离去。两人是兄弟。' + '雨停了。' * 1550
+    await client.patch(path, json={'raw_text': first + '\n\n' + last})
+    calls = []
+    limits = []
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            limits.append(messages[0].content)
+            data = json.loads(messages[-1].content)
+            part = data.get('raw_text', '').strip()
+            calls.append(part)
+            if 'review' in data:
+                result = dict(links=[dict(source=2, target=1, quote='两人是兄弟。', name='林渡')])
+            else:
+                clues = [dict(quote='两人是兄弟。', kind='明确不同', condition='亲属')] if part == last else []
+                result = dict(classifications=[dict(excerpt=part[:10] if len(calls) == 2 else part,
+                    category='剧情正文', mentions=[dict(excerpt='老人', name='老人', kind='称谓', clues=clues)],
+                    references=[dict(excerpt='他', targets=[1], role='动作主体', evidence=['他离去。'],
+                                     certainty='有倾向', reason='本场老人')])])
+            self._response = json.dumps(result, ensure_ascii=False)
+            return super()._generate(messages, **kwargs)
+
+    async def submit(request_id):
+        response = await client.post(path + '/analysis/tasks', json={'request_id': request_id})
+        task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+        await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+        return (await client.get(task + '/result')).json()['data']
+
+    failed = await submit('truncated')
+    assert failed['status'] == 'failed'
+    assert failed['result']['unprocessed'] == [[len(first) + 2, len(first) + 2 + len(last)]]
+    resumed = await submit('resume')
+    assert resumed['status'] == 'succeeded', resumed
+    assert calls == [first, last, last, '']
+    assert '模型请求 2/5' in limits[2]
+    data = resumed['result']
+    one, two = data['mentions']
+    assert one['identity_id'] != two['identity_id']
+    assert [ref['targets'] for ref in data['references']] == [[one['identity_id']], [two['identity_id']]]
+    assert data['references'][1]['evidence'][0]['start'] > len(first)
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '林渡来了。'})
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            result = super()._generate(messages, **kwargs)
+            result.generations[0].message.response_metadata['finish_reason'] = 'length'
+            return result
+
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'truncated-json'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    data = dict(classifications=[dict(excerpt='林渡来了。', category='剧情正文')])
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(data)))
+    assert (await client.get(task + '/result')).json()['data']['status'] == 'failed'

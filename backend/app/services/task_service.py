@@ -115,7 +115,8 @@ class TaskService:
             retry_of_task_id=retry_of_task_id,
         )
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
-                                    target_type == 'storyboard_organization' or snapshot.get('operation_root'))
+                                    target_type == 'storyboard_organization' or snapshot.get('operation_root') or
+                                    (previous.storyboard_interaction or {}).get('analysis'))
         if carry_usage and not snapshot.get('budget_extension') and ChapterBudget.applies(row):
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.storyboard_interaction or {}
@@ -126,6 +127,8 @@ class TaskService:
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.storyboard_interaction = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
+            if state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
+                row.storyboard_interaction['analysis'] = deepcopy(state['analysis'])
         self.db.add(row)
         await self.db.flush()
         self._publish_status(row)
@@ -637,6 +640,11 @@ class TaskService:
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
             row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
+        if analysis := (row.storyboard_interaction or {}).get('analysis'):
+            if status == TaskStatus.failed:
+                result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
+            else:
+                row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'analysis'}
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -711,6 +719,10 @@ class TaskService:
         if organization is not None:
             budget.responses.clear()
             row.storyboard_interaction.update(organization=organization, request_state='ready')
+        if budget.analysis:
+            row.storyboard_interaction['analysis'] = deepcopy(budget.analysis)
+            if pending is None:
+                row.storyboard_interaction['request_state'] = 'ready'
         row.storyboard_interaction['unvalidated_responses'] = list(budget.responses)
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:

@@ -97,6 +97,14 @@ async def create_one_shot_task(
         "agent_request_id": request_id, "agent_input": payload, "agent_output_version": operation.version,
         "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
     }
+    if operation.key == 'chapter_analysis':
+        previous = await db.scalar(select(Task).where(
+            Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
+            Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+        if (previous and previous.status == TaskStatus.failed and (previous.storyboard_interaction or {}).get('analysis')
+                and previous.input_snapshot['agent_input'] == payload
+                and previous.input_snapshot['model_execution_basis'] == snapshot['model_execution_basis']):
+            retry_of_task_id = previous.id
     presentation = operation.presentation
     if presentation is not None:
         snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
