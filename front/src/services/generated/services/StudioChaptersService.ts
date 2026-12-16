@@ -11,6 +11,7 @@ import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnal
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
+import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -148,6 +149,27 @@ export class StudioChaptersService {
         });
     }
     /**
+     * New Identity Preview
+     * 预演新章节草稿，不创建章节。
+     * @returns ApiResponse_IdentityImpact_ Successful Response
+     * @throws ApiError
+     */
+    public static newChapterIdentityPreview({
+        requestBody,
+    }: {
+        requestBody: ChapterCreate,
+    }): CancelablePromise<ApiResponse_IdentityImpact_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/identity-preview',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Chapter Save Receipt
      * 查询原提交结果，未提交时返回空值。
      * @returns ApiResponse_Union_ChapterRead__NoneType__ Successful Response
@@ -256,6 +278,32 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Preview
+     * 仅在章节副本上计算调整后的关系与确认依据。
+     * @returns ApiResponse_IdentityImpact_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterIdentityPreview({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterUpdate,
+    }): CancelablePromise<ApiResponse_IdentityImpact_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

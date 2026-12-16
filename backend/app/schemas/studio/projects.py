@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.schemas.source_explanations import chapter_basis_version
-from app.schemas.source_explanations import SourceClassification, SourceExplanation, SourceIdentity
+from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
 
 from app.models.studio import ChapterStatus, ProjectStyle, ProjectVisualStyle
 
@@ -90,13 +90,34 @@ class DraftAnalysisReceipt(BaseModel):
     draft_id: UUID
 
 
+class IdentityChange(BaseModel):
+    """将 source 并入 target。确认值来自同一草稿的预览。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    source: str = Field(min_length=1, max_length=64)
+    target: str = Field(min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=1000)
+    move: list[ReferenceEvidence] | None = Field(None, min_length=1, description="按所选出处拆成新身份，省略时合并")
+    confirmation: str | None = None
+
+
+class IdentityImpact(BaseModel):
+    """预演结果包含调整后全部章节理解，存在冲突时不能确认。"""
+    reason: str
+    evidence: list[dict]
+    conflicts: list[dict]
+    understanding: dict
+    confirmation: str | None
+
+
 class ChapterCreate(ChapterBase):
+    identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
     id: str = Field(..., description="章节 ID")
 
 
 class ChapterUpdate(BaseModel):
+    identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")
     request_id: str | None = Field(None, min_length=1, max_length=64)

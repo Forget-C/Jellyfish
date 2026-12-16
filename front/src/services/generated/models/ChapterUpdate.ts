@@ -4,10 +4,12 @@
 /* eslint-disable */
 import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
+import type { IdentityChange } from './IdentityChange';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
 export type ChapterUpdate = {
+    identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);
     /**
      * 先恢复本章整条保存记录，再应用本次编辑。

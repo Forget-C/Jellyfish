@@ -1179,3 +1179,40 @@ async def test_auto_reference_skips_irrelevant_first_occurrence(chapter_task_cli
     assert status == 'succeeded'
     ref, = chapter['understanding']['references']
     assert ref['start'] == 8 and ref['certainty'] == '有倾向'
+
+
+@pytest.mark.asyncio
+async def test_regroup_mentions_by_origin_without_copying_features(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='甲来了。', category='剧情正文', mentions=[dict(excerpt='甲', kind='姓名', name='甲')]),
+        dict(excerpt='乙戴帽。', category='剧情正文', mentions=[dict(excerpt='乙', kind='姓名', name='乙')],
+             features=[dict(anchor='提及', quote='乙', kind='外观', detail='戴帽', purpose='辨认',
+                            layer='现实', story_time='当下', duration='瞬时')],
+             events=[dict(action='戴帽', nature='实际发生', story_time='当下', layer='现实', audience='戴帽',
+                          participants=[dict(name='乙', role='动作主体')])]),
+        dict(excerpt='他走了。', category='剧情正文', references=[
+            dict(excerpt='他', targets=[1], certainty='有倾向', role='动作主体', reason='主语不清')])])
+    assert status == 'succeeded'
+    a, b = [m['identity_id'] for m in chapter['understanding']['mentions']]
+    merge = dict(source=b, target=a, reason='化名')
+    response = await client.post(path + '/identity-preview', json=dict(identity_changes=[merge]))
+    assert response.status_code == 200, response.text
+    preview = response.json()['data']
+    assert [m['identity_id'] for m in preview['understanding']['mentions']] == [a, a]
+    assert preview['understanding']['features'][0]['identity_id'] == a
+    split = dict(source=a, target='other', reason='两人同场', move=[dict(start=4, end=5, excerpt='乙')])
+    changes = [dict(merge, confirmation=preview['confirmation']), split]
+    response = await client.post(path + '/identity-preview', json=dict(identity_changes=changes))
+    assert response.status_code == 200, response.text
+    changes[-1]['confirmation'] = response.json()['data']['confirmation']
+    saved = await client.patch(path, json=dict(identity_changes=changes))
+    assert saved.status_code == 200, saved.text
+    state = (await client.get(path)).json()['data']['understanding']
+    assert [m['identity_id'] for m in state['mentions']] == [a, 'other']
+    feature, = state['features']
+    assert feature['identity_id'] == 'other' and feature['duration'] == '瞬时'
+    role, = state['events'][0]['participants']
+    assert role['identity_id'] == 'other' and role['role'] == '动作主体'
+    assert state['references'][0]['targets'] == [] and state['references'][0]['certainty'] == '未知'

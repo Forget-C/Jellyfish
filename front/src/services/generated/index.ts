@@ -74,6 +74,7 @@ export type { ApiResponse_ExperimentSessionRead_ } from './models/ApiResponse_Ex
 export type { ApiResponse_ExtractionPreview_ } from './models/ApiResponse_ExtractionPreview_';
 export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetailRead_';
 export type { ApiResponse_FileRead_ } from './models/ApiResponse_FileRead_';
+export type { ApiResponse_IdentityImpact_ } from './models/ApiResponse_IdentityImpact_';
 export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageContentCard_';
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
@@ -448,6 +449,8 @@ export type { GenerationSubmitRequest } from './models/GenerationSubmitRequest';
 export type { HomeRecentAsset } from './models/HomeRecentAsset';
 export type { HomeRecentCanvas } from './models/HomeRecentCanvas';
 export type { HTTPValidationError } from './models/HTTPValidationError';
+export type { IdentityChange } from './models/IdentityChange';
+export type { IdentityImpact } from './models/IdentityImpact';
 export type { ImageContentCard } from './models/ImageContentCard';
 export type { ImageGenerationOperationInput } from './models/ImageGenerationOperationInput';
 export type { ImageGenerationOptionsRead } from './models/ImageGenerationOptionsRead';

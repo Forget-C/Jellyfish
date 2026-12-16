@@ -12,6 +12,7 @@ from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveRecei
 from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
+from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import validate_explanations
 
 
@@ -224,7 +225,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
             values['understanding'].pop(key, None)
 
 
-async def save(db, chapter: Chapter, update: dict):
+async def save(db, chapter: Chapter, update: dict, *, preview=False):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
     if chapter.understanding_unsaved:
@@ -263,6 +264,9 @@ async def save(db, chapter: Chapter, update: dict):
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    impact = apply_changes(update, chapter, preview)
+    if preview:
+        return impact
     patch_model(chapter, update)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
