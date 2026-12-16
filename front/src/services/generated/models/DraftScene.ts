@@ -10,6 +10,10 @@ export type DraftScene = {
     id: string;
     title: string;
     span: SourceSpan;
+    /**
+     * 仅作引用的原文范围，不计入主要拍摄覆盖。
+     */
+    references?: Array<SourceSpan>;
     selected?: boolean;
     predecessor_id?: (string | null);
     continuity_source?: ('smart' | 'manual' | null);
