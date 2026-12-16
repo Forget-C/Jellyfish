@@ -46,6 +46,11 @@
 #chapter-canvases .resource-editor-drawer-content > div { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; }
 .chapter-canvas-drafts { display: flex; flex-direction: column; max-height: 36vh; min-height: 0; }
 .chapter-canvas-draft-items { overflow-y: auto; }
+@media (max-height: 540px) {
+  #chapter-canvases .resource-editor-drawer-content > div { overflow-y: auto; }
+  #chapter-canvases .resource-editor-drawer-content > div > * { flex-shrink: 0; }
+  #chapter-canvases :is(.chapter-canvas-drafts, .chapter-canvas-list) { flex: none; max-height: none; }
+}
 .chapter-canvas-heading { display: flex; align-items: center; gap: 8px; }
 .chapter-canvas-heading > span { color: var(--app-muted); }
 .chapter-canvas-heading .ant-btn { margin-inline-start: auto; }

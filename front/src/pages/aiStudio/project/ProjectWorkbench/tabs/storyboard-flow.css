@@ -18,6 +18,16 @@
 #storyboard-config .resource-editor-page-heading [role="status"] { flex-shrink: 0; color: var(--app-text-secondary); font-size: 12px; }
 #storyboard-config .storyboard-status { display: flex; align-items: center; max-width: 35%; line-height: 1.4; }
 #storyboard-config .storyboard-status .ant-btn { padding-inline: 4px; font-size: 12px; white-space: normal; }
+.storyboard-decision-dialog .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+.storyboard-decision-dialog .ant-modal-body { overflow-y: auto; scrollbar-gutter: stable; overflow-wrap: anywhere; }
+.storyboard-decision-dialog .ant-modal-footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 767px) {
+  .storyboard-decision-dialog .ant-btn { min-height: 36px; height: auto; white-space: normal; }
+}
 .storyboard-status-details { width: min(360px, calc(100vw - 56px)); max-height: 55dvh; overflow-y: auto; }
 .storyboard-status-details .ant-alert { flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
 .storyboard-status-details .ant-alert-action { margin-inline-start: 0; }
@@ -60,7 +70,14 @@
 .storyboard-steps .ant-btn[aria-current] { background: var(--app-selected, #e4edfb); color: var(--app-accent, #245fc5); font-weight: 600; }
 #storyboard-config .app-workspace { flex-direction: column; flex: 1; min-height: 0; }
 #storyboard-config .app-workspace .app-page-toolbar { padding: 8px 0; justify-content: space-between; flex-wrap: wrap; }
-.storyboard-division-columns { display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 16px; height: 100%; }
+#storyboard-config .management-division { display: flex; flex-direction: column; }
+.storyboard-division-notice { flex: 0 0 44px; overflow-y: auto; font-size: 13px; line-height: 20px; }
+@media (min-width: 600px) and (max-width: 767px) {
+  .storyboard-division-notice { flex-basis: 28px; }
+  #storyboard-config .storyboard-division-notice button { min-height: 24px; height: 24px; }
+}
+.storyboard-division-notice .ant-alert { padding: 0 6px; font: inherit; }
+.storyboard-division-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 16px; height: 100%; }
 .storyboard-division-columns > *, .storyboard-generation .app-workspace-scroll > section {
   min-width: 0;
   border-radius: 12px;
@@ -560,6 +577,11 @@
 .storyboard-cross-scene:not(:has(.storyboard-object-detail)) { padding-inline: 16px; scroll-padding-top: 68px; }
 @media (max-width: 767px) and (max-height: 500px) {
   .storyboard-cross-scene:not(:has(.storyboard-object-detail)) { scroll-padding-top: 52px; }
+  .storyboard-progress:has(.storyboard-scene-tools):not(:has(.storyboard-object-detail)) {
+    grid-template-rows: max-content minmax(200px, 1fr);
+    overflow-y: auto;
+  }
+  .storyboard-scene-overview > .storyboard-scene-tools { position: static; }
 }
 @media (min-width: 768px) and (pointer: fine) {
   #storyboard-config:has(.storyboard-cross-scene) .resource-editor-page-actions .storyboard-actions { --operation-height: 28px; }

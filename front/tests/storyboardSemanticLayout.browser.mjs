@@ -48,7 +48,7 @@ try {
         const box = await reader.boundingBox()
         const panel = await list.isVisible() ? await list.boundingBox() : null
         assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height + 1, key + stage)
-        assert.equal(await page.getByRole('alert').count(), 0, key + stage)
+        assert.deepEqual(await page.getByRole('alert').allInnerTexts(), [], key + stage)
         const position = (await passage.boundingBox()).y
         if (!stage) frames.set(key, { box, panel, position })
         else {

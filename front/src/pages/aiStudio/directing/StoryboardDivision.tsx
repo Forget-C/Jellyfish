@@ -476,7 +476,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered: chars.length - missing, missing })
   }
   const wide = Grid.useBreakpoint().md
-  const scopeNotice = !running && (automatic || (!candidate && !revised)) && !readOnly && <Alert type="info"
+  const scopeNotice = !running && (automatic || (!candidate && !revised)) && !readOnly && <Alert type="info" role="note"
         message={!missingAnalysis.length ? uiText("智能划分将复用已有理解，无需补分析。")
           : missingAnalysis.length === 1 && missingAnalysis[0].start === 0 && missingAnalysis[0].end === chars.length
             ? uiText("智能划分将先补分析全文，共用本次操作额度。")
@@ -491,7 +491,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       </Button>
     </>, actions)}
     <WorkspaceScrollPanel className="management-division">
-      {!wide && scopeNotice}
+      {!wide && <div className="storyboard-division-notice">{scopeNotice || <span role="status">{summary()}</span>}</div>}
       <Modal open={showRanges} title={uiText("补分析范围")} footer={null} onCancel={() => setShowRanges(false)}>
         {missingAnalysis.map(({ start, end }) => <p key={start}>{start + 1}–{end} · {chars.slice(start, end).join('')}</p>)}
       </Modal>

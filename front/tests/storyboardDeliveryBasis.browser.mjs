@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-delivery-basis-', port: 4961, apiPort: 8961,
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const page = await device({ reducedMotion: 'reduce', hasTouch: true, viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
 
@@ -71,6 +71,27 @@ try {
   await page.getByText('风停 · 未生成', { exact: true }).waitFor()
   await page.getByRole('button', { name: '镜头 1 · 13 秒', exact: true }).click()
   await page.locator('[data-card-details="' + scene.shots[0].card_id + '"]').waitFor()
+  const sizes = [[683, 384], [375, 768], [768, 800], [767, 800], [1920, 1080], [1440, 900], [1366, 768], [1024, 768], [1024, 440], [390, 844]]
+  for (const locale of ['en-US', 'zh-CN']) for (const theme of ['solid', 'mist']) {
+    const en = locale === 'en-US'
+    await page.evaluate(({ locale, theme }) => {
+      localStorage.setItem('jellyfish_language', locale)
+      localStorage.setItem('jellyfish_appearance', theme)
+    }, { locale, theme })
+    for (const [width, height] of sizes) {
+      const key = [locale, theme, width, height].join('-')
+      console.log(key)
+      await page.setViewportSize({ width, height })
+      await page.reload()
+      await page.locator('[data-card-id="' + fixed.card_id + '"]').press('Enter')
+      await page.getByText(en ? 'Saved source evidence' : '固定原文依据', { exact: true }).tap()
+      await page.getByRole('button', { name: en ? 'Compare with latest chapter' : '比较最新依据' }).tap()
+      await page.getByText(en ? 'Source text changed' : '正文已变化', { exact: true }).waitFor()
+      await page.getByText('新章正文', { exact: true }).scrollIntoViewIfNeeded()
+      await page.screenshot({ path: output + '/' + key + '-delivery.jpg', quality: 78, animations: 'disabled' })
+    }
+  }
+  assert.deepEqual((await send(studio + '/generation-canvases/' + id + query)).document, document)
   // 旧版公开读取结果缺少交付快照。仍保留已有来源索引，不从新章推断原稿。
   await page.route('**/generation-canvases/' + id + '?*', async route => {
     const response = await route.fetch()
