@@ -129,7 +129,7 @@ async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(g
 )
 async def create_chapter(
     body: ChapterCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
     if body.request_id and (prior := await history.prepare_creation(db, body)):
         return created_response(prior)
@@ -213,7 +213,7 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSessio
 async def update_chapter(
     chapter_id: str,
     body: ChapterUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
     obj, prior = await history.prepare_update(db, chapter_id, body)
     if prior:
