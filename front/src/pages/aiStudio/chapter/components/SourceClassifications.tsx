@@ -2,7 +2,7 @@ import { ReviewReferences } from './ReviewReferences'
 import { IdentityChanges, type IdentityActions } from './IdentityChanges'
 import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
 import { useState } from 'react'
-import { Button, Input, Select, Space } from 'antd'
+import { Button, Checkbox, Input, Select, Space } from 'antd'
 import { SourceIdentities } from './SourceIdentities'
 import type { SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -18,16 +18,17 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
   reading?: AutomaticReading | null
   background: (text: string) => void
   identities: SourceIdentity[]
-  onIdentities: (items: SourceIdentity[]) => void
+  onIdentities: (items: SourceIdentity[], batch?: boolean) => void
   items: SourceClassification[]
   raw: string
   span?: SourceSpan
-  onChange: (items: SourceClassification[]) => void
+  onChange: (items: SourceClassification[], batch?: boolean) => void
   locate: (span: SourceSpan) => void
   disabled: boolean
 }) {
   const uiText = useUiText()
   const [tab, setTab] = useState('内容分类')
+  const [checked, setChecked] = useState<SourceClassification[]>([])
   const characters = Array.from(raw)
   const matches = (item: SourceClassification) =>
     !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
@@ -35,6 +36,8 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
     ? item.question?.trim() || item.category === '待定事项' || !matches(item)
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
 
+  const selectable = tab === '内容分类' && !identityActions.draft && items.length > 1
+  const selected = items.filter(item => checked.includes(item) && matches(item))
   return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
     <Space wrap size={4}>
       {['待核对', '故事身份', '内容分类'].map(name => <Button key={name} size="small"
@@ -46,6 +49,13 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
+    {selectable && !!selected.length && <Select aria-label={uiText('批量更改类别')}
+      placeholder={uiText('批量更改类别')} value={undefined} disabled={disabled}
+      options={categories.map(value => ({ value, label: uiText(value) }))}
+      onChange={(category: SourceClassification['category']) => {
+        onChange(items.map(item => selected.includes(item) ? { ...item, category, marker: undefined } : item), true)
+        setChecked([])
+      }} />}
     {tab === '待核对' && <ReviewReferences key={raw} empty={!visible.length} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges identities={identities} reading={reading} actions={identityActions} />}
@@ -61,6 +71,10 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
       const located = matches(item)
       return <section key={item.id} className="chapter-classification">
         <Space wrap>
+          {selectable && <Checkbox disabled={disabled || !located} checked={selected.includes(item)}
+            onChange={event => setChecked(event.target.checked ? [...selected, item] : selected.filter(row => row !== item))}>
+            {uiText('选择分类')}
+          </Checkbox>}
           <Button type="link" disabled={!located} onClick={() => locate(item)}>
             {uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })}
           </Button>

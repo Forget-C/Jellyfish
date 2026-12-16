@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Checkbox, Input, Modal, Select, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Popconfirm, Select, Space } from 'antd'
 import type { IdentityChange, IdentityImpact, ReferenceEvidence, SourceIdentity } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -7,6 +7,7 @@ import type { AutomaticReading } from './ReferenceReader'
 
 export type IdentityDraft = { change: IdentityChange; impact: IdentityImpact }
 export type IdentityActions = {
+  restored: boolean
   draft?: IdentityDraft
   preview: (change: IdentityChange) => Promise<IdentityImpact>
   stage: (draft?: IdentityDraft) => void
@@ -68,7 +69,11 @@ export function IdentityChanges({ identities, reading, actions }: {
   const after: SourceIdentity[] = impact?.understanding.identities ?? []
   if (actions.draft) return <Space wrap>
     {uiText("身份调整待保存")} · {actions.draft.change.reason}
-    <Button disabled={actions.disabled} onClick={() => actions.stage()}>{uiText("撤销调整")}</Button>
+    {actions.restored ? <Popconfirm title={uiText('放弃暂存的身份调整')}
+      description={uiText('仅放弃本次合并或拆分，保留正文和分类修改。')}
+      okText={uiText('放弃调整')} cancelText={uiText('取消')} disabled={actions.disabled} onConfirm={() => actions.stage()}>
+      <Button disabled={actions.disabled}>{uiText('放弃暂存的身份调整')}</Button>
+    </Popconfirm> : <Button disabled={actions.disabled} onClick={() => actions.stage()}>{uiText("撤销调整")}</Button>}
   </Space>
   if (candidates.length < 2 && !split.length) return null
   return <>
