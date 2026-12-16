@@ -232,7 +232,7 @@ try {
   assert.notEqual(updated.task_id, initial.task_id)
   assert.deepEqual(updated.shots, initial.shots)
   assert.equal((await send(controls)).group_designs.length, 1)
-  await press('分镜配置')
+  await press('拍摄准备')
   await press('生成剩余分镜（4 场）')
   await other.getByRole('button', { name: '创建画布', exact: true }).waitFor({ timeout: 30000 })
   const ready = await read()

@@ -415,7 +415,7 @@ try {
   assert.deepEqual(adopted.slice(0, 5), first)
   assert.deepEqual(adopted.slice(5).map(item => item.name), ['甲成员02', '甲成员03'])
   assert.deepEqual(await remaining(), ['甲成员04'])
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('全场对象管理').click()
   await selectObjectGroup(page, '甲成员04')
   await button('批量确认（1）').click()

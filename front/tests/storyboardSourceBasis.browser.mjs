@@ -48,7 +48,7 @@ try {
   assert.deepEqual(calls.find(input => input.script_text === '甲组。阿玉。').source_explanations.map(item => item.text), ['此处指姐姐'])
   assert.deepEqual(calls.find(input => input.script_text === '乙组。阿玉。').source_explanations, [])
   await page.reload()
-  await button('分镜配置').waitFor()
+  await button('拍摄准备').waitFor()
   await button('原文解释有更新').click()
   await page.getByText('当前方案仍沿用原版解释', { exact: true }).waitFor()
   const second = await send(chapter + '/storyboard-drafts/' + randomUUID() + query, {

@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import SourceNoteCategory, SourceSpa
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
-from app.services.chapters.explanations import storyboard_explanations
+from app.services.chapters.analysis import basis, effective_understanding
 from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs, note_basis
 from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
@@ -270,6 +270,8 @@ class DraftRead(DivisionFields):
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    adopted_understanding: dict | None = Field(default=None, description='本方案采用的有效原文分类、身份及人工决定。')
+    understanding_updated: bool = Field(default=False, description='章节正式依据已变化，本方案仍沿用原理解。')
     current_explanations: list[SourceExplanation] = Field(default_factory=list, description='本草稿已采用的同版原文补充解释。')
     explanation_update: ExplanationUpdate | None = None
     explanations_updated: bool = Field(default=False, description='同版正文的有效解释与草稿已采用的版本不同。')
@@ -347,7 +349,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
-                     current_explanations=row.source_explanations or [],
+                     adopted_understanding=row.adopted_understanding, current_explanations=row.source_explanations or [],
                      source_notes=row.source_notes or [],
                      appearances={key: dict(values) for key, values in (row.appearances or {}).items()},
                      candidate_edits=row.candidate_edits or {}, story_names=row.story_names or {},
@@ -442,8 +444,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if not row:
         if await db.get(StoryboardAbandonment, draft_id.hex, with_for_update=True):
             raise HTTPException(409, '此草稿已放弃创建')
+        inputs = basis(chapter)
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text,
-                              source_explanations=storyboard_explanations(chapter))
+                              source_explanations=inputs.explanations, adopted_understanding=effective_understanding(inputs))
         if window := db.info.get('storyboard_window'):
             row.editor_window = window
             row.editor_epoch = 1
@@ -457,7 +460,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
-        row.source_explanations = storyboard_explanations(chapter)
+        inputs = basis(chapter)
+        row.source_explanations = inputs.explanations
+        row.adopted_understanding = effective_understanding(inputs)
         row.shooting_notes = None
         row.source_notes = None
     raw = row.raw_text

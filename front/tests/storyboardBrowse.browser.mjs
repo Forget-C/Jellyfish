@@ -58,7 +58,7 @@ try {
   await page.getByText('本场原文', { exact: true }).last().click()
   await expectTop(source, 160)
   await button('场次划分').click()
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('返回对象').waitFor()
   await page.goto(second.url)
   await button('原文与解释').click()

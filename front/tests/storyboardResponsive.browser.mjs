@@ -50,7 +50,7 @@ try {
   const measure = async name => desktop.getByRole('button', { name, exact: true }).evaluate(el =>
     [el.offsetHeight, getComputedStyle(el).fontSize, getComputedStyle(el).paddingInlineStart])
   assert.deepEqual(await measure('原文与解释'), [28, '13px', '8px'])
-  assert.deepEqual(await measure('分镜配置'), [32, '13px', '12px'])
+  assert.deepEqual(await measure('拍摄准备'), [32, '13px', '12px'])
   assert.deepEqual(await measure('批量提取对象'), [24, '12px', '6px'])
   await desktop.getByRole('button', { name: '全场对象管理' }).click()
   await desktop.getByText('当前草稿暂无对象，请先提取或添加对象').waitFor()
@@ -149,7 +149,7 @@ try {
     assert.deepEqual(await source.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1])
     await button('取消选区').tap()
     await button('1/3 场次划分').press('Enter')
-    await page.getByRole('menuitem', { name: '分镜配置' }).click()
+    await page.getByRole('menuitem', { name: '拍摄准备' }).click()
     await scenes.waitFor()
     for (const size of sizes) {
       await geometry(scenes, ...size)

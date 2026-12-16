@@ -83,7 +83,7 @@ try {
   await until(async () => (await read()).runs.some(run => run.scene_id === 'a' && run.review_status === 'passed'))
   const [generated] = (await read()).runs
   assert.deepEqual(generated.context.objects.map(obj => obj.description), ['守在医院门口'])
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('全场对象管理').click()
   await progress.waitFor()
   await send(control, { hold_organization: false })

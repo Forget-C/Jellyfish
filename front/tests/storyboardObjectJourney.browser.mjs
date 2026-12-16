@@ -161,7 +161,7 @@ try {
   await button('生成本场分镜').click()
   const progress = page.getByRole('navigation', { name: '场次进度' })
   await progress.getByRole('button').filter({ hasText: '场景0' }).getByText('已完成').waitFor()
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('生成剩余分镜（2 场）').click()
   await button('创建画布').waitFor()
   await progress.getByRole('button').filter({ hasText: '场景0' }).click()

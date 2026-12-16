@@ -129,7 +129,7 @@ try {
   await button('筛选（1）').waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   for (const [name, target] of [['定位解释 · 全程低机位', 'edit-note-chapter'], ['定位解释 · 逆光', 'notes-b'], ['修改配置 · 本场补充', 'supplement-b']]) {
-    await button('2/3 分镜配置').click()
+    await button('2/3 拍摄准备').click()
     await page.getByRole('menuitem', { name: '分镜生成' }).click()
     await check()
     await button(name).click({ timeout: 4000 })

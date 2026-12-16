@@ -44,6 +44,14 @@ export type DraftRead = {
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;
     /**
+     * 本方案采用的有效原文分类、身份及人工决定。
+     */
+    adopted_understanding?: (Record<string, any> | null);
+    /**
+     * 章节正式依据已变化，本方案仍沿用原理解。
+     */
+    understanding_updated?: boolean;
+    /**
      * 本草稿已采用的同版原文补充解释。
      */
     current_explanations?: Array<SourceExplanation>;

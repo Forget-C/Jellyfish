@@ -166,7 +166,7 @@ try {
       await confirmation.getByRole('button', { name: '返回处理' }).click()
       await page.getByRole('combobox', { name: '雨中人的项目参考' }).waitFor()
       await page.getByText('暂存风衣', { exact: true }).waitFor()
-      await page.getByRole('button', { name: '返回分镜配置', exact: true }).click()
+      await page.getByRole('button', { name: '返回拍摄准备', exact: true }).click()
     }
     const submitted = page.waitForResponse(res => res.url().includes('/deliver?'))
     await create.click()

@@ -1,4 +1,7 @@
 """通过章节正式保存和只读历史接口验收。"""
+from hashlib import sha256
+from uuid import uuid4
+
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -310,3 +313,30 @@ async def test_relocated_reference_retains_lost_evidence_but_cannot_invent_it(tm
         assert (await api.get(path)).json()['data']['source_identities'] == [item]
         ref['evidence'][0]['excerpt'] = '伪造'
         assert (await api.patch(path, json={'source_identities': [item]})).status_code == 422
+
+
+async def test_independent_plans_keep_adopted_understanding(tmp_path):
+    path = CHAPTERS + '/ch1'
+    first, second = [f'{path}/storyboard-drafts/{uuid4()}?project_id=p1' for _ in range(2)]
+    body = dict(stage='configure', revision=0, source_version=sha256('兄弟在店中交谈'.encode()).hexdigest(),
+                scenes=[dict(id='one', title='交谈', span=dict(start=0, end=7))])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        saved = await api.put(first, json=body)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()['data']['stage'] == 'configure'
+        item = dict(id='one', start=0, end=2, excerpt='兄弟', category='剧情正文', keep=[], exclude=[])
+        updated = await api.patch(path, json={'source_classifications': [item]})
+        assert updated.status_code == 200, updated.text
+        saved = await api.put(second, json=body)
+        assert saved.status_code == 200, saved.text
+        old = (await api.get(first)).json()['data']
+        current = (await api.get(second)).json()['data']
+        assert old['understanding_updated']
+        assert old['adopted_understanding']['classifications'] == []
+        assert not current['understanding_updated']
+        assert current['adopted_understanding']['classifications'] == [item]
+        revised = await api.put(first, json={**body, 'revision': old['revision'], 'stage': 'division', 'scenes': []})
+        assert revised.status_code == 200, revised.text
+        assert (await api.get(first)).json()['data']['adopted_understanding'] == old['adopted_understanding']
+        assert (await api.get(second)).json()['data']['scenes'] == current['scenes']
+        assert (await api.get(path)).json()['data']['source_classifications'] == [item]

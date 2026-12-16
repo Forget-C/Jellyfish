@@ -93,7 +93,7 @@ try {
   ])
   assert.equal(first.objects[0].excerpt, first.objects[1].excerpt)
   assert.ok(first.objects.some(obj => obj.id === offscreen.id))
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('生成剩余分镜（2 场）').click()
   await button('创建画布').waitFor()
   await page.reload()

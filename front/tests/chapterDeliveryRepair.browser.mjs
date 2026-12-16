@@ -179,7 +179,7 @@ try {
   await updateReference.click()
   await page.waitForURL(/step=configure/, { timeout: 4000 })
   await button('更新参考图').and(page.locator(':focus')).waitFor({ timeout: 4000 })
-  await button('返回分镜配置').click()
+  await button('返回拍摄准备').click()
   await updateReference.and(page.locator(':focus')).waitFor()
   await updateReference.click()
   await page.waitForURL(/step=configure/, { timeout: 4000 })
