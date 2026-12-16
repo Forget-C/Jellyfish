@@ -37,6 +37,15 @@ class SourceClassification(BaseModel):
     question: str | None = Field(default=None, max_length=1000, exclude_if=lambda value: value is None)
 
 
+class SourceAlias(BaseModel):
+    """明确标为稳定称谓的原文位置，使用条件由创作者说明。"""
+    model_config = ConfigDict(extra='forbid')
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str = Field(min_length=1)
+    conditions: str = Field(default='', exclude_if=lambda value: not value)
+
+
 class SourceIdentity(BaseModel):
     """人工建立的故事身份，名称与建立时的原文提及分别保存。"""
     model_config = ConfigDict(extra='forbid')
@@ -44,6 +53,7 @@ class SourceIdentity(BaseModel):
     name: str = Field(min_length=1)
     mentioned_only: bool
     source: Literal['manual']
+    aliases: list[SourceAlias] = Field(default_factory=list, exclude_if=lambda value: not value)
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
