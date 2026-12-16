@@ -285,3 +285,43 @@
   .chapter-result-compare .chapter-editor-text { height: clamp(84px, 22dvh, 260px); }
   .chapter-result-actions .ant-btn { min-height: 36px; }
 }
+
+.chapter-classifications,
+.chapter-classification {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.chapter-classification {
+  padding-block: 10px;
+  border-top: 1px solid var(--app-border, #dce2eb);
+}
+.chapter-classification blockquote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+@container chapter-editor (width >= 824px) {
+  .chapter-classifications {
+    max-height: 60dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline: 4px;
+  }
+}
+.chapter-classification label { display: grid; gap: 4px; }
+
+.chapter-classification-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--chapter-input-padding);
+  pointer-events: none;
+  color: transparent;
+}
+.chapter-classification-marks mark {
+  color: transparent;
+  background: var(--app-selected, #e4edfb);
+}

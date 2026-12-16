@@ -1,0 +1,88 @@
+import { useState } from 'react'
+import { Button, Input, Select, Space } from 'antd'
+import type { SourceClassification, SourceSpan } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import { sourceSlice } from '../../directing/sourceSelection'
+
+const categories: SourceClassification['category'][] = [
+  '剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息',
+]
+const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+
+export function SourceClassifications({ items, raw, span, onChange, locate, disabled }: {
+  items: SourceClassification[]
+  raw: string
+  span?: SourceSpan
+  onChange: (items: SourceClassification[]) => void
+  locate: (span: SourceSpan) => void
+  disabled: boolean
+}) {
+  const uiText = useUiText()
+  const [tab, setTab] = useState('内容分类')
+  const characters = Array.from(raw)
+  const matches = (item: SourceClassification) =>
+    item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
+  const visible = items.filter(item => tab === '内容分类' || (tab === '待核对'
+    ? item.question?.trim() || item.category === '待定事项' || !matches(item)
+    : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
+
+  return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
+    <Space wrap size={4}>
+      {['待核对', '故事身份', '内容分类'].map(name => <Button key={name} size="small"
+        aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
+        onClick={() => setTab(name)}>{uiText(name)}</Button>)}
+    </Space>
+    {tab === '内容分类' && <Button disabled={disabled || !span} onClick={() => {
+      if (!span) return
+      onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
+        category: '待定事项', keep: [], exclude: [] }])
+    }}>{uiText("分类所选原文")}</Button>}
+    {tab === '故事身份' && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
+    {!visible.length && <p className="chapter-editor-meta">{tab === '内容分类'
+      ? uiText("选中原文中的词句后添加分类，同一处可多次选择。") : uiText("暂无对应选段")}</p>}
+    {visible.map(item => {
+      const patch = (change: Partial<SourceClassification>) =>
+        onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))
+      const located = matches(item)
+      return <section key={item.id} className="chapter-classification">
+        <Space wrap>
+          <Button type="link" disabled={!located} onClick={() => locate(item)}>
+            {uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })}
+          </Button>
+          <Button type="text" danger disabled={disabled} onClick={() => onChange(items.filter(row => row.id !== item.id))}>
+            {uiText("移除分类")}
+          </Button>
+        </Space>
+        <blockquote>{item.excerpt}</blockquote>
+        {!located && <Button disabled={!span || disabled} onClick={() => span && patch({ ...span, excerpt: sourceSlice(raw, span) })}>
+          {uiText("原文已变，重新绑定选段")}
+        </Button>}
+        <Select aria-label={uiText("内容类别")} value={item.category} disabled={disabled || !located}
+          options={categories.map(value => ({ value, label: uiText(value) }))} onChange={category => patch({ category })} />
+        {(['keep', 'exclude'] as const).map(key => {
+          const label = key === 'keep' ? uiText("保留用途") : uiText("排除用途")
+          return <label key={key}>{label}<Select mode="multiple" aria-label={label} placeholder={label}
+            value={item[key]} disabled={disabled || !located} onChange={values => patch({ [key]: values })}
+            options={uses.map(value => ({ value, label: uiText(value),
+              disabled: item[key === 'keep' ? 'exclude' : 'keep']?.includes(value) }))} /></label>
+        })}
+        <Input aria-label={uiText("分类疑问")} placeholder={uiText("分类疑问")} maxLength={1000}
+          disabled={disabled || !located} value={item.question ?? ''} onChange={event => patch({ question: event.target.value || undefined })} />
+      </section>
+    })}
+  </aside>
+}
+
+/** 只在标记层合并交叠范围，编辑器仍保留每条独立决定。 */
+export function ClassificationMarks({ raw, items }: { raw: string; items: SourceClassification[] }) {
+  const text = Array.from(raw)
+  const pieces = []
+  let cursor = 0
+  for (const item of [...items].sort((a, b) => a.start - b.start)) {
+    if (item.end <= cursor || item.end > text.length || text.slice(item.start, item.end).join('') !== item.excerpt) continue
+    if (item.start > cursor) pieces.push(text.slice(cursor, item.start).join(''))
+    pieces.push(<mark key={item.id}>{text.slice(Math.max(cursor, item.start), item.end).join('')}</mark>)
+    cursor = item.end
+  }
+  return <>{pieces}{text.slice(cursor).join('')}{'\u200b'}</>
+}

@@ -21,6 +21,22 @@ class SourceExplanation(BaseModel):
     source_version: str = Field(pattern=r'^(?:[0-9a-f]{64})?$')
 
 
-def chapter_basis_version(text: str, items: list[dict] | None) -> str:
+SourceUse = Literal['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+
+
+class SourceClassification(BaseModel):
+    """按 Unicode 字符定位的人工用途决定。相交片段可分别分类。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str = Field(min_length=1)
+    category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
+    keep: list[SourceUse] = []
+    exclude: list[SourceUse] = []
+    question: str | None = Field(default=None, max_length=1000, exclude_if=lambda value: value is None)
+
+
+def chapter_basis_version(text: str, items: list[dict] | None, classifications: list[dict] | None = None) -> str:
     """包含待复核条目的编辑基线，用于避免并发覆盖。"""
-    return sha256(json.dumps([text, items or []], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return sha256(json.dumps([text, items or [], classifications or []], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

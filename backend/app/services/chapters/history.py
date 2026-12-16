@@ -1,6 +1,7 @@
 """章节正式保存与只读历史。"""
 from datetime import datetime
 
+from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -51,9 +52,37 @@ async def records(db, chapter_id: str) -> list[ChapterRecord]:
     return [ChapterRecord(id=row.id, saved_at=row.created_at, **row.content) for row in rows]
 
 
+def apply_classifications(update: dict, chapter: Chapter | None = None):
+    """仅替换本次提交的分类，保留理解的其他内容。"""
+    items = update.pop('source_classifications', None)
+    current = chapter.source_classifications if chapter else []
+    if items is None or items == current:
+        return
+    text = update.get('raw_text', chapter.raw_text if chapter else '')
+    previous = {item['id']: item for item in current}
+    if len({item['id'] for item in items}) != len(items):
+        raise HTTPException(422, '分类编号不能重复')
+    for item in items:
+        uses = item['keep'] + item['exclude']
+        if len(uses) != len(set(uses)):
+            raise HTTPException(422, '分类用途重复或冲突')
+        if item == previous.get(item['id']):
+            continue  # 改稿后保留旧引文供核对，禁止新增错位引文。
+        start, end = item['start'], item['end']
+        if not 0 <= start < end <= len(text) or text[start:end] != item['excerpt'] or not item['excerpt'].strip():
+            raise HTTPException(422, '分类范围与原文摘录不匹配')
+    understanding = dict(chapter.understanding or {}) if chapter else {}
+    if items:
+        understanding['classifications'] = items
+    else:
+        understanding.pop('classifications', None)
+    update['understanding'] = understanding or None
+
+
 async def save(db, chapter: Chapter, update: dict):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
+    apply_classifications(update, chapter)
     patch_model(chapter, update)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)

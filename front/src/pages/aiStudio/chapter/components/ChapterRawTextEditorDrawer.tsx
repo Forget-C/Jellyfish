@@ -1,7 +1,7 @@
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Checkbox, Collapse, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
   CommentOutlined,
@@ -11,7 +11,8 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
-import type { ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
+import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
+import type { SourceClassification, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
@@ -33,14 +34,18 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
-export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations'>
+export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations' | 'source_classifications'>
 
-type LocalChapter = { title: string; raw: string; condensed: string; notes: SourceExplanation[] }
+type LocalChapter = { title: string; raw: string; condensed: string; notes: SourceExplanation[]; classifications?: SourceClassification[] }
 
 function readChapterDraft(key: string): LocalChapter | undefined {
   try {
     const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.classifications === undefined || (Array.isArray(draft.classifications)
+        && draft.classifications.every((item: SourceClassification) => typeof item?.id === 'string'
+          && typeof item.excerpt === 'string' && typeof item.category === 'string'
+          && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
       return draft
@@ -146,6 +151,7 @@ export function ChapterRawTextEditorDrawer({
   const [confirmRaw, setConfirmRaw] = useState<string>()
   const [needsReview, setNeedsReview] = useState(false)
 
+  const [understanding, setUnderstanding] = useState(false)
   const [pane, setPane] = useState<EditorPane>('body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
@@ -193,7 +199,7 @@ export function ChapterRawTextEditorDrawer({
       cancelAnimationFrame(nextFrame)
       observer.disconnect()
     }
-  }, [drawerBody, textFields, pane])
+  }, [drawerBody, textFields, pane, understanding])
   const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
   const switchPane = (nextPane: EditorPane) => {
@@ -244,12 +250,12 @@ export function ChapterRawTextEditorDrawer({
   }, [rawText])
   useEffect(() => {
     const input = rawInput.current?.resizableTextArea?.textArea
-    if (creating || !textFields || !input) return
+    if (!textFields || !input) return
     const capture = () => captureRawSelection(input)
     // Textarea selectionchange also catches adjustments from touch selection handles.
     input.addEventListener('selectionchange', capture)
     return () => input.removeEventListener('selectionchange', capture)
-  }, [captureRawSelection, creating, textFields])
+  }, [captureRawSelection, textFields])
   const selectInRaw = (span?: SourceSpan, fromStart = false) => {
     setRawSelection(undefined)
     switchPane('body')
@@ -320,6 +326,25 @@ export function ChapterRawTextEditorDrawer({
 
   const [savedRawText, setSavedRawText] = useState('')
   const [savedCondensedText, setSavedCondensedText] = useState('')
+  const [showMarks, setShowMarks] = useState(false)
+  const marks = useRef<HTMLSpanElement>(null)
+  const syncMarks = useCallback(() => {
+    const input = rawInput.current?.resizableTextArea?.textArea
+    if (marks.current && input) {
+      marks.current.style.width = input.clientWidth + 'px'
+      marks.current.scrollTop = input.scrollTop
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const input = rawInput.current?.resizableTextArea?.textArea
+    if (!marks.current || !input) return
+    const observer = new ResizeObserver(syncMarks)
+    observer.observe(input)
+    syncMarks()
+    return () => observer.disconnect()
+  }, [showMarks, understanding, pane, syncMarks])
+  const [classifications, setClassifications] = useState<SourceClassification[]>([])
+  const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
   const [explanations, setExplanations] = useState<SourceExplanation[]>([])
   const [basisVersion, setBasisVersion] = useState<string>()
   const [savedExplanations, setSavedExplanations] = useState<SourceExplanation[]>([])
@@ -566,6 +591,8 @@ export function ChapterRawTextEditorDrawer({
           setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
         }
         setBasisVersion(data.basis_version)
+        setClassifications(local?.classifications ?? data.source_classifications ?? [])
+        setSavedClassifications(data.source_classifications ?? [])
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
@@ -829,6 +856,7 @@ export function ChapterRawTextEditorDrawer({
         raw_text: rawText,
         condensed_text: condensedText,
         source_explanations: explanations,
+        ...(classifications.length ? { source_classifications: classifications } : {}),
       }, enter)
       try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
       return true
@@ -841,19 +869,20 @@ export function ChapterRawTextEditorDrawer({
   }
 
   const rawChanged = rawText !== savedRawText
-  const hasUnsavedChanges = JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
+  const hasUnsavedChanges = classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations }))
+        localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations])
+  }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, classifications])
   const impact = rawChanged && !!canvasCount
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
@@ -870,6 +899,7 @@ export function ChapterRawTextEditorDrawer({
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         expected_basis_version: basisVersion,
         ...(chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
+        ...(classificationsChanged ? { source_classifications: classifications } : {}),
         ...(rawChanged ? { raw_text: rawText } : {}),
         ...(JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
         ...(condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
@@ -879,6 +909,7 @@ export function ChapterRawTextEditorDrawer({
         setRawText(rawText); setSavedRawText(rawText)
         setCondensedText(condensedText); setSavedCondensedText(condensedText)
         setBasisVersion(saved.data?.basis_version)
+        setSavedClassifications(classifications)
         setSavedExplanations(explanations)
         setConfirmRaw(undefined); setSaving(false)
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
@@ -894,6 +925,7 @@ export function ChapterRawTextEditorDrawer({
     busy: actionsLoading && !loading && !loadError,
     saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
       flushSync(() => {
+        setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
       })
     } })
@@ -956,6 +988,7 @@ export function ChapterRawTextEditorDrawer({
               setRawText(draft.raw)
               setCondensedText(draft.condensed)
               setSimplifyResult(draft.condensed ? {} : undefined)
+              setClassifications(draft.classifications ?? [])
               setExplanations(draft.notes)
             }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
         </Space>}
@@ -1006,34 +1039,49 @@ export function ChapterRawTextEditorDrawer({
         {loading ? (
           <div className="flex justify-center items-center py-10"><Spin /></div>
         ) : !loadError && (
-          <div ref={layout} className="chapter-editor-layout" data-pane={creating ? undefined : pane}>
-            {!creating && <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
+          <>
+          <Space wrap className="chapter-editor-modes">
+            <Button aria-pressed={!understanding} type={understanding ? 'text' : 'primary'}
+              onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
+            <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
+              onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
+            {understanding && <Checkbox checked={showMarks} onChange={event => setShowMarks(event.target.checked)}>
+              {uiText("显示分类标记")}
+            </Checkbox>}
+          </Space>
+          <div ref={layout} className="chapter-editor-layout" data-pane={creating && !understanding ? undefined : pane}>
+            {understanding && <div className="chapter-editor-pane-switch">
+              <Button aria-label={uiText("原文")} aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("原文")}</Button>
+              <Button aria-label={uiText("结果")} aria-pressed={pane === 'explanations'} onClick={() => switchPane('explanations')}>{uiText("结果")}</Button>
+            </div>}
+            {!creating && !understanding && <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
               <Button aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("正文")}</Button>
               <Button aria-pressed={pane === 'explanations'} onClick={() => switchPane('explanations')}>{uiText("解释（{{count}}）", { count: explanations.length })}</Button>
             </div>}
             <section className="chapter-editor-body-pane chapter-source-card"
-              aria-label={uiText("正文编辑")} onBlur={event => {
-                if (!event.currentTarget.contains(event.relatedTarget)) setRawSelection(undefined)
-              }}>
+              aria-label={uiText("正文编辑")}>
               <div ref={tools} className="chapter-source-tools chapter-source-heading">
                 <h2 className="chapter-editor-label">{uiText("原文")}</h2>
-                {!creating && <span className="chapter-editor-meta">
+                {!creating && !understanding && <span className="chapter-editor-meta">
                   {selectingFor ? uiText("请选择新的原文范围") : selectedRaw?.whole ? uiText("已选中全文，可添加全章解释") : uiText("选中文本后可添加解释")}
                 </span>}
               </div>
               <div ref={setTextFields} className="chapter-editor-texts">
                 <label>
                   <span className="chapter-editor-input" data-text={rawText}>
-                    <Input.TextArea ref={rawInput} aria-label={uiText("章节原文")}
+                    {understanding && showMarks && <span aria-hidden ref={marks} className="chapter-classification-marks">
+                      <ClassificationMarks raw={rawText} items={classifications} />
+                    </span>}
+                    <Input.TextArea ref={rawInput} onScroll={syncMarks} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
                         setRawText(event.target.value)
-                      }} onSelect={creating ? undefined : event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
+                      }} onSelect={event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
                   </span>
                 </label>
               </div>
-              {!creating && <div className="chapter-source-actions">
+              {!creating && !understanding && <div className="chapter-source-actions">
                 {selectingFor ? <Space wrap>
                   {selectedRaw && <Button disabled={actionsLoading || !rawVersion} onPointerDown={event => event.preventDefault()}
                     onClick={() => finishReselect(true)}>{uiText("使用所选原文")}</Button>}
@@ -1049,7 +1097,9 @@ export function ChapterRawTextEditorDrawer({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {!creating && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
+            {understanding && <SourceClassifications items={classifications} raw={rawText} span={selectedRaw?.span}
+              disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
+            {!creating && !understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
                   if (selectingFor && id !== selectingFor) {
@@ -1070,6 +1120,7 @@ export function ChapterRawTextEditorDrawer({
                 onReselect={(id, span) => { setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
           </div>
+          </>
         )}
       </ResourceEditorFrame>
 

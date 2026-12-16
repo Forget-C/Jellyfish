@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-classifications-', port: 4988, apiPort: 8988, env: {},
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  page.setDefaultTimeout(5000)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const raw = page.getByRole('textbox', { name: '章节原文' })
+  const text = '🌙黑衣人是林渡，不可露脸。\n' + '雪落。\n'.repeat(100)
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  await page.goto(url)
+  await page.getByRole('button', { name: /新建章节/ }).click()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('雪夜')
+  await raw.fill(text)
+  await raw.evaluate(field => field.setSelectionRange(2, 8))
+  await button('原文理解').click()
+  await button('内容分类').click()
+  await button('分类所选原文').click()
+  await page.getByRole('textbox', { name: '分类疑问' }).fill('谁不能露脸？')
+  await button('原文').click()
+  assert.equal(await raw.inputValue(), text)
+  assert.deepEqual(await raw.evaluate(field => [field.selectionStart, field.selectionEnd]), [2, 8])
+  await button('结果').click()
+  assert.equal(await page.getByRole('textbox', { name: '分类疑问' }).inputValue(), '谁不能露脸？')
+  const created = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const { data } = await (await created).json()
+  assert.equal(data.source_classifications[0].excerpt, '黑衣人是林渡')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url)
+  await page.getByRole('button', { name: /雪夜 · 编辑章节/ }).click()
+  await button('原文理解').click()
+  const marks = page.getByRole('checkbox', { name: '显示分类标记' })
+  assert.equal(await marks.isChecked(), false)
+  await marks.check()
+  assert.equal(await page.getByRole('mark', { includeHidden: true }).textContent(), '黑衣人是林渡')
+  await marks.uncheck()
+  await button('待核对').click()
+  assert.equal(await page.getByRole('textbox', { name: '分类疑问' }).inputValue(), '谁不能露脸？')
+  assert.ok(await button('保存').isDisabled())
+  await button('内容分类').click()
+  await page.getByLabel('内容类别').click()
+  await page.getByText('拍摄要求', { exact: true }).last().click()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const saved = await page.request.get(studio + '/chapters/' + data.id)
+  const chapter = (await saved.json()).data
+  assert.equal(chapter.raw_text, text)
+  assert.equal(chapter.source_classifications[0].category, '拍摄要求')
+} finally {
+  await cleanup()
+}

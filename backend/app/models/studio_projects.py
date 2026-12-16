@@ -126,6 +126,12 @@ class Chapter(Base, TimestampMixin):
         return name
 
     understanding: Mapped[dict | None] = mapped_column(JSON)
+
+    @property
+    def source_classifications(self):
+        """向编辑器公开分类，其他理解内容由各自的业务入口维护。"""
+        return (self.understanding or {}).get("classifications", [])
+
     manual_decisions: Mapped[list[dict] | None] = mapped_column(JSON)
     source_explanations: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     condensed_text: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="由模型精简后的原文（用于抽取/提示词）")

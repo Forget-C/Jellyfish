@@ -128,7 +128,9 @@ async def create_chapter(
         status_code=400,
     )
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
-    obj = await create_and_refresh(db, Chapter(**body.model_dump()))
+    values = body.model_dump()
+    history.apply_classifications(values)
+    obj = await create_and_refresh(db, Chapter(**values))
     await history.archive(db, obj)
     return created_response(ChapterRead.model_validate(obj))
 
@@ -176,6 +178,8 @@ async def update_chapter(
         if obj is None:
             raise HTTPException(404, entity_not_found("Chapter"))
     update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version"})
+    if body.source_classifications is not None:
+        update["source_classifications"] = [item.model_dump() for item in body.source_classifications]
     if body.source_explanations is not None:
         update["source_explanations"] = [item.model_dump() for item in body.source_explanations]
     if "project_id" in update:

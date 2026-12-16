@@ -38,3 +38,42 @@ async def test_first_change_preserves_original_and_repeat_saves_do_not_duplicate
             assert records[-1]['raw_text'] == '兄弟在店中交谈'
             assert records[-1]['understanding'] is None
             assert (await api.get(CHAPTERS + '/ch2/history')).json()['data'] == []
+
+
+async def test_classifications_keep_overlapping_unicode_quotes_and_correct_independently(tmp_path):
+    path = CHAPTERS + '/new'
+    items = [
+        dict(id='one', start=1, end=4, excerpt='黑衣人', category='剧情正文', keep=['对象提取'], exclude=[]),
+        dict(id='two', start=1, end=7, excerpt='黑衣人是林渡', category='背景设定', keep=[], exclude=['场次划分']),
+    ]
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        created = await api.post(CHAPTERS, json={
+            'id': 'new', 'project_id': 'p1', 'index': 2, 'title': '夜行',
+            'raw_text': '🌙黑衣人是林渡。', 'source_classifications': items})
+        assert created.status_code == 201, created.text
+        assert created.json()['data']['source_classifications'] == items
+        items[0]['category'] = '拍摄要求'
+        updated = await api.patch(path, json={'source_classifications': items})
+        assert updated.status_code == 200, updated.text
+        assert (await api.get(path)).json()['data']['source_classifications'] == items
+        newest, original = (await api.get(path + '/history')).json()['data']
+        assert newest['understanding']['classifications'] == items
+        assert original['understanding']['classifications'][0]['category'] == '剧情正文'
+
+
+async def test_classifications_reject_mismatched_quotes_and_conflicting_uses(tmp_path):
+    item = dict(id='one', start=0, end=2, excerpt='兄弟', category='待定事项', question='是谁？')
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        for items in [[dict(item, start=1)], [item, item],
+                      [dict(item, keep=['对象提取'], exclude=['对象提取'])]]:
+            response = await api.patch(path, json={'source_classifications': items})
+            assert response.status_code == 422, response.text
+        assert (await api.get(path + '/history')).json()['data'] == []
+        version = (await api.get(path)).json()['data']['basis_version']
+        assert (await api.patch(path, json={'source_classifications': [item]})).status_code == 200
+        stale = await api.patch(path, json={'source_classifications': [], 'expected_basis_version': version})
+        assert stale.status_code == 409
+        assert (await api.patch(path, json={'raw_text': '独自离开'})).status_code == 200
+        saved, = (await api.get(path)).json()['data']['source_classifications']
+        assert saved['question'] == '是谁？' and saved['excerpt'] == '兄弟'

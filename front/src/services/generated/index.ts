@@ -605,6 +605,7 @@ export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotProduction } from './models/ShotProduction';
 export type { Source } from './models/Source';
+export type { SourceClassification } from './models/SourceClassification';
 export type { SourceExplanation } from './models/SourceExplanation';
 export type { SourceNote } from './models/SourceNote';
 export type { SourceSpan } from './models/SourceSpan';

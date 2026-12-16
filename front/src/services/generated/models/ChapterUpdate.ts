@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ChapterStatus } from './ChapterStatus';
+import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 export type ChapterUpdate = {
     expected_basis_version?: (string | null);
@@ -12,6 +13,7 @@ export type ChapterUpdate = {
     summary?: (string | null);
     raw_text?: (string | null);
     source_explanations?: (Array<SourceExplanation> | null);
+    source_classifications?: (Array<SourceClassification> | null);
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
 };

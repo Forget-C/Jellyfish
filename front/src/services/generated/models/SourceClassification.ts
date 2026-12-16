@@ -1,0 +1,17 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 按 Unicode 字符定位的人工用途决定。相交片段可分别分类。
+ */
+export type SourceClassification = {
+    id: string;
+    start: number;
+    end: number;
+    excerpt: string;
+    category: '剧情正文' | '剧本结构' | '背景设定' | '拍摄要求' | '连续性说明' | '跨集说明' | '待定事项' | '文档信息';
+    keep?: Array<'故事身份' | '场次划分' | '对象提取' | '分镜设计' | '连续性'>;
+    exclude?: Array<'故事身份' | '场次划分' | '对象提取' | '分镜设计' | '连续性'>;
+    question?: (string | null);
+};

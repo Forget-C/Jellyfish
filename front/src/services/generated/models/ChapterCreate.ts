@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ChapterStatus } from './ChapterStatus';
+import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 export type ChapterCreate = {
     /**
@@ -26,6 +27,7 @@ export type ChapterCreate = {
      */
     raw_text?: string;
     source_explanations?: (Array<SourceExplanation> | null);
+    source_classifications?: (Array<SourceClassification> | null);
     /**
      * 精简原文
      */

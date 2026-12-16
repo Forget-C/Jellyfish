@@ -69,7 +69,7 @@ async def lock_explanation_update(db, chapter_id: str, expected: str):
     chapter = await db.scalar(select(Chapter).where(Chapter.id == chapter_id).with_for_update().execution_options(populate_existing=True))
     if chapter is None:
         raise HTTPException(404, '章节不存在')
-    if chapter_basis_version(chapter.raw_text, chapter.source_explanations) != expected:
+    if chapter_basis_version(chapter.raw_text, chapter.source_explanations, chapter.source_classifications) != expected:
         raise HTTPException(409, '章节原文或解释已更新，请重新读取后保存')
     return chapter
 
