@@ -31,6 +31,7 @@ if operation := os.getenv('CANVAS_TEST_OPERATION'):
         'seconds': dict(seconds=3),
         'tools': dict(tools=1),
         'input': dict(input=1_000_001),
+        'single': dict(requests=1),
         'requests': dict(requests=4),
         'retry': dict(requests=6),
     }[operation])

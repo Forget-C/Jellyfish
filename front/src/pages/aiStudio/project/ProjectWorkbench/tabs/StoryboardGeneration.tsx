@@ -18,7 +18,7 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { StoryboardNoteExtraction } from '../../../directing/StoryboardNoteExtraction'
 import { appliedNotes, notesChanged, pendingSuggestions, StoryboardNotes, useStoryboardAnalysis } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
-import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
+import { ObjectPreparationScope, StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Checkbox, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
@@ -949,6 +949,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </StoryboardReading>}
             {(progress || !reading) && <section>
+              {!progress && !browsing && !extracting && <ObjectPreparationScope draft={draft} scenes={[scene]} />}
               {!progress && !browsing && !!options.length && <>
                 <Button type="link" disabled={toolsBlocked || busy || extracting || supplement !== undefined}
                   onClick={() => setSuggestions([])}>{uiText("制作对象建议")}</Button>
@@ -959,6 +960,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                     void extract([scene.id], suggestions)
                   }}>
                   <p>{uiText("仅勾选需要独立制作的对象。参与事件不代表实际出镜。")}</p>
+                  <p>{uiText("只准备勾选对象，不补分析跨场线索。")}</p>
                   {draft.object_review_states?.[scene.id] === 'pending' && <Alert type="warning"
                     message={loss([scene.id], true).message || uiText("准备后将替换本场待确认候选")} />}
                   <Space direction="vertical" style={{ maxHeight: '50dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>

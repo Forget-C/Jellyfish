@@ -88,7 +88,7 @@ try {
   await button('提取所选（7 场）').waitFor()
   await include.uncheck()
   await dialog.getByText('查看场次明细').click()
-  await dialog.getByText(/场景4、场景5/).waitFor()
+  await dialog.getByText(/提取失败 · 场景4、场景5/).waitFor()
   await dialog.getByRole('radio', { name: '重新提取全部可执行场次' }).check()
   await button('重新提取（9 场）').waitFor()
   await include.check()
