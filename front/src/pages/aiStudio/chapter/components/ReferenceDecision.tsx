@@ -4,8 +4,12 @@ import { uiText, useUiText } from '../../../../uiText'
 
 type Decision = { identity: SourceIdentity; reference: SourceReference; identities: SourceIdentity[] }
 
-export function referenceLabel({ identity, reference, identities }: Decision) {
-  const names = (reference.targets ?? [identity.id]).map(id => identities.find(row => row.id === id)?.name)
+export function referenceLabel({ identity, reference, identities }: {
+  identity?: { id: string }
+  reference: SourceReference
+  identities: { id: string; name: string }[]
+}) {
+  const names = (reference.targets ?? (identity ? [identity.id] : [])).map(id => identities.find(row => row.id === id)?.name)
   const certainty = reference.certainty ?? '已确定'
   const scope = reference.scope ?? '成员'
   return [certainty !== '已确定' && uiText(certainty), scope !== '成员' && uiText(scope),

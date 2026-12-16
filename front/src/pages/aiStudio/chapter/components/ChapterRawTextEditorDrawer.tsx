@@ -1,3 +1,4 @@
+import type { AutomaticReading } from './ReferenceReader'
 import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
@@ -37,7 +38,7 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number }
-type DraftReading = { id: string; source?: string; completed?: string }
+type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
   draftReading?: DraftReading
   analysisId?: string
@@ -571,7 +572,7 @@ function ChapterEditor({
           onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
-            const reading = result as { draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
+            const reading = result as AutomaticReading & { draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
@@ -582,7 +583,7 @@ function ChapterEditor({
                 return
               }
               setClassifications(reading.classifications)
-              setDraftReading({ id: reading.draft_id, completed: taskId,
+              setDraftReading({ reading: { mentions: reading.mentions, references: reading.references }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
               return
@@ -1481,7 +1482,9 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications background={text => {
+            {understanding && <SourceClassifications reading={receipt ? draftReading?.reading :
+              !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
+                ? (restore ?? base)?.understanding : undefined} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)

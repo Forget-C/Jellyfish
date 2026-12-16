@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { Button, Checkbox, Input, Space } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { ReferenceReader } from './ReferenceReader'
 import { sameSpan, sourceSlice } from '../../directing/sourceSelection'
 
 const pronouns = new Set('我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split(' '))
@@ -34,7 +33,6 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
   const characters = Array.from(raw)
   const searchLabel = uiText("搜索名称或原文提及")
   return <>
-    <ReferenceReader raw={raw} identities={identities} />
     <Button disabled={disabled || !allowed} onClick={() => {
       if (!span || !allowed) return
       setSearch('')

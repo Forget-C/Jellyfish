@@ -5,7 +5,10 @@ import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 const { studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-analysis-', port: 4917, apiPort: 8917,
   env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
-    { excerpt: '林渡走来。', category: '剧情正文', keep: ['故事身份'] },
+    { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
+      mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
+      references: [{ excerpt: '他', role: '动作主体', targets: [1], certainty: '已确定',
+        evidence: ['林渡走来'], reason: '动作延续' }] },
     { excerpt: '？', category: '待定事项', question: '是否为标记？' },
   ] }) },
 })
@@ -14,11 +17,11 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const endpoint = studio + '/chapters/analysis'
   const created = await page.request.post(studio + '/chapters', { data: {
-    id: 'analysis', index: 98, project_id: 'canvas-project', title: '夜景', raw_text: '林渡走来。？',
+    id: 'analysis', index: 98, project_id: 'canvas-project', title: '夜景', raw_text: '林渡走来，他坐下。？',
   } })
   assert.ok(created.ok(), await created.text())
   const other = await page.request.post(studio + '/chapters', { data: {
-    id: 'writing', index: 99, project_id: 'canvas-project', title: '改稿', raw_text: '林渡走来。？',
+    id: 'writing', index: 99, project_id: 'canvas-project', title: '改稿', raw_text: '林渡走来，他坐下。？',
   } })
   assert.ok(other.ok(), await other.text())
   const open = async (name = /夜景 · 编辑章节/) => {
@@ -29,7 +32,7 @@ try {
   const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
   const title = page.getByRole('textbox', { name: '章节名称', exact: true })
   await title.fill('准备放弃')
-  await raw.fill('林渡走来。？')
+  await raw.fill('林渡走来，他坐下。？')
   let cancellations = 0
   let requests = 0
   page.on('request', request => {
@@ -62,7 +65,7 @@ try {
   await title.waitFor()
   assert.equal(await button('续写 · 准备放弃').count(), 0)
   await title.fill('实际放弃')
-  await raw.fill('林渡走来。？')
+  await raw.fill('林渡走来，他坐下。？')
   await button('分析原文').click()
   await button('取消分析').waitFor()
   const cancelled = page.waitForResponse(r => r.url().endsWith('/cancel'))
@@ -125,6 +128,12 @@ try {
   await button('分析原文').click()
   await page.getByText('待核对 1', { exact: true }).waitFor()
   await button('原文理解').click()
+  await button('故事身份').click()
+  await button('展开指代注解').click()
+  await button('他【林渡】').click()
+  await page.getByText('动作延续', { exact: true }).waitFor()
+  await button('返回注解').click()
+  await page.getByRole('dialog').filter({ has: button('他【林渡】') }).locator('.ant-modal-close').click()
   await button('待核对').click()
   assert.equal(await page.getByRole('textbox', { name: '分类疑问' }).inputValue(), '是否为标记？')
   const history = async () => (await (await page.request.get(endpoint + '/history')).json()).data
@@ -136,7 +145,7 @@ try {
   assert.ok(await button('保存').isDisabled())
   assert.equal((await history()).length, 2)
   await open(/改稿 · 编辑章节/)
-  await raw.fill('林渡走来。？')
+  await raw.fill('林渡走来，他坐下。？')
   assert.ok(await button('分析原文').isEnabled())
   await button('分析原文').click()
   await page.getByText('待核对 1', { exact: true }).waitFor()
@@ -150,13 +159,13 @@ try {
   await title.waitFor()
   assert.equal(await button(/续写 · (实际放弃|准备放弃)/).count(), 0)
   await title.fill('继续修改的稿件')
-  await raw.fill('林渡走来。？')
+  await raw.fill('林渡走来，他坐下。？')
   await button('分析原文').click()
   await button('取消分析').waitFor()
   await raw.fill('改为夜景')
   await open(/新建章节/)
   await title.fill('未创建的稿件')
-  await raw.fill('林渡走来。？')
+  await raw.fill('林渡走来，他坐下。？')
   await button('分析原文').click()
   await button('取消分析').waitFor()
   assert.ok(await button('创建并继续').isDisabled())
@@ -167,6 +176,11 @@ try {
   await open(/新建章节/)
   await button('续写 · 未创建的稿件').click()
   await page.getByText('待核对 1', { exact: true }).waitFor()
+  await button('原文理解').click()
+  await button('故事身份').click()
+  await button('展开指代注解').click()
+  await button('他【林渡】').waitFor()
+  await page.getByRole('dialog').filter({ has: button('他【林渡】') }).locator('.ant-modal-close').click()
   const creation = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
   const chapter = (await (await creation).json()).data

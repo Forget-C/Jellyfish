@@ -2,12 +2,14 @@
 import json
 from typing import get_args
 
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
+from app.services.chapters.history import propagate_uncertainty, validate_targets
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -72,10 +74,12 @@ def locate_mentions(item, start, inputs, groups):
             raise ValueError
         cursor = offset + len(mention.excerpt)
         if mention.excerpt in PRONOUNS:
+            yield None
             continue
         left, right = start + offset, start + cursor
         if any('故事身份' in row.get('exclude', []) and row['start'] < right and row['end'] > left
                for row in inputs.classifications):
+            yield None
             continue
         # 既有身份只作候选；逐处人工决定优先，不能据同名自动扩展。
         identity = next((i for i in inputs.identities if i['id'] == mention.target), None)
@@ -114,6 +118,57 @@ def locate_mentions(item, start, inputs, groups):
                              name=name, evidence=evidence, start=left, end=right, identity_id=key)
 
 
+def quote_offset(text, quote, occurrence):
+    """按明确序号定位，避免把省略前一处的引文错绑到首次出现。"""
+    position = -1
+    for _ in range(occurrence):
+        position = text.index(quote, position + 1)
+    return position
+
+
+def locate_references(passages, mentions, inputs):
+    """逐处锚定对白和动作。证据必须能在全章唯一定位。"""
+    identities = {item['id'] for item in inputs.identities}
+    keys = {index: m.identity_id for index, m in enumerate(mentions, 1) if m}
+    identities.update(keys.values())
+    protected = {(ref['start'], ref['end']) for item in inputs.identities for ref in item.get('references', [])}
+    refs = []
+    for passage, start in passages:
+        cursor = 0
+        for ref in passage.references:
+            if passage.category == '文档信息':
+                raise ValueError
+            offset = (quote_offset(passage.excerpt, ref.excerpt, ref.occurrence) if ref.occurrence
+                      else passage.excerpt.index(ref.excerpt, cursor))
+            if offset < cursor:
+                raise ValueError
+            left = start + offset
+            right = left + len(ref.excerpt)
+            cursor = right - start
+            if (left, right) in protected or any('故事身份' in row.get('exclude', [])
+                    and row['start'] < right and row['end'] > left for row in inputs.classifications):
+                continue
+            targets = [keys.get(key) if isinstance(key, int) else key for key in ref.targets]
+            row = dict(ref.model_dump(exclude={'occurrence'}), start=left, end=right, targets=targets)
+            try:
+                validate_targets(row, None, identities)
+            except HTTPException as error:
+                raise ValueError from error
+            evidence = []
+            for citation in ref.evidence:
+                quote = citation if isinstance(citation, str) else citation.excerpt
+                position = quote_offset(inputs.raw_text, quote, 1 if isinstance(citation, str) else citation.occurrence)
+                if isinstance(citation, str) and (not quote or inputs.raw_text.find(quote, position + 1) >= 0):
+                    raise ValueError
+                evidence.append(dict(start=position, end=position + len(quote), excerpt=quote))
+            row['evidence'] = evidence
+            if not any(e['start'] != left or e['end'] != right for e in evidence) and ref.certainty == '已确定':
+                row['certainty'] = '有倾向'
+            refs.append(row)
+    propagate_uncertainty([*inputs.identities, {'references': refs}])
+    return refs
+
+
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
     inputs = model_input(inputs)
@@ -131,6 +186,12 @@ def analyze(llm, inputs):
               '摘要和转述均引用最初的同一完整原句。引用其他对象的推断只在 via 写对应提及，不算独立依据。'
               '明示同一为直接，连续动作等能区分当前候选的线索为间接，同名或共有制服等仅相似为弱相关。'
               '反证也写入 clues，against 填被反驳的身份 id 或组内另一提及，区分明确不同和误认、镜像、时空差异、分身。'
+              'references 只摘录影响剧情或制作的指代，按片段内出现顺序逐处判断，即使同句重复也可换人。略过同词前项时用 occurrence 标明片段内第几次。'
+              '省略主语摘录具体动作。role 区分说话人、听者、被谈及者和动作主体，注明嵌套对白、转述、旁白、回忆各层视角。'
+              '结合有效补充解释判断人物、生物、道具、地点和群体。targets 用既有身份 id 字符串或全章 mentions 从 1 起的整数序号。'
+              '明确多人用已确定，备选用多候选，区分群体本身和部分成员未知。未知或有意留白用空数组。'
+              'reason 写简短理由，evidence 每项逐字引用可唯一定位的原文，重复证据提供全章第几次 occurrence，可跨段，依赖另一注解时引用原表达。'
+              '仅充分无冲突才标已确定。自然指代无需修复。'
               '按行动或变化切分剧情片段并填写 events，同一出处可有多件事。story_time 写故事时间，未知写待定。'
               '分别判断事实性质和叙述层次，计划、假设、否定、回顾不得当成本次实际发生，回忆和梦境只在各自范围成立。'
               'participants 分列每个参与者的故事身份和作用，无制作对象也保留。递交者、接收者、所有者、物品共享一次事件。'
@@ -154,6 +215,7 @@ def analyze(llm, inputs):
         events = []
         mentions = []
         features = []
+        passages = []
         cursor = 0
         # 先收齐整章提出的同一候选组，避免反证效力随片段先后变化。
         groups = {i['id']: {i['id'], i['name'], i['excerpt']} for i in inputs.identities}
@@ -173,6 +235,7 @@ def analyze(llm, inputs):
             if item.category == '文档信息' and (item.events or item.features):
                 raise ValueError
             mentions.extend(locate_mentions(item, start, inputs, groups))
+            passages.append((item, start))
             for feature in item.features:
                 if feature.anchor == '提及' and feature.quote in PRONOUNS:
                     raise ValueError
@@ -193,9 +256,11 @@ def analyze(llm, inputs):
                 marker=item.marker, scope=item.scope, question=item.question))
         if inputs.raw_text[cursor:].strip():
             raise ValueError
+        references = locate_references(passages, mentions, inputs)
     except ValueError as error:
         raise DirectingOutputError('分析结果未能完整对应原文，请重新分析') from error
-    return AnalysisResult(classifications=rows, events=events, mentions=mentions, features=features)
+    return AnalysisResult(classifications=rows, events=events, mentions=[m for m in mentions if m],
+                          features=features, references=references)
 
 
 async def deliver_analysis(db, task, result):
@@ -212,7 +277,7 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
-    for key in ('mentions', 'events', 'features'):
+    for key in ('mentions', 'events', 'features', 'references'):
         if result.get(key):
             understanding[key] = result[key]
         else:

@@ -138,11 +138,34 @@ class LocatedFeature(TextFeature):
     passage_start: int
 
 
+class RepeatedQuote(BaseModel):
+    """重复证据按全章出现次序区分。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    excerpt: str = Field(min_length=1)
+    occurrence: int = Field(ge=1)
+
+
+class Reference(BaseModel):
+    """数字按全章提及顺序从一开始，字符串为已有身份编号。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    excerpt: str = Field(min_length=1)
+    role: str = Field(min_length=1)
+    occurrence: int | None = Field(default=None, ge=1)
+    targets: list[int | str]
+    certainty: Literal['已确定', '有倾向', '多候选', '未知', '有意留白']
+    scope: Literal['成员', '群体本身', '部分成员未知'] = '成员'
+    concealed: bool = False
+    origin: Literal['模型推断', '原文明示'] = '模型推断'
+    reason: str = Field(min_length=1, max_length=1000)
+    evidence: list[str | RepeatedQuote] = []
+
+
 class Passage(BaseModel):
     """模型按原文顺序分段，不自行计算 Unicode 坐标。"""
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
+    references: list[Reference] = []
     mentions: list[Mention] = []
     features: list[TextFeature] = []
     events: list[StoryEvent] = []
@@ -161,6 +184,7 @@ class Reading(BaseModel):
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
     classifications: list[SourceClassification]
+    references: list[dict] = []
     mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
     features: list[LocatedFeature] = []
