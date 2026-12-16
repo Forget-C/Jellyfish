@@ -497,6 +497,7 @@ export type { NamedImagePayload } from './models/NamedImagePayload';
 export type { NamedImageReferenceCard } from './models/NamedImageReferenceCard';
 export type { NarrativeDesignRelation } from './models/NarrativeDesignRelation';
 export type { NarrativeReferencePayload } from './models/NarrativeReferencePayload';
+export type { NoteTarget } from './models/NoteTarget';
 export type { ObjectBatch } from './models/ObjectBatch';
 export type { ObjectExtractionRequest } from './models/ObjectExtractionRequest';
 export type { ObjectOptions } from './models/ObjectOptions';

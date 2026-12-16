@@ -120,7 +120,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                         '语音角色以声音参与，保留发声设备关系，不为其要求实体出镜、外观或参考图。'
                         '普通广播、提示音与环境音按声音表现，不补为人物。调试连接断开不代表停止本地运行。'
                         '局部出镜保留本场称呼与原文可见范围，身份关联不要求展示完整人物，不擅自提前揭示身份。'
-                        '按 shooting_notes 落实 continuity_fact 明示连续性事实，last_shot_only 只指导末镜衔接。普通拍摄参考不强制出镜。')
+                        'shooting_notes 的 implementation 是方案实现，target_member_ids 只约束对应对象及形象。场记只延续状态，不重演动作。按 shooting_notes 落实 continuity_fact 明示连续性事实，last_shot_only 只指导末镜衔接。普通拍摄参考不强制出镜。')
     if inputs.get('related_scenes') or inputs.get('chapter_clues'):
         instruction += ('按需查阅 related_scenes 前场依据和 chapter_clues 线索，延续同一物件与持续伤势，'
                         '推断不作事实，仅 script_text 可作本场出处。按本场动作、对白、切点和拍摄要求规划，不让前场对象自动出镜。')

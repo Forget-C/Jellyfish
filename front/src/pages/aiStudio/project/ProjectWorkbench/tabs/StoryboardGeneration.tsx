@@ -291,7 +291,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setBusy(true)
     setNoteError('')
     try {
-      const affected = items ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], items, item)) : [configured]
+      const affected = items ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], items, item, draft)) : [configured]
       if (!await confirmImpact(affected.map(item => item.id))) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         ...location, requestBody: { revision: noteRevision.current ?? draft.revision, scene_id: configured.id,
@@ -786,7 +786,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const extractionLabel = cancelling ? "取消中" : extraction === 'queued' ? "排队中" : extraction === 'running'
           ? draft.object_review_states?.[scene.id] ? "重新提取中" : "提取中"
           : extraction === 'failed' ? "重试提取" : taskId ? "重新提取" : "提取对象"
-        const shared = appliedNotes(draft.shooting_notes ?? [], scene)
+        const shared = appliedNotes(draft.shooting_notes ?? [], scene, draft)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const warning = issueLabel(scene)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
@@ -868,6 +868,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {shared.map(note => <div key={note.id}>
                 <small>{note.scene_ids ? uiText("指定场次") : note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
                 <CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={note.text} />
+                {note.implementation && <CanvasTextPreview lines={2} label={uiText("方案实现")} text={note.implementation} />}
               </div>)}
               {!shared.length && <div>{uiText("未指定")}</div>}
               <small>{uiText("本场补充")}</small>

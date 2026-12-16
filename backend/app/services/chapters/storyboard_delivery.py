@@ -142,7 +142,10 @@ def append_notes(document, draft, tasks):
             span = note.get('scope') or {'start': 0, 'end': len(draft.raw_text)}
             start, end = span['start'], span['end']
             if note['id'] not in by_note:
-                card = TextContentCard(id=uuid4().hex, text=note['text'])
+                text = note['text']
+                if note.get('implementation'):
+                    text += f"\n方案实现 · {note['implementation']}"
+                card = TextContentCard(id=uuid4().hex, text=text)
                 document.cards.append(card)
                 title = '交由生成设计' if note.get('choice') == 'delegate' else '拍摄解释'
                 if note['id'] == scene.scene_id:
@@ -156,6 +159,7 @@ def append_notes(document, draft, tasks):
                                                                 applicability=by_note[note['id']])
             by_note[note['id']].shot_ids.extend(
                 shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
+                and (not note.get('target_member_ids') or set(note['target_member_ids']).intersection(shot.object_ids))
                 and (not note.get('last_shot_only') or shot.shot_id == scene.shot_ids[-1])
                 and any(source.start < end and start < source.end for source in index.origins[shot.card_id].sources))
 

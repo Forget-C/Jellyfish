@@ -40,6 +40,21 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const list = useRef<HTMLDivElement>(null)
   const chars = Array.from(draft.raw_text)
   const notes = draft.shooting_notes ?? []
+  const targets = new Map<string, { label: string; target: NonNullable<DraftShootingNote['target']> }>()
+  for (const item of draft.scenes) {
+    for (const [index, object] of (draft.contexts?.[item.id]?.objects ?? []).entries()) {
+      const story = object.story_id || object.id
+      const appearance = object.appearance_id || 'default'
+      const name = draft.story_names?.[story] || object.name
+      const look = draft.appearances?.[story]?.[appearance]?.name || uiText("默认形象")
+      // 用首次出现的场次和成员顺序区分同名选项，保存时只写制作身份。
+      const origin = ' · ' + item.title + ' #' + (index + 1)
+      if (!targets.has(story)) targets.set(story, { label: uiText("对象") + ' · ' + name + origin, target: { story_id: story } })
+      const key = story + '/' + appearance
+      if (!targets.has(key)) targets.set(key, { label: uiText("形象") + ' · ' + name + ' · ' + look + origin,
+        target: { story_id: story, appearance_id: appearance } })
+    }
+  }
   const sources = draft.source_notes ?? []
   const numbered = sources.filter(item => item.category !== 'excluded')
   const sourceLabel = (item: typeof sources[number]) => item.category === 'excluded'
@@ -142,7 +157,7 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
       return item && related(item.span, span)
     })
   const visible = notes.filter(note => note.id === editId || (filter ? linked(note, filter)
-    : view === 'review' ? note.choice === 'review' : view === 'all' || intersects(note, scene)))
+    : view === 'review' ? note.choice === 'review' : view === 'all' || intersects(note, scene, draft)))
   const adding = value && !notes.some(item => item.id === editId)
   if (adding) visible.unshift(value)
   const update = (patch: Partial<DraftShootingNote>) => value && change({ ...value, ...patch })
@@ -284,10 +299,11 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
         {visible.map(note => {
           const editing = note.id === editId
           const current = editing && value ? value : note
+          const targetKey = current.target && current.target.story_id + (current.target.appearance_id ? '/' + current.target.appearance_id : '')
           const exclusions = current.excluded ?? []
           const excluded = exclusions.includes(scene.id)
           const unassigned = !!current.removed_scenes?.length && !current.scene_ids && !current.scope
-          const applies = unassigned ? [] : draft.scenes.filter(item => intersects(current, item) && !exclusions.includes(item.id))
+          const applies = unassigned ? [] : draft.scenes.filter(item => intersects(current, item, draft) && !exclusions.includes(item.id))
           return <article key={note.id} data-excluded={!!excluded}>
             <small>{uiText(current.explicit ? "原文明示" : current.source === 'check' ? "AI 建议" : "用户填写")} · {uiText(unassigned ? "解释范围需核对" : current.scene_ids ? "指定场次" : current.scope ? "选段" : "全章")} · {uiText(current.choice === 'delegate' ? "交由生成设计"
               : current.choice === 'skip' ? "已忽略" : current.choice === 'review' ? "待核对" : "采用解释")}</small>
@@ -295,6 +311,10 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
             {!!current.removed_exclusions?.length && <small>{uiText("原排除场次")} · {current.removed_exclusions.join('、')}</small>}
             {excluded && <small>{uiText("本场已排除")}</small>}
             {!editing && <p>{note.text}</p>}
+            {targetKey && <small>{targets.get(targetKey)?.label ?? uiText("对象或形象需核对")}</small>}
+            {current.extracted_text && current.extracted_text !== current.text &&
+              <small>{uiText("初次提炼")} · {current.extracted_text}</small>}
+            {!editing && current.implementation && <p>{uiText("方案实现")} · {current.implementation}</p>}
             {current.scope && <button type="button" aria-label={uiText("定位原文") + ' · ' + note.text}
               onClick={() => locate(current.scope!)}>{sourceSlice(draft.raw_text, current.scope)}</button>}
             {current.conflict_span && <button type="button" disabled={selecting}
@@ -316,6 +336,12 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
               {value ? <>
                 <Input.TextArea aria-label={uiText("解释内容")} autoFocus rows={3} maxLength={10000} disabled={disabled}
                   value={value.text} onFocus={event => { field.current = event.target }} onChange={event => update({ text: event.target.value, explicit: false, source: 'user' })} />
+                <Input.TextArea aria-label={uiText("方案实现")} placeholder={uiText("方案实现")} rows={2} maxLength={2000}
+                  disabled={disabled} value={value.implementation ?? ''} onChange={event => update({ implementation: event.target.value })} />
+                {(targets.size > 0 || targetKey) && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
+                  aria-label={uiText("适用对象或形象")} placeholder={uiText("适用对象或形象")} disabled={disabled || selecting}
+                  value={targetKey || undefined} options={Array.from(targets, ([key, item]) => ({ value: key, label: item.label }))}
+                  onChange={key => update({ target: targets.get(key)?.target ?? null })} />}
                 {!!sources.length && <Select mode="multiple" style={{ width: '100%' }} disabled={disabled || selecting}
                   aria-label={uiText("关联说明")} placeholder={uiText("关联说明")} optionFilterProp="label"
                   options={sources.map(item => ({ value: item.id,
@@ -331,8 +357,8 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
                       type={value.choice === choice ? 'primary' : 'default'} onClick={() => update({ choice })}>
                       {{ adopt: uiText("采用解释"), delegate: uiText("交由生成设计"), skip: uiText("忽略") }[choice]}
                     </Button>)}
-                  {(!adding || intersects(value, scene)) && <StoryboardMenu menu={{ items: [
-                    intersects(value, scene) ? {
+                  {(!adding || intersects(value, scene, draft)) && <StoryboardMenu menu={{ items: [
+                    intersects(value, scene, draft) ? {
                       key: 'exclude', label: excluded ? uiText("恢复本场") : uiText("本场排除"),
                       disabled: value.choice === 'skip', onClick: () => update({
                         excluded: excluded ? exclusions.filter(id => id !== scene.id) : [...exclusions, scene.id],

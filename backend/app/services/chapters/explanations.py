@@ -62,9 +62,10 @@ def scene_explanations(draft, scene) -> list[dict]:
             if item.start is None or (item.start < scene.span.end and scene.span.start < item.end)]
 
 
-def selected_notes(notes, scene):
+def selected_notes(notes, scene, objects=None):
     """仅选择已采用或委托设计、适用于本场且未被排除的解释。"""
     return [note for note in notes if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
+            and (not note.target or objects is None or any(note.target.matches(obj) for obj in objects))
             and (note.scene_ids is None or scene.id in note.scene_ids)
             and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
 
@@ -92,7 +93,7 @@ def object_notes(draft, scene):
     excluded = {item.id for item in draft.source_notes
                 if item.category in ('production', 'cross_episode', 'pending', 'shooting')}
     return [note.text for note in selected_notes(draft.shooting_notes, scene)
-            if note.choice == 'adopt' and not excluded.intersection(note.source_note_ids)
+            if not note.target and note.choice == 'adopt' and not excluded.intersection(note.source_note_ids)
             and not camera_note(note.text)]
 
 
