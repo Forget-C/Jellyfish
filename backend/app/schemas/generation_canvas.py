@@ -6,6 +6,7 @@ from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, 
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
+from app.schemas.source_explanations import SourceIdentity, SourceClassification
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.model_capabilities import (
     EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoModeDefaultOutput, VideoOperationMode,
@@ -595,6 +596,8 @@ class CanvasFixedSource(BaseModel):
     chapter_version: str
     whole_chapter: bool = Field(default=False, exclude_if=lambda value: not value)
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_identities: list[SourceIdentity] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 

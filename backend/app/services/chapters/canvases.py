@@ -7,6 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio import Chapter
+from app.services.chapters.explanations import explanation_basis
 from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, ChapterCanvasSummary, CreativeBasisCard
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
@@ -99,7 +100,18 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     version = sha256(chapter.raw_text.encode()).hexdigest()
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
-    source = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True)
+    # 改稿后章节仍保留失去定位的提及供复核，画布仅采用能核对原文的依据。
+    def current(row):
+        return chapter.raw_text[row['start']:row['end']] == row['excerpt']
+
+    identities = [dict(item, aliases=[alias for alias in item.get('aliases', []) if current(alias)],
+                       references=[ref for ref in item.get('references', []) if current(ref)
+                                   and all(map(current, ref.get('evidence', [])))])
+                  for item in chapter.source_identities if current(item)]
+    source = CanvasFixedSource(
+        card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True,
+        source_explanations=explanation_basis(chapter)['items'], source_identities=identities,
+        source_classifications=list(filter(current, chapter.source_classifications)))
     await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, canvas_id=canvas_id, fixed_source=source))
     await store.record_save_receipt(canvas_id, DELIVERY_RECEIPT, digest, {'canvas_id': canvas_id})
