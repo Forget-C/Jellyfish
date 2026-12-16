@@ -106,13 +106,16 @@ function ChaptersContent() {
     else root.current?.querySelector<HTMLInputElement>('input[data-chapter-search]')?.focus({ preventScroll: true })
   }
   /** 分页列表不能推算最后一章序号；沿现有接口按序号倒序读取一条。 */
-  const create = async (draft: ChapterDraft, enter: boolean) => {
+  const create = async (draft: ChapterDraft, enter: boolean, canWrite: () => boolean, clear: () => void) => {
     const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({ projectId, page: 1, pageSize: 1, order: 'index', isDesc: true })
     if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
+    if (!canWrite()) return false
     const id = newId('c')
     await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: {
       ...draft, id, project_id: projectId, index: (last.data.items[0]?.index || 0) + 1, summary: '', status: 'draft',
     } })
+    if (!canWrite()) return false
+    clear()
     flushSync(() => setCreating(false))
     void refresh()
     if (enter) {
@@ -120,6 +123,7 @@ function ChaptersContent() {
         ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(id)
         : `${chapterLocation(projectId)}&edit=${id}`)
     }
+    return true
   }
   const changePage = (nextPage: number, nextQuery = query) => {
     saveChapterBrowse(projectId, '', { page: nextPage, query: nextQuery, top: 0 })
