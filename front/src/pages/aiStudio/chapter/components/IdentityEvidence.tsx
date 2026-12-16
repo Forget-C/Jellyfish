@@ -11,7 +11,7 @@ type Summary = {
 export type EvidenceReading = {
   summaries?: Record<string, Summary>
   mentions?: (ReferenceEvidence & {
-    name: string; identity_id: string; question?: string; conditions?: string; evidence?: string
+    name: string; identity_id: string; target?: string; question?: string; conditions?: string; evidence?: string
     clues?: (SourceSpan & { kind: string; quote: string; condition: string })[]
   })[]
   features?: (Feature & ReferenceEvidence & { passage_start: number; story_time: string; layer: string })[]
