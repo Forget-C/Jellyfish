@@ -84,6 +84,21 @@ class LocatedEvent(StoryEvent):
     is_fact: bool
 
 
+class IdentityClue(BaseModel):
+    """针对本次候选关联的独立依据。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    quote: str = Field(min_length=1)
+    kind: Literal['直接', '间接', '弱相关', '明确不同', '误认', '镜像', '时空差异', '分身']
+    against: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    condition: str = Field(min_length=1)
+
+
+class LocatedClue(IdentityClue):
+    """核对原文的绝对位置。"""
+    start: int
+    end: int
+
+
 class Mention(BaseModel):
     """按片段内顺序提取，重复称谓逐处列出。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -93,12 +108,15 @@ class Mention(BaseModel):
     conditions: str = ''
     target: str | None = None
     evidence: str | None = None
+    via: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    clues: list[IdentityClue] = []
 
 
 class LocatedMention(Mention):
     """自动指向与人工身份记录独立保存。"""
     start: int
     end: int
+    clues: list[LocatedClue] = Field(default_factory=list, exclude_if=lambda value: not value)
     identity_id: str
     origin: Literal['模型推断'] = '模型推断'
 

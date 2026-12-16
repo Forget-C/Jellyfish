@@ -1008,3 +1008,72 @@ async def test_source_state_changes_keep_evidence_and_silence(chapter_task_clien
                               ('大屏黑屏。', '黑屏', '变化'), ('大屏破碎。', '破碎', '变化')]
     assert timeline['小林'] == [('小林戴眼镜。', '戴眼镜', '成立'), ('小林并未摘下眼镜。', '摘下眼镜', '否定'),
                               ('小林摘下眼镜。', '戴眼镜', '结束')]
+
+
+async def analyze_clues(fixture, monkeypatch, mentions):
+    client, sessions = fixture
+    path = client.chapter_path
+    text = '林渡和阿明都穿制服。只有林渡左手撑地。制服男左手还撑着地。窗边人是制服男。镜中人另有其人。镜中人正是林渡。窗边人正是林渡。'
+    people = [dict(id=key, start=start, end=start + 2, excerpt=name, source='manual', name=name,
+                   mentioned_only=False) for key, start, name in [('a', 0, '林渡'), ('b', 3, '阿明')]]
+    initial = await client.patch(path, json=dict(raw_text=text, source_identities=people))
+    assert initial.status_code == 200, initial.text
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'clues'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt=text, category='剧情正文', mentions=mentions)]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    return (await client.get(path)).json()['data']['understanding']['mentions']
+
+
+@pytest.mark.asyncio
+async def test_source_clues_compare_candidates(chapter_task_client, monkeypatch):
+    shared = dict(quote='林渡和阿明都穿制服。', kind='弱相关', condition='林渡和阿明均符合')
+    action = dict(quote='只有林渡左手撑地。', kind='间接', condition='只有林渡在连续动作中符合')
+    first, second = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='a', clues=[shared, action]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='b', clues=[shared])])
+    assert first['identity_id'] == 'a' and second['identity_id'] != 'b'
+    assert first['target'] == 'a' and second['target'] == 'b'
+    assert [(c['kind'], c['condition'], c['start']) for c in first['clues']] == [
+        ('弱相关', '林渡和阿明均符合', 0), ('间接', '只有林渡在连续动作中符合', 10)]
+
+
+@pytest.mark.asyncio
+async def test_source_clues_trace_unique_roots_and_ignore_cycles(chapter_task_client, monkeypatch):
+    direct = dict(quote='镜中人正是林渡。', kind='直接', condition='明示身份')
+    first, second, third = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='a', via=['窗边人']),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', via=['制服男']),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', clues=[
+            direct, dict(direct, condition='原句摘要'), dict(direct, quote='中人正是林渡', condition='转述')])])
+    assert all(row['identity_id'] != 'a' for row in (first, second))
+    assert third['identity_id'] == 'a'
+    clue, = third['clues']
+    assert clue['quote'] == '镜中人正是林渡。'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['明确不同', '误认', '镜像', '时空差异', '分身'])
+async def test_source_clues_check_entire_group(chapter_task_client, monkeypatch, kind):
+    direct = dict(quote='窗边人正是林渡。', kind='直接', condition='明示身份')
+    counter = dict(quote='镜中人另有其人。', kind=kind, condition='仅镜中画面', against='制服男')
+    first, middle, last = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='a', clues=[direct]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[direct]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', via=['窗边人'], clues=[direct, counter])])
+    assert (last['identity_id'] != 'a') == (kind == '明确不同')
+    assert middle['identity_id'] == first['identity_id'] == 'a'
+    assert last['target'] == 'a'
+    assert last['clues'][1].items() >= counter.items()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('quote', ['制服男', '无此原文'])
+async def test_source_clues_reject_unlocatable_roots(chapter_task_client, monkeypatch, quote):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男喊来了另一位制服男。', category='剧情正文', mentions=[
+            dict(excerpt='制服男', kind='描述', name='制服男', clues=[
+                dict(quote=quote, kind='直接', condition='根据原文')])])])
+    assert status == 'failed'
+    assert chapter['understanding'] is None
