@@ -88,16 +88,13 @@ async def retry_chapter_simplification_task(
 
 
 
-def _source_explanations(chapter_id: str | None, notes: list[SourceExplanation]) -> list[dict]:
-    """新建章节任务只处理原文。"""
-    if chapter_id is None and notes:
-        raise HTTPException(422, detail="draft_source_explanations_unavailable")
+def _source_explanations(notes: list[SourceExplanation]) -> list[dict]:
     return [note.model_dump(mode="json") for note in notes]
 
 
 async def create_text_consistency_check_task(db: AsyncSession, body: ChapterConsistencyRequest) -> TaskCreatedRead:
     """检查当前原文和补充解释，章节身份可选。"""
-    validate_explanations(_source_explanations(body.chapter_id, body.source_explanations), body.script_text)
+    validate_explanations(_source_explanations(body.source_explanations), body.script_text)
     return await _submit_editor_task(
         db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id, chapter_id=body.chapter_id,
         inputs=ChapterConsistencyInput(script_text=body.script_text, source_explanations=body.source_explanations),
@@ -108,7 +105,7 @@ async def create_text_consistency_check_task(db: AsyncSession, body: ChapterCons
 async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairRequest) -> TaskCreatedRead:
     """受理针对已确认问题的限域原文修复。"""
     validate_repair_input(body.script_text, body.consistency.model_dump(mode="json"),
-                          _source_explanations(body.chapter_id, body.source_explanations))
+                          _source_explanations(body.source_explanations))
     return await _submit_editor_task(
         db, operation=SCRIPT_REPAIR, request_id=body.request_id, chapter_id=body.chapter_id,
         inputs=ChapterRepairInput(script_text=body.script_text, source_explanations=body.source_explanations,

@@ -25,6 +25,14 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
             raise ValueError('解释问题须定位到具体解释，不能作为正文问题')
         if issue.target == 'explanation' and issue.explanation_id not in {item['id'] for item in explanations}:
             raise ValueError('检查引用了不存在的补充解释')
+    # 仅建议把正常指代写得更明确，不属于文字异常。保留真实歧义、冲突及解释问题。
+    issues = [issue for issue in result.issues if not (
+        issue.target == 'source' and issue.issue_type == 'character_confusion' and issue.classification == 'optional'
+    )]
+    if len(issues) != len(result.issues):
+        result.summary = None
+        result.issues = issues
+    result.has_issues = bool(issues)
     result.review_version = source_version(json.dumps(explanations, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
     result.policy_version = SOURCE_POLICY_VERSION
     result.check_scope = 'source_consistency'

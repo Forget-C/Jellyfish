@@ -180,18 +180,16 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     client, sessions = chapter_task_client
     check_path = "/api/v1/text/consistency-check/tasks"
     repair_path = "/api/v1/text/optimization/tasks"
-    text = "灯已坏却发着光。雨停了。"
-    check_body = {"request_id": "check-source", "script_text": text, "source_explanations": []}
+    text = "灯已坏却发着光。雨停了。他来了。"
+    notes = [{"id": "note", "text": "他是林渡。", "excerpt": "他来了。", "policy_version": 2,
+              "source_version": sha256(text.encode()).hexdigest()}]
+    check_body = {"request_id": "check-source", "script_text": text, "source_explanations": notes}
     if chapter_id:
         check_body["chapter_id"] = chapter_id
     assert (await client.post("/api/v1/script-processing/check-consistency-async", json=check_body)).status_code == 404
     assert (await client.post("/api/v1/script-processing/optimize-script-async", json=check_body)).status_code == 404
     for legacy_path in ("consistency-check", "optimization"):
         assert (await client.post(f"{client.chapter_path}/{legacy_path}/tasks", json=check_body)).status_code == 404
-    notes = [{"id": "note", "text": "这是说明。", "source_version": ""}]
-    if chapter_id is None:
-        rejected = await client.post(check_path, json={**check_body, "source_explanations": notes})
-        assert rejected.status_code == 422 and rejected.json()["detail"] == "draft_source_explanations_unavailable"
     accepted = await client.post(check_path, json=check_body)
     assert accepted.status_code == 201, accepted.text
     check_id = accepted.json()["data"]["task_id"]
@@ -202,14 +200,18 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     })
     assert [item["task_id"] for item in active.json()["data"]["items"]] == ([check_id] if chapter_id else [])
     await execute_chapter_tasks(sessions, monkeypatch, {
-        "has_issues": True, "issues": [{
+        "has_issues": True, "summary": "需要补充姓名和核对灯的状态。", "issues": [{
             "issue_type": "fact", "classification": "contradiction", "excerpt": "灯已坏却发着光。",
             "description": "灯的状态矛盾", "suggestion": "改为灯已熄灭",
+        }, {
+            "issue_type": "character_confusion", "classification": "optional", "excerpt": "他来了。",
+            "description": "使用了代词", "suggestion": "可补充姓名",
         }],
     })
     check = (await client.get(f"/api/v1/film/tasks/{check_id}/result")).json()["data"]
     assert check["status"] == "succeeded", check
     assert check["result"]["source_version"] == sha256(text.encode()).hexdigest()
+    assert not check["result"].get("summary")
     issue, = check["result"]["issues"]
     assert issue["description"] == "灯的状态矛盾" and issue["excerpt"] == "灯已坏却发着光。"
 
@@ -217,9 +219,7 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
         **check_body, "request_id": "repair-source",
         "consistency": {**check["result"], "issues": [{**issue, "resolution": "repair", "instruction": ""}]},
     }
-    if chapter_id is None:
-        rejected = await client.post(repair_path, json={**repair, "source_explanations": notes})
-        assert rejected.status_code == 422 and rejected.json()["detail"] == "draft_source_explanations_unavailable"
+    assert (await client.post(repair_path, json={**repair, "source_explanations": []})).status_code == 409
     assert (await client.post(repair_path, json={**repair, "script_text": "已经改文。"})).status_code == 409
     wrong_scope = {**repair, "consistency": {**repair["consistency"], "check_scope": "character_confusion"}}
     assert (await client.post(repair_path, json=wrong_scope)).status_code == 409
@@ -234,11 +234,11 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     repair_id = accepted.json()["data"]["task_id"]
     edited = await client.patch("/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
     assert edited.is_success, edited.text
-    await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。", "change_summary": "修复状态矛盾"})
+    await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。他来了。", "change_summary": "修复状态矛盾"})
     output = (await client.get(f"/api/v1/film/tasks/{repair_id}/result")).json()["data"]
     assert output["status"] == "succeeded", output
     assert output["result"]["source_text"] == text
-    assert output["result"]["optimized_script_text"] == "灯已熄灭。雨停了。"
+    assert output["result"]["optimized_script_text"] == "灯已熄灭。雨停了。他来了。"
     assert output["result"]["change_summary"] == "修复状态矛盾"
 
     extra = await client.post(repair_path, json={**repair, "request_id": "out-of-scope"})

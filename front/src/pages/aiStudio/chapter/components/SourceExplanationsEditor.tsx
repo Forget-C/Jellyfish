@@ -72,7 +72,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
     <div className="chapter-explanation-heading">
       <h2 tabIndex={-1}>{title}</h2>
     </div>
-    {!items.length && <p className="chapter-editor-meta">{uiText("在原文中选中文本后添加解释。")}</p>}
+    {!items.length && <p className="chapter-editor-meta">{uiText("选中词句或全章，补充解释、项目背景或身份依据。")}</p>}
     {rows.map(({ item, span, confirmed, location, canConfirm }, index) => {
       const open = expanded === item.id
       const status = confirmed ? '已确认' : version && item.source_version === version && typeof item.policy_version === 'number'
@@ -109,7 +109,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
           </div>
           {editing !== item.id ? <p>{item.text}</p> : <>
             <label>{uiText("补充解释")}
-              <Input.TextArea data-explanation-editor aria-label={uiText("解释{{value1}}内容", { value1: index + 1 })} placeholder={uiText("说明这段原文的含义")} value={item.text}
+              <Input.TextArea data-explanation-editor aria-label={uiText("解释{{value1}}内容", { value1: index + 1 })} placeholder={uiText("说明原意、项目背景或身份依据")} value={item.text}
                 autoSize={{ minRows: 2, maxRows: 8 }} disabled={disabled}
                 onChange={event => patch(item.id, { text: event.target.value, source_version: item.excerpt ? item.source_version : '' })} />
             </label>

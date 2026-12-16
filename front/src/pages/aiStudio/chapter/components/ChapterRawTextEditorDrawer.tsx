@@ -1240,12 +1240,12 @@ function ChapterEditor({
               {uiText("显示分类标记")}
             </Checkbox>}
           </Space>
-          <div ref={layout} className="chapter-editor-layout" data-pane={creating && !understanding ? undefined : pane}>
+          <div ref={layout} className="chapter-editor-layout" data-pane={pane}>
             {understanding && <div className="chapter-editor-pane-switch">
               <Button aria-label={uiText("原文")} aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("原文")}</Button>
               <Button aria-label={uiText("结果")} aria-pressed={pane === 'explanations'} onClick={() => switchPane('explanations')}>{uiText("结果")}</Button>
             </div>}
-            {!creating && !understanding && <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
+            {!understanding && <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
               <Button aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("正文")}</Button>
               <Button aria-pressed={pane === 'explanations'} onClick={() => switchPane('explanations')}>{uiText("解释（{{count}}）", { count: explanations.length })}</Button>
             </div>}
@@ -1253,7 +1253,7 @@ function ChapterEditor({
               aria-label={uiText("正文编辑")}>
               <div ref={tools} className="chapter-source-tools chapter-source-heading">
                 <h2 className="chapter-editor-label">{uiText("原文")}</h2>
-                {!creating && !understanding && <span className="chapter-editor-meta">
+                {!understanding && <span className="chapter-editor-meta">
                   {selectingFor ? uiText("请选择新的原文范围") : selectedRaw?.whole ? uiText("已选中全文，可添加全章解释") : uiText("选中文本后可添加解释")}
                 </span>}
               </div>
@@ -1272,7 +1272,7 @@ function ChapterEditor({
                   </span>
                 </label>
               </div>
-              {!creating && !understanding && <div className="chapter-source-actions">
+              {!understanding && <div className="chapter-source-actions">
                 {selectingFor ? <Space wrap>
                   {selectedRaw && <Button disabled={actionsLoading || !rawVersion} onPointerDown={event => event.preventDefault()}
                     onClick={() => finishReselect(true)}>{uiText("使用所选原文")}</Button>}
@@ -1290,7 +1290,7 @@ function ChapterEditor({
             </section>
             {understanding && <SourceClassifications identities={identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
               disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
-            {!creating && !understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
+            {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
                   if (selectingFor && id !== selectingFor) {
@@ -1416,12 +1416,11 @@ function ChapterEditor({
                     {it.excerpt && <blockquote>{it.excerpt}</blockquote>}
                     <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || consistencyResult.source_version !== rawVersion} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
                         setDecisions(previous => ({ ...previous, [idx]: value }))
-                        if (creating) return
                         setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
                         const excerpt = it.excerpt
                         if (value === 'normal' && excerpt && rawVersion) setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。', source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
                       }}
-                      options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, ...(creating ? [] : [{ value: 'explain', label: uiText("正常表述，需要解释") }]), { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
+                      options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, { value: 'explain', label: uiText("正常表述，需要解释") }, { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
                     {(decisions[idx] === 'repair' || decisions[idx] === 'explain') && <>
                       {!!it.candidates?.length && <Select aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [idx]: value }))} />}
                       <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading} value={intent[idx] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [idx]: event.target.value }))} />
