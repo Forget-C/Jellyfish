@@ -161,12 +161,18 @@ async def video_option(db, model_id):
     return option
 
 
-def invalidate_runs(row, scenes, affected, expected_impact=None):
-    """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
+def include_dependents(scenes, affected):
+    """按原文顺序扩展直接影响，预览和撤下共用承接边界。"""
     selected = {scene.id for scene in scenes if scene.selected}
     for scene in scenes:
         if scene.predecessor_id in affected and (scene.predecessor_id in selected or not scene.continuity_text):
             affected.add(scene.id)
+    return selected
+
+
+def invalidate_runs(row, scenes, affected, expected_impact=None):
+    """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
+    selected = include_dependents(scenes, affected)
     # 生成与等待启动不递增草稿修订，锁内只复核本次变更实际波及的场次。
     if expected_impact is not None:
         current = dict.fromkeys(row.waiting_by_scene) | (row.task_ids or {})

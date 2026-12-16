@@ -399,3 +399,36 @@ async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_pat
             assert reopened['contexts']['one']['decisions']['3-4'][key] == value
         assert (await api.get(path)).json()['data']['raw_text'] == raw
         assert (await api.get(path)).json()['data']['source_identities'][0]['references'] == refs
+        refs[0].update(targets=['b'], certainty='已确定')
+        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        for plan in [url, other]:
+            preview = (await api.get(plan + '/sync-preview' + query)).json()['data']
+            assert preview['direct'] == ['one']
+            assert preview['conflicts'] == {'one': ['3-4']}
+
+
+
+async def test_sync_preview_maps_formal_changes_and_preserves_draft(tmp_path):
+    path = CHAPTERS + '/ch1'
+    base = f'{path}/storyboard-drafts/{uuid4()}'
+    query = '?project_id=p1'
+    raw = '兄弟在店中交谈'
+    body = dict(stage='configure', revision=0, source_version=sha256(raw.encode()).hexdigest(),
+                scenes=[dict(id='one', title='兄弟', span=dict(start=0, end=2)),
+                        dict(id='two', title='交谈', predecessor_id='one', span=dict(start=2, end=7))])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        (await api.put(base + query, json=body)).raise_for_status()
+        preview = base + '/sync-preview' + query
+        (await api.patch(path, json={'raw_text': '姐妹在店中交谈'})).raise_for_status()
+        before = (await api.get(base + query)).json()['data']
+        response = await api.get(preview)
+        assert response.status_code == 200, response.text
+        impact = response.json()['data']
+        assert impact['direct'] == ['one']
+        assert impact['dependent'] == ['two']
+        assert impact['positions'] == {'one': None, 'two': {'start': 2, 'end': 7}}
+        assert impact['results'] == impact['waiting'] == []
+        assert (await api.get(base + query)).json()['data'] == before
+        (await api.patch(path, json={'raw_text': raw})).raise_for_status()
+        assert not (await api.get(base + query)).json()['data']['understanding_updated']
+        assert not (await api.get(preview)).json()['data']['direct']

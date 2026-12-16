@@ -30,7 +30,7 @@ from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
-from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
+from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboard_sync, storyboards
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity, storyboard_note_extraction
 
 router = APIRouter()
@@ -340,6 +340,13 @@ async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UU
     """在列表重命名本次未交付方案。"""
     await storyboard_generation.rename_draft(db, project_id, chapter_id, draft_id, body.name.strip(), body.expected_revision)
     return empty_response()
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/sync-preview', operation_id='storyboard_sync_preview')
+async def storyboard_sync_preview(chapter_id: str, project_id: str, draft_id: UUID,
+                                  db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_sync.SyncPreview]:
+    """预览本方案同步正式章节依据的影响。"""
+    return success_response(await storyboard_sync.preview(db, project_id, chapter_id, draft_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='storyboard_draft')

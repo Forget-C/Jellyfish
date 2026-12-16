@@ -18,6 +18,7 @@ import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
+import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
@@ -668,6 +669,36 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Sync Preview
+     * 预览本方案同步正式章节依据的影响。
+     * @returns ApiResponse_SyncPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardSyncPreview({
+        chapterId,
+        draftId,
+        projectId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_SyncPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/sync-preview',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },
