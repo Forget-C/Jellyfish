@@ -10,7 +10,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from app.core.contracts.directing.common import Contract, Identity, Text
-from app.core.contracts.directing.scene_objects import SceneObjectCandidate
+from app.core.contracts.directing.scene_objects import SceneObjectCandidate, StoryLink
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
@@ -125,7 +125,17 @@ class OrganizationPreview(Contract):
     related: list[str]
 
 
+class OrganizationLink(StoryLink):
+    """逐边保存提议与模拟结果，缺证端是允许补查的范围。"""
+
+    evidence: str
+    effective: bool
+    reason: str
+    missing: list[str]
+
+
 class OrganizationReport(Contract):
+    links: list[OrganizationLink] = Field(default_factory=list)
     unchecked_clues: dict[str, list[str]] = Field(default_factory=dict)
     preview: list[OrganizationPreview] = Field(default_factory=list)
     id: str

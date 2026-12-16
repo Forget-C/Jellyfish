@@ -31,7 +31,13 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
   const count = (key: string) => report.entries.filter(item => item.reason === key).length
   const unchecked = Object.entries(report.unchecked_clues ?? {})
   const unfinished = count('unfinished') + count('failed') + count('capacity')
-  const review = report.entries.some(item => item.stale ||
+  const links = report.links ?? []
+  const members = new Map(report.entries.map(item => [item.id, item]))
+  const endpoint = (id: string) => {
+    const member = members.get(id)
+    return member ? member.name + ' · ' + (scenes.get(member.scene) ?? member.scene) : id
+  }
+  const review = links.some(link => !link.effective) || report.entries.some(item => item.stale ||
     ['ambiguous', 'ambiguity', 'suggestion', 'invalid', 'conflict', 'expired'].includes(item.reason))
   const status = report.scope === 'cancelled' ? uiText("已取消") : report.scope === 'failed' ? labels.failed :
     unfinished || unchecked.length ? uiText("部分完成") : review ? uiText("已完成，有待核对项") :
@@ -55,6 +61,17 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
     {!!report.entries.length && !count('changed') && !count('merged') && <p>{uiText("本次无新增归组")} · {
       [...new Set(report.entries.map(item => item.reason))].map(key => labels[key] + ' ' + count(key)).join(' · ')
     }</p>}
+    {!!links.length && <section aria-label={uiText("跨场关联预演")}>
+      <strong>{uiText("跨场关联预演")}</strong>
+      {links.map((link, index) => <article key={index} style={{ marginBlock: 12 }}>
+        <div>{link.effective ? uiText("可生效") : uiText("未生效")} · {endpoint(link.left)}「{link.left_quote}」
+          ↔ {endpoint(link.right)}「{link.right_quote}」</div>
+        <div>{uiText("模型提议")} · {link.evidence}</div>
+        {!link.effective && <div>{link.missing.length
+          ? uiText("引文或指代缺少依据，仅补查以下对象") + ' · ' + link.missing.map(endpoint).join('、')
+          : labels[link.reason]}</div>}
+      </article>)}
+    </section>}
     {!!count('failed') && <p role="status">{labels.failed} {count('failed')}</p>}
     {!!count('capacity') && <p role="status">{labels.capacity} {count('capacity')}</p>}
     <Space wrap>{options.map(([key, label]) => <Button key={key} size="small" aria-pressed={filter === key}

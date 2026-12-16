@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.task import Task
+from app.schemas.source_explanations import PRONOUNS
 from app.models.directing import StoryboardDraft
 from app.services.chapters import storyboard_batches, storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
@@ -81,6 +82,30 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     return row, result
 
 
+def _subjects(draft, scene, text):
+    """仅暴露本场能回查到唯一提及的已确定动作主体，保留原文坐标。"""
+    reading = draft.adopted_understanding or {}
+    identities = reading.get('identities', [])
+    mentions = [*identities, *reading.get('mentions', [])]
+    refs = [(ref, None) for ref in reading.get('references', [])]
+    refs.extend((ref, item['id']) for item in identities for ref in item.get('references', []))
+    offset = scene.span.start
+    for ref, owner in refs:
+        start, end = ref['start'] - offset, ref['end'] - offset
+        if start < 0 or text[start:end] != ref['excerpt']:
+            continue
+        targets = ref.get('targets', [owner])
+        names = {m['excerpt'] for m in mentions if m.get('identity_id', m.get('id')) in targets
+                 and offset <= m['start'] < m['end'] <= scene.span.end
+                 and text[m['start'] - offset:m['end'] - offset] == m['excerpt']}
+        valid = (len(targets) == len(names) == 1 and ref.get('certainty', '已确定') == '已确定'
+                 and ref.get('scope', '成员') == '成员' and ref.get('role', '动作主体') == '动作主体'
+                 and not ref.get('needs_review') and ref.get('evidence')
+                 and all(not ev.get('needs_review') and draft.raw_text[ev['start']:ev['end']] == ev['excerpt']
+                         for ev in ref['evidence']))
+        yield dict(start=start, end=end, subject=names.pop() if valid else None)
+
+
 def draft_scene_context(draft):
     """每场原文和有效解释只传一份，不按对象重复。"""
     saved = dict(draft.contexts)
@@ -93,6 +118,8 @@ def draft_scene_context(draft):
                              text=text, source_start=scene.span.start, explanations=explanations,
                              clues=[dict(id=f'{scene.id}:{index}', **clue) for index, clue in enumerate(clues)],
                              notes=object_notes(draft, scene)))
+        if subjects := list(_subjects(draft, scene, text)):
+            contexts[-1]['subjects'] = subjects
     return contexts
 
 
@@ -179,6 +206,25 @@ def _mentions(source, start, end, scene, name, counts):
                    and source.startswith(other, pos) for other_scene, other in counts)
 
 
+def _source_quote(item, quote, sources, pronoun):
+    """补引须在本场唯一定位。代词由同一处注解指回成员，其他引文必须直接提及。"""
+    scenes, counts, _ = sources
+    scene, name = item['scene'], item['name']
+    source = scenes[scene]['text']
+    if not name or counts[scene, name] != 1:
+        return False
+    try:
+        start, end = source_span(source, quote)
+    except ValueError:
+        return False
+    if pronoun:
+        subjects = [ref for ref in scenes[scene].get('subjects', []) if start <= ref['start'] < end]
+        return (len(subjects) == 1 and quote not in PRONOUNS and subjects[0]['start'] == start
+                and subjects[0]['end'] <= end and subjects[0]['subject'] == name)
+    return (name in quote and any(c.isalnum() for c in quote.replace(name, ''))
+            and _mentions(source, start, end, scene, name, counts))
+
+
 def _supported_parts(group, entries, redirects, originals, sources=None):
     """移除失效关系后，只保留可独立核实的连通分量，并按原场次顺序选择组名。"""
     members = {item['id']: item for item in entries}
@@ -188,21 +234,10 @@ def _supported_parts(group, entries, redirects, originals, sources=None):
         quote = text.strip()
         if not quote or quote in names or quote == item['name']:
             return False
-        if quote in item['excerpt'] or quote in item['description'] or quote in item.get('other_excerpts', []):
+        pronoun = quote.startswith(tuple(PRONOUNS))
+        if not pronoun and (quote in item['excerpt'] or quote in item['description'] or quote in item.get('other_excerpts', [])):
             return True
-        if not sources or not group.links:
-            return False
-        # 补引只能指向本场唯一同名成员，并在未变更的原文里唯一定位。其他场内文本不能代作证据。
-        scenes, counts = sources
-        scene, name = item['scene'], item['name']
-        if not name or name not in quote or counts[scene, name] != 1 or not any(c.isalnum() for c in quote.replace(name, '')):
-            return False
-        source = scenes[scene]['text']
-        try:
-            start, end = source_span(source, quote)
-        except ValueError:
-            return False
-        return _mentions(source, start, end, scene, name, counts)
+        return bool(sources and group.links and _source_quote(item, quote, sources, pronoun))
 
     if not group.links:
         sources = [item for item in entries if quoted(item, group.evidence)]
@@ -215,7 +250,11 @@ def _supported_parts(group, entries, redirects, originals, sources=None):
         right = members.get(redirects.get(link.right, link.right))
         if not left or not right or left['scene'] == right['scene'] or left['kind'] != right['kind']:
             continue
-        if quoted(originals[link.left], link.left_quote) and quoted(originals[link.right], link.right_quote):
+        missing = [key for key, quote in ((link.left, link.left_quote), (link.right, link.right_quote))
+                   if key not in originals or not quoted(originals[key], quote)]
+        if sources and id(link) in sources[2]:
+            sources[2][id(link)].update(missing=missing, reason='invalid_evidence' if missing else 'conflict')
+        if not missing:
             edges[left['id']].add(right['id'])
             edges[right['id']].add(left['id'])
     visited = set()
@@ -411,8 +450,23 @@ def preview(row, task, original, groups, result, context, positions, reviewed):
     """在读取时的副本上执行相同规则，保留模型查证所需的关联成员。"""
     if not row or row.stage != 'configure':
         return []
-    trial = {**result, 'assignments': {}}
+    links = {id(link): dict(link.model_dump(), evidence=group.evidence, effective=False,
+                            reason='invalid', missing=[])
+             for group in groups for link in group.links if link.basis not in ('related', 'detail', 'duplicate')}
+    trial = {**result, 'assignments': {}, 'link_checks': links}
     _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
+    entries = {item['id']: item for item in trial['report']['entries']}
+    for link in links.values():
+        left, right = entries.get(link['left']), entries.get(link['right'])
+        if not left or not right or link['missing']:
+            continue
+        if link['reason'] == 'conflict' and left['story'] == right['story']:
+            link.update(effective=True, reason='existing')
+        else:
+            blocked = {left['reason'], right['reason']}
+            link['reason'] = next((r for r in ('protected', 'independent', 'expired', 'ambiguous', 'suggestion')
+                                   if r in blocked), link['reason'])
+    result['links'] = list(links.values())
     related = defaultdict(set)
     for group in groups:
         if group.links:
@@ -439,6 +493,7 @@ async def deliver(db, task, original, groups, result, context):
         return
     _apply(row, task, original, groups, result, context, positions, reviewed, current)
     result['report']['preview'] = result.pop('preview')
+    result['report']['links'] = result.pop('links', [])
 
 
 def _share_appearance(group, entries, planned, profiles, conflicts):
@@ -499,7 +554,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     # 补分析属于本次任务的冻结输入，草稿本身只保存划分时确认的线索。
     before = {item['scene']: dict(item, clues=[clue for clue in item['clues'] if not clue['id'].startswith('supplement:')])
               for item in context}
-    sources = before, Counter((item['scene'], item['name']) for item in original.values())
+    sources = before, Counter((item['scene'], item['name']) for item in original.values()), result.get('link_checks', {})
     unchanged = {item['scene'] for item in draft_scene_context(read_draft(row)) if before.get(item['scene']) == item}
     basis = {item['scene']: identity_basis(item['explanations'], item['notes']) for item in context}
     assignments = result['assignments']
