@@ -106,8 +106,8 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
       </>}
       {preview && !redivide && <>
         <p>{uiText("直接影响")} · {list(preview.direct)}</p>
-        {!preview.same_text && preview.direct.some(id => draft.object_task_ids?.[id]) &&
-          <p>{uiText("以下场次的对象候选和暂存修改将失效，请重新提取并核对")} · {list(preview.direct.filter(id => draft.object_task_ids?.[id]))}</p>}
+        {preview.candidate_losses.length > 0 &&
+          <p>{uiText("以下场次的对象候选和暂存修改将失效，请重新提取并核对")} · {list(preview.candidate_losses)}</p>}
         <p>{uiText("承接影响")} · {list(preview.dependent)}</p>
         <p>{uiText("已有成果")} · {list(preview.results)}</p>
         <p>{uiText("等待授权")} · {list(preview.waiting)}</p>

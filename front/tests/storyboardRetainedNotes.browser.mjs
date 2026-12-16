@@ -38,6 +38,10 @@ try {
       await delay(150)
     }
   }
+  // 场内空行使旧镜头的逐字依据失效，应在同步预览中列出，不能留到交付时才报错。
+  await send(chapter, { raw_text: raw_text.replace('起身。', '起身\n\n。') }, 'PATCH')
+  const changed = await send(draft + '/sync-preview' + query)
+  assert.deepEqual(changed.results, ['one'])
   const prefix = '天还没有亮。屋外下着雨。'
   await send(chapter, { raw_text: prefix + raw_text }, 'PATCH')
   const preview = await send(draft + '/sync-preview' + query)

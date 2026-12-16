@@ -9,7 +9,7 @@ const output = process.env.JELLYFISH_BROWSER_OUTPUT
 
 async function verify(certainty, repair = false, pronounOnly = false) {
   // 每种指代判断都会启动新的 Worker 和数据库，不能重复初始化同一份测试库。
-  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : pronounOnly ? 'pronoun' : certainty ?? 'missing')
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : pronounOnly ? 'pronoun-' + certainty : certainty ?? 'missing')
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_MEASURE_TEXT: '1' },
   })
@@ -25,7 +25,7 @@ async function verify(certainty, repair = false, pronounOnly = false) {
     const sources = Object.fromEntries(names.map((name, index) => {
       const excerpt = ['工程师被扣住左腕。', '林渡从背后拉住左腕被扣的工程师。', '异怪举起椅子，前景的工程师抬头，', '椅子落向工程师，身后的林渡没能拉住他。', '工程师仍护着左腕。'][index]
       if (index === 2 && pronounOnly) return ['他撑地的手一滑。', [
-        { kind: 'character', name, excerpt: '他', description: '车间工作人员' },
+        { kind: 'character', name, excerpt: '他撑地的手一滑', description: '车间工作人员' },
       ]]
       return ['甲组。' + index + excerpt + (index === 2 ? '他撑地的手一滑。' : ''), [{ kind: 'character', name, excerpt, description: '车间工作人员' }]]
     }))
@@ -44,7 +44,10 @@ async function verify(certainty, repair = false, pronounOnly = false) {
       const evidence = { start, end: start + 3, excerpt: '工程师' }
       await send(studio + '/chapters/org-preview' + query, { source_identities: [
         { id: 'engineer', name: '工程师', source: 'manual', mentioned_only: false, ...evidence,
-          references: [{ start: pronoun, end: pronoun + 1, excerpt: '他', evidence: [evidence], certainty }] },
+          references: [{ start: pronoun, end: pronoun + 1, excerpt: '他', evidence: [evidence], certainty,
+            ...(certainty === '多候选' ? { targets: ['engineer', 'lin'] } : {}) }] },
+        ...(certainty === '多候选' ? [{ id: 'lin', name: '林渡', source: 'manual', mentioned_only: false,
+          start: raw.indexOf('林渡'), end: raw.indexOf('林渡') + 2, excerpt: '林渡' }] : []),
       ] }, 'PATCH')
     }
     await send(path + query, { revision: 0, stage: 'configure', scenes,
@@ -70,6 +73,10 @@ async function verify(certainty, repair = false, pronounOnly = false) {
 
     const keys = original.items.map(item => item.candidate.id)
     const { report } = original
+    if (certainty === '多候选') {
+      assert.ok(report.links.slice(1, 3).every(link => !link.effective && link.missing.includes(keys[2])))
+      return
+    }
     if (certainty !== '已确定') {
       const { repairs, organization_evidence } = await calls()
       assert.equal(repairs.length, 1)
@@ -133,6 +140,7 @@ async function verify(certainty, repair = false, pronounOnly = false) {
   }
 }
 
+await verify('多候选', false, true)
 await verify(undefined, true)
 await verify('已确定')
 await verify('已确定', false, true)

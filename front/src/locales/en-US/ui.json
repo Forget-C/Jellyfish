@@ -3507,6 +3507,8 @@
   "离开后，本次填写的内容将丢失。": "If you leave, your changes will be lost.",
   "暂时离开": "Leave and keep draft",
   "续写 · {{name}}": "Resume · {{name}}",
+  "未收到保存回执": "No save receipt was received",
+  "以下场次的对象候选和暂存修改将失效，请重新提取并核对": "Object candidates and pending edits for these scenes will be lost. Extract and review them again.",
   "未能清除浏览器暂存": "Could not remove the draft from this browser",
   "暂存已不可用": "This draft is no longer available",
   "浏览器暂存失败，最近输入未受保护。离开前请保存或复制。": "This browser could not store your latest edits. Save or copy them before leaving.",

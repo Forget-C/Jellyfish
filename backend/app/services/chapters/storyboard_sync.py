@@ -28,6 +28,7 @@ class SyncPreview(Contract):
     references: dict[str, list[SourceSpan | None]]
     conflicts: dict[str, list[str]]
     direct: list[str]
+    candidate_losses: list[str]
     dependent: list[str]
     results: list[str]
     waiting: list[str]
@@ -42,6 +43,11 @@ def position(span, before, after):
     if moved.get('needs_review'):
         return None
     return SourceSpan(start=moved['start'], end=moved['end'])
+
+
+def unchanged_text(before, source, after, dest):
+    """只有逐字一致的区间才可复用旧任务内的相对坐标。"""
+    return bool(dest and before[source.start:source.end] == after[dest.start:dest.end])
 
 
 def local_basis(reading, span):
@@ -78,25 +84,27 @@ def local_basis(reading, span):
     return sorted(rows, key=repr)
 
 
-def decision_conflicts(draft, scene, mapped, latest):
+def decision_conflicts(draft, scene, locations, latest):
     """原决定位置无法映射或候选依据变化时，提示核对该处人工选择。"""
     context = draft.contexts.get(scene.id)
     if not context:
         return []
     conflicts = []
     for key in context.decisions:
+        dest = locations[key]
+        if not dest or not locations[span_key(scene.span)]:
+            conflicts.append(key)
+            continue
         old = draft.adopted_understanding.get('questions', {}).get(key)
         if not old:
             # 已明确改编后原疑问可能消失；再次变化时只核对这一处。
             start, end = map(int, key.split('-'))
             span = SourceSpan(start=start, end=end)
-            if not mapped or local_basis(draft.adopted_understanding, span) != local_basis(latest, span):
+            if local_basis(draft.adopted_understanding, span) != local_basis(latest, dest):
                 conflicts.append(key)
             continue
-        offset = mapped.start - scene.span.start if mapped else 0
-        target = f"{old['start'] + offset}-{old['end'] + offset}"
-        new = latest.get('questions', {}).get(target)
-        if not mapped or not new or any(old.get(k) != new.get(k) for k in ('excerpt', 'options', 'certainty', 'role')):
+        new = latest.get('questions', {}).get(span_key(dest))
+        if not new or any(old.get(k) != new.get(k) for k in ('excerpt', 'options', 'certainty', 'role')):
             conflicts.append(key)
     return conflicts
 
@@ -108,10 +116,14 @@ def explanation_basis(items, span):
             if item.get('start') is None or item['start'] < span.end and span.start < item['end']}
 
 
-async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
+async def preview(db, project_id, chapter_id, draft_id):
     """读取当前任务和等待授权，仅列出实际受影响的指针。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
-    draft = storyboards.read_draft(row)
+    return await compute_preview(db, project_id, chapter_id, row, storyboards.read_draft(row), lock=False)
+
+
+async def compute_preview(db, project_id, chapter_id, row, draft, *, lock):
+    """同步时复用锁内核查的草稿与候选批次，避免再次读取时依据发生变化。"""
     if draft.delivered:
         raise HTTPException(409, '已交付方案保留固定依据')
     chapter = await db.get(Chapter, chapter_id)
@@ -125,9 +137,11 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
         if len(keys) > 1:
             locations.update(dict.fromkeys(keys))
     positions = {s.id: locations[span_key(s.span)] for s in draft.scenes}
+    contexts = dict(draft.contexts)
     for scene in draft.scenes:
-        context = draft.contexts.get(scene.id)
-        if not context or not (mapped := positions[scene.id]):
+        context = contexts.get(scene.id)
+        mapped = positions[scene.id]
+        if not context or not unchanged_text(draft.raw_text, scene.span, chapter.raw_text, mapped):
             continue
         # 完整场次已可靠映射时，场内重复代词可按相对位置平移。
         delta = mapped.start - scene.span.start
@@ -143,15 +157,25 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
     conflicts = {}
     for scene in draft.scenes:
         mapped = positions[scene.id]
-        if choices := decision_conflicts(draft, scene, mapped, latest):
+        if choices := decision_conflicts(draft, scene, locations, latest):
             conflicts[scene.id] = choices
         old = [scene.span, *scene.references]
         new = [mapped, *references.get(scene.id, [])]
         changed_notes = (draft.raw_text != chapter.raw_text and mapped and
                          explanation_basis(previous_notes, scene.span) != explanation_basis(latest_notes, mapped))
-        if choices or changed_notes or any(not dest or local_basis(draft.adopted_understanding or {}, source) != local_basis(latest, dest)
-                          for source, dest in zip(old, new, strict=True)):
+        if choices or changed_notes or any(
+                not unchanged_text(draft.raw_text, source, chapter.raw_text, dest)
+                or local_basis(draft.adopted_understanding or {}, source) != local_basis(latest, dest)
+                for source, dest in zip(old, new, strict=True)):
             direct.append(scene.id)
+    candidate_losses = []
+    if draft.raw_text != chapter.raw_text:
+        await load_object_statuses(db, project_id, draft)
+        for scene in draft.scenes:
+            dest = positions[scene.id]
+            if scene.id in draft.object_task_ids and not unchanged_text(
+                    draft.raw_text, scene.span, chapter.raw_text, dest):
+                candidate_losses.append(scene.id)
     affected = set(direct)
     include_dependents(draft.scenes, affected)
     tasks = {}
@@ -161,10 +185,10 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
             query = query.with_for_update()
         tasks = {key: (status, str(updated)) for key, status, updated in await db.execute(query)}
     version = digest([row.id, row.revision, chapter.raw_text, latest, chapter.source_explanations, row.contexts, row.story_names,
-                      row.appearances, row.candidate_edits, row.task_ids, row.waiting_authorizations, tasks])
+                      row.appearances, row.candidate_edits, row.task_ids, row.waiting_authorizations, tasks, candidate_losses])
     return SyncPreview(latest_text=chapter.raw_text, unresolved=sorted(unresolved),
                        version=version, same_text=draft.raw_text == chapter.raw_text, revision=row.revision,
-                       positions=positions, direct=direct, references=references, conflicts=conflicts,
+                       positions=positions, direct=direct, candidate_losses=candidate_losses, references=references, conflicts=conflicts,
                        dependent=[key for key in positions if key in affected and key not in direct],
                        results=[key for key in draft.retained_scene_ids if key in affected],
                        waiting=[key for key in draft.waiting_scene_ids if key in affected])
@@ -196,12 +220,12 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
         if previous != fingerprint:
             raise HTTPException(409, '同步请求已使用，请重新核对')
         return SyncReceipt(revision=int(revision_id))
-    impact = await preview(db, project_id, chapter_id, draft_id, lock=True)
+    draft = storyboards.read_draft(row)
+    impact = await compute_preview(db, project_id, chapter_id, row, draft, lock=True)
     if impact.version != body.version or row.stage not in ('configure', 'division'):
         raise HTTPException(409, '同步依据或影响已变化，请重新核对')
     chapter = await db.get(Chapter, chapter_id)
     latest = storyboards.adopted_understanding(chapter)
-    draft = storyboards.read_draft(row)
     if body.redivide:
         if impact.same_text or body.choices or body.reviewed or not chapter.raw_text.strip():
             raise HTTPException(422, '请核对重新划分的正文与操作')
@@ -213,14 +237,15 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
         row.analysis_revision = None
     else:
         if not impact.same_text:
-            await load_object_statuses(db, project_id, draft)
+            contexts = dict(draft.contexts)
             for scene in draft.scenes:
-                if scene.id in impact.direct:
-                    if context := draft.contexts.get(scene.id):
+                if scene.id in impact.candidate_losses:
+                    if context := contexts.get(scene.id):
                         context.candidate_key = None
                 elif scene.id in draft.object_task_ids:
                     # 保留场次相对坐标及原批次关联，不改写历史任务或候选快照。
-                    draft.contexts.setdefault(scene.id, SceneContext()).candidate_key = scene_key(draft, scene)
+                    contexts.setdefault(scene.id, SceneContext()).candidate_key = scene_key(draft, scene)
+            draft.contexts = contexts
         apply_increment(row, draft, impact, body, latest)
     if not impact.same_text:
         row.source_explanations = storyboards.storyboard_explanations(chapter)
@@ -282,7 +307,7 @@ def relocate_draft(row, draft, impact, reviewed, latest):
             for key, choice in context.decisions.items():
                 a, b = map(int, key.split('-'))
                 delta = scene.span.start - old.start
-                if span_key(old) in reviewed:
+                if not unchanged_text(draft.raw_text, old, raw, scene.span):
                     dest = move(SourceSpan(start=a, end=b))
                     if not scene.span.start <= dest.start < dest.end <= scene.span.end:
                         raise HTTPException(422, '请在本场范围内核对改编位置')

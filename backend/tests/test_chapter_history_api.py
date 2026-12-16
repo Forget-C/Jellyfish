@@ -2,6 +2,8 @@
 from hashlib import sha256
 from uuid import uuid4
 
+import pytest
+
 from tests.chapter_save import save_chapter
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
@@ -556,7 +558,11 @@ async def test_formal_save_requires_basis_even_without_request_id(tmp_path):
         assert (await api.get(path)).json()['data']['raw_text'] == '甲的新正文'
 
 
-async def test_two_adaptations_move_independently_inside_reviewed_scene(tmp_path):
+@pytest.mark.parametrize('revised, reviewed, second', [
+    ('甲乙。起身。再挥手。', {'0-9': dict(start=0, end=10)}, '7-9'),
+    ('甲乙。起身。\n\n挥手。', {}, '8-10'),
+])
+async def test_two_adaptations_move_independently_inside_reviewed_scene(tmp_path, revised, reviewed, second):
     path = CHAPTERS + '/ch1'
     raw = '甲乙。起身。挥手。'
     refs = [dict(start=i, end=i+2, excerpt=raw[i:i+2], targets=['a', 'b'], certainty='多候选',
@@ -574,11 +580,11 @@ async def test_two_adaptations_move_independently_inside_reviewed_scene(tmp_path
             revision = (await api.get(url + query)).json()['data']['revision']
             choice = dict(revision=revision, scene_id='one', scope='decision', question_id=key, decision=dict(target='a'))
             (await api.put(url + '/context' + query, json=choice)).raise_for_status()
-        (await save_chapter(api, path, json=dict(raw_text='甲乙。起身。再挥手。', source_identities=[]))).raise_for_status()
+        (await save_chapter(api, path, json=dict(raw_text=revised, source_identities=[]))).raise_for_status()
         preview = (await api.get(url + '/sync-preview' + query)).json()['data']
         command = dict(request_id=str(uuid4()), version=preview['version'],
-                       choices={'one': {'3-5': 'adapt', '6-8': 'adapt'}}, reviewed={'0-9': dict(start=0, end=10)})
+                       choices={'one': {'3-5': 'adapt', '6-8': 'adapt'}}, reviewed=reviewed)
         result = await api.post(url + '/sync' + query, json=command)
         assert result.status_code == 200, result.text
         draft = (await api.get(url + query)).json()['data']
-        assert set(draft['contexts']['one']['decisions']) == {'3-5', '7-9'}
+        assert set(draft['contexts']['one']['decisions']) == {'3-5', second}

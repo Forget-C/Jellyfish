@@ -16,6 +16,7 @@ export type SyncPreview = {
     references: Record<string, Array<(SourceSpan | null)>>;
     conflicts: Record<string, Array<string>>;
     direct: Array<string>;
+    candidate_losses: Array<string>;
     dependent: Array<string>;
     results: Array<string>;
     waiting: Array<string>;

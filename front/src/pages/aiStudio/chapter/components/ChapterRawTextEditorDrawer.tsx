@@ -57,6 +57,15 @@ type LocalChapter = {
   classifications?: SourceClassification[]
 }
 
+// 字段顺序由服务端序列化决定，数组内容和条目次序仍参与比较。
+function sameClassifications(left: SourceClassification[], right: SourceClassification[]) {
+  return left.length === right.length && left.every((row, index) => {
+    const other = right[index]
+    const keys = Object.keys({ ...row, ...other }) as (keyof SourceClassification)[]
+    return keys.every(key => JSON.stringify(row[key]) === JSON.stringify(other[key]))
+  })
+}
+
 // 只接收服务端接管后的编号，保留保存期间新增、删除和修改的条目。
 function reconcileClassifications(rows: SourceClassification[], saved: ChapterRead) {
   const ids = new Set(saved.source_classifications?.map(row => row.id))
@@ -1154,7 +1163,7 @@ function ChapterEditor({
   useLayoutEffect(() => { currentText.current = input }, [input])
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
-  const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
+  const classificationsChanged = !sameClassifications(classifications, savedClassifications)
   // 恢复后以所选记录核对理解的依据，正式章节仍用于判断是否需要保存。
   const readingTextChanged = rawText !== (restore?.raw_text ?? savedRawText)
   const readingMatches = restore
@@ -1194,7 +1203,7 @@ function ChapterEditor({
     : undefined
   useEffect(() => { setConfirmRaw(undefined) }, [rawText])
 
-  const acceptBaseline = (data: ChapterRead) => {
+  const acceptBaseline = (data: ChapterRead, keepInput: boolean) => {
     setBase(data)
     setSavedTitle(data.title)
     setSavedRawText(data.raw_text ?? '')
@@ -1202,7 +1211,7 @@ function ChapterEditor({
     setSavedIdentities(data.source_identities ?? [])
     setSavedClassifications(data.source_classifications ?? [])
     setSavedExplanations(data.source_explanations ?? [])
-    setClassifications(rows => reconcileClassifications(rows, data))
+    setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
@@ -1221,7 +1230,7 @@ function ChapterEditor({
           setPending(undefined)
           setRestore(undefined)
           setUndoChange(undefined)
-          acceptBaseline(data)
+          acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
             setIdentities(data.source_identities ?? [])
@@ -1246,7 +1255,7 @@ function ChapterEditor({
       const continued = currentText.current !== input
       flushSync(() => {
         setChapterTitle(value => value === chapterTitle ? value.trim() : value)
-        acceptBaseline(result)
+        acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
         setDraftReading(undefined)
@@ -1294,13 +1303,13 @@ function ChapterEditor({
     if (!keep || !restore && JSON.stringify(explanations) === JSON.stringify(base?.source_explanations ?? [])) {
       setExplanations(latest.source_explanations ?? [])
     }
-    if (!keep || !restore && JSON.stringify(classifications) === JSON.stringify(base?.source_classifications ?? [])) {
+    if (!keep || !restore && sameClassifications(classifications, base?.source_classifications ?? [])) {
       setClassifications(latest.source_classifications ?? [])
     }
     if (!keep || !restore && JSON.stringify(identities) === JSON.stringify(base?.source_identities ?? [])) {
       setIdentities(latest.source_identities ?? [])
     }
-    acceptBaseline(latest)
+    acceptBaseline(latest, keep)
     setCanvasCount(latest.canvas_count ?? 0)
     setUndoChange(undefined)
     setPending(undefined)
@@ -1493,7 +1502,7 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
             {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
               if (undoChange.kind !== 'references') {
-                if (rawText !== undoChange.raw || JSON.stringify(classifications) !== JSON.stringify(undoChange.after)) {
+                if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
                   message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
                   return
                 }

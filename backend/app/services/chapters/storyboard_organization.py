@@ -13,7 +13,7 @@ from app.services.chapters import storyboard_batches, storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.explanations import division_evidence, identity_basis, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
-from app.services.chapters.storyboard_objects import production_group
+from app.services.chapters.storyboard_objects import action_subjects, production_group
 from app.services.chapters.storyboards import read_draft
 from app.services.directing.storyboard_scope import source_span
 
@@ -88,39 +88,6 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     return row, result
 
 
-def _subjects(draft, scene, text):
-    """沿已确定的动作指代回查全章身份，证据逐条核对，不向模型透露其他场次姓名。"""
-    reading = draft.adopted_understanding or {}
-    identities = reading.get('identities', [])
-    mentions = [*identities, *reading.get('mentions', [])]
-    refs = [(ref, None) for ref in reading.get('references', [])]
-    refs.extend((ref, item['id']) for item in identities for ref in item.get('references', []))
-    offset = scene.span.start
-    owners = set()
-    local_names = defaultdict(set)
-    for mention in mentions:
-        start, end = mention['start'], mention['end']
-        if mention.get('needs_review') or draft.raw_text[start:end] != mention['excerpt']:
-            continue
-        target = mention.get('identity_id', mention.get('id'))
-        owners.add(target)
-        if offset <= start < end <= scene.span.end and text[start - offset:end - offset] == mention['excerpt']:
-            local_names[mention['excerpt']].add(target)
-    for ref, owner in refs:
-        start, end = ref['start'] - offset, ref['end'] - offset
-        if start < 0 or text[start:end] != ref['excerpt']:
-            continue
-        targets = ref.get('targets', [owner])
-        valid = (len(targets) == 1 and targets[0] in owners and ref.get('certainty', '已确定') == '已确定'
-                 and ref.get('scope', '成员') == '成员' and ref.get('role', '动作主体') == '动作主体'
-                 and not ref.get('needs_review') and ref.get('evidence')
-                 and all(not ev.get('needs_review') and draft.raw_text[ev['start']:ev['end']] == ev['excerpt']
-                         for ev in ref['evidence']))
-        subject = targets[0] if valid else None
-        yield dict(start=start, end=end, subject=subject,
-                   names=[name for name, keys in local_names.items() if subject and keys == {subject}])
-
-
 def draft_scene_context(draft):
     """每场原文和有效解释只传一份，不按对象重复。"""
     saved = dict(draft.contexts)
@@ -133,7 +100,7 @@ def draft_scene_context(draft):
                              text=text, source_start=scene.span.start, explanations=explanations,
                              clues=[dict(id=f'{scene.id}:{index}', **clue) for index, clue in enumerate(clues)],
                              notes=object_notes(draft, scene)))
-        if subjects := list(_subjects(draft, scene, text)):
+        if subjects := list(action_subjects(draft, scene, text)):
             contexts[-1]['subjects'] = subjects
     return contexts
 

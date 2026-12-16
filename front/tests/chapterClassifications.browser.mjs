@@ -10,6 +10,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   page.setDefaultTimeout(5000)
+  page.setDefaultNavigationTimeout(30000)
   const button = name => page.getByRole('button', { name, exact: true })
   const raw = page.getByRole('textbox', { name: '章节原文' })
   const text = '🌙黑衣人是林渡，不可露脸。\n' + '雪落。\n'.repeat(100)
@@ -63,6 +64,14 @@ try {
   const chapter = (await saved.json()).data
   assert.equal(chapter.raw_text, text)
   assert.equal(chapter.source_classifications[0].category, '拍摄要求')
+  await raw.fill('新稿。')
+  const relocation = page.waitForResponse(r => r.request().method() === 'PATCH')
+  await button('保存').click()
+  const moved = await (await relocation).json()
+  assert.equal(moved.data.source_classifications[0].needs_review, true)
+  await page.getByText('章节已保存').last().waitFor()
+  await page.waitForTimeout(200)
+  assert.ok(await button('保存').isDisabled())
   const endpoint = studio + '/chapters/auto'
   const initial = await page.request.post(studio + '/chapters', { data: {
     id: 'auto', project_id: 'canvas-project', title: '两次保存', index: 3, raw_text: '甲乙',
@@ -75,15 +84,34 @@ try {
   await page.getByRole('button', { name: /两次保存 · 编辑章节/ }).click()
   await button('原文理解').click()
   await button('内容分类').click()
+  const gate = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  await page.route('**/chapters/auto', async route => {
+    const response = await route.fetch()
+    received.resolve()
+    await gate.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const questions = page.getByRole('textbox', { name: '分类疑问' })
+  const title = page.getByRole('textbox', { name: '章节名称', exact: true })
+  await questions.first().fill('人工判断0')
   for (const i of [0, 1]) {
-    await page.getByRole('textbox', { name: '分类疑问' }).nth(i).fill('人工判断' + i)
+    if (i === 1) {
+      assert.equal(await title.inputValue(), '提交期间继续修改标题')
+      await questions.last().fill('人工判断1')
+    }
     const result = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/auto'))
     await button('保存').click()
+    if (i === 0) {
+      await received.promise
+      try { await title.fill('提交期间继续修改标题') } finally { gate.resolve() }
+    }
     assert.ok((await result).ok())
     const current = (await (await page.request.get(endpoint)).json()).data
     assert.equal(current.source_classifications[0].id, 'manual-auto-0')
   }
   const savedPair = (await (await page.request.get(endpoint)).json()).data
+  assert.equal(savedPair.title, '提交期间继续修改标题')
   const analysis = await page.request.post(endpoint + '/analysis/tasks', { data: {
     request_id: crypto.randomUUID(), scope: 'selection', spans: [{ start: 0, end: 1 }],
     basis_version: savedPair.basis_version,

@@ -78,6 +78,18 @@ async function verify(action) {
       const synced = await send(path + query)
       assert.equal(synced.object_task_ids.a, frame.task_id)
       assert.equal(synced.candidate_edits.a.items[frame.candidate.id].description, '人工修改镜框')
+      const revised = '序。' + raw + '结尾。'
+      await send(studio + '/chapters/matching', { raw_text: revised, source_explanations: [{
+        id: 'mirror', excerpt: '镜框', text: '镜框为木质', policy_version: 2,
+        source_version: createHash('sha256').update(revised).digest('hex'),
+      }] }, 'PATCH')
+      const impact = await send(path + '/sync-preview' + query)
+      assert.deepEqual(impact.direct, ['a'])
+      assert.deepEqual(impact.candidate_losses, [])
+      await send(path + '/sync' + query, { request_id: crypto.randomUUID(), version: impact.version, choices: {} })
+      const reopened = await send(path + query)
+      assert.equal(reopened.object_task_ids.a, frame.task_id)
+      assert.equal(reopened.candidate_edits.a.items[frame.candidate.id].description, '人工修改镜框')
       await page.reload()
       await button('生成本场分镜').click()
       await button('创建画布').waitFor()
@@ -89,6 +101,9 @@ async function verify(action) {
       await guard.getByText('工地0 · 镜框').waitFor()
       await guard.getByRole('button', { name: '返回处理' }).click()
       assert.equal((await send(path + query)).candidate_edits.a.items[frame.candidate.id].description, '人工修改镜框')
+      await send(studio + '/chapters/matching', { raw_text: revised.replace('镜框落地', '镜框消失') }, 'PATCH')
+      const lost = await send(path + '/sync-preview' + query)
+      assert.deepEqual(lost.candidate_losses, ['a'])
       return
     }
     await button('全场对象管理').click()
