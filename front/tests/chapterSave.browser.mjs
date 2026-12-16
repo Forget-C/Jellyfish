@@ -31,7 +31,7 @@ try {
   await edit()
   await raw.fill('本地改稿')
   const identities = [{ id: 'visitor', name: '访客', source: 'manual', start: 0, end: 2, excerpt: '原始', mentioned_only: true }]
-  assert.ok((await page.request.patch(chapter, { data: { title: '异端标题', source_identities: identities } })).ok())
+  assert.ok((await page.request.patch(chapter, { data: { expected_basis_version: (await read(chapter)).basis_version, title: '异端标题', source_identities: identities } })).ok())
   await page.reload()
   assert.equal(await raw.inputValue(), '本地改稿')
   await page.getByText('正式章节已更新', { exact: true }).waitFor({ timeout: 4000 })
@@ -60,7 +60,7 @@ try {
   assert.equal(await raw.inputValue(), '提交后又改了')
   assert.equal(await title.inputValue(), '继续输入')
   assert.equal((await read(chapter)).raw_text, '已提交')
-  assert.deepEqual((await read(chapter)).source_identities, identities)
+  assert.deepEqual((await read(chapter)).source_identities, [{ ...identities[0], needs_review: true }])
   await page.goto(url)
   await page.getByRole('button', { name: /新建章节/ }).click()
   await title.fill('丢失创建响应')

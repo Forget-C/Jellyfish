@@ -18,6 +18,10 @@ export type SceneContext = {
     objects?: Array<AdoptedObject>;
     skipped_objects?: boolean;
     manual_memberships?: Array<string>;
+    /**
+     * 改稿后可靠对应的场次继续使用原候选批次。
+     */
+    candidate_key?: (string | null);
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
     rejected_objects?: Record<string, any>;

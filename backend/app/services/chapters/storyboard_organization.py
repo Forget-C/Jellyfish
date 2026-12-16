@@ -89,27 +89,36 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
 
 
 def _subjects(draft, scene, text):
-    """仅暴露本场能回查到唯一提及的已确定动作主体，保留原文坐标。"""
+    """沿已确定的动作指代回查全章身份，证据逐条核对，不向模型透露其他场次姓名。"""
     reading = draft.adopted_understanding or {}
     identities = reading.get('identities', [])
     mentions = [*identities, *reading.get('mentions', [])]
     refs = [(ref, None) for ref in reading.get('references', [])]
     refs.extend((ref, item['id']) for item in identities for ref in item.get('references', []))
     offset = scene.span.start
+    owners = set()
+    local_names = defaultdict(set)
+    for mention in mentions:
+        start, end = mention['start'], mention['end']
+        if mention.get('needs_review') or draft.raw_text[start:end] != mention['excerpt']:
+            continue
+        target = mention.get('identity_id', mention.get('id'))
+        owners.add(target)
+        if offset <= start < end <= scene.span.end and text[start - offset:end - offset] == mention['excerpt']:
+            local_names[mention['excerpt']].add(target)
     for ref, owner in refs:
         start, end = ref['start'] - offset, ref['end'] - offset
         if start < 0 or text[start:end] != ref['excerpt']:
             continue
         targets = ref.get('targets', [owner])
-        names = {m['excerpt'] for m in mentions if m.get('identity_id', m.get('id')) in targets
-                 and offset <= m['start'] < m['end'] <= scene.span.end
-                 and text[m['start'] - offset:m['end'] - offset] == m['excerpt']}
-        valid = (len(targets) == len(names) == 1 and ref.get('certainty', '已确定') == '已确定'
+        valid = (len(targets) == 1 and targets[0] in owners and ref.get('certainty', '已确定') == '已确定'
                  and ref.get('scope', '成员') == '成员' and ref.get('role', '动作主体') == '动作主体'
                  and not ref.get('needs_review') and ref.get('evidence')
                  and all(not ev.get('needs_review') and draft.raw_text[ev['start']:ev['end']] == ev['excerpt']
                          for ev in ref['evidence']))
-        yield dict(start=start, end=end, subject=names.pop() if valid else None)
+        subject = targets[0] if valid else None
+        yield dict(start=start, end=end, subject=subject,
+                   names=[name for name, keys in local_names.items() if subject and keys == {subject}])
 
 
 def draft_scene_context(draft):
@@ -236,7 +245,9 @@ def _source_quote(item, quote, sources, pronoun):
     if pronoun:
         subjects = [ref for ref in scenes[scene].get('subjects', []) if start <= ref['start'] < end]
         return (len(subjects) == 1 and quote not in PRONOUNS and subjects[0]['start'] == start
-                and subjects[0]['end'] <= end and subjects[0]['subject'] == name)
+                and subjects[0]['end'] <= end and subjects[0]['subject'] is not None
+                and (subjects[0]['subject'] == item['source_identity_id'] if item.get('source_identity_id')
+                     else name in subjects[0]['names']))
     return (name in quote and any(c.isalnum() for c in quote.replace(name, ''))
             and _mentions(source, start, end, scene, name, counts))
 

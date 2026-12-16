@@ -1,4 +1,5 @@
 """画布公共 HTTP 边界：真实数据库与服务。"""
+from tests.chapter_save import save_chapter
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.canvas_urls import append_canvas_path, canvas_params, canvas_url, seed_scene_canvas
 import asyncio
@@ -975,7 +976,7 @@ async def test_fixed_scene_source_survives_ordinary_canvas_save(canvas_client, s
 async def test_scene_source_change_warns_without_altering_saved_canvas(canvas_client, scene_canvas_path):
     canvas = (await canvas_client.post(scene_canvas_path, json={})).json()['data']
     assert canvas['source_changed'] is False
-    updated = await canvas_client.patch('/chapters/chapter', json={'raw_text': '序。🌱门未打开。'})
+    updated = await save_chapter(canvas_client, '/chapters/chapter', json={'raw_text': '序。🌱门未打开。'})
     assert updated.status_code == 200, updated.text
     data = (await canvas_client.get(scene_canvas_path)).json()['data']
     assert data['sequence']['source_changed']

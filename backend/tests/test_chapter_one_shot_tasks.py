@@ -19,6 +19,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter, Project
 from app.task_worker import TaskWorker
+from tests.chapter_save import save_chapter
 from tests.one_shot_cutover import cutover_client
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_script_processing_agents import _MockChatModel as MockChatModel
@@ -51,7 +52,7 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
             ])
             await db.flush()
             db.add_all([
-                Chapter(id=chapter_id, project_id=project_id, index=1, title="章节"),
+                Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text="旧文" if getattr(request, "param", None) == "legacy" else ""),
                 Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text"),
             ])
             await db.flush()
@@ -238,7 +239,7 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     accepted = await client.post(repair_path, json=repair)
     assert accepted.status_code == 201, accepted.text
     repair_id = accepted.json()["data"]["task_id"]
-    edited = await client.patch("/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
+    edited = await save_chapter(client, "/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
     assert edited.is_success, edited.text
     await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。他来了。", "change_summary": "修复状态矛盾"})
     output = (await client.get(f"/api/v1/film/tasks/{repair_id}/result")).json()["data"]
@@ -276,7 +277,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
         "simplified_script_text": "雨停了。", "simplification_summary": "首次结果",
     })
 
-    assert (await client.patch(client.chapter_path, json={"raw_text": "另一入口改文。"})).is_success
+    assert (await save_chapter(client, client.chapter_path, json={"raw_text": "另一入口改文。"})).is_success
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
         model.params = {"temperature": 0.8, "default_headers": {"x-api-key": "rotated-header", "X-Project": "later-project"}}
@@ -410,7 +411,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
-            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节"),
+            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节", raw_text="旧文" if getattr(request, "param", None) == "legacy" else ""),
                         Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text")])
             await db.flush()
             settings = await db.get(ModelSettings, 1)
@@ -527,7 +528,7 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
     text = '页眉🌙黑衣人是林渡，不能露脸。？'
     explanation = dict(id='a', policy_version=2, excerpt='', text='项目背景为旧城雨季',
                        source_version=sha256(text.encode()).hexdigest())
-    initial = await client.patch(path, json=dict(raw_text=text, source_explanations=[explanation]))
+    initial = await save_chapter(client, path, json=dict(raw_text=text, source_explanations=[explanation]))
     assert initial.status_code == 200
     before = (await client.get(path + '/history')).json()['data']
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'first'})
@@ -572,7 +573,7 @@ async def test_source_analysis_updates_only_current_understanding_until_saved(ch
 async def test_source_analysis_rejects_wrong_text_or_unexplained_uncertainty(chapter_task_client, monkeypatch, excerpt):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '林渡出门。'})
+    await save_chapter(client, path, json={'raw_text': '林渡出门。'})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'bad'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {
@@ -586,7 +587,7 @@ async def test_source_analysis_omits_confirmed_document_text_but_keeps_original_
     client, sessions = chapter_task_client
     path = client.chapter_path
     header = dict(id='header', start=0, end=4, category='文档信息', excerpt='项目页眉', keep=[], exclude=[])
-    await client.patch(path, json={'raw_text': '项目页眉林渡。', 'source_classifications': [header]})
+    await save_chapter(client, path, json={'raw_text': '项目页眉林渡。', 'source_classifications': [header]})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'classified'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
 
@@ -607,12 +608,12 @@ async def test_source_analysis_omits_confirmed_document_text_but_keeps_original_
 async def test_discarding_pending_analysis_by_restoring_latest_creates_no_duplicate(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '林渡。'})
+    await save_chapter(client, path, json={'raw_text': '林渡。'})
     records = (await client.get(path + '/history')).json()['data']
     await client.post(path + '/analysis/tasks', json={'request_id': 'restore'})
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='林渡。', category='剧情正文')]})
     assert (await client.get(path)).json()['data']['understanding_unsaved']
-    restored = await client.patch(path, json={'restore_record_id': records[0]['id']})
+    restored = await save_chapter(client, path, json={'restore_record_id': records[0]['id']})
     assert restored.json()['data']['understanding'] is None
     assert (await client.get(path + '/history')).json()['data'] == records
 
@@ -625,7 +626,7 @@ async def test_source_analysis_ignores_unresolved_matches_without_erasing_them(c
     ref = dict(start=3, end=4, excerpt='他', needs_review=True, reason='旧的指向')
     identity = dict(id='a', name='林渡', start=0, end=2, excerpt='林渡', source='manual',
                     mentioned_only=False, references=[ref])
-    saved = await client.patch(path, json={'raw_text': '林渡。他走了。', 'source_classifications': [header],
+    saved = await save_chapter(client, path, json={'raw_text': '林渡。他走了。', 'source_classifications': [header],
                                            'source_identities': [identity]})
     assert saved.status_code == 200, saved.text
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'review'})
@@ -657,7 +658,7 @@ async def test_source_analysis_keeps_script_labels_in_source_order(chapter_task_
         dict(excerpt='镜01', category='剧本结构', marker='镜号'),
         dict(excerpt='门开。', category='剧情正文'),
     ]
-    await client.patch(path, json={'raw_text': '🌙雨落。\n场09B 镜03 门开。\n镜01 门开。'})
+    await save_chapter(client, path, json={'raw_text': '🌙雨落。\n场09B 镜03 门开。\n镜01 门开。'})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'labels'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
@@ -681,7 +682,7 @@ async def test_source_analysis_distinguishes_estimates_directions_and_notes(chap
         dict(excerpt='第五集才揭面', category='跨集说明', scope='第五集前', keep=['分镜设计']),
         dict(excerpt='帽子？', category='待定事项', question='是否保留？'),
     ]
-    await client.patch(path, json={'raw_text': '\n'.join(p['excerpt'] for p in passages)})
+    await save_chapter(client, path, json={'raw_text': '\n'.join(p['excerpt'] for p in passages)})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'notes'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
@@ -702,7 +703,7 @@ async def test_source_analysis_distinguishes_estimates_directions_and_notes(chap
 async def test_source_analysis_rejects_shot_marker_in_notes(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '场记：沿用镜03的杯子'})
+    await save_chapter(client, path, json={'raw_text': '场记：沿用镜03的杯子'})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'invalid-marker'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
@@ -714,7 +715,7 @@ async def test_source_analysis_rejects_shot_marker_in_notes(chapter_task_client,
 async def analyze_events(fixture, monkeypatch, passages):
     client, sessions = fixture
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': ''.join(p['excerpt'] for p in passages)})
+    await save_chapter(client, path, json={'raw_text': ''.join(p['excerpt'] for p in passages)})
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'events'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
@@ -782,11 +783,11 @@ async def test_source_event_review_after_change_and_restore(chapter_task_client,
     _, chapter = await analyze_events(chapter_task_client, monkeypatch, [
         dict(excerpt='雨停了。', category='剧情正文', events=[
             dict(action='雨停', nature='实际发生', story_time='现在', layer='现实', audience='雨停了')])])
-    await client.patch(path, json={'source_classifications': chapter['source_classifications']})
+    await save_chapter(client, path, json={'source_classifications': chapter['source_classifications']})
     latest = (await client.get(path + '/history')).json()['data'][0]
-    edited = (await client.patch(path, json={'raw_text': '雨没停。'})).json()['data']
+    edited = (await save_chapter(client, path, json={'raw_text': '雨没停。'})).json()['data']
     assert edited['understanding']['events'][0]['needs_review']
-    restored = (await client.patch(path, json={'restore_record_id': latest['id']})).json()['data']
+    restored = (await save_chapter(client, path, json={'restore_record_id': latest['id']})).json()['data']
     assert restored['understanding']['events'] == chapter['understanding']['events']
 
 
@@ -821,11 +822,11 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
                     draft_analysis={'task_id': task_id, 'draft_id': draft_id})
         if chapter:
             wrong = dict(body, draft_analysis={'task_id': task_id, 'draft_id': str(uuid4())})
-            assert (await client.patch(path, json=wrong)).status_code == 409
+            assert (await save_chapter(client, path, json=wrong)).status_code == 409
             stale = dict(body, source_explanations=[dict(id='a', text='新解释', policy_version=2,
                                                          source_version=sha256(text.encode()).hexdigest())])
-            assert (await client.patch(path, json=stale)).status_code == 409
-            saved = await client.patch(path, json=body)
+            assert (await save_chapter(client, path, json=stale)).status_code == 409
+            saved = await save_chapter(client, path, json=body)
         else:
             saved = await client.post('/api/v1/studio/chapters', json=dict(
                 body, project_id='project', title='草稿', index=len(tasks) + 1, id=draft_id))
@@ -862,7 +863,7 @@ async def test_source_mention_links_require_evidence_and_respect_exclusions(chap
     text = '林渡。林先生就是林渡。林先生。林先生。'
     person = dict(id='a', start=0, end=2, excerpt='林渡', source='manual', name='林渡', mentioned_only=False,
                   references=[dict(start=11, end=14, excerpt='林先生', targets=[], certainty='未知', excluded=['a'])])
-    initial = await client.patch(path, json=dict(raw_text=text, source_identities=[person]))
+    initial = await save_chapter(client, path, json=dict(raw_text=text, source_identities=[person]))
     assert initial.status_code == 200, initial.text
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'mentions'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
@@ -876,7 +877,7 @@ async def test_source_mention_links_require_evidence_and_respect_exclusions(chap
     first, excluded, uncertain = chapter['understanding']['mentions']
     assert (first['identity_id'], first['origin'], first['evidence']) == ('a', '模型推断', '林先生就是林渡')
     assert excluded['identity_id'] != 'a' and uncertain['identity_id'] != 'a'
-    edited = (await client.patch(path, json={'raw_text': text + '改'})).json()['data']
+    edited = (await save_chapter(client, path, json={'raw_text': text + '改'})).json()['data']
     assert edited['understanding']['mentions'] == [first, excluded, uncertain]
 
 
@@ -897,7 +898,7 @@ async def test_plan_adopts_only_valid_events(chapter_task_client, monkeypatch):
         return result.json()['data']['adopted_understanding']['events']
 
     assert await create('雨停了。') == chapter['understanding']['events']
-    await client.patch(path, json={'raw_text': '雨没停。'})
+    await save_chapter(client, path, json={'raw_text': '雨没停。'})
     assert await create('雨没停。') == []
 
 
@@ -918,7 +919,7 @@ async def test_source_feature_without_identity(chapter_task_client, monkeypatch)
     assert all(f['layer'] == '回忆' and f['story_time'] == '十年前' for f in features)
     assert features[0]['condition'] == '当值时' and features[0]['exception'] == '午休'
     client, _ = chapter_task_client
-    changed = (await client.patch(client.chapter_path, json={'raw_text': '如今无人回应。'})).json()['data']
+    changed = (await save_chapter(client, client.chapter_path, json={'raw_text': '如今无人回应。'})).json()['data']
     assert all(f['needs_review'] for f in changed['understanding']['features'])
 
 
@@ -1023,7 +1024,7 @@ async def analyze_clues(fixture, monkeypatch, mentions):
     text = '林渡和阿明都穿制服。只有林渡左手撑地。制服男左手还撑着地。窗边人是制服男。镜中人另有其人。镜中人正是林渡。窗边人正是林渡。'
     people = [dict(id=key, start=start, end=start + 2, excerpt=name, source='manual', name=name,
                    mentioned_only=False) for key, start, name in [('a', 0, '林渡'), ('b', 3, '阿明')]]
-    initial = await client.patch(path, json=dict(raw_text=text, source_identities=people))
+    initial = await save_chapter(client, path, json=dict(raw_text=text, source_identities=people))
     assert initial.status_code == 200, initial.text
     response = await client.post(path + '/analysis/tasks', json={'request_id': 'clues'})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
@@ -1167,7 +1168,7 @@ async def test_auto_reference_memory_and_manual_override(chapter_task_client, mo
     a = dict(id='a', start=0, end=1, excerpt='甲', source='manual', name='甲', mentioned_only=False)
     b = dict(a, id='b', start=2, end=3, excerpt='乙', name='乙',
              references=[dict(start=9, end=10, excerpt='你')])
-    response = await client.patch(path, json=dict(raw_text=text, source_identities=[a, b]))
+    response = await save_chapter(client, path, json=dict(raw_text=text, source_identities=[a, b]))
     assert response.status_code == 200
     await client.post(path + '/analysis/tasks', json={'request_id': 'memory'})
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
@@ -1185,7 +1186,7 @@ async def test_auto_reference_memory_and_manual_override(chapter_task_client, mo
     unchanged, affected = preview.json()['data']['understanding']['references']
     assert unchanged == speaker
     assert affected['needs_review']
-    edited = (await client.patch(path, json=dict(source_identities=[b]))).json()['data']
+    edited = (await save_chapter(client, path, json=dict(source_identities=[b]))).json()['data']
     assert all(r['needs_review'] for r in edited['understanding']['references'])
 
 
@@ -1228,7 +1229,7 @@ async def test_regroup_mentions_by_origin_without_copying_features(chapter_task_
     response = await client.post(path + '/identity-preview', json=dict(identity_changes=changes))
     assert response.status_code == 200, response.text
     changes[-1]['confirmation'] = response.json()['data']['confirmation']
-    saved = await client.patch(path, json=dict(identity_changes=changes))
+    saved = await save_chapter(client, path, json=dict(identity_changes=changes))
     assert saved.status_code == 200, saved.text
     state = (await client.get(path)).json()['data']['understanding']
     assert [m['identity_id'] for m in state['mentions']] == [a, 'other']
@@ -1253,7 +1254,7 @@ async def test_source_summary_preserves_exceptions_and_roots(chapter_task_client
     assert summary['names'] == ['林渡', '制服男']
     assert summary['mentions'] == [0] and summary['conflicts'] == [1]
     assert chapter['understanding']['mentions'][1]['clues'][0]['quote'] == '镜中人另有其人。'
-    changed = (await client.patch(path, json={'raw_text': chapter['raw_text'] + '天黑了。'})).json()['data']
+    changed = (await save_chapter(client, path, json={'raw_text': chapter['raw_text'] + '天黑了。'})).json()['data']
     assert changed['understanding']['summaries']['a'] == summary
     assert changed['understanding']['mentions'] == chapter['understanding']['mentions']
     assert changed['source_identities'] == chapter['source_identities']
@@ -1266,7 +1267,7 @@ async def test_source_summary_groups_features_by_anchor(chapter_task_client, mon
     person = dict(id='doctor', name='林渡', start=0, end=2, excerpt='林渡', source='manual',
                   mentioned_only=False, aliases=[dict(start=6, end=8, excerpt='医生')])
     passages = ['林渡戴面具。', '医生戴面具。']
-    await client.patch(path, json=dict(raw_text=''.join(passages), source_identities=[person]))
+    await save_chapter(client, path, json=dict(raw_text=''.join(passages), source_identities=[person]))
     await client.post(path + '/analysis/tasks', json={'request_id': 'mask'})
     await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
         dict(excerpt=text, category='剧情正文', features=[
@@ -1293,7 +1294,7 @@ async def test_source_summary_lookup_deltas_and_permissions(chapter_task_client,
     for index in range(40):
         person['aliases'].append(dict(start=len(text), end=len(text) + 2, excerpt='医生', conditions=f'第{index}日'))
         text += '医生。'
-    saved = (await client.patch(path, json=dict(raw_text=text, source_identities=[person]))).json()['data']
+    saved = (await save_chapter(client, path, json=dict(raw_text=text, source_identities=[person]))).json()['data']
     history = (await client.get(path + '/history')).json()['data']
     await client.post(path + '/analysis/tasks', json={'request_id': 'inspect'})
     received = []
@@ -1373,7 +1374,7 @@ async def test_source_summary_does_not_leak_document_alias(chapter_task_client, 
     path = client.chapter_path
     person = dict(id='actor', name='林渡', start=3, end=5, excerpt='林渡', source='manual',
                   mentioned_only=False, aliases=[dict(start=0, end=2, excerpt='页眉')])
-    await client.patch(path, json=dict(raw_text='页眉。林渡', source_identities=[person],
+    await save_chapter(client, path, json=dict(raw_text='页眉。林渡', source_identities=[person],
                                      source_classifications=[dict(id='doc', start=0, end=3, excerpt='页眉。', category='文档信息')]))
     await client.post(path + '/analysis/tasks', json={'request_id': 'doc'})
     from langchain_core.messages import AIMessage
@@ -1437,13 +1438,13 @@ async def test_source_bridge_rechecks_only_changed_support(chapter_task_client, 
     path = client.chapter_path
     chapter = (await client.get(path)).json()['data']
     text = chapter['raw_text'].replace('窗边人正是林渡。', '窗边人走进大厅。')
-    edited = (await client.patch(path, json={'raw_text': text})).json()['data']['understanding']
+    edited = (await save_chapter(client, path, json={'raw_text': text})).json()['data']['understanding']
     first, middle, other = edited['mentions']
     assert first['identity_id'] == middle['identity_id'] == 'a'
     assert middle['evidence'] == '只有林渡左手撑地。'
     assert independent == other
     text = text.replace('只有林渡左手撑地。', '只有林渡走进房间。')
-    updated = (await client.patch(path, json={'raw_text': text})).json()['data']['understanding']
+    updated = (await save_chapter(client, path, json={'raw_text': text})).json()['data']['understanding']
     first, middle, other = updated['mentions']
     assert first['identity_id'] != 'a' and middle['identity_id'] != 'a'
     assert '待定' in first['question'] and '待定' in middle['question']
@@ -1467,7 +1468,7 @@ async def test_source_bridge_manual_decision_breaks_only_dependents(chapter_task
     path = client.chapter_path
     people = (await client.get(path)).json()['data']['source_identities']
     people[0]['references'] = [dict(start=middle['start'], end=middle['end'], excerpt='窗边人', **decision)]
-    updated = (await client.patch(path, json={'source_identities': people})).json()['data']['understanding']
+    updated = (await save_chapter(client, path, json={'source_identities': people})).json()['data']['understanding']
     first, blocked, other = updated['mentions']
     assert first['identity_id'] != 'a' and blocked['identity_id'] != 'a'
     assert reason in blocked['question'] and '待定' in first['question']
@@ -1499,7 +1500,7 @@ async def test_unrelated_event_and_feature_survive_local_edit(chapter_task_clien
             dict(action='雨停', story_time='今天', layer='现实', nature='实际发生', audience='雨停', participants=[])])])
     assert status == 'succeeded'
     client, _ = chapter_task_client
-    response = await client.patch(client.chapter_path, json={'raw_text': '医生戴面具。雨没停。'})
+    response = await save_chapter(client, client.chapter_path, json={'raw_text': '医生戴面具。雨没停。'})
     edited = response.json()['data']['understanding']
     assert edited['events'][1]['needs_review']
     assert edited['events'][0] == chapter['understanding']['events'][0]
@@ -1527,7 +1528,7 @@ async def test_preview_moved_continuation_preserves_local_facts(chapter_task_cli
     assert reading['events'][1]['needs_review']
     assert reading['events'][0]['start'] == len(second)
     assert not reading['events'][0].get('needs_review')
-    assert (await client.patch(path, json=draft)).json()['data']['understanding'] == reading
+    assert (await save_chapter(client, path, json=draft)).json()['data']['understanding'] == reading
 
 
 @pytest.mark.asyncio
@@ -1536,7 +1537,7 @@ async def test_long_source_links_local_mentions_after_global_review(chapter_task
     path = client.chapter_path
     first = '第一场\n老人抬手，他没有露脸。' + '风吹过。' * 40 + '袖口有一枚银扣。' + '风吹过。' * 1510
     last = '第二场\n老人转身，他正是林渡。' + '雨停了。' * 1550
-    await client.patch(path, json={'raw_text': first + '\n\n' + last})
+    await save_chapter(client, path, json={'raw_text': first + '\n\n' + last})
     calls = []
 
     class Model(_MockChatModel):
@@ -1588,7 +1589,7 @@ async def test_long_source_resumes_only_verified_ranges(chapter_task_client, mon
     path = client.chapter_path
     first = '第一场\n老人招手，他离去。' + '风吹过。' * 1550
     last = '第二场\n老人挥手，他离去。两人是兄弟。' + '雨停了。' * 1550
-    await client.patch(path, json={'raw_text': first + '\n\n' + last})
+    await save_chapter(client, path, json={'raw_text': first + '\n\n' + last})
     calls = []
     limits = []
 
@@ -1633,7 +1634,7 @@ async def test_long_source_resumes_only_verified_ranges(chapter_task_client, mon
 async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '林渡来了。'})
+    await save_chapter(client, path, json={'raw_text': '林渡来了。'})
 
     class Model(_MockChatModel):
         def _generate(self, messages, **kwargs):
@@ -1659,12 +1660,12 @@ async def test_revision_keeps_repeated_dialogue_after_spacing_and_marks_new_text
                               reason='自称', evidence=[dict(excerpt='甲说', occurrence=2)])])])
     assert status == 'succeeded'
     draft = dict(raw_text='\n\n' + text, title='另一章名', condensed_text='两句对白')
-    saved = (await client.patch(path, json=draft)).json()['data']['understanding']
+    saved = (await save_chapter(client, path, json=draft)).json()['data']['understanding']
     assert not saved.get('needs_update')
     assert saved['references'][0]['start'] == 8
     assert not saved['references'][0].get('needs_review')
     assert saved['references'][0]['targets'] == chapter['understanding']['references'][0]['targets']
-    revised = (await client.patch(path, json=dict(raw_text=draft['raw_text']+'雨停了。'))).json()['data']
+    revised = (await save_chapter(client, path, json=dict(raw_text=draft['raw_text']+'雨停了。'))).json()['data']
     assert revised['understanding']['needs_update']
     assert revised['understanding']['references'] == saved['references']
 
@@ -1675,14 +1676,14 @@ async def test_reveal_moves_before_restricted_event(chapter_task_client, monkeyp
     path = client.chapter_path
     first, reveal = '面具人现身。', '面具人正是林渡。'
     owner = dict(id='lin', name='林渡', start=11, end=13, excerpt='林渡', source='manual', mentioned_only=False)
-    (await client.patch(path, json=dict(raw_text=first+reveal, source_identities=[owner]))).raise_for_status()
+    (await save_chapter(client, path, json=dict(raw_text=first+reveal, source_identities=[owner]))).raise_for_status()
     status, _ = await analyze_events(chapter_task_client, monkeypatch, [
         dict(excerpt=first, category='剧情正文', events=[
             dict(action='现身', story_time='夜间', layer='现实', nature='实际发生', audience='面具人',
                  restriction='不得揭示林渡身份')]),
         dict(excerpt=reveal, category='剧情正文')])
     assert status == 'succeeded'
-    edited = (await client.patch(path, json=dict(raw_text=reveal+first))).json()['data']
+    edited = (await save_chapter(client, path, json=dict(raw_text=reveal+first))).json()['data']
     assert edited['source_identities'][0]['start'] == 5
     assert edited['understanding']['events'][0]['needs_review']
     assert not edited['source_identities'][0].get('needs_review')
@@ -1692,7 +1693,7 @@ async def test_reveal_moves_before_restricted_event(chapter_task_client, monkeyp
 async def test_selected_reanalysis_limits_provider_and_keeps_other_results(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '旧城下雨。天晴。'})
+    await save_chapter(client, path, json={'raw_text': '旧城下雨。天晴。'})
     messages = []
 
     class Model(_MockChatModel):
@@ -1725,7 +1726,7 @@ async def test_selected_reanalysis_limits_provider_and_keeps_other_results(chapt
 async def test_reanalysis_preserves_user_correction_and_updates_only_missing_text(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
     path = client.chapter_path
-    await client.patch(path, json={'raw_text': '天晴。'})
+    await save_chapter(client, path, json={'raw_text': '天晴。'})
     messages = []
 
     class Model(_MockChatModel):
@@ -1742,10 +1743,10 @@ async def test_reanalysis_preserves_user_correction_and_updates_only_missing_tex
 
     first = await analyze('天晴。')
     correction = dict(first['source_classifications'][0], category='拍摄要求')
-    saved = await client.patch(path, json=dict(source_classifications=[correction]))
+    saved = await save_chapter(client, path, json=dict(source_classifications=[correction]))
     second = await analyze('天晴。', scope='full', basis_version=saved.json()['data']['basis_version'])
     assert second['source_classifications'][0]['category'] == '拍摄要求'
-    saved = await client.patch(path, json=dict(raw_text='天晴。风停。'))
+    saved = await save_chapter(client, path, json=dict(raw_text='天晴。风停。'))
     assert len(messages) == 2
     updated = await analyze('风停。', scope='update', spans=[dict(start=0, end=6)],
                             basis_version=saved.json()['data']['basis_version'])
@@ -1764,7 +1765,7 @@ async def test_identity_analysis_uses_authorized_occurrences_and_keeps_manual_id
     path = client.chapter_path
     identity = dict(id='person', name='林渡', start=0, end=2, excerpt='林渡', source='manual', mentioned_only=False,
                     aliases=[dict(start=7, end=9, excerpt='船长')])
-    saved = await client.patch(path, json=dict(raw_text='林渡。无关场。船长。', source_identities=[identity]))
+    saved = await save_chapter(client, path, json=dict(raw_text='林渡。无关场。船长。', source_identities=[identity]))
     assert saved.status_code == 200, saved.text
     response = await client.post(path + '/analysis/tasks', json=dict(
         request_id='identity', scope='identity', basis_version=saved.json()['data']['basis_version'],
@@ -1820,9 +1821,9 @@ async def test_division_supplement(chapter_task_client, monkeypatch, partial):
     client, sessions = chapter_task_client
     path = client.chapter_path
     raw = '旧城下雨。天晴。'
-    await client.patch(path, json={'raw_text': raw})
+    await save_chapter(client, path, json={'raw_text': raw})
     if partial:
-        saved = await client.patch(path, json=dict(source_classifications=[
+        saved = await save_chapter(client, path, json=dict(source_classifications=[
             dict(id='manual', start=0, end=5, excerpt='旧城下雨。', category='拍摄要求')]))
         assert saved.status_code == 200, saved.text
     calls = []
@@ -1854,3 +1855,49 @@ async def test_division_supplement(chapter_task_client, monkeypatch, partial):
         categories = [item['category'] for item in calls[-1]['understanding']['classifications']]
         assert categories == (['拍摄要求', '剧情正文'] if partial else ['剧情正文'])
     assert len((await client.get(path)).json()['data']['source_classifications']) == int(partial)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["legacy"], indirect=True)
+async def test_legacy_analysis_before_first_save(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.post(path + '/analysis/tasks', json={'request_id': 'legacy'})
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='旧文', category='剧情正文')]})
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['understanding_unsaved']
+    assert (await client.get(path + '/history')).json()['data'] == []
+    for value in (None, []):
+        preview = await client.post(path + '/identity-preview', json=dict(source_classifications=value))
+        assert preview.status_code == 200
+        assert bool(preview.json()['data']['understanding'].get('classifications')) == (value is None)
+    saved = (await client.patch(path, json=dict(raw_text='旧文加字', source_classifications=None,
+                                               expected_basis_version=chapter['basis_version']))).json()['data']
+    assert saved['source_classifications']
+    latest, original = (await client.get(path + '/history')).json()['data']
+    assert latest['raw_text'] == '旧文加字'
+    restored = await client.patch(path, json=dict(restore_record_id=original['id'], expected_basis_version=saved['basis_version']))
+    assert restored.json()['data']['raw_text'] == '旧文'
+    assert restored.json()['data']['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_selection_avoids_moved_auto_identity(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    _, old = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='林渡。', category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')])])
+    saved = await save_chapter(client, path, json=dict(raw_text='阿旧，他来了。林渡。'))
+    response = await client.post(path + '/analysis/tasks', json=dict(
+        request_id='new', scope='selection', spans=[dict(start=0, end=7)],
+        basis_version=saved.json()['data']['basis_version']))
+    response.raise_for_status()
+    await execute_chapter_tasks(sessions, monkeypatch, dict(classifications=[
+        dict(excerpt='阿旧，他来了。', category='剧情正文', mentions=[dict(excerpt='阿旧', kind='姓名', name='阿旧')],
+             references=[dict(excerpt='他', targets=[1], certainty='已确定', role='动作主体',
+                              reason='阿旧到来', evidence=['阿旧'])])]))
+    reading = (await client.get(path)).json()['data']['understanding']
+    new, moved = reading['mentions']
+    assert moved['identity_id'] == old['understanding']['mentions'][0]['identity_id']
+    assert new['identity_id'] != moved['identity_id']
+    assert reading['references'][0]['targets'] == [new['identity_id']]

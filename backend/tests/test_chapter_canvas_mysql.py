@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.dependencies import get_db
 from app.main import app
+from tests.chapter_save import save_chapter
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
@@ -34,7 +35,7 @@ async def test_concurrent_direct_creation():
             path = f'chapters/{chapter}/canvases'
             params = {'project_id': project, 'request_id': str(uuid4())}
             assert (await client.post(path, params=params)).status_code == 422
-            (await client.patch(f'chapters/{chapter}', json={'raw_text': '她关上门。'})).raise_for_status()
+            (await save_chapter(client, f'chapters/{chapter}', json={'raw_text': '她关上门。'})).raise_for_status()
             assert (await client.post(path, params={**params, 'project_id': 'other'})).status_code == 404
             first, second = await asyncio.gather(*(client.post(path, params=params) for _ in range(2)))
             created = first.raise_for_status().json()['data']
@@ -46,7 +47,7 @@ async def test_concurrent_direct_creation():
             assert document['fixed_source']['whole_chapter']
             assert document['name'] == '落日 · 画布 01'
             assert [card['text'] for card in document['cards']] == ['她关上门。']
-            (await client.patch(f'chapters/{chapter}', json={'raw_text': '她走进房间。'})).raise_for_status()
+            (await save_chapter(client, f'chapters/{chapter}', json={'raw_text': '她走进房间。'})).raise_for_status()
             replay = (await client.post(path, params=params)).raise_for_status().json()['data']
             assert replay['id'] == created['id']
             assert replay['document'] == document
@@ -1783,7 +1784,7 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 calls.clear()
                 if action == 'started':
                     classification = dict(id='opening', start=0, end=3, excerpt='起身。', category='剧情正文')
-                    (await client.patch(f'chapters/{chapter}', json={'source_classifications': [classification]})).raise_for_status()
+                    (await save_chapter(client, f'chapters/{chapter}', json={'source_classifications': [classification]})).raise_for_status()
                     preview = (await client.get(path + '/sync-preview', params=query)).raise_for_status().json()['data']
                     assert preview['direct'] == ['0'] and preview['dependent'] == ['2']
                     assert not preview['waiting']
@@ -1822,7 +1823,7 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 elif action == 'sync':
                     update = {'id': 'person', 'policy_version': 2, 'source_version': edit['source_version'],
                               'start': 0, 'end': 2, 'excerpt': '起身', 'text': '林渡起身'}
-                    (await client.patch(f'chapters/{chapter}', json={'source_explanations': [update]})).raise_for_status()
+                    (await save_chapter(client, f'chapters/{chapter}', json={'source_explanations': [update]})).raise_for_status()
                     current = (await client.get(path, params=query)).raise_for_status().json()['data']
                     saved = (await client.post(path + '/source-explanations', params=query, json={
                         'revision': draft['revision'], 'version': current['explanation_update']['version'],

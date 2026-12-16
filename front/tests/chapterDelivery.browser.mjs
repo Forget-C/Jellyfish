@@ -39,6 +39,7 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const chapters = api + '/api/v1/studio/chapters'
   const request = async (url, method = 'GET', body) => {
+    if (method === 'PATCH' && url === chapters + '/chapter-a') body.expected_basis_version = (await request(url)).basis_version
     const headers = { 'Content-Type': 'application/json' }
     if (editorWindow && (method === 'POST' || method === 'PUT' && body?.revision > 0) && url.includes('/storyboard-drafts/')) {
       headers['X-Storyboard-Window'] = editorWindow

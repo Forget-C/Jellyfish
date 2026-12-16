@@ -131,6 +131,8 @@ class SceneContext(Contract):
     objects: list[AdoptedObject] = Field(default_factory=list)
     skipped_objects: bool = False
     manual_memberships: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    candidate_key: str | None = Field(default=None, exclude_if=lambda value: value is None,
+                                       description='改稿后可靠对应的场次继续使用原候选批次。')
     reviewed_task: str | None = None
     partial_object_task: str | None = None
     rejected_objects: dict[Identity, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
@@ -280,6 +282,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.rejected_objects.pop(edit.object_id, None)
     if edit.scope != 'decision':
         context.decisions = previous.decisions
+    context.candidate_key = previous.candidate_key
     context.division_summary = previous.division_summary
     context.division_clues = previous.division_clues
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):

@@ -162,6 +162,7 @@ def append_notes(document, draft, tasks):
     index.effective_notes = [item.model_dump(mode='json') for item in draft.shooting_notes
                              if item.choice in ('adopt', 'delegate')]
     by_note = {}
+    current_scopes = {item.id: item.scope for item in draft.shooting_notes}
     for scene in index.scenes:
         if not scene.task_id:
             continue
@@ -170,9 +171,21 @@ def append_notes(document, draft, tasks):
         scene.source_explanations = snapshot['run_args'].get('source_explanations', [])
         scene.grouping_sources = snapshot.get('grouping_sources', [])
         for note in scene.shooting_notes:
+            # 早期任务的揭示限制也从 reveal-0 起编号，交付时始终按场隔离。
+            key = note['id']
+            if key.startswith('reveal-') and note.get('source') == 'check':
+                key = f'{scene.scene_id}:{key}'
             span = note.get('scope') or {'start': 0, 'end': len(draft.raw_text)}
             start, end = span['start'], span['end']
-            if note['id'] not in by_note:
+            args = snapshot['run_args']
+            if note.get('scope') and args['source_version'] != draft.source_version:
+                # 冻结快照仍展示实际任务的旧坐标。共用解释沿用同步时核实的范围，场内说明随镜头平移。
+                if current := current_scopes.get(note['id']):
+                    start, end = current.start, current.end
+                else:
+                    delta = scene.start - args['source_start']
+                    start, end = start + delta, end + delta
+            if key not in by_note:
                 text = note['text']
                 if note.get('implementation'):
                     text += f"\n方案实现 · {note['implementation']}"
@@ -184,11 +197,11 @@ def append_notes(document, draft, tasks):
                 document.display_titles[f'card:{card.id}'] = title
                 source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
                     excerpt=draft.raw_text[start:end], source_version=draft.source_version)
-                by_note[note['id']] = CanvasStoryboardApplicability(fields=['text'], shot_ids=[],
+                by_note[key] = CanvasStoryboardApplicability(fields=['text'], shot_ids=[],
                                                                     phase='all', occurrence_ids=[])
-                index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f"note:{note['id']}", sources=[source],
-                                                                applicability=by_note[note['id']])
-            by_note[note['id']].shot_ids.extend(
+                index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f"note:{key}", sources=[source],
+                                                                applicability=by_note[key])
+            by_note[key].shot_ids.extend(
                 shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
                 and (not note.get('target_member_ids') or set(note['target_member_ids']).intersection(shot.object_ids))
                 and (not note.get('last_shot_only') or shot.shot_id == scene.shot_ids[-1])

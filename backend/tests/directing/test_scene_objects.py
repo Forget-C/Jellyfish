@@ -12,6 +12,7 @@ from app.models.llm import Model, Provider
 from app.models.studio import Chapter, Character, CharacterImage
 from app.models.task import Task
 from app.task_worker import TaskWorker
+from tests.chapter_save import save_chapter
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -198,7 +199,7 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
             pending_path = endpoint + '/extractions/' + concurrent.json()['data']['task_id']
             before_source = await review(pending_path)
             new_text = original + '远景。'
-            assert (await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': new_text})).status_code == 200
+            assert (await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': new_text})).status_code == 200
             assert (await review(pending_path))['preview_token'] == before_source['preview_token']
             current_chapter = (await client.get(base)).json()['data']
             scene_path = endpoint.removesuffix('/objects')

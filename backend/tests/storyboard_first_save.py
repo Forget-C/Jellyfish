@@ -21,6 +21,7 @@ from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.task import Task
 from app.task_worker import TaskWorker
+from tests.chapter_save import save_chapter
 from tests.canvas_urls import canvas_url
 from tests.chat_events import CANVAS_TURN_OUTCOMES, CHAT_SESSIONS, read_chat_events
 from tests.directing.test_api import client_for
@@ -178,7 +179,7 @@ async def run_canvas(client, result, snapshot):
 
 
 async def run_workbench(client, sessions, model, result, snapshot):
-    data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': SCRIPT}))
+    data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': SCRIPT}))
     source = data(await client.get(CHAPTER))
     scene = data(await client.post(CHAPTER + '/sequences', json={
         'title': '门边', 'position': 0, 'source_version': source['source_version'],

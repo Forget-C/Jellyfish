@@ -80,6 +80,9 @@ class _FakeStudioDB:
 
     async def execute(self, _stmt):  # noqa: ANN001
         class _EmptyResult:
+            def scalar(self):
+                return None
+
             def all(self) -> list[tuple]:
                 return []
 

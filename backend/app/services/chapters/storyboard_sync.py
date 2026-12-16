@@ -12,7 +12,8 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.models.task import Task
 from app.models.studio import Chapter
 from app.services.chapters import revision, storyboard_generation, storyboards
-from app.services.chapters.storyboard_context import PlanDecision, include_dependents, invalidate_runs
+from app.services.chapters.storyboard_context import PlanDecision, SceneContext, include_dependents, invalidate_runs
+from app.services.chapters.storyboard_objects import load_object_statuses, scene_key
 
 
 class SyncPreview(Contract):
@@ -124,6 +125,15 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
         if len(keys) > 1:
             locations.update(dict.fromkeys(keys))
     positions = {s.id: locations[span_key(s.span)] for s in draft.scenes}
+    for scene in draft.scenes:
+        context = draft.contexts.get(scene.id)
+        if not context or not (mapped := positions[scene.id]):
+            continue
+        # 完整场次已可靠映射时，场内重复代词可按相对位置平移。
+        delta = mapped.start - scene.span.start
+        for key in context.decisions:
+            start, end = map(int, key.split('-'))
+            locations[key] = SourceSpan(start=start + delta, end=end + delta)
     references = {s.id: [locations[span_key(r)] for r in s.references] for s in draft.scenes if s.references}
     unresolved = [key for key, dest in locations.items() if not dest]
     latest = storyboards.adopted_understanding(chapter)
@@ -202,9 +212,21 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
         row.organization_state = row.shot_corrections = row.temporary_edits = None
         row.analysis_revision = None
     else:
+        if not impact.same_text:
+            await load_object_statuses(db, project_id, draft)
+            for scene in draft.scenes:
+                if scene.id in impact.direct:
+                    if context := draft.contexts.get(scene.id):
+                        context.candidate_key = None
+                elif scene.id in draft.object_task_ids:
+                    # 保留场次相对坐标及原批次关联，不改写历史任务或候选快照。
+                    draft.contexts.setdefault(scene.id, SceneContext()).candidate_key = scene_key(draft, scene)
         apply_increment(row, draft, impact, body, latest)
     if not impact.same_text:
         row.source_explanations = storyboards.storyboard_explanations(chapter)
+        if row.canvas_id:
+            # 即使没有再次生成，创建中的画布也必须采用新的整章原文。
+            await storyboard_generation.generation_target(db, project_id, chapter_id, row, storyboards.read_draft(row))
     row.adopted_understanding = latest
     invalidate_runs(row, draft.scenes, set(impact.positions if body.redivide else impact.direct))
     row.revision += 1
@@ -222,6 +244,10 @@ def ranges(draft):
     for scene in draft.scenes:
         yield scene.span
         yield from scene.references
+        if context := draft.contexts.get(scene.id):
+            for key in context.decisions:
+                start, end = map(int, key.split('-'))
+                yield SourceSpan(start=start, end=end)
     for note in draft.source_notes:
         yield note.span
     for note in draft.shooting_notes:
@@ -256,7 +282,13 @@ def relocate_draft(row, draft, impact, reviewed, latest):
             for key, choice in context.decisions.items():
                 a, b = map(int, key.split('-'))
                 delta = scene.span.start - old.start
-                target = span_key(scene.span) if span_key(old) in reviewed else f'{a + delta}-{b + delta}'
+                if span_key(old) in reviewed:
+                    dest = move(SourceSpan(start=a, end=b))
+                    if not scene.span.start <= dest.start < dest.end <= scene.span.end:
+                        raise HTTPException(422, '请在本场范围内核对改编位置')
+                    target = span_key(dest)
+                else:
+                    target = f'{a + delta}-{b + delta}'
                 if target in decisions:
                     raise HTTPException(422, '改编位置冲突，请重新核对')
                 decisions[target] = choice

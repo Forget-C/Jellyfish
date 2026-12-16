@@ -2,6 +2,7 @@
 from hashlib import sha256
 from uuid import uuid4
 
+from tests.chapter_save import save_chapter
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -32,10 +33,10 @@ async def test_first_change_preserves_original_and_repeat_saves_do_not_duplicate
     path = CHAPTERS + '/ch1'
     async with database(tmp_path) as sessions:
         async with client_for(sessions) as api:
-            assert (await api.patch(path, json={'title': '借钱', 'source_explanations': []})).status_code == 200
+            assert (await save_chapter(api, path, json={'title': '借钱', 'source_explanations': []})).status_code == 200
             assert (await api.get(path + '/history')).json()['data'] == []
             for title in ['离店', '离店', '回家']:
-                assert (await api.patch(path, json={'title': title})).status_code == 200
+                assert (await save_chapter(api, path, json={'title': title})).status_code == 200
         async with client_for(sessions) as api:
             records = (await api.get(path + '/history')).json()['data']
             assert [r['title'] for r in records] == ['回家', '离店', '借钱']
@@ -57,7 +58,7 @@ async def test_classifications_keep_overlapping_unicode_quotes_and_correct_indep
         assert created.status_code == 201, created.text
         assert created.json()['data']['source_classifications'] == items
         items[0]['category'] = '拍摄要求'
-        updated = await api.patch(path, json={'source_classifications': items})
+        updated = await save_chapter(api, path, json={'source_classifications': items})
         assert updated.status_code == 200, updated.text
         assert (await api.get(path)).json()['data']['source_classifications'] == items
         newest, original = (await api.get(path + '/history')).json()['data']
@@ -71,14 +72,14 @@ async def test_classifications_reject_mismatched_quotes_and_conflicting_uses(tmp
     async with database(tmp_path) as sessions, client_for(sessions) as api:
         for items in [[dict(item, start=1)], [item, item],
                       [dict(item, keep=['对象提取'], exclude=['对象提取'])]]:
-            response = await api.patch(path, json={'source_classifications': items})
+            response = await save_chapter(api, path, json={'source_classifications': items})
             assert response.status_code == 422, response.text
         assert (await api.get(path + '/history')).json()['data'] == []
         version = (await api.get(path)).json()['data']['basis_version']
-        assert (await api.patch(path, json={'source_classifications': [item]})).status_code == 200
+        assert (await save_chapter(api, path, json={'source_classifications': [item]})).status_code == 200
         stale = await api.patch(path, json={'source_classifications': [], 'expected_basis_version': version})
         assert stale.status_code == 409
-        assert (await api.patch(path, json={'raw_text': '独自离开'})).status_code == 200
+        assert (await save_chapter(api, path, json={'raw_text': '独自离开'})).status_code == 200
         saved, = (await api.get(path)).json()['data']['source_classifications']
         assert saved['question'] == '是谁？' and saved['excerpt'] == '兄弟'
 
@@ -114,7 +115,7 @@ async def test_manual_identities_reject_pronouns_and_invalid_evidence(tmp_path):
         for items in ([item, item], [dict(item, name=' ')], [dict(item, end=4)],
                       [dict(item, start=4, end=5, excerpt='他')],
                       [dict(item, start=5, end=7, excerpt='自己')]):
-            response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
+            response = await save_chapter(api, path, json={'raw_text': text, 'source_identities': items})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == []
 
@@ -124,7 +125,7 @@ async def test_save_rejects_changes_to_title_and_condensed_text_from_other_devic
     async with database(tmp_path) as sessions, client_for(sessions) as api:
         for change in [{'title': '返乡'}, {'condensed_text': '回家'}]:
             version = (await api.get(path)).json()['data']['basis_version']
-            assert (await api.patch(path, json=change)).status_code == 200
+            assert (await save_chapter(api, path, json=change)).status_code == 200
             stale = await api.patch(path, json={'raw_text': '改稿', 'expected_basis_version': version})
             assert stale.status_code == 409, stale.text
             assert (await api.get(path)).json()['data']['raw_text'] == '兄弟在店中交谈'
@@ -137,12 +138,12 @@ async def test_retry_returns_original_receipts_after_later_changes(tmp_path):
         original = (await api.post(CHAPTERS, json=create)).json()['data']
         update = dict(title='离场', expected_basis_version=original['basis_version'], request_id='save')
         saved = (await api.patch(path, json=update)).json()['data']
-        assert (await api.patch(path, json={'title': '重逢'})).status_code == 200
+        assert (await save_chapter(api, path, json={'title': '重逢'})).status_code == 200
         assert (await api.post(CHAPTERS, json=create)).json()['data'] == original
         assert (await api.patch(path, json=update)).json()['data'] == saved
         assert (await api.get(path + '/receipts/save')).json()['data'] == saved
         assert (await api.post(CHAPTERS, json=dict(create, title='不同'))).status_code == 409
-        assert (await api.patch(path, json=dict(update, title='不同'))).status_code == 409
+        assert (await save_chapter(api, path, json=dict(update, title='不同'))).status_code == 409
         assert [r['title'] for r in (await api.get(path + '/history')).json()['data']] == ['重逢', '离场', '开场']
 
 
@@ -164,11 +165,11 @@ async def test_aliases_keep_separate_conditions_and_local_mentions(tmp_path):
                  excerpt='刚才说话的人', aliases=[title, doctor])
     second = dict(first, id='b', name='林父', aliases=[dict(title, conditions='家中')])
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        result = await api.patch(path, json={'raw_text': text, 'source_identities': [first, second]})
+        result = await save_chapter(api, path, json={'raw_text': text, 'source_identities': [first, second]})
         assert result.status_code == 200, result.text
         assert (await api.get(path)).json()['data']['source_identities'] == [first, second]
         for invalid in [dict(start=8, end=9, excerpt='他'), dict(title, start=1)]:
-            response = await api.patch(path, json={'source_identities': [dict(first, aliases=[invalid])]})
+            response = await save_chapter(api, path, json={'source_identities': [dict(first, aliases=[invalid])]})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == [first, second]
 
@@ -178,16 +179,16 @@ async def test_restore_only_from_same_chapter_then_edit_without_reviving_by_text
     async with database(tmp_path) as sessions, client_for(sessions) as api:
         identity = dict(id='one', start=0, end=2, excerpt='兄弟', name='兄弟', source='manual', mentioned_only=True,
                         aliases=[dict(start=3, end=5, excerpt='店中')])
-        assert (await api.patch(path, json={'source_identities': [identity]})).status_code == 200
+        assert (await save_chapter(api, path, json={'source_identities': [identity]})).status_code == 200
         record = (await api.get(path + '/history')).json()['data'][0]
         restore = {'restore_record_id': record['id']}
-        assert (await api.patch(CHAPTERS + '/ch2', json=restore)).status_code == 404
-        await api.patch(path, json={'source_identities': [], 'raw_text': '离店'})
-        typed = await api.patch(path, json={'raw_text': record['raw_text']})
+        assert (await save_chapter(api, CHAPTERS + '/ch2', json=restore)).status_code == 404
+        await save_chapter(api, path, json={'source_identities': [], 'raw_text': '离店'})
+        typed = await save_chapter(api, path, json={'raw_text': record['raw_text']})
         assert typed.json()['data']['source_identities'] == []
         before = (await api.get(path + '/history')).json()['data']
         for _ in range(2):
-            result = await api.patch(path, json=restore)
+            result = await save_chapter(api, path, json=restore)
             assert result.json()['data']['source_identities'] == [identity]
         newest, *older = (await api.get(path + '/history')).json()['data']
         assert older == before
@@ -202,10 +203,10 @@ async def test_reference_keeps_exact_action_and_checks_every_citation(tmp_path):
                   evidence=[mention, dict(start=3, end=4, excerpt='看')])
     first = dict(id='a', name='林渡', mentioned_only=False, source='manual', **mention, references=[action])
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        result = await api.patch(path, json={'raw_text': text, 'source_identities': [first]})
+        result = await save_chapter(api, path, json={'raw_text': text, 'source_identities': [first]})
         assert result.status_code == 200, result.text
         for invalid in [dict(action, start=4), dict(action, evidence=[mention, dict(mention, end=4)])]:
-            response = await api.patch(path, json={'source_identities': [dict(first, references=[invalid])]})
+            response = await save_chapter(api, path, json={'source_identities': [dict(first, references=[invalid])]})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == [first]
 
@@ -228,14 +229,14 @@ async def test_reference_keeps_distinct_decisions_per_occurrence(tmp_path):
     ]
     items = [dict(identity('a', 0), references=refs), identity('b', 1), identity('c', 2)]
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
+        response = await save_chapter(api, path, json={'raw_text': text, 'source_identities': items})
         assert response.status_code == 200, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == items
         for invalid in [dict(targets=['missing']), dict(targets=['a', 'a']), dict(excluded=['a']),
                         dict(certainty='多候选'), dict(certainty='未知', concealed=True),
                         dict(scope='群体本身', targets=['a', 'b'])]:
             ref = dict(start=11, end=12, excerpt='他', **invalid)
-            response = await api.patch(path, json={'source_identities': [dict(items[0], references=[ref]), *items[1:]]})
+            response = await save_chapter(api, path, json={'source_identities': [dict(items[0], references=[ref]), *items[1:]]})
             assert response.status_code == 422, response.text
 
 
@@ -247,7 +248,7 @@ async def test_reference_uncertainty_flows_through_cited_actions(tmp_path):
     item = dict(id='a', name='甲', mentioned_only=False, source='manual',
                 start=0, end=1, excerpt='甲', references=refs)
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        response = await api.patch(path, json={'raw_text': '甲他他他', 'source_identities': [item]})
+        response = await save_chapter(api, path, json={'raw_text': '甲他他他', 'source_identities': [item]})
         assert response.status_code == 200, response.text
         actual = (await api.get(path)).json()['data']['source_identities'][0]['references']
         assert [ref.get('certainty') for ref in actual] == ['有倾向', '有倾向', '有意留白']
@@ -268,7 +269,7 @@ async def test_direct_canvas_freezes_only_current_evidence(tmp_path):
         text = '黑衣人来了'
         identity = dict(id='a', name='过客', mentioned_only=False, source='manual', start=0, end=3, excerpt='黑衣人')
         note = dict(id='one', text='来客是旧友', policy_version=2, source_version=sha256(text.encode()).hexdigest())
-        (await api.patch(path, json=dict(raw_text=text, source_identities=[identity],
+        (await save_chapter(api, path, json=dict(raw_text=text, source_identities=[identity],
                                          source_explanations=[note]))).raise_for_status()
         record = (await api.get(path + '/history')).json()['data'][0]
         first = await create()
@@ -276,15 +277,15 @@ async def test_direct_canvas_freezes_only_current_evidence(tmp_path):
         fixed = first['document']['fixed_source']
         assert fixed['source_identities'] == [identity]
         assert fixed['source_explanations'][0]['text'] == '来客是旧友'
-        (await api.patch(path, json=dict(source_identities=[dict(identity, name='林渡')]))).raise_for_status()
+        (await save_chapter(api, path, json=dict(source_identities=[dict(identity, name='林渡')]))).raise_for_status()
         second = await create()
         assert second['document']['fixed_source']['source_identities'][0]['name'] == '林渡'
-        (await api.patch(path, json=dict(source_identities=[dict(identity, needs_review=True)]))).raise_for_status()
+        (await save_chapter(api, path, json=dict(source_identities=[dict(identity, needs_review=True)]))).raise_for_status()
         assert not (await create())['document']['fixed_source'].get('source_identities')
-        (await api.patch(path, json=dict(raw_text='次日。'))).raise_for_status()
+        (await save_chapter(api, path, json=dict(raw_text='次日。'))).raise_for_status()
         changed = (await create())['document']['fixed_source']
         assert not changed.get('source_identities') and not changed.get('source_explanations')
-        (await api.patch(path, json={'restore_record_id': record['id']})).raise_for_status()
+        (await save_chapter(api, path, json={'restore_record_id': record['id']})).raise_for_status()
         for canvas in (empty, first, second):
             response = await api.get('/api/v1/studio/generation-canvases/' + canvas['id'], params={'project_id': 'p1'})
             assert response.raise_for_status().json()['data']['document'] == canvas['document']
@@ -305,14 +306,14 @@ async def test_relocated_reference_retains_lost_evidence_but_cannot_invent_it(tm
     item = dict(id='a', name='林渡', mentioned_only=False, source='manual',
                 start=0, end=2, excerpt='林渡', references=[ref])
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        initial = await api.patch(path, json={'raw_text': '林渡起身。他走了。', 'source_identities': [item]})
+        initial = await save_chapter(api, path, json={'raw_text': '林渡起身。他走了。', 'source_identities': [item]})
         assert initial.status_code == 200, initial.text
         ref.update(start=3, end=4, evidence=[dict(evidence, needs_review=True)])
-        changed = await api.patch(path, json={'raw_text': '林渡。他走了。', 'source_identities': [item]})
+        changed = await save_chapter(api, path, json={'raw_text': '林渡。他走了。', 'source_identities': [item]})
         assert changed.status_code == 200, changed.text
         assert (await api.get(path)).json()['data']['source_identities'] == [item]
         ref['evidence'][0]['excerpt'] = '伪造'
-        assert (await api.patch(path, json={'source_identities': [item]})).status_code == 422
+        assert (await save_chapter(api, path, json={'source_identities': [item]})).status_code == 422
 
 
 async def test_independent_plans_keep_adopted_understanding(tmp_path):
@@ -325,7 +326,7 @@ async def test_independent_plans_keep_adopted_understanding(tmp_path):
         assert saved.status_code == 200, saved.text
         assert saved.json()['data']['stage'] == 'configure'
         item = dict(id='one', start=0, end=2, excerpt='兄弟', category='剧情正文', keep=[], exclude=[])
-        updated = await api.patch(path, json={'source_classifications': [item]})
+        updated = await save_chapter(api, path, json={'source_classifications': [item]})
         assert updated.status_code == 200, updated.text
         saved = await api.put(second, json=body)
         assert saved.status_code == 200, saved.text
@@ -371,7 +372,7 @@ async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_pat
     identities = [dict(id=key, name=raw[i], start=i, end=i+1, excerpt=raw[i], source='manual',
                        mentioned_only=False, references=refs if not i else []) for i, key in enumerate('ab')]
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        saved = await api.patch(path, json=dict(raw_text=raw, source_identities=identities))
+        saved = await save_chapter(api, path, json=dict(raw_text=raw, source_identities=identities))
         assert saved.status_code == 200, saved.text
         url = f'{path}/storyboard-drafts/{uuid4()}'
         query = '?project_id=p1'
@@ -400,7 +401,7 @@ async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_pat
         assert (await api.get(path)).json()['data']['raw_text'] == raw
         assert (await api.get(path)).json()['data']['source_identities'][0]['references'] == refs
         refs[0].update(targets=['b'], certainty='已确定')
-        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        (await save_chapter(api, path, json=dict(source_identities=identities))).raise_for_status()
         for plan in [url, other]:
             preview = (await api.get(plan + '/sync-preview' + query)).json()['data']
             assert preview['direct'] == ['one']
@@ -411,10 +412,10 @@ async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_pat
         command['version'] = (await api.get(url + '/sync-preview' + query)).json()['data']['version']
         assert (await api.post(sync, json=dict(command, choices={}))).status_code == 422
         refs[0].update(targets=['a'])
-        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        (await save_chapter(api, path, json=dict(source_identities=identities))).raise_for_status()
         assert (await api.post(sync, json=command)).status_code == 409
         refs[0].update(targets=['b'])
-        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        (await save_chapter(api, path, json=dict(source_identities=identities))).raise_for_status()
         formal = (await api.get(path)).json()['data']
         response = await api.post(sync, json=command)
         assert response.status_code == 200, response.text
@@ -448,7 +449,7 @@ async def test_sync_preview_maps_formal_changes_and_preserves_draft(tmp_path):
     async with database(tmp_path) as sessions, client_for(sessions) as api:
         (await api.put(base + query, json=body)).raise_for_status()
         preview = base + '/sync-preview' + query
-        (await api.patch(path, json={'raw_text': '姐妹在店中交谈'})).raise_for_status()
+        (await save_chapter(api, path, json={'raw_text': '姐妹在店中交谈'})).raise_for_status()
         before = (await api.get(base + query)).json()['data']
         response = await api.get(preview)
         assert response.status_code == 200, response.text
@@ -458,7 +459,7 @@ async def test_sync_preview_maps_formal_changes_and_preserves_draft(tmp_path):
         assert impact['positions'] == {'one': None, 'two': {'start': 2, 'end': 7}}
         assert impact['results'] == impact['waiting'] == []
         assert (await api.get(base + query)).json()['data'] == before
-        (await api.patch(path, json={'raw_text': raw})).raise_for_status()
+        (await save_chapter(api, path, json={'raw_text': raw})).raise_for_status()
         assert not (await api.get(base + query)).json()['data']['understanding_updated']
         assert not (await api.get(preview)).json()['data']['direct']
 
@@ -472,7 +473,7 @@ async def test_incremental_sync_requires_review_and_moves_references_atomically(
                         dict(id='two', title='交谈', span=dict(start=2, end=7), references=[dict(start=0, end=2)])])
     async with database(tmp_path) as sessions, client_for(sessions) as api:
         (await api.put(base + query, json=body)).raise_for_status()
-        (await api.patch(path, json={'raw_text': '三姐妹在店中交谈'})).raise_for_status()
+        (await save_chapter(api, path, json={'raw_text': '三姐妹在店中交谈'})).raise_for_status()
         before = (await api.get(base + query)).json()['data']
         preview = (await api.get(base + '/sync-preview' + query)).json()['data']
         command = dict(request_id=str(uuid4()), version=preview['version'], choices={})
@@ -488,7 +489,7 @@ async def test_incremental_sync_requires_review_and_moves_references_atomically(
         assert saved['scenes'][1]['references'] == [dict(start=0, end=3)]
         assert not saved['understanding_updated']
 
-        (await api.patch(path, json={'raw_text': '交谈。交谈。'})).raise_for_status()
+        (await save_chapter(api, path, json={'raw_text': '交谈。交谈。'})).raise_for_status()
         saved = (await api.get(base + query)).json()['data']
         reset = dict(request_id=str(uuid4()), version=preview['version'], choices={}, redivide=True)
         assert (await api.post(sync, json=reset)).status_code == 409
@@ -514,7 +515,7 @@ async def test_incremental_sync_tracks_new_formal_explanation_at_shifted_scene(t
         text = '夜。兄弟在店中交谈'
         note = dict(id='shop', text='店里没有其他人', policy_version=2, excerpt='店中',
                     source_version=sha256(text.encode()).hexdigest())
-        (await api.patch(chapter, json=dict(raw_text=text, source_explanations=[note]))).raise_for_status()
+        (await save_chapter(api, chapter, json=dict(raw_text=text, source_explanations=[note]))).raise_for_status()
         preview = (await api.get(base + '/sync-preview' + query)).json()['data']
         assert preview['direct'] == ['two']
         command = dict(request_id=str(uuid4()), version=preview['version'], choices={})
@@ -533,9 +534,9 @@ async def test_incremental_sync_does_not_merge_two_old_occurrences_into_one(tmp_
                 scenes=[dict(id='one', title='先', span=dict(start=0, end=3)),
                         dict(id='two', title='后', span=dict(start=3, end=6))])
     async with database(tmp_path) as sessions, client_for(sessions) as api:
-        (await api.patch(chapter, json=dict(raw_text=raw))).raise_for_status()
+        (await save_chapter(api, chapter, json=dict(raw_text=raw))).raise_for_status()
         (await api.put(base + query, json=body)).raise_for_status()
-        (await api.patch(chapter, json=dict(raw_text='开门。关门。'))).raise_for_status()
+        (await save_chapter(api, chapter, json=dict(raw_text='开门。关门。'))).raise_for_status()
         preview = (await api.get(base + '/sync-preview' + query)).json()['data']
         assert preview['positions'] == {'one': None, 'two': None}
         assert preview['unresolved'] == ['0-3', '3-6']
@@ -543,3 +544,41 @@ async def test_incremental_sync_does_not_merge_two_old_occurrences_into_one(tmp_
                        reviewed={'0-3': dict(start=0, end=3), '3-6': dict(start=2, end=6)})
         assert (await api.post(base + '/sync' + query, json=command)).status_code == 422
         assert (await api.get(base + query)).json()['data']['raw_text'] == raw
+
+
+async def test_formal_save_requires_basis_even_without_request_id(tmp_path):
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        version = (await api.get(path)).json()['data']['basis_version']
+        first = await api.patch(path, json=dict(raw_text='甲的新正文', expected_basis_version=version))
+        first.raise_for_status()
+        assert (await api.patch(path, json=dict(raw_text='乙的旧正文'))).status_code == 422
+        assert (await api.get(path)).json()['data']['raw_text'] == '甲的新正文'
+
+
+async def test_two_adaptations_move_independently_inside_reviewed_scene(tmp_path):
+    path = CHAPTERS + '/ch1'
+    raw = '甲乙。起身。挥手。'
+    refs = [dict(start=i, end=i+2, excerpt=raw[i:i+2], targets=['a', 'b'], certainty='多候选',
+                 evidence=[dict(start=0, end=2, excerpt='甲乙')]) for i in (3, 6)]
+    people = [dict(id=key, name=raw[i], start=i, end=i+1, excerpt=raw[i], source='manual',
+                   mentioned_only=False, references=refs if not i else []) for i, key in enumerate('ab')]
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        (await save_chapter(api, path, json=dict(raw_text=raw, source_identities=people))).raise_for_status()
+        url = f'{path}/storyboard-drafts/{uuid4()}'
+        query = '?project_id=p1'
+        body = dict(stage='configure', revision=0, source_version=sha256(raw.encode()).hexdigest(),
+                    scenes=[dict(id='one', title='离开', span=dict(start=0, end=len(raw)))])
+        (await api.put(url + query, json=body)).raise_for_status()
+        for key in ('3-5', '6-8'):
+            revision = (await api.get(url + query)).json()['data']['revision']
+            choice = dict(revision=revision, scene_id='one', scope='decision', question_id=key, decision=dict(target='a'))
+            (await api.put(url + '/context' + query, json=choice)).raise_for_status()
+        (await save_chapter(api, path, json=dict(raw_text='甲乙。起身。再挥手。', source_identities=[]))).raise_for_status()
+        preview = (await api.get(url + '/sync-preview' + query)).json()['data']
+        command = dict(request_id=str(uuid4()), version=preview['version'],
+                       choices={'one': {'3-5': 'adapt', '6-8': 'adapt'}}, reviewed={'0-9': dict(start=0, end=10)})
+        result = await api.post(url + '/sync' + query, json=command)
+        assert result.status_code == 200, result.text
+        draft = (await api.get(url + query)).json()['data']
+        assert set(draft['contexts']['one']['decisions']) == {'3-5', '7-9'}

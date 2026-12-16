@@ -46,7 +46,7 @@ try {
   assert.deepEqual(draft.source_notes.map(excerpt), [note])
   assert.equal(draft.source_notes[0].category, 'continuity')
   const openRaw = async raw_text => {
-    const update = await page.request.patch(studio + '/chapters/original', { data: { raw_text, source_classifications: [] } })
+    const update = await page.request.patch(studio + '/chapters/original', { data: { expected_basis_version: (await (await page.request.get(studio + '/chapters/original')).json()).data.basis_version, raw_text, source_classifications: [] } })
     assert.ok(update.ok(), await update.text())
     await page.goto(origin + '/projects/canvas-project?tab=chapters')
     await button('画布').click()

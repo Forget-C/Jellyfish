@@ -12,6 +12,7 @@ from sqlalchemy import delete
 from app.models.llm import Model, Provider
 from app.models.studio import FileItem, FileUsage
 from app.task_worker import TaskWorker
+from tests.chapter_save import save_chapter
 from tests.storyboard_timing_fixture import ACTIONS, CONTINUOUS, CUTS
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
@@ -206,7 +207,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 for name in ('opening', 'ending'):
                     db.add(FileUsage(file_id=f'{name}-frame', project_id='p1', usage_kind='upload'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
-        data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': source_text}))
+        data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': source_text}))
         source = data(await client.get(chapter))
         scene = data(await client.post(chapter + '/sequences', json={
             'title': '店内', 'position': 0, 'source_version': source['source_version'], 'span': {'start': 0, 'end': len(source_text)},
@@ -254,7 +255,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 receipt = data(await client.post(answer_path, json=answer))
                 assert data(await client.post(answer_path, json=answer)) == receipt
                 if scenario == 'stale_replan':
-                    data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': source_text + '修订。'}))
+                    data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': source_text + '修订。'}))
                 await run_worker()
                 history = data(await client.get(chat + '/snapshot'))['history']
                 assert history['pending_question'] is None
@@ -567,7 +568,7 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='topology-llm', name='gpt-4.1', category='text', provider_id='topology-text'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
-        data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': raw}))
+        data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': raw}))
         source = data(await client.get(chapter))
         scene = data(await client.post(chapter + '/sequences', json={
             'title': '门口', 'position': 0, 'source_version': source['source_version'], 'span': {'start': 0, 'end': len(raw)},

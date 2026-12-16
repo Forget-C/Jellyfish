@@ -115,7 +115,7 @@ try {
   await page.getByText('固定原文不可删除', { exact: true }).waitFor()
   assert.deepEqual((await read()).document.cards.map(item => item.id), [source.id, 'ordinary-note'])
 
-  await request(`${studio}/chapters/${chapter}`, 'PATCH', { raw_text: '灯没有亮。' })
+  await request(`${studio}/chapters/${chapter}`, 'PATCH', { expected_basis_version: (await request(`${studio}/chapters/${chapter}`)).basis_version, raw_text: '灯没有亮。' })
   await page.reload()
   await page.getByText('章节原文已变化，画布仍保留当前固定原文。', { exact: true }).waitFor()
   const canonical = await read()

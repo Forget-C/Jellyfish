@@ -11,21 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
-from app.models.studio import Chapter, Project
+from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters import history, storyboard_duplicates, storyboard_undo
-from app.services.chapters.explanations import validate_explanations
 from app.services.common import (
-    create_and_refresh,
     delete_if_exists,
-    entity_already_exists,
     entity_not_found,
-    ensure_not_exists,
     get_or_404,
-    require_entity,
 )
-from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate, IdentityImpact
+from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterSave, ChapterUpdate, IdentityImpact
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasBasis, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_basis, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
@@ -104,21 +99,10 @@ async def list_chapters(
     )
 
 
-async def chapter_creation_values(db, body):
-    """共用新章节草稿的原文与分析依据校验。"""
-    validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
-    values = body.model_dump(exclude={"request_id"})
-    await history.adopt_draft_analysis(db, values)
-    history.apply_classifications(values)
-    history.apply_identities(values)
-    return values
-
-
 @router.post("/identity-preview", operation_id="new_chapter_identity_preview")
 async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
-    values = await chapter_creation_values(db, body)
-    return success_response(history.apply_changes(values, preview=True))
+    return success_response(await history.preview_creation(db, body))
 
 
 @router.post(
@@ -131,27 +115,7 @@ async def create_chapter(
     body: ChapterCreate,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    if body.request_id and (prior := await history.prepare_creation(db, body)):
-        return created_response(prior)
-    await ensure_not_exists(
-        db,
-        Chapter,
-        body.id,
-        detail=entity_already_exists("Chapter"),
-    )
-    await require_entity(
-        db,
-        Project,
-        body.project_id,
-        detail=entity_not_found("Project"),
-        status_code=400,
-    )
-    values = await chapter_creation_values(db, body)
-    history.apply_changes(values)
-    values['understanding'] = history.summarize(values.get('understanding'), values.get('raw_text', ''))
-    obj = await create_and_refresh(db, Chapter(**values))
-    await history.archive(db, obj)
-    return created_response(await history.record_result(db, obj, body))
+    return created_response(await history.create(db, body))
 
 
 @router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")
@@ -187,22 +151,10 @@ async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -
     return success_response(await history.records(db, chapter_id))
 
 
-def chapter_update_values(body):
-    """预览与正式保存使用同一组编辑字段。"""
-    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version", "request_id"})
-    if body.source_classifications is not None:
-        update["source_classifications"] = [item.model_dump() for item in body.source_classifications]
-    if body.source_explanations is not None:
-        update["source_explanations"] = [item.model_dump() for item in body.source_explanations]
-    return update
-
-
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
 async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
     """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
-    obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
-    draft = Chapter(id=obj.id, project_id=obj.project_id, **history.content(obj).model_dump())
-    return success_response(await history.save(db, draft, chapter_update_values(body), preview=True))
+    return success_response(await history.preview_update(db, chapter_id, body))
 
 
 @router.patch(
@@ -212,23 +164,10 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSessio
 )
 async def update_chapter(
     chapter_id: str,
-    body: ChapterUpdate,
+    body: ChapterSave,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    obj, prior = await history.prepare_update(db, chapter_id, body)
-    if prior:
-        return success_response(prior)
-    update = chapter_update_values(body)
-    if "project_id" in update:
-        await require_entity(
-            db,
-            Project,
-            update["project_id"],
-            detail=entity_not_found("Project"),
-            status_code=400,
-        )
-    await history.save(db, obj, update)
-    return success_response(await history.record_result(db, obj, body))
+    return success_response(await history.update_chapter(db, chapter_id, body))
 
 
 @router.delete(

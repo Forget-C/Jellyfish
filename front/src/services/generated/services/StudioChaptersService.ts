@@ -31,6 +31,7 @@ import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
 import type { CanvasRename } from '../models/CanvasRename';
 import type { ChapterCreate } from '../models/ChapterCreate';
+import type { ChapterSave } from '../models/ChapterSave';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
@@ -230,7 +231,7 @@ export class StudioChaptersService {
         requestBody,
     }: {
         chapterId: string,
-        requestBody: ChapterUpdate,
+        requestBody: ChapterSave,
     }): CancelablePromise<ApiResponse_ChapterRead_> {
         return __request(OpenAPI, {
             method: 'PATCH',

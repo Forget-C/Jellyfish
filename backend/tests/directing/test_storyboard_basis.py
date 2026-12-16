@@ -1,5 +1,6 @@
 """分镜创建通过公开接口核对原文、准备和原请求身份。"""
 
+from tests.chapter_save import save_chapter
 from tests.canvas_urls import canvas_url
 import asyncio
 import json
@@ -82,7 +83,7 @@ async def test_confirmed_storyboard_basis_is_rechecked_then_frozen(tmp_path, mon
             request['use_saved_objects'] = True
             accepted = await data(await client.post(tasks, json=request))
             assert accepted['status'] == 'queued'
-            await data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': '已修改的章节正文。'}))
+            await data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': '已修改的章节正文。'}))
             changed = await data(await client.get(basis_path))
             assert changed['source_changed'] and changed['source_text'] == excerpt
             assert changed['token'] != request['basis_token']
@@ -181,7 +182,7 @@ async def test_canvas_freezes_confirmed_chapter_explanations(tmp_path):
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         item = {'policy_version': 2, 'kind': 'explanation', 'id': 'alias', 'excerpt': '兄弟', 'text': '兄弟是两位同学的称呼',
                 'source_version': sha256('兄弟在店中交谈'.encode()).hexdigest()}
-        response = await client.patch('/api/v1/studio/chapters/ch1', json={'source_explanations': [item]})
+        response = await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'source_explanations': [item]})
         assert response.is_success, response.text
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         source = (await client.get(chapter)).json()['data']

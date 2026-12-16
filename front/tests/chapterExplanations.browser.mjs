@@ -26,7 +26,7 @@ try {
   assert.equal(data.source_explanations[0].excerpt, '推门')
   assert.equal(data.understanding, null)
   const endpoint = studio + '/chapters/' + data.id
-  const draft = await page.request.patch(endpoint, { data: { condensed_text: '他推门。' } })
+  const draft = await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version, condensed_text: '他推门。' } })
   assert.ok(draft.ok(), await draft.text())
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(url)

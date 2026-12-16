@@ -386,7 +386,7 @@ try {
   }
   await button('返回').click()
   const updated = await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw_text: '前厅点灯。后院下雨。' }) })
+    body: JSON.stringify({ expected_basis_version: (await (await fetch(chapters + '/chapter-a')).json()).data.basis_version, raw_text: '前厅点灯。后院下雨。' }) })
   assert.ok(updated.ok)
   await page.reload()
   await start()
@@ -587,7 +587,7 @@ try {
   await button('画布').and(page.locator(':focus')).waitFor()
   const retrySource = '雨停。'
   await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw_text: retrySource }) })
+    body: JSON.stringify({ expected_basis_version: (await (await fetch(chapters + '/chapter-a')).json()).data.basis_version, raw_text: retrySource }) })
   await page.goto('http://127.0.0.1:4593/projects/canvas-project?tab=chapters&canvases=chapter-a')
   await start()
   await button('智能划分').waitFor()
@@ -607,7 +607,7 @@ try {
   await button('返回').click()
   const story = '🌧雨。晴。' + '街巷灯火。\n'.repeat(130) + '落日。'
   assert.ok((await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw_text: story }) })).ok)
+    body: JSON.stringify({ expected_basis_version: (await (await fetch(chapters + '/chapter-a')).json()).data.basis_version, raw_text: story }) })).ok)
   await page.goto('http://127.0.0.1:4593/projects/canvas-project?tab=chapters&canvases=chapter-a')
   await start()
   await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()

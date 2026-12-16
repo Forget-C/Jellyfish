@@ -23,6 +23,9 @@ export function storyboardRequests(page, controls) {
   }
   const headers = () => windowId ? { 'X-Storyboard-Window': windowId } : {}
   const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    if (method === 'PATCH' && /\/chapters\/[^/]+$/.test(new URL(url).pathname) && !('expected_basis_version' in data)) {
+      data = { ...data, expected_basis_version: (await send(url)).basis_version }
+    }
     const response = await page.request.fetch(url, { method, data, headers: headers() })
     if (!response.ok()) assert.fail(response.status() + ' ' + (await response.text()).slice(0, 500))
     const body = await response.json()

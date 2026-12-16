@@ -32,7 +32,7 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
     if len(issues) != len(result.issues):
         result.summary = None
         result.issues = issues
-    result.has_issues = bool(issues)
+        result.has_issues = bool(issues)
     result.review_version = source_version(json.dumps(explanations, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
     result.policy_version = SOURCE_POLICY_VERSION
     result.check_scope = 'source_consistency'

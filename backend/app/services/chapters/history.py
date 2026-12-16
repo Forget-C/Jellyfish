@@ -8,9 +8,11 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.models.task import Task
+from app.services.chapters.analysis_scope import automatic_classification
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
-from app.schemas.studio.projects import ChapterRead
-from app.services.common import flush_and_refresh, patch_model
+from app.schemas.studio.projects import ChapterRead, ChapterUpdate
+from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
+                                 flush_and_refresh, get_or_404, patch_model, require_entity)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import validate_explanations
@@ -78,7 +80,7 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
         if item == old or (old and item == dict(old, needs_review=True)):
             continue  # 改稿后保留旧引文供核对，禁止新增错位引文。
         # 自动分类经人工更改用途或判断后，后续重分析按人工分类保护。单纯改稿平移不改变来源。
-        if old and item['id'].startswith('auto-') and any(
+        if old and automatic_classification(item) and any(
                 old.get(key) != item.get(key) for key in ('category', 'marker', 'scope', 'question', 'keep', 'exclude')):
             item['id'] = 'manual-' + item['id']
         start, end = item['start'], item['end']
@@ -344,16 +346,22 @@ def recheck_mentions(rows, text, identities, previous):
 
 async def save(db, chapter: Chapter, update: dict, *, preview=False):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
+    if update.get('source_classifications') is None:
+        update.pop('source_classifications', None)
     previous = content(chapter)
     if chapter.understanding_unsaved:
+        pending = chapter.understanding['_pending']
         chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != '_pending'}
         # 分析前的最后一次正式保存才是判断是否有实质变化的基线。
         latest = await db.scalar(select(ChapterHistory.content).where(
             ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
-        previous = ChapterContent.model_validate(latest) if latest else None
+        if latest:
+            previous = ChapterContent.model_validate(latest)
+        else:
+            previous.understanding = pending.get('original') if isinstance(pending, dict) else None
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if 'source_classifications' in update and not any(
-                row['id'].startswith('auto-') for row in update['source_classifications']):
+                automatic_classification(row) for row in update['source_classifications']):
             chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events', 'mentions', 'features', 'references')} or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
@@ -404,7 +412,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
 def fingerprint(body) -> str:
     """区分创建与修改，保留 PATCH 字段是否提供的差别。"""
     payload = body.model_dump(mode='json', exclude_unset=True)
-    return sha256(json.dumps([type(body).__name__, payload], sort_keys=True).encode()).hexdigest()
+    # 正式保存改用必填基线的子类后，沿用旧回执的操作名称。
+    operation = ChapterUpdate.__name__ if isinstance(body, ChapterUpdate) else type(body).__name__
+    return sha256(json.dumps([operation, payload], sort_keys=True).encode()).hexdigest()
 
 
 async def receipt(db, chapter_id: str, request_id: str, body=None) -> ChapterRead | None:
@@ -436,7 +446,7 @@ async def prepare_update(db, chapter_id, body):
         raise HTTPException(404, '章节不存在')
     if body.request_id and (prior := await receipt(db, chapter_id, body.request_id, body)):
         return chapter, prior
-    if body.expected_basis_version is not None and ChapterRead.model_validate(chapter).basis_version != body.expected_basis_version:
+    if ChapterRead.model_validate(chapter).basis_version != body.expected_basis_version:
         raise HTTPException(409, '正式章节已更新，请核对差异后保存')
     return chapter, None
 
@@ -449,3 +459,79 @@ async def record_result(db, chapter, body) -> ChapterRead:
                                   fingerprint=fingerprint(body), result=result.model_dump(mode='json')))
         await db.flush()
     return result
+
+
+async def chapter_creation_values(db, body):
+    """共用新章节草稿的原文与分析依据校验。"""
+    validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
+    values = body.model_dump(exclude={"request_id"})
+    await adopt_draft_analysis(db, values)
+    apply_classifications(values)
+    apply_identities(values)
+    return values
+
+
+async def preview_creation(db, body):
+    """预演新章节身份调整。"""
+    values = await chapter_creation_values(db, body)
+    return apply_changes(values, preview=True)
+
+
+async def create(db, body):
+    """同一事务内创建章节、归档并持久化回执。"""
+    if body.request_id and (prior := await prepare_creation(db, body)):
+        return prior
+    await ensure_not_exists(
+        db,
+        Chapter,
+        body.id,
+        detail=entity_already_exists("Chapter"),
+    )
+    await require_entity(
+        db,
+        Project,
+        body.project_id,
+        detail=entity_not_found("Project"),
+        status_code=400,
+    )
+    values = await chapter_creation_values(db, body)
+    apply_changes(values)
+    values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
+    obj = await create_and_refresh(db, Chapter(**values))
+    await archive(db, obj)
+    return await record_result(db, obj, body)
+
+
+def chapter_update_values(body):
+    """预览与正式保存使用同一组编辑字段。"""
+    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version", "request_id"})
+    if body.source_classifications is not None:
+        update["source_classifications"] = [item.model_dump() for item in body.source_classifications]
+    if body.source_explanations is not None:
+        update["source_explanations"] = [item.model_dump() for item in body.source_explanations]
+    return update
+
+
+async def preview_update(db, chapter_id, body):
+    """隔离临时副本，避免预演写入正式章节。"""
+    obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    draft = Chapter(id=obj.id, project_id=obj.project_id, **content(obj).model_dump())
+    return await save(db, draft, chapter_update_values(body), preview=True)
+
+
+async def update_chapter(db, chapter_id, body):
+    """持有章节锁，先核对重放，再核对基线并保存。"""
+    obj, prior = await prepare_update(db, chapter_id, body)
+    if prior:
+        return prior
+    update = chapter_update_values(body)
+    if "project_id" in update:
+        await require_entity(
+            db,
+            Project,
+            update["project_id"],
+            detail=entity_not_found("Project"),
+            status_code=400,
+        )
+    await save(db, obj, update)
+    return await record_result(db, obj, body)

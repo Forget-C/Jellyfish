@@ -68,7 +68,7 @@ try {
   for (const call of extraction) assert.match(call, /执行时间 .*\/120 秒/)
   const draft = await read()
   assert.equal(draft.scenes.length, 2)
-  const patch = await page.request.patch(studio + '/chapters/station', { data: { source_explanations: [{
+  const patch = await page.request.patch(studio + '/chapters/station', { data: { expected_basis_version: (await (await page.request.get(studio + '/chapters/station')).json()).data.basis_version, source_explanations: [{
     id: 'terminal', policy_version: 2, kind: 'explanation', source_version: draft.source_version,
     start: 0, end: 6, excerpt: '甲组。开机。', text: '开机的是备用终端',
   }] } })

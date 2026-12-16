@@ -59,7 +59,7 @@ export function sourceRelocation() {
     return {
       explanations: explanations.map(note => {
         const { start, end, excerpt } = note
-        if (!excerpt || start == null || end == null) return note
+        if (!excerpt || typeof start !== 'number' || typeof end !== 'number') return note
         const original = notes.get(note)
         if (!original && (!version || note.source_version !== version)) return note
         const moved = move(original ?? { start, end, excerpt })

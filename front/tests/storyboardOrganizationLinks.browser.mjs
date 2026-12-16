@@ -7,9 +7,9 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const usage = []
 const output = process.env.JELLYFISH_BROWSER_OUTPUT
 
-async function verify(certainty, repair = false) {
+async function verify(certainty, repair = false, pronounOnly = false) {
   // 每种指代判断都会启动新的 Worker 和数据库，不能重复初始化同一份测试库。
-  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : certainty ?? 'missing')
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : pronounOnly ? 'pronoun' : certainty ?? 'missing')
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_MEASURE_TEXT: '1' },
   })
@@ -24,6 +24,9 @@ async function verify(certainty, repair = false) {
     const names = Array(5).fill('工程师')
     const sources = Object.fromEntries(names.map((name, index) => {
       const excerpt = ['工程师被扣住左腕。', '林渡从背后拉住左腕被扣的工程师。', '异怪举起椅子，前景的工程师抬头，', '椅子落向工程师，身后的林渡没能拉住他。', '工程师仍护着左腕。'][index]
+      if (index === 2 && pronounOnly) return ['他撑地的手一滑。', [
+        { kind: 'character', name, excerpt: '他', description: '车间工作人员' },
+      ]]
       return ['甲组。' + index + excerpt + (index === 2 ? '他撑地的手一滑。' : ''), [{ kind: 'character', name, excerpt, description: '车间工作人员' }]]
     }))
     const texts = Object.keys(sources)
@@ -36,7 +39,7 @@ async function verify(certainty, repair = false) {
       return { id: 'abcde'[i], title: '地点' + i, span: { start, end: start + text.length } }
     })
     if (certainty) {
-      const start = raw.indexOf('工程师', raw.indexOf(texts[2]))
+      const start = raw.indexOf('工程师', raw.indexOf(texts[pronounOnly ? 1 : 2]))
       const pronoun = raw.indexOf('他撑地')
       const evidence = { start, end: start + 3, excerpt: '工程师' }
       await send(studio + '/chapters/org-preview' + query, { source_identities: [
@@ -101,7 +104,8 @@ async function verify(certainty, repair = false) {
       return
     }
     if (certainty === '已确定') {
-      assert.deepEqual(report.preview.map(entry => entry.story), Array(5).fill(keys[0]))
+      if (pronounOnly) assert.equal(new Set(report.preview.map(entry => entry.story)).size, 1)
+      else assert.deepEqual(report.preview.map(entry => entry.story), Array(5).fill(keys[0]))
       assert.ok(report.links[2].effective)
       return
     }
@@ -131,6 +135,7 @@ async function verify(certainty, repair = false) {
 
 await verify(undefined, true)
 await verify('已确定')
+await verify('已确定', false, true)
 await verify('有倾向')
 await verify()
 if (output) writeFileSync(join(output, 'engineer.json'), JSON.stringify(usage, null, 2))

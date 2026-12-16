@@ -1,5 +1,6 @@
 """Faithful scene extraction through public task and common canvas APIs."""
 
+from tests.chapter_save import save_chapter
 from tests.canvas_urls import append_canvas_path, canvas_params, canvas_url
 import asyncio
 import json
@@ -71,7 +72,7 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         assert scene.status_code == 200, scene.text
         explanation = {'policy_version': 2, 'kind': 'explanation', 'id': 'rain', 'excerpt': '小雨推门',
                        'text': '小雨是人名', 'source_version': chapter['source_version']}
-        saved = await client.patch('/api/v1/studio/chapters/ch1', json={'source_explanations': [
+        saved = await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'source_explanations': [
             explanation, {**explanation, 'id': 'normal', 'kind': 'normal', 'text': '无需解释'}]})
         assert saved.is_success
         prep = await client.put(base + '/shooting-explanations',
@@ -477,7 +478,7 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
         compiled_before = await data(await client.post(canvas_path + '/precheck', json={'card_id': 'manual-model'}))
         assert old in compiled_before['input']['text']
 
-        await data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': new}))
+        await data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': new}))
         submit_path = scene_path + canvas_url('/canvases/') + canvas_id + '/storyboards'
         reextract = {**command, 'request_id': 'reextract', 'adopt_current_source': True}
         unconfirmed = await client.post(submit_path, json=reextract)

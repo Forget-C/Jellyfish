@@ -304,7 +304,7 @@ try {
   }
   // 前两场明确共用身份，第三场另立同名身份并复用同一图片，第四场由分镜补充，未确认不交付。
   const mixed = excerpt + '阿青进门。'
-  await request(base, 'PATCH', { raw_text: mixed })
+  await request(base, 'PATCH', { expected_basis_version: (await request(base)).basis_version, raw_text: mixed })
   const id = crypto.randomUUID()
   const path = base + '/storyboard-drafts/' + id
   const draft = await request(path + query, 'PUT', { revision: 0, name: '同名异人',
@@ -352,7 +352,7 @@ try {
   }
   // 单场先确认五人，重开后跨场管理和本场核对都只剩另外三人。
   const group = '甲组。甲成员01。甲成员02。甲成员03。甲成员04。甲成员05。甲成员06。甲成员07。甲成员08。'
-  await request(base, 'PATCH', { raw_text: group })
+  await request(base, 'PATCH', { expected_basis_version: (await request(base)).basis_version, raw_text: group })
   const groupId = crypto.randomUUID()
   const groupPath = base + '/storyboard-drafts/' + groupId
   const readGroup = () => request(groupPath + query)
@@ -457,7 +457,7 @@ try {
   const firstGroup = '甲组。甲成员06。甲成员07。'
   const secondGroup = '丁组。甲成员06。甲成员07。花瓶。铜灯。茶杯。砚台。木盒。游客。'
   await request(api + '/test/runtime-controls', 'POST', { group_members: [] })
-  await request(base, 'PATCH', { raw_text: firstGroup + secondGroup })
+  await request(base, 'PATCH', { expected_basis_version: (await request(base)).basis_version, raw_text: firstGroup + secondGroup })
   const safeId = crypto.randomUUID()
   const safePath = base + '/storyboard-drafts/' + safeId
   const readSafe = () => request(safePath + query)

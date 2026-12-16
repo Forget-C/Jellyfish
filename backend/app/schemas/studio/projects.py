@@ -134,6 +134,11 @@ class ChapterUpdate(BaseModel):
     status: ChapterStatus | None = None
 
 
+class ChapterSave(ChapterUpdate):
+    """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
+    expected_basis_version: str = Field(..., min_length=1)
+
+
 class ChapterRead(ChapterBase):
     model_config = ConfigDict(from_attributes=True)
 

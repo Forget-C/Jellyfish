@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-classifications-', port: 4988, apiPort: 8988, env: {},
+  prefix: 'jellyfish-classifications-', port: 4988, apiPort: 8988, env: {
+    CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [{ excerpt: '甲', category: '剧情正文' }] }),
+  },
 })
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } })
@@ -61,6 +63,42 @@ try {
   const chapter = (await saved.json()).data
   assert.equal(chapter.raw_text, text)
   assert.equal(chapter.source_classifications[0].category, '拍摄要求')
+  const endpoint = studio + '/chapters/auto'
+  const initial = await page.request.post(studio + '/chapters', { data: {
+    id: 'auto', project_id: 'canvas-project', title: '两次保存', index: 3, raw_text: '甲乙',
+    source_classifications: ['甲', '乙'].map((excerpt, start) => ({
+      id: 'auto-' + start, start, end: start + 1, excerpt, category: '待定事项', question: '待定',
+    })),
+  } })
+  assert.ok(initial.ok(), await initial.text())
+  await page.goto(url)
+  await page.getByRole('button', { name: /两次保存 · 编辑章节/ }).click()
+  await button('原文理解').click()
+  await button('内容分类').click()
+  for (const i of [0, 1]) {
+    await page.getByRole('textbox', { name: '分类疑问' }).nth(i).fill('人工判断' + i)
+    const result = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/auto'))
+    await button('保存').click()
+    assert.ok((await result).ok())
+    const current = (await (await page.request.get(endpoint)).json()).data
+    assert.equal(current.source_classifications[0].id, 'manual-auto-0')
+  }
+  const savedPair = (await (await page.request.get(endpoint)).json()).data
+  const analysis = await page.request.post(endpoint + '/analysis/tasks', { data: {
+    request_id: crypto.randomUUID(), scope: 'selection', spans: [{ start: 0, end: 1 }],
+    basis_version: savedPair.basis_version,
+  } })
+  assert.ok(analysis.ok(), await analysis.text())
+  const task = (await analysis.json()).data.task_id
+  for (let i = 0; i < 100; i++) {
+    const status = await page.request.get(studio.replace('/studio', '/film/tasks/') + task + '/status')
+    const result = (await status.json()).data
+    if (result.status === 'succeeded') break
+    assert.ok(i < 99 && result.status !== 'failed', JSON.stringify(result))
+    await page.waitForTimeout(100)
+  }
+  const after = (await (await page.request.get(endpoint)).json()).data
+  assert.equal(after.source_classifications.find(row => row.id === 'manual-auto-0').question, '人工判断0')
 } finally {
   await cleanup()
 }

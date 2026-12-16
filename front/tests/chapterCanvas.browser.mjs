@@ -88,7 +88,7 @@ try {
   assert.equal(await text.evaluate(node => node.readOnly), true)
   await page.keyboard.press('Escape')
   await renameFreeCanvas(page, '雨夜_01%')
-  const update = await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ raw_text: '新的版本。' }) })
+  const update = await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected_basis_version: (await (await fetch(chapters + '/chapter-a')).json()).data.basis_version, raw_text: '新的版本。' }) })
   assert.ok(update.ok)
   await page.reload()
   await page.getByText('章节原文已变化，画布仍使用创建时的原文。').waitFor()

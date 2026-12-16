@@ -70,6 +70,9 @@ try {
   const saved = (await response.json()).data
   assert.deepEqual(await receipt(save), saved)
   assert.equal(saved.raw_text, '访客离场。')
+  const stale = await context.request.patch(chapter, { data: { raw_text: create.raw_text } })
+  assert.equal(stale.status(), 422)
+  assert.equal((await send(chapter)).basis_version, saved.basis_version)
   await raw(remote).fill('访客远行。')
   await click(remote, '保存')
   await remote.getByText('正式章节已更新', { exact: true }).waitFor()

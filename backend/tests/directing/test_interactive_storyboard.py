@@ -10,6 +10,7 @@ from sqlalchemy import update
 from app.models.llm import Model, Provider
 from app.models.task import Task
 from app.task_worker import TaskWorker
+from tests.chapter_save import save_chapter
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
@@ -345,7 +346,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                         data(await client.put(canvas_path, json={'request_id': 'changed-while-waiting',
                             'expected_revision': original['revision'], 'document': {**original['document'], 'name': '人工修改'}}))
                     elif scenario == 'changed_source':
-                        data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': '改写场次原文。'}))
+                        data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': '改写场次原文。'}))
                     else:
                         data(await client.put(scenes, json={'expected_version': scene['version'], 'title': scene['title'],
                             'position': scene['position'], 'source_version': source['source_version'], 'span': {'start': 0, 'end': 6}}))

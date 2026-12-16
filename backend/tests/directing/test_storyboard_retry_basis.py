@@ -1,5 +1,6 @@
 """通过公共接口核对失败任务重试的本次输入和已受理结果。"""
 
+from tests.chapter_save import save_chapter
 from tests.canvas_urls import canvas_url
 import asyncio
 import json
@@ -73,7 +74,7 @@ async def test_storyboard_retry_confirms_current_basis_and_recovers_same_canvas(
         document = {**canvas['document'], 'name': '保留人工修改'}
         saved = await data(await client.put(canvas_path, json={'request_id': 'edit-before-retry',
             'expected_revision': canvas['revision'], 'document': document}))
-        await data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': '新正文待核对。'}))
+        await data(await save_chapter(client, '/api/v1/studio/chapters/ch1', json={'raw_text': '新正文待核对。'}))
         command = {'request_id': 'confirmed-retry', 'basis_token': preview['basis']['token']}
         assert (await client.post(retry, json=command)).status_code == 409
         updated = await data(await client.get(retry + '/basis'))

@@ -48,7 +48,7 @@ try {
   const split = await prepare(true)
   const plain = await prepare(false)
   const edited = await prepare(true)
-  await request(chapter, { raw_text: text + '新版。' }, 'PATCH')
+  await request(chapter, { expected_basis_version: (await request(chapter)).basis_version, raw_text: text + '新版。' }, 'PATCH')
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = name => page.getByRole('dialog', { name, exact: true })
   const cancel = name => dialog(name).getByRole('button', { name: /取.*消/ }).last().click()

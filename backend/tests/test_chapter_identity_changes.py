@@ -1,4 +1,5 @@
 """通过只读预览、正式保存和章节重读验证身份调整。"""
+from tests.chapter_save import save_chapter
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 
@@ -22,9 +23,9 @@ async def test_merge_preview_only_applies_on_matching_save(tmp_path):
         assert merged['aliases'][0]['excerpt'] == '弟'
         assert merged['references'] == B['references']
         assert not (await api.get(PATH)).json()['data']['source_identities']
-        assert (await api.patch(PATH, json=draft)).status_code == 409
+        assert (await save_chapter(api, PATH, json=draft)).status_code == 409
         draft['identity_changes'] = [dict(MERGE, confirmation=data['confirmation'])]
-        saved = await api.patch(PATH, json=draft)
+        saved = await save_chapter(api, PATH, json=draft)
         assert saved.status_code == 200, saved.text
         chapter = (await api.get(PATH)).json()['data']
         assert chapter['source_identities'] == [merged]
@@ -40,7 +41,7 @@ async def test_merge_cannot_bypass_manual_exclusion_via_another_identity(tmp_pat
         draft['identity_changes'] = [dict(MERGE, confirmation=data['confirmation']), dict(MERGE, source='c')]
         impact = (await api.post(PREVIEW, json=draft)).json()['data']
         assert impact['conflicts'] and impact['confirmation'] is None
-        assert (await api.patch(PATH, json=draft)).status_code == 409
+        assert (await save_chapter(api, PATH, json=draft)).status_code == 409
 
 
 async def test_new_draft_split_preserves_exclusion_and_rejects_invalid_origins(tmp_path):
@@ -76,7 +77,7 @@ async def test_merge_respects_excluded_mention_and_outdated_preview(tmp_path):
         preview = (await api.post(PREVIEW, json=draft)).json()['data']
         draft['identity_changes'] = [dict(MERGE, confirmation=preview['confirmation'])]
         draft['source_identities'] = [dict(A, name='甲'), B]
-        assert (await api.patch(PATH, json=draft)).status_code == 409
+        assert (await save_chapter(api, PATH, json=draft)).status_code == 409
 
 
 async def test_split_moves_manual_reference_with_exact_evidence_and_keeps_name(tmp_path):

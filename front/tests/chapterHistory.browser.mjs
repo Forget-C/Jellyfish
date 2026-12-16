@@ -28,9 +28,11 @@ try {
   const title = page.getByRole('textbox', { name: '章节名称', exact: true })
   const edit = () => page.getByRole('button', { name: /未改动 · 编辑章节/ }).click()
   const url = origin + '/projects/' + project + '?tab=chapters'
-  assert.ok((await page.request.patch(chapter, { data: { raw_text: '正式内容', source_identities: [] } })).ok())
+  assert.ok((await page.request.patch(chapter, { data: { expected_basis_version: (await read(chapter)).basis_version, raw_text: '正式内容', source_identities: [] } })).ok())
   const writes = []
   page.on('request', request => {
+    // 改稿影响预演只读，正式内容仍只允许两次显式保存。
+    if (request.method() === 'POST' && new URL(request.url()).pathname === new URL(chapter).pathname + '/identity-preview') return
     if (request.url().includes('/api/') && !['GET', 'OPTIONS'].includes(request.method())) {
       writes.push(request.method() + ' ' + new URL(request.url()).pathname)
     }

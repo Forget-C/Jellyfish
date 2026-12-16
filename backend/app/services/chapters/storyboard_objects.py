@@ -79,6 +79,9 @@ def resolve_scene(draft, scene_id):
 
 def scene_key(draft, scene):
     """同章不同流程、不同范围不复用候选。"""
+    context = draft.contexts.get(scene.id)
+    if context and context.candidate_key:
+        return context.candidate_key
     return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
 
 

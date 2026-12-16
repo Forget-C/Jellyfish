@@ -341,6 +341,7 @@ export type { ChapterRead } from './models/ChapterRead';
 export type { ChapterRecord } from './models/ChapterRecord';
 export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
 export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
+export type { ChapterSave } from './models/ChapterSave';
 export type { ChapterSceneTarget } from './models/ChapterSceneTarget';
 export type { ChapterSequences } from './models/ChapterSequences';
 export type { ChapterShot } from './models/ChapterShot';

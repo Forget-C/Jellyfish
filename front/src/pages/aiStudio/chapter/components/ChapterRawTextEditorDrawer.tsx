@@ -57,6 +57,13 @@ type LocalChapter = {
   classifications?: SourceClassification[]
 }
 
+// 只接收服务端接管后的编号，保留保存期间新增、删除和修改的条目。
+function reconcileClassifications(rows: SourceClassification[], saved: ChapterRead) {
+  const ids = new Set(saved.source_classifications?.map(row => row.id))
+  return rows.map(row => row.id.startsWith('auto-') && !ids.has(row.id) && ids.has('manual-' + row.id)
+    ? { ...row, id: 'manual-' + row.id } : row)
+}
+
 // 仅允许首次分析新增分类。其他设备改动正式内容时仍由用户解决冲突。
 function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRead) {
   const source = (chapter: ChapterRead) => JSON.stringify([chapter.title, chapter.raw_text, chapter.condensed_text,
@@ -150,7 +157,7 @@ function ChapterEditor({
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const canWrite = () => mounted.current && ownership.editable && ownership.canEdit()
+  const canWrite = useCallback(() => mounted.current && ownership.editable && ownership.canEdit(), [ownership])
   const [available] = useState(() => creating ? newChapterDrafts(prefix + 'new:') : [])
   const stored = useRef(!!local)
   const [protectedLocally, setProtectedLocally] = useState(false)
@@ -769,6 +776,7 @@ function ChapterEditor({
     }
   }, [open, checkOpen, actionsLoading])
 
+  const trackAnalysis = analysis.setTrackedTask
   useEffect(() => {
     let active = true
     if (!open) return
@@ -783,7 +791,7 @@ function ChapterEditor({
     if (!chapterId) {
       if (!local?.analysisId) return
       setLoading(true)
-      resume().then(task => { if (active && task) analysis.setTrackedTask(task) })
+      resume().then(task => { if (active && task) trackAnalysis(task) })
         .catch(error => { if (active) setLoadError(apiErrorMessage(error)) })
         .finally(() => { if (active) setLoading(false) })
       return () => { active = false }
@@ -809,7 +817,7 @@ function ChapterEditor({
         if (running) {
           if (!tracked) setDraftReading(undefined)
           setAnalysisId(running.taskId)
-          analysis.setTrackedTask(running)
+          trackAnalysis(running)
         }
         let restoredIdentities = local?.identities
         let original = local?.base
@@ -831,7 +839,7 @@ function ChapterEditor({
           if (!tracked || !data.understanding_unsaved || !sameAnalysisSource(original, data)) setConflict(data)
         } else setBase(data)
         setIdentities(restoredIdentities ?? data.source_identities ?? [])
-        setClassifications(local?.classifications ?? data.source_classifications ?? [])
+        setClassifications(local?.classifications && original ? reconcileClassifications(local.classifications, original) : data.source_classifications ?? [])
         setSavedIdentities(data.source_identities ?? [])
         setSavedClassifications(data.source_classifications ?? [])
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
@@ -844,7 +852,7 @@ function ChapterEditor({
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, open, chapterId, projectId, retry, local])
+  }, [uiText, open, chapterId, projectId, retry, local, trackAnalysis, creating, draftKey, prefix])
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)
@@ -1177,7 +1185,7 @@ function ChapterEditor({
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1185,6 +1193,17 @@ function ChapterEditor({
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
   useEffect(() => { setConfirmRaw(undefined) }, [rawText])
+
+  const acceptBaseline = (data: ChapterRead) => {
+    setBase(data)
+    setSavedTitle(data.title)
+    setSavedRawText(data.raw_text ?? '')
+    setSavedCondensedText(data.condensed_text ?? '')
+    setSavedIdentities(data.source_identities ?? [])
+    setSavedClassifications(data.source_classifications ?? [])
+    setSavedExplanations(data.source_explanations ?? [])
+    setClassifications(rows => reconcileClassifications(rows, data))
+  }
 
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
@@ -1202,17 +1221,11 @@ function ChapterEditor({
           setPending(undefined)
           setRestore(undefined)
           setUndoChange(undefined)
-          setBase(data)
+          acceptBaseline(data)
           if (identityDraft) {
             setIdentityDraft(undefined)
             setIdentities(data.source_identities ?? [])
           }
-          setSavedTitle(data.title)
-          setSavedRawText(data.raw_text ?? '')
-          setSavedCondensedText(data.condensed_text ?? '')
-          setSavedIdentities(data.source_identities ?? [])
-          setSavedClassifications(data.source_classifications ?? [])
-          setSavedExplanations(data.source_explanations ?? [])
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
           return currentText.current === pending.input
         }
@@ -1228,14 +1241,13 @@ function ChapterEditor({
         ...(restore || condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
       } })
       if (!canWrite()) return false
+      const result = saved.data
+      if (!result) throw new Error(uiText("未收到保存回执"))
       const continued = currentText.current !== input
       flushSync(() => {
         setChapterTitle(value => value === chapterTitle ? value.trim() : value)
-        setSavedTitle(chapterTitle.trim())
-        setSavedRawText(rawText)
-        setSavedCondensedText(condensedText)
+        acceptBaseline(result)
         setUndoChange(undefined)
-        setBase(saved.data ?? undefined)
         setAnalysisId(undefined)
         setDraftReading(undefined)
         setOldAnalysis(undefined)
@@ -1245,9 +1257,6 @@ function ChapterEditor({
           setIdentities(saved.data?.source_identities ?? [])
           setIdentityDraft(undefined)
         }
-        setSavedIdentities(saved.data?.source_identities ?? identities)
-        setSavedClassifications(classifications)
-        setSavedExplanations(explanations)
         setConfirmRaw(undefined); setSaving(false)
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
@@ -1291,15 +1300,9 @@ function ChapterEditor({
     if (!keep || !restore && JSON.stringify(identities) === JSON.stringify(base?.source_identities ?? [])) {
       setIdentities(latest.source_identities ?? [])
     }
-    setSavedIdentities(latest.source_identities ?? [])
-    setSavedTitle(latest.title)
-    setSavedRawText(latest.raw_text ?? '')
-    setSavedCondensedText(latest.condensed_text ?? '')
-    setSavedExplanations(latest.source_explanations ?? [])
-    setSavedClassifications(latest.source_classifications ?? [])
+    acceptBaseline(latest)
     setCanvasCount(latest.canvas_count ?? 0)
     setUndoChange(undefined)
-    setBase(latest)
     setPending(undefined)
     setConflict(undefined)
     setSaveError('')

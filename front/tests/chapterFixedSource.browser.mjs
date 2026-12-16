@@ -22,7 +22,7 @@ try {
   await page.locator(`[data-card-id="${canvas.document.cards[0].id}"]`).press('Enter')
   await page.getByText('固定原文依据', { exact: true }).click()
   await page.getByText('来客 · 林渡', { exact: true }).waitFor()
-  const patch = await page.request.patch(chapters + '/visit', { data: {
+  const patch = await page.request.patch(chapters + '/visit', { data: { expected_basis_version: (await (await page.request.get(chapters + '/visit')).json()).data.basis_version,
     source_identities: [{ id: 'a', name: '林川', start: 0, end: 2, excerpt: '来客', mentioned_only: false, source: 'manual' }],
   } })
   assert.ok(patch.ok(), await patch.text())

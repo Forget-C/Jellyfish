@@ -431,7 +431,8 @@ class ControlledModel:
                     members=[item['id'] for item in rows], evidence='举椅到落椅，工程师在林渡前方',
                     links=[dict(left=a['id'], right=b['id'], basis='action',
                                 left_quote='他撑地的手一滑' if a['scene'] == 'c' else a['excerpt'],
-                                right_quote='椅子落向工程师' if b['scene'] == 'd' else b['excerpt']) for a, b in zip(rows, rows[1:])])]}))
+                                right_quote='椅子落向工程师' if b['scene'] == 'd' else (
+                                    '他撑地的手一滑' if b['excerpt'] == '他' else b['excerpt'])) for a, b in zip(rows, rows[1:])])]}))
             if control.get('report_mode') in ('engineers', 'repair'):
                 rows = args['organization_members']
                 if control['report_mode'] == 'repair':

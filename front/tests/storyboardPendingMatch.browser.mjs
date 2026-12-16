@@ -71,6 +71,13 @@ async function verify(action) {
       await send(path + '/candidate-edits' + query, { revision: review.revision, changes: { a: {
         task_id: frame.task_id, items: { [frame.candidate.id]: { description: '人工修改镜框' } },
       } } }, 'PUT')
+      await send(studio + '/chapters/matching', { raw_text: '序。' + raw }, 'PATCH')
+      const preview = await send(path + '/sync-preview' + query)
+      assert.deepEqual(preview.direct, [])
+      await send(path + '/sync' + query, { request_id: crypto.randomUUID(), version: preview.version, choices: {} })
+      const synced = await send(path + query)
+      assert.equal(synced.object_task_ids.a, frame.task_id)
+      assert.equal(synced.candidate_edits.a.items[frame.candidate.id].description, '人工修改镜框')
       await page.reload()
       await button('生成本场分镜').click()
       await button('创建画布').waitFor()

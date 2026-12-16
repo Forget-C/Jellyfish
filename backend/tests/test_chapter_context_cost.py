@@ -4,6 +4,7 @@ from time import perf_counter
 
 import pytest
 
+from tests.chapter_save import save_chapter
 from tests.test_chapter_one_shot_tasks import (
     _MockChatModel, chapter_task_client, execute_chapter_tasks,
 )
@@ -24,7 +25,7 @@ async def test_revision_context(chapter_task_client, monkeypatch, edit, revised,
     for phase, lines in [('first', original), (edit, revised)]:
         start = perf_counter()
         text = ''.join(lines)
-        saved = await client.patch(path, json=dict(raw_text=text))
+        saved = await save_chapter(client, path, json=dict(raw_text=text))
         saved.raise_for_status()
         options = {} if phase == 'first' else dict(
             scope=scope,

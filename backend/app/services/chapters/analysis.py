@@ -347,6 +347,22 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
+    if spans:
+        # 改稿会平移旧提及，但身份编号稳定。只重命名本次新建且与保留身份冲突的编号。
+        reserved = {row['identity_id'] for row in understanding.get('mentions', []) if not covered(row, spans)}
+        manual = {row['id'] for row in chapter.source_identities}
+        incoming = {row['identity_id'] for row in result.get('mentions', [])}
+        renamed = {}
+        for key in sorted((incoming & reserved) - manual):
+            fresh = key + '-'
+            while fresh in reserved or fresh in manual or fresh in incoming:
+                fresh += '-'
+            renamed[key] = fresh
+            reserved.add(fresh)
+        for row in result.get('mentions', []):
+            row['identity_id'] = renamed.get(row['identity_id'], row['identity_id'])
+        for ref in result.get('references', []):
+            ref['targets'] = [renamed.get(target, target) for target in ref['targets']]
     for key in ('mentions', 'events', 'features', 'references'):
         kept = [row for row in understanding.get(key, []) if spans and not covered(row, spans)]
         if kept or result.get(key):
@@ -360,8 +376,10 @@ async def deliver_analysis(db, task, result):
         understanding['needs_update'] = True
     else:
         understanding.pop('needs_update', None)
+    # 老章节可能没有历史。连续分析只保留第一次分析之前的原始理解。
+    pending = understanding.get('_pending', {'original': chapter.understanding})
     chapter.understanding = summarize({**understanding, 'classifications': rows,
-                                       'analyzed': True, '_pending': True}, chapter.raw_text)
+                                       'analyzed': True, '_pending': pending}, chapter.raw_text)
 
 
 def merge_classifications(raw_text, existing, result):

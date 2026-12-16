@@ -154,7 +154,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [checking, projectId, chapterId, initial.id, initial.analysis_task_id])
+  }, [checking, projectId, chapterId, initial, onUpdate, uiText])
   const analyze = async () => {
     setSaving(true)
     setError('')

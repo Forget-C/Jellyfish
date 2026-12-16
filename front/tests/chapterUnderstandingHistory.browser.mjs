@@ -32,7 +32,7 @@ try {
   await page.getByText('章节已保存').waitFor()
   const [record] = await read('/history')
   assert.equal(record.understanding.references[0].reason, '动作延续')
-  const later = await page.request.patch(endpoint, { data: {
+  const later = await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version,
     source_identities: [{ id: 'visitor', source: 'manual', name: '来客', mentioned_only: false,
       start: 0, end: 2, excerpt: '林渡', references: [{ start: 5, end: 6, excerpt: '他',
         targets: [], excluded: ['visitor'], certainty: '有意留白' }] }],
@@ -86,6 +86,6 @@ try {
   assert.deepEqual(restored.source_explanations, before[0].source_explanations)
   assert.deepEqual(writes.map(url => new URL(url).pathname), Array(2).fill(new URL(endpoint).pathname))
   const saved = await read('/history')
-  assert.ok((await page.request.patch(endpoint, { data: { restore_record_id: before[0].id } })).ok())
+  assert.ok((await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version, restore_record_id: before[0].id } })).ok())
   assert.deepEqual(await read('/history'), saved)
 } finally { await cleanup() }

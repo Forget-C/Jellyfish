@@ -4,6 +4,11 @@ from fastapi import HTTPException
 from app.schemas.studio.projects import ChapterRead
 
 
+def automatic_classification(row):
+    """仅未被人工接管的自动分类可在再分析时替换。"""
+    return row['id'].startswith('auto-')
+
+
 def covered(row, spans):
     """仅完整包含的引文可以参与本轮判断。"""
     return any(a <= row['start'] and row['end'] <= b for a, b in spans)
@@ -64,7 +69,7 @@ def restrict(inputs):
 def retain(rows, spans, text):
     """保留人工分类和区间外自动分类，选区截断处按原文分开。"""
     for row in rows:
-        if not row['id'].startswith('auto-'):
+        if not automatic_classification(row):
             yield row
             continue
         start, end = row['start'], row['end']
