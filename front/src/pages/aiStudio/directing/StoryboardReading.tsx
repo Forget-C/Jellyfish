@@ -41,6 +41,9 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
   const chars = Array.from(draft.raw_text)
   const notes = draft.shooting_notes ?? []
   const sources = draft.source_notes ?? []
+  const numbered = sources.filter(item => item.category !== 'excluded')
+  const sourceLabel = (item: typeof sources[number]) => item.category === 'excluded'
+    ? uiText("主动排除") : uiText("说明 {{n}}", { n: numbered.indexOf(item) + 1 })
   const sourceById = new Map(sources.map(item => [item.id, item]))
   const { start, end } = full ? { start: 0, end: chars.length } : scene.span
   const [selection, setSelection] = useState<SourceSpan>()
@@ -298,10 +301,10 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
               onClick={event => visit(current.conflict_span!, event.currentTarget)}>
               {uiText("正文冲突")} · {sourceSlice(draft.raw_text, current.conflict_span)}
             </button>}
-            {sources.map((item, index) => current.source_note_ids?.includes(item.id) && <button type="button" key={item.id}
-              aria-label={uiText("定位说明 {{n}} 原文", { n: index + 1 })} disabled={selecting}
+            {sources.map(item => current.source_note_ids?.includes(item.id) && <button type="button" key={item.id}
+              aria-label={item.category === 'excluded' ? sourceLabel(item) : uiText("定位说明 {{n}} 原文", { n: numbered.indexOf(item) + 1 })} disabled={selecting}
               onClick={event => visit(item.span, event.currentTarget)}>
-              {uiText("说明 {{n}}", { n: index + 1 })} · {sourceSlice(draft.raw_text, item.span)}
+              {sourceLabel(item)} · {sourceSlice(draft.raw_text, item.span)}
             </button>)}
             <small>{uiText("适用 {{count}} 场", { count: applies.length })} · {applies.map(item => item.title).join('、') || uiText("无")}</small>
             {!!current.source_note_ids?.length && !!applies.length && <Space wrap>
@@ -315,8 +318,8 @@ export function StoryboardReading({ chapterScene, initialNotes, draft, scene, fu
                   value={value.text} onFocus={event => { field.current = event.target }} onChange={event => update({ text: event.target.value, explicit: false, source: 'user' })} />
                 {!!sources.length && <Select mode="multiple" style={{ width: '100%' }} disabled={disabled || selecting}
                   aria-label={uiText("关联说明")} placeholder={uiText("关联说明")} optionFilterProp="label"
-                  options={sources.map((item, index) => ({ value: item.id,
-                    label: uiText("说明 {{n}}", { n: index + 1 }) + ' · ' + sourceSlice(draft.raw_text, item.span) }))}
+                  options={sources.map(item => ({ value: item.id,
+                    label: sourceLabel(item) + ' · ' + sourceSlice(draft.raw_text, item.span) }))}
                   value={value.source_note_ids ?? []} onChange={ids => update({ source_note_ids: ids, explicit: false, source: 'user' })} />}
                 <Space wrap>
                   <Button disabled={disabled} onClick={event => choose(event.currentTarget)}>{uiText("调整范围")}</Button>

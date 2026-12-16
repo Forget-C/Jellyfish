@@ -284,3 +284,7 @@
 
 .storyboard-explanation-preview { padding: 4px 8px; overflow-wrap: anywhere; font-size: 13px; }
 .storyboard-explanation-preview small { color: var(--app-muted, #536174); }
+
+.storyboard-coverage-range { display: flex; align-items: center; }
+.storyboard-coverage-range > .ant-btn-link { min-width: 0; }
+.storyboard-coverage-range > .ant-btn-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
