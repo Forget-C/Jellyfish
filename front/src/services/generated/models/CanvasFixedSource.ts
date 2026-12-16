@@ -17,5 +17,6 @@ export type CanvasFixedSource = {
     source_identities?: Array<SourceIdentity>;
     source_classifications?: Array<SourceClassification>;
     shooting_notes?: Array<Record<string, any>>;
+    direct_understanding?: (Record<string, Array<Record<string, any>>> | null);
     delivery?: (CanvasDelivery | null);
 };

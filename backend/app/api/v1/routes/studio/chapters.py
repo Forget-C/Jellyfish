@@ -27,8 +27,8 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate, IdentityImpact
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
-from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasSummary
-from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
+from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasBasis, ChapterCanvasSummary
+from app.services.chapters.canvases import PAGE_SIZE, canvas_basis, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
 from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboard_sync, storyboards
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity, storyboard_note_extraction
@@ -242,6 +242,14 @@ async def delete_chapter(
 ) -> ApiResponse[None]:
     await delete_if_exists(db, Chapter, chapter_id)
     return empty_response()
+
+
+@router.get("/{chapter_id}/canvas-basis", operation_id="chapter_canvas_basis")
+async def latest_canvas_basis(chapter_id: str, storyboard: bool,
+                              db: AsyncSession = Depends(get_db)) -> ApiResponse[ChapterCanvasBasis]:
+    """只读核对当前章节可用于新画布的依据。"""
+    chapter = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    return success_response(canvas_basis(chapter, storyboard))
 
 
 @router.post("/{chapter_id}/canvases", response_model=ApiResponse[CanvasRead], operation_id="chapter_canvas_create")

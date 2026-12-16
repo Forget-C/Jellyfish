@@ -5,6 +5,7 @@
 import type { Abandonment } from '../models/Abandonment';
 import type { ApiResponse_Abandonment_ } from '../models/ApiResponse_Abandonment_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
+import type { ApiResponse_ChapterCanvasBasis_ } from '../models/ApiResponse_ChapterCanvasBasis_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
@@ -308,6 +309,33 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Latest Canvas Basis
+     * 只读核对当前章节可用于新画布的依据。
+     * @returns ApiResponse_ChapterCanvasBasis_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterCanvasBasis({
+        chapterId,
+        storyboard,
+    }: {
+        chapterId: string,
+        storyboard: boolean,
+    }): CancelablePromise<ApiResponse_ChapterCanvasBasis_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/canvas-basis',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'storyboard': storyboard,
+            },
             errors: {
                 422: `Validation Error`,
             },

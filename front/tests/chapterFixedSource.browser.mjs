@@ -7,7 +7,7 @@ const { origin, browser, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await browser.newPage()
-  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  await page.context().addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   page.setDefaultTimeout(10000)
   const chapters = origin + '/api/v1/studio/chapters'
   const post = async (url, data) => {
@@ -22,6 +22,32 @@ try {
   await page.locator(`[data-card-id="${canvas.document.cards[0].id}"]`).press('Enter')
   await page.getByText('固定原文依据', { exact: true }).click()
   await page.getByText('来客 · 林渡', { exact: true }).waitFor()
+  const patch = await page.request.patch(chapters + '/visit', { data: {
+    source_identities: [{ id: 'a', name: '林川', start: 0, end: 2, excerpt: '来客', mentioned_only: false, source: 'manual' }],
+  } })
+  assert.ok(patch.ok(), await patch.text())
+  await page.getByRole('button', { name: '比较最新依据' }).click()
+  await page.getByText('故事身份已变化', { exact: true }).waitFor()
+  await page.getByText('来客 · 林川', { exact: true }).waitFor()
+  await page.getByText('原文理解一致', { exact: true }).waitFor()
+  const opened = page.waitForEvent('popup')
+  await page.getByRole('link', { name: '前往章节另建画布' }).click()
+  const other = await opened
+  other.setDefaultTimeout(10000)
+  await other.getByRole('button', { name: '新建画布', exact: true }).click()
+  await other.getByText('直接创建', { exact: true }).click()
+  await other.waitForURL('**/chapters/visit/canvases/*')
+  assert.notEqual(other.url(), page.url())
+  await other.locator('[data-card-id]').first().press('Enter')
+  await other.getByText('固定原文依据', { exact: true }).click()
+  await other.getByText('来客 · 林川', { exact: true }).waitFor()
+  await other.close()
+  await page.reload()
+  await page.locator(`[data-card-id="${canvas.document.cards[0].id}"]`).press('Enter')
+  await page.getByText('固定原文依据', { exact: true }).click()
+  await page.getByText('来客 · 林渡', { exact: true }).waitFor()
+  const current = await page.request.get(origin + '/api/v1/studio/generation-canvases/' + canvas.id + '?project_id=canvas-project')
+  assert.deepEqual((await current.json()).data.document, canvas.document)
 } finally {
   await cleanup()
 }

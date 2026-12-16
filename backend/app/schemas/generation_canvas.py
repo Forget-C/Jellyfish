@@ -733,6 +733,15 @@ class CanvasDelivery(BaseModel):
     scenes: list[DeliveredScene]
 
 
+class ChapterCanvasBasis(BaseModel):
+    """当前正式章节可供画布采用的有效内容。"""
+    text: str
+    source_explanations: list[dict]
+    source_identities: list[SourceIdentity]
+    source_classifications: list[SourceClassification]
+    understanding: dict[str, list[dict]]
+
+
 class CanvasFixedSource(BaseModel):
     """服务端建立的固定原文身份，适用于从任一入口打开的同一画布。"""
     model_config = ConfigDict(extra='forbid')
@@ -744,6 +753,7 @@ class CanvasFixedSource(BaseModel):
     source_identities: list[SourceIdentity] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    direct_understanding: dict[str, list[dict]] | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

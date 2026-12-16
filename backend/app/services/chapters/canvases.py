@@ -7,9 +7,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio import Chapter
-from app.services.chapters.explanations import explanation_basis
+from app.services.chapters.explanations import explanation_basis, storyboard_explanations
+from app.services.chapters.storyboards import adopted_understanding
 from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
-from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, ChapterCanvasSummary, CreativeBasisCard
+from app.schemas.generation_canvas import ChapterCanvasBasis, CanvasFixedSource, CanvasRead, ChapterCanvasSummary, CreativeBasisCard
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 
 
@@ -100,19 +101,27 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     version = sha256(chapter.raw_text.encode()).hexdigest()
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
-    # 改稿后章节仍保留失去定位的提及供复核，画布仅采用能核对原文的依据。
-    def current(row):
-        return not row.get('needs_review') and chapter.raw_text[row['start']:row['end']] == row['excerpt']
-
-    identities = [dict(item, aliases=[alias for alias in item.get('aliases', []) if current(alias)],
-                       references=[ref for ref in item.get('references', []) if current(ref)
-                                   and all(map(current, ref.get('evidence', [])))])
-                  for item in chapter.source_identities if current(item)]
+    current = canvas_basis(chapter, storyboard=False)
     source = CanvasFixedSource(
         card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True,
-        source_explanations=explanation_basis(chapter)['items'], source_identities=identities,
-        source_classifications=list(filter(current, chapter.source_classifications)))
+        source_explanations=current.source_explanations, source_identities=current.source_identities,
+        source_classifications=current.source_classifications, direct_understanding=current.understanding)
     await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, canvas_id=canvas_id, fixed_source=source))
     await store.record_save_receipt(canvas_id, DELIVERY_RECEIPT, digest, {'canvas_id': canvas_id})
     return await store.read(canvas_id)
+
+
+def canvas_reading(reading):
+    """仅保留可采用的理解，排除未决问题。空快照与历史缺失需区分。"""
+    return None if reading is None else {key: reading[key] for key in (
+        'mentions', 'references', 'blanks', 'events', 'decisions') if reading.get(key)}
+
+
+def canvas_basis(chapter: Chapter, storyboard: bool) -> ChapterCanvasBasis:
+    """按创建路径筛选最新正式内容，不领取编辑权或触发分析。"""
+    reading = adopted_understanding(chapter)
+    notes = storyboard_explanations(chapter) if storyboard else explanation_basis(chapter)['items']
+    return ChapterCanvasBasis(text=chapter.raw_text, source_explanations=notes,
+                              source_identities=reading['identities'], source_classifications=reading['classifications'],
+                              understanding=canvas_reading(reading))

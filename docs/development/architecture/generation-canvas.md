@@ -65,6 +65,8 @@
 
 画布沿用项目画布的卡片权限，初始 `sequence_id` 为空。`fixed_source.whole_chapter` 标明整章依据，`chapter_id` 和 `chapter_version` 记录来源。正文只写入一张固定的「章节原文」卡。编辑器路由为 `/projects/{project_id}/chapters/{chapter_id}/canvases/{canvas_id}`，打开时核对章节归属并提示原文版本变化。
 
+直接创建时，画布将有效理解保存到 `fixed_source.direct_understanding`。分镜交付沿用 `fixed_source.delivery.understanding`。在整章原文卡展开「固定原文依据」并选择「比较最新依据」，编辑器才通过 `GET /api/v1/studio/chapters/{chapter_id}/canvas-basis` 读取最新正式正文、身份、用途分类、注解与理解。比较不发起模型任务，也不修改画布。空理解表示当时没有可采用的判断，历史未留存理解时明确提示无法比较。要采用最新依据，可从比较结果打开章节另建画布，再复制卡片或复用素材。
+
 ### 场次准备与固定原文
 
 独立场次媒体编辑器根据项目、章节、场次和画布身份打开已有画布，见[场次入口](directing-foundation.md#场次入口与分镜画布)。本节的场次摘录与场次服务仅适用于具有 `sequence_id` 的画布。

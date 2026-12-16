@@ -21,7 +21,7 @@ from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
     CanvasStoryboardScene, TextContentCard, CanvasFixedSource, DeliveredScene, DeliveredShot, CanvasDelivery,
 )
-from app.services.chapters.canvases import DELIVERY_RECEIPT
+from app.services.chapters.canvases import DELIVERY_RECEIPT, canvas_reading
 from app.services.chapters.storyboard_generation import lock_draft, progress
 from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, check_window, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.graph_edit import remove_card
@@ -238,12 +238,11 @@ def delivery_source(document, draft, tasks):
         scenes.append(DeliveredScene(**scene.model_dump(), shots=delivered, model_name=snapshot.get('model_name'),
                                      chapter_clues=args.get('chapter_clues', []), related_scenes=args.get('related_scenes', [])))
     reading = draft.adopted_understanding
-    adopted = None if reading is None else {key: reading[key] for key in (
-        'mentions', 'references', 'blanks', 'events', 'decisions') if reading.get(key)}
     return CanvasFixedSource(**{**document.fixed_source.model_dump(),
+        'source_explanations': [note.model_dump(mode='json') for note in draft.current_explanations],
         'source_classifications': (reading or {}).get('classifications', []),
         'source_identities': (reading or {}).get('identities', []),
-        'delivery': CanvasDelivery(understanding=adopted, scenes=scenes)})
+        'delivery': CanvasDelivery(understanding=canvas_reading(reading), scenes=scenes)})
 
 
 def record_failure(row: StoryboardDraft, revision: int, task_ids: list[str]) -> None:

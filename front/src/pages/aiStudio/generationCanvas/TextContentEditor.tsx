@@ -1,3 +1,4 @@
+import { BasisEvidence, CanvasBasisComparison } from './CanvasBasisComparison'
 import { fixedCanvasSource } from './fixedCanvasSource'
 import { useUiText } from '../../../uiText'
 import { useId, useRef, useState } from 'react'
@@ -61,22 +62,15 @@ export function TextContentEditor({ card, disabled, onChange, document, onLocate
     {error && <Alert type="error" message={error} />}
     {fixed?.whole_chapter && <details>
       <summary>{uiText("固定原文依据")}</summary>
+      <CanvasBasisComparison key={card.id} fixed={fixed} text={card.text ?? ''} storyboard={!!fixed.delivery || (!!document?.storyboard && !fixed.direct_understanding)} />
       {!identities.length && !fixed.source_classifications?.length && !fixed.source_explanations?.length &&
         <p>{uiText("此画布未记录原文注解或故事身份。")}</p>}
       {fixed.source_explanations?.map(note => <p key={note.id}>{note.excerpt} {note.text}</p>)}
       {fixed.source_classifications?.map(row => <p key={row.id}>
         {row.excerpt} · {row.category} {row.question}
       </p>)}
-      {identities.map(item => <div key={item.id}>
-        <strong>{item.excerpt} · {item.name}</strong>
-        {item.mentioned_only && <span> · {uiText("仅被谈及")}</span>}
-        {item.aliases?.map(alias => <p key={alias.start}>{alias.excerpt} · {alias.conditions}</p>)}
-        {item.references?.map(ref => <p key={ref.start}>
-          {ref.excerpt} · {(ref.targets ?? [item.id]).map(id => identities.find(row => row.id === id)?.name).join('、')}
-          {' '}{ref.certainty} {ref.reason}
-        </p>)}
-      </div>)}
-      {document?.storyboard && !fixed.delivery?.understanding && <p>{uiText("此画布未保存交付时的理解和原稿对应。")}</p>}
+      <BasisEvidence identities={identities} reading={fixed.delivery?.understanding ?? fixed.direct_understanding} />
+      {document?.storyboard && !fixed.direct_understanding && !fixed.delivery?.understanding && <p>{uiText("此画布未保存交付时的理解和原稿对应。")}</p>}
       {document && fixed.delivery && <DeliveryEvidence document={document} delivery={fixed.delivery} onLocate={onLocate} />}
     </details>}
     {basis && <Space direction="vertical">
@@ -104,16 +98,7 @@ function DeliveryEvidence({ document, delivery, onLocate }: {
   const link = (id: string, title: string) => present.has(id) && onLocate
     ? <WorkbenchButton size="small" variant="quiet" onClick={() => onLocate(id)}>{title}</WorkbenchButton>
     : <span>{title} · {uiText("此卡已移除")}</span>
-  const reading = delivery.understanding
-  const names = new Map(reading?.mentions?.map(item => [item.identity_id, item.name]))
-  for (const item of document.fixed_source?.source_identities ?? []) names.set(item.id, item.name)
   return <div style={{ overflowWrap: 'anywhere' }}>
-    {reading?.mentions?.map(item => <p key={item.start}>{item.excerpt} · {item.name} {item.conditions}</p>)}
-    {[...reading?.references ?? [], ...reading?.blanks ?? []].map(ref => <p key={ref.start}>
-      {ref.excerpt} · {ref.certainty} {ref.targets?.map((id: string) => names.get(id)).join('、')} {ref.reason}
-    </p>)}
-    {reading?.events?.map((event, i) => <p key={i}>{event.excerpt} · {event.action} · {event.audience} {event.restriction}</p>)}
-    {reading?.decisions?.map((decision, i) => <p key={i}>{decision.reason}</p>)}
     {delivery.scenes.map(scene => <details key={scene.scene_id}>
       <summary>{scene.title} · {!scene.task_id ? uiText("未生成") : scene.shots[0]?.original ? uiText("沿用原稿") : uiText("重新设计")}</summary>
       {link(scene.card_id, scene.title + ' · ' + (scene.start + 1) + '–' + scene.end)}

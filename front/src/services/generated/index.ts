@@ -52,6 +52,7 @@ export type { ApiResponse_CanvasRunRead_ } from './models/ApiResponse_CanvasRunR
 export type { ApiResponse_CanvasSaved_ } from './models/ApiResponse_CanvasSaved_';
 export type { ApiResponse_CanvasSnapshot_ } from './models/ApiResponse_CanvasSnapshot_';
 export type { ApiResponse_CanvasStreamConnection_ } from './models/ApiResponse_CanvasStreamConnection_';
+export type { ApiResponse_ChapterCanvasBasis_ } from './models/ApiResponse_ChapterCanvasBasis_';
 export type { ApiResponse_ChapterOverview_ } from './models/ApiResponse_ChapterOverview_';
 export type { ApiResponse_ChapterRead_ } from './models/ApiResponse_ChapterRead_';
 export type { ApiResponse_ChapterSequences_ } from './models/ApiResponse_ChapterSequences_';
@@ -331,6 +332,7 @@ export type { CanvasVideoFrameResult } from './models/CanvasVideoFrameResult';
 export type { CanvasVisualContinuity } from './models/CanvasVisualContinuity';
 export type { CardDisplayTitleEdit } from './models/CardDisplayTitleEdit';
 export type { CardTextEdit } from './models/CardTextEdit';
+export type { ChapterCanvasBasis } from './models/ChapterCanvasBasis';
 export type { ChapterCanvasSummary } from './models/ChapterCanvasSummary';
 export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';
 export type { ChapterCreate } from './models/ChapterCreate';
