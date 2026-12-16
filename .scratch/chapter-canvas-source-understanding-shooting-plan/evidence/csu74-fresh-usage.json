@@ -1,0 +1,303 @@
+{
+  "stages": [
+    {
+      "stage": "章节分析",
+      "elapsedMs": 6165,
+      "requests": 1
+    },
+    {
+      "stage": "结构确认",
+      "elapsedMs": 7465,
+      "requests": 1
+    },
+    {
+      "stage": "准备对象",
+      "elapsedMs": 8660,
+      "requests": 8
+    },
+    {
+      "stage": "首场设计",
+      "elapsedMs": 10642,
+      "requests": 16
+    },
+    {
+      "stage": "批量设计",
+      "elapsedMs": 13356,
+      "requests": 35
+    },
+    {
+      "stage": "交付重开",
+      "elapsedMs": 15013,
+      "requests": 35
+    }
+  ],
+  "identityCount": 9,
+  "citedMentions": 16,
+  "appearances": [
+    "default"
+  ],
+  "manualCorrections": 0,
+  "choices": {
+    "adoptStructure": 1,
+    "continuityLinks": 4,
+    "adaptation": 1,
+    "keepOriginal": 5,
+    "imageSelections": 5,
+    "confirmObjects": 1,
+    "deliver": 1
+  },
+  "requests": 35,
+  "designs": 5,
+  "prompts": 16,
+  "sizes": [
+    {
+      "input_bytes": 22830,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 14774
+    },
+    {
+      "input_bytes": 9906,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 11392,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 341,
+      "output_bytes": 490
+    },
+    {
+      "input_bytes": 11577,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 345,
+      "output_bytes": 542
+    },
+    {
+      "input_bytes": 11821,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 349,
+      "output_bytes": 696
+    },
+    {
+      "input_bytes": 14065,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 960,
+      "output_bytes": 1167
+    },
+    {
+      "input_bytes": 12361,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 444,
+      "output_bytes": 979
+    },
+    {
+      "input_bytes": 30294,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 6572
+    },
+    {
+      "input_bytes": 27387,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 960,
+      "output_bytes": 4139
+    },
+    {
+      "input_bytes": 14541,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1345
+    },
+    {
+      "input_bytes": 12694,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 146,
+      "output_bytes": 469
+    },
+    {
+      "input_bytes": 13185,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 132,
+      "output_bytes": 453
+    },
+    {
+      "input_bytes": 9113,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 62,
+      "output_bytes": 221
+    },
+    {
+      "input_bytes": 14243,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 382,
+      "output_bytes": 1175
+    },
+    {
+      "input_bytes": 11105,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 200,
+      "output_bytes": 632
+    },
+    {
+      "input_bytes": 53951,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 960,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 25903,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 341,
+      "output_bytes": 1701
+    },
+    {
+      "input_bytes": 10780,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 141,
+      "output_bytes": 457
+    },
+    {
+      "input_bytes": 10208,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 167,
+      "output_bytes": 533
+    },
+    {
+      "input_bytes": 21671,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 341,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 27865,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 349,
+      "output_bytes": 2009
+    },
+    {
+      "input_bytes": 9369,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 81,
+      "output_bytes": 278
+    },
+    {
+      "input_bytes": 10655,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 130,
+      "output_bytes": 424
+    },
+    {
+      "input_bytes": 9309,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 103,
+      "output_bytes": 344
+    },
+    {
+      "input_bytes": 25680,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 349,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 24528,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 345,
+      "output_bytes": 1895
+    },
+    {
+      "input_bytes": 10811,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 143,
+      "output_bytes": 463
+    },
+    {
+      "input_bytes": 9999,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 75,
+      "output_bytes": 260
+    },
+    {
+      "input_bytes": 9843,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 92,
+      "output_bytes": 311
+    },
+    {
+      "input_bytes": 26791,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 345,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 26812,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 444,
+      "output_bytes": 2283
+    },
+    {
+      "input_bytes": 10149,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 164,
+      "output_bytes": 524
+    },
+    {
+      "input_bytes": 11135,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 153,
+      "output_bytes": 493
+    },
+    {
+      "input_bytes": 9099,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 92,
+      "output_bytes": 311
+    },
+    {
+      "input_bytes": 27842,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 444,
+      "output_bytes": 14
+    }
+  ],
+  "members": 25,
+  "automaticGroups": 9,
+  "organizationRequests": 1,
+  "repairs": 0
+}
