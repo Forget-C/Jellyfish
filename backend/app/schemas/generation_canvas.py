@@ -1,4 +1,5 @@
 """首个画布消费者使用的轻量类型契约，不包含布局或运行状态。"""
+from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
@@ -635,7 +636,7 @@ class CanvasStoryboardOrigin(BaseModel):
 
 
 class CanvasStoryboardObject(BaseModel):
-    """同一个故事对象在当前画布的共享描述与参考卡。"""
+    """制作对象同一形象的共享卡。story_id 表示方案分组，各场原文身份与制作决定单独保留。"""
     model_config = ConfigDict(extra='forbid')
     object_id: str
     description_card_id: str
@@ -645,6 +646,8 @@ class CanvasStoryboardObject(BaseModel):
     story_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
     appearance_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     appearance_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    scene_source_identities: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    scene_production_mappings: dict[str, ProductionMapping] = Field(default_factory=dict, exclude_if=lambda value: not value)
     scene_names: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 

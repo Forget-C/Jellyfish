@@ -22,7 +22,9 @@ try {
   const query = '?project_id=canvas-project'
   const parts = ['甲组。林渡提灯望向破庙。', '乙组。小渡进庙。']
   const raw = parts.join('')
-  await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '多形象交付', index: 0, raw_text: raw })
+  await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '多形象交付', index: 0, raw_text: raw,
+    source_identities: ['甲组', '乙组'].map((name, i) => ({ id: 'team' + i, name, source: 'manual',
+      start: raw.indexOf(name), end: raw.indexOf(name) + 2, excerpt: name, mentioned_only: false })) })
   const path = base + crypto.randomUUID()
   let end = 0
   let draft = await send(path + query, { revision: 0, stage: 'configure', name: '庙前相见',
@@ -50,6 +52,11 @@ try {
     members.push({ main, other, later, name, alias, young, old, shared, first, second })
   }
   const extra = await add('s0', 'character', '林渡', '同名旁观者')
+  const projection = { relation: 'projection', identity_ids: ['team0'] }
+  const group = { relation: 'group', identity_ids: ['team0', 'team1'], important_ids: ['team0'], adaptation: true }
+  const shadow = await add('s0', 'character', '投影', '虚影', null,
+    { production_mapping: projection, appearance_name: '透明' }, { start: 0, end: 2 })
+  const crowd = await add('s1', 'character', '人群', '合并表现', null, { production_mapping: group })
   await send(controls, { storyboard_release: 100, group_shots: {
     [parts[0]]: [{ id: 'meet', excerpt: parts[0], object_ids: members.flatMap(row => [row.main.id, row.other.id]) }],
     [parts[1]]: [{ id: 'enter', excerpt: parts[1], object_ids: members.map(row => row.later.id) }],
@@ -94,7 +101,12 @@ try {
   const { document } = await send(studio + '/generation-canvases/' + ready.canvas_id + query)
   const { objects, shots, origins } = document.storyboard
   const card = id => document.cards.find(item => item.id === id)
-  assert.equal(objects.length, 7)
+  assert.equal(objects.length, 9)
+  const ghost = objects.find(row => row.object_id === shadow.id)
+  assert.equal(card(ghost.description_card_id).name, '投影')
+  assert.deepEqual(ghost.scene_source_identities, { s0: 'team0' })
+  assert.deepEqual(ghost.scene_production_mappings, { s0: projection })
+  assert.deepEqual(objects.find(row => row.object_id === crowd.id).scene_production_mappings, { s1: group })
   assert.equal(objects.find(row => row.object_id === extra.id).story_id, extra.id)
   for (const { main, other, name, alias, young, old, shared, first, second } of members) {
     const pair = objects.filter(row => row.story_id === main.id)
@@ -143,6 +155,7 @@ try {
   assert.equal(await text.inputValue(), '青衫黑发')
   const after = await send(controls)
   assert.deepEqual(after.group_designs, before.group_designs)
+  assert.deepEqual(after.clue_calls, before.clue_calls)
   assert.deepEqual(after.organization_calls, before.organization_calls)
   assert.deepEqual(after.media_calls, [])
 } finally { await cleanup() }

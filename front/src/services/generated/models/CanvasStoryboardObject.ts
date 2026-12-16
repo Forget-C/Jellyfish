@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProductionMapping } from './ProductionMapping';
 /**
- * 同一个故事对象在当前画布的共享描述与参考卡。
+ * 制作对象同一形象的共享卡。story_id 表示方案分组，各场原文身份与制作决定单独保留。
  */
 export type CanvasStoryboardObject = {
     object_id: string;
@@ -14,5 +15,7 @@ export type CanvasStoryboardObject = {
     story_name?: (string | null);
     appearance_id?: (string | null);
     appearance_name?: (string | null);
+    scene_source_identities?: Record<string, string>;
+    scene_production_mappings?: Record<string, ProductionMapping>;
     scene_names?: Record<string, string>;
 };

@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
+from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
@@ -15,7 +16,7 @@ from app.services.chapters.explanations import (
 )
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
-    AdoptedObject, ProductionMapping, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
+    AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
 )
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
