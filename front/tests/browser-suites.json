@@ -1,6 +1,19 @@
 {
   "preflight": "preflight.mjs",
   "cases": {
+    "chapter-analysis": { "file": "chapterAnalysis.browser.mjs", "ports": [4917, 8917], "timeoutMs": 180000 },
+    "chapter-classifications": { "file": "chapterClassifications.browser.mjs", "ports": [4988, 8988], "timeoutMs": 180000 },
+    "chapter-editor-layouts": { "file": "chapterEditorLayouts.browser.mjs", "ports": [5570, 9570], "timeoutMs": 1200000 },
+    "chapter-explanations": { "file": "chapterExplanations.browser.mjs", "ports": [4993, 8993], "timeoutMs": 180000 },
+    "chapter-fixed-source": { "file": "chapterFixedSource.browser.mjs", "ports": [49270, 49271], "timeoutMs": 180000 },
+    "chapter-history": { "file": "chapterHistory.browser.mjs", "ports": [4907, 8907], "timeoutMs": 180000 },
+    "chapter-identities": { "file": "chapterIdentities.browser.mjs", "ports": [49110, 49111], "timeoutMs": 180000 },
+    "chapter-local-drafts": { "file": "chapterLocalDrafts.browser.mjs", "ports": [4987, 8987], "timeoutMs": 180000 },
+    "chapter-references": { "file": "chapterReferences.browser.mjs", "ports": [49210, 49211], "timeoutMs": 180000 },
+    "chapter-relocation": { "file": "chapterRelocation.browser.mjs", "ports": [49360, 49361], "timeoutMs": 180000 },
+    "chapter-review": { "file": "chapterReview.browser.mjs", "ports": [49430, 49431], "timeoutMs": 180000 },
+    "chapter-save": { "file": "chapterSave.browser.mjs", "ports": [4989, 8989], "timeoutMs": 180000 },
+    "chapter-understanding-history": { "file": "chapterUnderstandingHistory.browser.mjs", "ports": [4939, 8939], "timeoutMs": 180000 },
     "storyboard-legacy-journey": { "file": "storyboardLegacyJourney.browser.mjs", "ports": [5547, 9547], "timeoutMs": 360000 },
     "lab-multimodal-chat": { "file": "labChat.browser.mjs", "ports": [4917], "timeoutMs": 90000 },
     "lab-chat-reset": { "file": "labChatReset.browser.mjs", "ports": [4928], "timeoutMs": 90000 },
@@ -287,6 +300,7 @@
     "workbench-ui": { "file": "workbenchUi.browser.mjs", "ports": [4195], "timeoutMs": 180000 }
   },
   "suites": {
+    "chapter-editor": ["chapter-analysis", "chapter-classifications", "chapter-editor-layouts", "chapter-explanations", "chapter-fixed-source", "chapter-history", "chapter-identities", "chapter-local-drafts", "chapter-references", "chapter-relocation", "chapter-review", "chapter-save", "chapter-understanding-history"],
     "storyboard-semantic-regression": ["storyboard-semantic-regression"],
     "storyboard-scale": ["storyboard-scale"],
     "storyboard-semantic": ["storyboard-novel", "storyboard-group-confirmation", "storyboard-basis-change", "storyboard-batch-retry", "storyboard-complex-journey", "storyboard-retry-undo", "storyboard-budget", "storyboard-recovery", "storyboard-model-lock", "storyboard-capacity", "storyboard-chapter-clues", "storyboard-single-budget", "storyboard-clue-failure", "storyboard-convert-notes", "storyboard-crowd", "storyboard-division-clues", "storyboard-division-notes", "storyboard-division-preview", "storyboard-duplicate-members", "storyboard-duplicate-review", "storyboard-extract-notes", "storyboard-identity-options", "storyboard-inline-notes", "storyboard-manual-notes", "storyboard-note-conflict", "storyboard-note-links", "storyboard-note-scenes", "storyboard-only-notes", "storyboard-organization-progress", "storyboard-organization-suggestions", "storyboard-overlap", "storyboard-partial-grouping", "storyboard-partial-undo", "storyboard-pending-match", "storyboard-reassign-notes", "storyboard-reorganize", "storyboard-unknown-origin", "storyboard-semantic-grouping", "storyboard-semantic-layout", "storyboard-semantic-reextract", "storyboard-setting", "storyboard-source-basis", "storyboard-source-coverage", "storyboard-temporary-appearance"],
