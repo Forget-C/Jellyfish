@@ -493,6 +493,7 @@
   "待确认划分": "Review scene division",
   "智能划分失败，请重新划分": "Scene analysis failed. Try again or divide manually.",
   "草稿保存失败": "Could not save the draft.",
+  "沿用原稿": "Use original script",
   "手动划分": "Divide manually",
   "选择连续原文后，点击「添加场次」。": "Select a continuous passage, then click Add scene.",
   "确认划分": "Confirm scene division",
