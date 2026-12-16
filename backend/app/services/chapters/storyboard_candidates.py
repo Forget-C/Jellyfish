@@ -77,6 +77,12 @@ def story_ids(items):
     return {(item.candidate.kind, item.story_id or item.candidate.id) for item in items}
 
 
+def ambiguous_appearance(draft, story):
+    """原文身份不能区分同一制作对象已确认的多种形象。"""
+    return bool(story) and len({obj.appearance_id for context in draft.contexts.values()
+                                for obj in context.objects if (obj.story_id or obj.id) == story}) > 1
+
+
 def match_options(context, candidate):
     """多个同名称谓可能对应不同身份，也可能是同一身份的不同形象。"""
     matches = [obj for obj in context.objects if obj.kind == candidate.kind and obj.name == candidate.name]

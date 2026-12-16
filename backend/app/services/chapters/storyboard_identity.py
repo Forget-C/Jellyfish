@@ -231,6 +231,8 @@ async def overview(db, project_id, draft):
                 item.candidate.description = assigned['description']
             if not old and not assigned:
                 _, item.story_id = production_group(draft, scene, candidate)
+                if storyboard_candidates.ambiguous_appearance(draft, item.story_id):
+                    pending.add(candidate.id)
             if not old and not assigned and not item.story_id:
                 item.match_ids = storyboard_candidates.match_options(context, candidate)
                 if item.match_ids:
