@@ -457,8 +457,13 @@ def execution_notes(draft, scene, context):
     """固定授权时命中的解释与本场补充。"""
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
-    for key, ref in scene_questions(draft, scene).items():
-        if choice := context.decisions.get(key):
+    questions = scene_questions(draft, scene)
+    for key, choice in context.decisions.items():
+        ref = questions.get(key)
+        if not ref and choice.adapted:
+            start, end = map(int, key.split('-'))
+            ref = dict(start=start, excerpt=draft.raw_text[start:end])
+        if ref:
             label = '保留留白' if choice.blank else (f'明确改编为{choice.adaptation}' if choice.adapted
                                                 else f"指向{ref['options'][choice.target]}（{choice.target}）")
             notes.append(ShootingNote(id=f'decision-{key}', text=f"本方案第{ref['start'] + 1}字「{ref['excerpt']}」{label}",

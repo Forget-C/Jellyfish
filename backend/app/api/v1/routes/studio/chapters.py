@@ -342,6 +342,13 @@ async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UU
     return empty_response()
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/sync', operation_id='sync_storyboard_understanding')
+async def sync_storyboard_understanding(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_sync.SyncRequest, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboard_sync.SyncReceipt]:
+    """正文一致时按已核对的冲突决定采用最新正式理解。"""
+    return success_response(await storyboard_sync.synchronize(db, project_id, chapter_id, draft_id, body))
+
+
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/sync-preview', operation_id='storyboard_sync_preview')
 async def storyboard_sync_preview(chapter_id: str, project_id: str, draft_id: UUID,
                                   db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_sync.SyncPreview]:

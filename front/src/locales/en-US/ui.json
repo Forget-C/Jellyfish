@@ -1,4 +1,9 @@
 {
+  "同步理解": "Sync understanding",
+  "遵循原意": "Follow source",
+  "保留为明确改编": "Keep as adaptation",
+  "方案已变化，请重新预览": "The plan has changed. Preview again.",
+  "仅更新本方案的理解，撤下受影响的成果与等待授权，不自动生成。": "Only this plan will change. Affected results and pending approvals will be removed. No generation will start.",
   "补分析跨场线索：{{names}}": "Check missing cross-scene clues for {{names}}",
   "{{names}} · 仅核对制作价值、形象差异、未决归属、遗漏和方案新增内容。": "{{names}} · Check production value, appearance differences, unresolved associations, omissions and plan additions only.",
   "只准备勾选对象，不补分析跨场线索。": "Prepare checked objects only and skip cross-scene analysis.",

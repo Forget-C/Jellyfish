@@ -51,6 +51,13 @@ try {
   }
   assert.equal(((await send(controls)).model_names ?? []).length, calls)
 
+  await button('预览同步影响').click()
+  await button('保留为明确改编').click({ timeout: 5000 })
+  await button('同步理解').click()
+  await page.getByText('本方案改编为甲', { exact: true }).waitFor()
+  assert.equal((await send(draft + query)).understanding_updated, false)
+  assert.equal(((await send(controls)).model_names ?? []).length, calls)
+
   const text = '静候五秒。转身。站定。'
   const flow = studio + '/chapters/continuity'
   await send(studio + '/chapters', { id: 'continuity', project_id: 'canvas-project', title: '承接授权', index: 1, raw_text: text })
@@ -63,6 +70,7 @@ try {
       { id: 'c', title: '站定', predecessor_id: 'b', span: { start: 8, end: 11 } },
     ] }, 'PUT')
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=continuity&draft=' + plan)
+  const beforeRuns = await send(url + '/sync-preview' + query)
   await button('生成分镜（3 场）').click()
   await button('处理待办（1）').click()
   const generated = ((await send(controls)).model_names ?? []).length
@@ -75,9 +83,20 @@ try {
   const restored = await send(url + '/sync-preview' + query)
   assert.deepEqual(restored.results, [])
   assert.deepEqual(restored.waiting, [])
+  assert.notEqual(restored.version, beforeRuns.version)
   const retained = await send(url + query)
   assert.deepEqual(retained.waiting_scene_ids, ['b', 'c'])
   assert.deepEqual(retained.retained_scene_ids, ['a'])
+  assert.equal(((await send(controls)).model_names ?? []).length, generated)
+  await send(flow, { source_classifications: [{ id: 'stand', start: 8, end: 10, excerpt: '站定',
+    category: '剧情正文', keep: ['对象提取'], exclude: [] }] }, 'PATCH')
+  const current = await send(url + '/sync-preview' + query)
+  assert.deepEqual(current.waiting, ['c'])
+  await send(url + '/sync' + query, { request_id: randomUUID(), version: current.version, choices: {} })
+  const applied = await send(url + query)
+  assert.deepEqual(applied.waiting_scene_ids, ['b'])
+  assert.deepEqual(applied.retained_scene_ids, ['a'])
+  assert.equal(applied.object_impact.a, retained.object_impact.a)
   assert.equal(((await send(controls)).model_names ?? []).length, generated)
 } finally {
   await cleanup()

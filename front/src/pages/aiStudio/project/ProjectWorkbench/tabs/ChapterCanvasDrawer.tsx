@@ -15,7 +15,7 @@ import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type DraftRead, type SourceSpan, type SyncPreview, type StoryboardDraftSummary } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type DraftRead, type SourceSpan, type SyncPreview, type SyncRequest, type StoryboardDraftSummary } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivision'
@@ -36,7 +36,12 @@ type Props = {
 }
 
 /** 用户主动核对时才读取最新正式依据，暂缓只关闭本地预览。 */
-function PlanSyncPreview({ draft, projectId, chapterId }: { draft: DraftRead; projectId: string; chapterId: string }) {
+function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
+  draft: DraftRead; projectId: string; chapterId: string; disabled: boolean; onUpdate: (value: DraftRead) => void
+}) {
+  const [choices, setChoices] = useState<SyncRequest['choices']>({})
+  const [requestId, setRequestId] = useState('')
+  const scope = { projectId, chapterId, draftId: draft.id }
   const uiText = useUiText()
   const [preview, setPreview] = useState<SyncPreview>()
   const [loading, setLoading] = useState(false)
@@ -46,6 +51,8 @@ function PlanSyncPreview({ draft, projectId, chapterId }: { draft: DraftRead; pr
     setError('')
     try {
       const { data } = await StudioChaptersService.storyboardSyncPreview({ projectId, chapterId, draftId: draft.id })
+      setChoices({})
+      setRequestId(crypto.randomUUID())
       setPreview(data ?? undefined)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setLoading(false) }
@@ -53,12 +60,31 @@ function PlanSyncPreview({ draft, projectId, chapterId }: { draft: DraftRead; pr
   const title = (key: string) => draft.scenes.find(s => s.id === key)?.title ?? key
   const list = (keys: string[]) => keys.map(title).join('、') || uiText("无")
   const position = (span: SourceSpan | null) => span ? `${span.start + 1}–${span.end}` : uiText("待核对")
-  const close = () => { setPreview(undefined); setError('') }
+  const close = () => { if (!loading) { setPreview(undefined); setError('') } }
+  const conflicts = Object.entries(preview?.conflicts ?? {}).flatMap(([id, keys]) => keys.map(key => ({ id, key })))
+  const ready = !disabled && preview?.revision === draft.revision && conflicts.every(({ id, key }) => choices[id]?.[key])
+  const submit = async () => {
+    if (!preview || !ready || loading) return
+    setLoading(true)
+    try {
+      await StudioChaptersService.syncStoryboardUnderstanding({ ...scope, xStoryboardWindow,
+        requestBody: { request_id: requestId, version: preview.version, choices } })
+      const { data } = await StudioChaptersService.storyboardDraft(scope)
+      if (data) onUpdate(data)
+      close()
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) setPreview(undefined)
+      setError(apiErrorMessage(cause))
+    } finally { setLoading(false) }
+  }
   return <>
     <Alert type="info" message={uiText("章节依据已更新，当前方案仍沿用原理解")} action={<Button type="link" aria-label={uiText("预览同步影响")} loading={loading}
       onClick={inspect}>{uiText("预览同步影响")}</Button>} />
     <Modal open={!!preview || !!error} title={uiText("章节依据已更新，当前方案仍沿用原理解")} onCancel={close}
-      footer={<Button onClick={close}>{uiText("暂缓同步")}</Button>} styles={{ body: { maxHeight: '60vh', overflowY: 'auto' } }}>
+      footer={<>
+        <Button disabled={loading} onClick={close}>{uiText("暂缓同步")}</Button>
+        {preview?.same_text && <Button type="primary" disabled={!ready} loading={loading} onClick={submit}>{uiText("同步理解")}</Button>}
+      </>} styles={{ body: { maxHeight: '60vh', overflowY: 'auto' } }}>
       {error && <Alert type="error" message={error} />}
       {preview && <>
         <p>{uiText("直接影响")} · {list(preview.direct)}</p>
@@ -69,6 +95,24 @@ function PlanSyncPreview({ draft, projectId, chapterId }: { draft: DraftRead; pr
           const [start, end] = key.split('-').map(Number)
           return title(id) + '「' + Array.from(draft.raw_text).slice(start, end).join('') + '」'
         })).join('、') || uiText("无")}</p>
+        {preview.same_text && <>
+          <p>{uiText("仅更新本方案的理解，撤下受影响的成果与等待授权，不自动生成。")}</p>
+          {preview.revision !== draft.revision && <Alert type="warning" message={uiText("方案已变化，请重新预览")} />}
+          {conflicts.map(({ id, key }) => {
+            const decision = draft.contexts?.[id]?.decisions?.[key]
+            const value = decision?.target ? draft.adopted_understanding?.questions?.[key]?.options?.[decision.target]
+              : decision?.blank ? uiText("本方案保留留白") : decision?.adaptation
+            const [start, end] = key.split('-').map(Number)
+            return <div key={id + '/' + key}>
+              <p>{title(id)} · {start + 1}–{end}「{Array.from(draft.raw_text).slice(start, end).join('')}」→ {value}</p>
+              {(['follow', 'adapt'] as const).map(action => <Button key={action} disabled={loading}
+                aria-pressed={choices[id]?.[key] === action} onClick={() => {
+                  setRequestId(crypto.randomUUID())
+                  setChoices({ ...choices, [id]: { ...choices[id], [key]: action } })
+                }}>{choices[id]?.[key] === action && <span aria-hidden>✓ </span>}{uiText(action === 'follow' ? "遵循原意" : "保留为明确改编")}</Button>)}
+            </div>
+          })}
+        </>}
         <strong>{uiText("位置映射")}</strong>
         {draft.scenes.map(scene => <div key={scene.id}>
           {scene.title} · {position(scene.span)} → {position(preview.positions[scene.id])}
@@ -353,7 +397,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       </>}
       onClose={() => detailBack.current ? detailBack.current() : context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
-      {draft?.understanding_updated && <PlanSyncPreview key={draft.id} draft={draft} projectId={projectId} chapterId={chapter.id} />}
+      {draft?.understanding_updated && <PlanSyncPreview key={draft.id} draft={draft} projectId={projectId} chapterId={chapter.id}
+        disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty} onUpdate={updateDraft} />}
       {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
       {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
         <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}

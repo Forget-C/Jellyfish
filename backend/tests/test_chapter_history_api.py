@@ -405,6 +405,35 @@ async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_pat
             preview = (await api.get(plan + '/sync-preview' + query)).json()['data']
             assert preview['direct'] == ['one']
             assert preview['conflicts'] == {'one': ['3-4']}
+        sync = url + '/sync' + query
+        command = dict(request_id=str(uuid4()), version=preview['version'], choices={'one': {'3-4': 'follow'}})
+        assert (await api.post(sync, json=command)).status_code == 409
+        command['version'] = (await api.get(url + '/sync-preview' + query)).json()['data']['version']
+        assert (await api.post(sync, json=dict(command, choices={}))).status_code == 422
+        refs[0].update(targets=['a'])
+        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        assert (await api.post(sync, json=command)).status_code == 409
+        refs[0].update(targets=['b'])
+        (await api.patch(path, json=dict(source_identities=identities))).raise_for_status()
+        formal = (await api.get(path)).json()['data']
+        response = await api.post(sync, json=command)
+        assert response.status_code == 200, response.text
+        assert (await api.post(sync, json=command)).json()['data'] == response.json()['data']
+        changed = dict(command, choices={'one': {'3-4': 'adapt'}})
+        assert (await api.post(sync, json=changed)).status_code == 409
+        synced = (await api.get(url + query)).json()['data']
+        assert synced['revision'] == draft['revision'] + 2
+        assert not synced['understanding_updated']
+        assert not synced['contexts']['one'].get('decisions')
+        assert (await api.get(other + query)).json()['data']['understanding_updated']
+        keep = dict(request_id=str(uuid4()), version=preview['version'], choices={'one': {'3-4': 'adapt'}})
+        retained = await api.post(other + '/sync' + query, json=keep)
+        assert retained.status_code == 200, retained.text
+        adopted = (await api.get(other + query)).json()['data']
+        assert adopted['contexts']['one']['decisions']['3-4']['adaptation'] == '路人'
+        assert not adopted['understanding_updated']
+        assert (await api.get(path)).json()['data'] == formal
+        assert not (await api.get(other + '/sync-preview' + query)).json()['data']['conflicts']
 
 
 

@@ -16,10 +16,17 @@ export function StoryboardAmbiguity({ draft, scene, disabled, save }: {
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const questions: Record<string, Question> = draft.adopted_understanding?.questions ?? {}
   const items = Object.entries(questions).filter(([, ref]) => ref.start < scene.span.end && ref.end > scene.span.start)
-  if (!items.length || scene.selected === false) return null
+  const adaptations = Object.entries(draft.contexts?.[scene.id]?.decisions ?? {}).filter(([key, choice]) =>
+    choice.adapted && !questions[key])
+  if ((!items.length && !adaptations.length) || scene.selected === false) return null
   const text = Array.from(draft.raw_text)
   return <section tabIndex={-1} id={'ambiguity-' + scene.id}>
     <h4>{t('本场指代')}</h4>
+    {adaptations.map(([key, choice]) => {
+      const [start, end] = key.split('-').map(Number)
+      return <div key={key}><strong>「{text.slice(start, end).join('')}」</strong>
+        <p>{t('本方案改编为{{text}}', { text: choice.adaptation })}</p></div>
+    })}
     {items.map(([id, ref]) => {
       const decision = draft.contexts?.[scene.id]?.decisions?.[id]
       const input = inputs[id] ?? ''

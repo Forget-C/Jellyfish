@@ -19,6 +19,7 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
+import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
@@ -46,6 +47,7 @@ import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { StoryNameEdit } from '../models/StoryNameEdit';
+import type { SyncRequest } from '../models/SyncRequest';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
 import type { UndoOrganization } from '../models/UndoOrganization';
@@ -657,6 +659,45 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/name',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Sync Storyboard Understanding
+     * 正文一致时按已核对的冲突决定采用最新正式理解。
+     * @returns ApiResponse_SyncReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static syncStoryboardUnderstanding({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: SyncRequest,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_SyncReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/sync',
             path: {
                 'chapter_id': chapterId,
                 'draft_id': draftId,

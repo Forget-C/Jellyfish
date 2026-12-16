@@ -7,6 +7,9 @@ import type { SourceSpan } from './SourceSpan';
  * 位置按原文字符计数，无法可靠定位时留空供人工核对。
  */
 export type SyncPreview = {
+    version: string;
+    same_text: boolean;
+    revision: number;
     positions: Record<string, (SourceSpan | null)>;
     references: Record<string, Array<(SourceSpan | null)>>;
     conflicts: Record<string, Array<string>>;
