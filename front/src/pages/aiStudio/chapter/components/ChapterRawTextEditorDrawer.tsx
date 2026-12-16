@@ -19,7 +19,7 @@ import {
   CONSISTENCY_CHECK_RELATION_TYPE,
   SCRIPT_OPTIMIZATION_RELATION_TYPE,
   SCRIPT_SIMPLIFICATION_RELATION_TYPE,
-  useCancelableRelationTask,
+  loadActiveRelationTask, toRelationTaskStateFromStatusRead, useCancelableRelationTask,
 } from '../../project/ProjectWorkbench/relationTasks'
 import { executeAsyncTaskCreate, executeTaskCancel, notifyExistingTask } from '../../components/taskActionHelpers'
 import { handleTaskResultSafely } from '../../components/taskResultHelpers'
@@ -37,6 +37,7 @@ import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number }
 type LocalChapter = {
+  analysisId?: string
   restore?: ChapterRecord
   base?: ChapterRead
   pending?: PendingSave
@@ -46,6 +47,13 @@ type LocalChapter = {
   notes: SourceExplanation[]
   identities?: SourceIdentity[]
   classifications?: SourceClassification[]
+}
+
+// 仅允许首次分析新增分类。其他设备改动正式内容时仍由用户解决冲突。
+function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRead) {
+  const source = (chapter: ChapterRead) => JSON.stringify([chapter.title, chapter.raw_text, chapter.condensed_text,
+    chapter.source_explanations, chapter.source_identities, chapter.manual_decisions])
+  return original && source(original) === source(latest)
 }
 
 function readChapterDraft(key: string): LocalChapter | undefined {
@@ -523,32 +531,51 @@ function ChapterEditor({
   })
 
   const [submittingAnalysis, setSubmittingAnalysis] = useState(false)
+  const [analysisId, setAnalysisId] = useState(local?.analysisId)
+  const [oldAnalysis, setOldAnalysis] = useState<SourceClassification[]>()
+  const [showOldAnalysis, setShowOldAnalysis] = useState(false)
+  const [readingAnalysis, setReadingAnalysis] = useState(false)
+  // 打开时与章节一起核实任务，避免列表尚未返回时允许保存。
   const analysis = useCancelableRelationTask({
-    enabled: open && !!chapterId, relationType: 'chapter_analysis', relationEntityId: chapterId,
+    enabled: open && !!chapterId, relationType: 'chapter_analysis',
     onTaskSettled: async (taskId, task) => {
-      if (!chapterId || task?.status === 'cancelled') return
-      await handleTaskResultSafely(taskId, {
-        failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
-        onFailed: reason => { message.error(reason) },
-        onReadError: () => { message.error(uiText('读取原文分析失败')) },
-        onSucceeded: async result => {
-          if (!(result as { applied?: boolean }).applied) {
-            message.warning(uiText('章节依据已变化，分析结果仅供查看'))
-            return
-          }
-          const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
-          if (!data || !mounted.current) return
-          if (currentText.current !== input || hasUnsavedChanges || data.raw_text !== rawText) {
-            setConflict(data)
-            return
-          }
-          setBase(data)
-          setClassifications(data.source_classifications ?? [])
-          setSavedClassifications(data.source_classifications ?? [])
-        },
-      })
+      if (!chapterId || task?.status === 'cancelled') {
+        setAnalysisId(undefined)
+        return
+      }
+      setReadingAnalysis(true)
+      try {
+        await handleTaskResultSafely(taskId, {
+          failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
+          onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
+          onReadError: () => { message.error(uiText('读取原文分析失败')) },
+          onSucceeded: async result => {
+            const reading = result as { applied: boolean; classifications: SourceClassification[] }
+            const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+            if (!data || !mounted.current) return
+            const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
+            if (!reading.applied || !data.understanding_unsaved || !sameAnalysisSource(base, data)) {
+              setOldAnalysis(reading.classifications)
+              if (data.basis_version !== base?.basis_version) setConflict(data)
+              return
+            }
+            setBase(data)
+            setSavedClassifications(data.source_classifications ?? [])
+            if (restore || raw !== data.raw_text || JSON.stringify([items, notes, mentions]) !==
+                JSON.stringify([base?.source_classifications ?? [], data.source_explanations ?? [], data.source_identities ?? []])) {
+              setOldAnalysis(reading.classifications)
+              return
+            }
+            setClassifications(data.source_classifications ?? [])
+            setAnalysisId(undefined)
+          },
+        })
+      } finally {
+        setReadingAnalysis(false)
+      }
     },
   })
+  const analysisBusy = submittingAnalysis || !!analysis.task || readingAnalysis
   const submitAnalysis = async () => {
     if (!chapterId || !canWrite()) return
     setSubmittingAnalysis(true)
@@ -556,6 +583,7 @@ function ChapterEditor({
       const { data } = await StudioChaptersService.analyzeChapterSource({
         chapterId, requestBody: { request_id: crypto.randomUUID() },
       })
+      setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
       message.error(apiErrorMessage(error))
@@ -684,6 +712,16 @@ function ChapterEditor({
           setCondensedText(local?.condensed ?? nextCondensed)
           setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
         }
+        const tracked = local?.analysisId
+          ? (await FilmService.getTaskStatusApiV1FilmTasksTaskIdStatusGet({ taskId: local.analysisId })).data
+          : undefined
+        const running = tracked ? toRelationTaskStateFromStatusRead(tracked)
+          : await loadActiveRelationTask('chapter_analysis', chapterId)
+        if (!active) return
+        if (running) {
+          setAnalysisId(running.taskId)
+          analysis.setTrackedTask(running)
+        }
         let original = local?.base
         if (local?.pending) {
           const receipt = await StudioChaptersService.chapterSaveReceipt({ chapterId, requestId: local.pending.requestId })
@@ -696,7 +734,7 @@ function ChapterEditor({
         }
         if (local && original?.basis_version !== data.basis_version) {
           setBase(original)
-          setConflict(data)
+          if (!tracked || !data.understanding_unsaved || !sameAnalysisSource(original, data)) setConflict(data)
         } else setBase(data)
         setIdentities(local?.identities ?? data.source_identities ?? [])
         setClassifications(local?.classifications ?? data.source_classifications ?? [])
@@ -1018,14 +1056,14 @@ function ChapterEditor({
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [chapterId, draftKey, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1037,7 +1075,7 @@ function ChapterEditor({
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
-    if (conflict || !base) return false
+    if (analysisBusy || conflict || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (impact && !confirmed) { setConfirmRaw(rawText); return false }
@@ -1080,6 +1118,8 @@ function ChapterEditor({
         setSavedRawText(rawText)
         setSavedCondensedText(condensedText)
         setBase(saved.data ?? undefined)
+        setAnalysisId(undefined)
+        setOldAnalysis(undefined)
         setRestore(undefined)
         setPending(undefined)
         setSavedIdentities(identities)
@@ -1136,6 +1176,7 @@ function ChapterEditor({
   const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && hasUnsavedChanges,
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && actionsLoading && !loading && !loadError,
+    saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
     saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
       if (!canWrite()) return
       flushSync(() => {
@@ -1196,7 +1237,7 @@ function ChapterEditor({
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
           <Button aria-label={uiText("保存")} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{uiText("保存")}</Button>
+            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{uiText("保存")}</Button>
         </Space>}
       >
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -1242,7 +1283,8 @@ function ChapterEditor({
             {chapterId && (analysis.task ? <Space>
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
-            </Space> : base?.understanding?.analyzed ? <Space>
+            </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
+              : base?.understanding?.analyzed ? <Space>
               <span>{uiText('待核对')} {classifications.filter(row => row.question).length}</span>
               {base.understanding_unsaved && <span>{uiText('理解尚未保存')}</span>}
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || hasUnsavedChanges || !rawText.trim()}
@@ -1280,7 +1322,7 @@ function ChapterEditor({
           {saveError && <Alert type="error" showIcon message={saveError} />}
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
-            <Button aria-label={uiText("确认保存原文")} type="primary" loading={saving}
+            <Button disabled={analysisBusy} aria-label={uiText("确认保存原文")} type="primary" loading={saving}
               onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
           {needsReview && <Alert type="warning" message={uiText("原文已保存，已有画布保留创建时的原文。")} action={<Button onClick={() => onReviewCanvases && guard(onReviewCanvases)}>{uiText("查看本章画布")}</Button>} style={{ marginBottom: 12 }} />}
@@ -1545,6 +1587,14 @@ function ChapterEditor({
         </div>
       </Modal>
 
+      <Modal title={uiText('依据已变化，旧分析仅供查看')} open={showOldAnalysis} footer={<Button onClick={() => setShowOldAnalysis(false)}>{uiText('关闭旧分析')}</Button>}
+        onCancel={() => setShowOldAnalysis(false)}>
+        {oldAnalysis?.map(row => <section key={row.id}>
+          <blockquote>{row.excerpt}</blockquote>
+          <p>{row.category}</p><p>{row.question}</p>
+          <p>{row.keep?.join('、')}</p>
+        </section>)}
+      </Modal>
       <Modal className="chapter-editor-history"
         title={
           <div className="flex items-center gap-2">
@@ -1567,7 +1617,7 @@ function ChapterEditor({
               onClick={() => restoreDraft(selected)}>
               {uiText(hasUnsavedChanges ? "放弃修改并恢复到草稿" : "整条恢复到草稿")}
             </Button>}
-            {selected && hasUnsavedChanges && <Button type="primary" disabled={actionsLoading || !!conflict} loading={saving}
+            {selected && hasUnsavedChanges && <Button type="primary" disabled={analysisBusy || actionsLoading || !!conflict} loading={saving}
               onClick={async () => {
                 if (await handleSave(true)) restoreDraft(selected)
               }}>{uiText("先保存再恢复到草稿")}</Button>}

@@ -129,6 +129,12 @@ class ControlledModel:
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
+            if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
+                deadline = monotonic() + 40
+                while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
+                    if monotonic() >= deadline:
+                        raise TimeoutError('analysis gate')
+                    sleep(.03)
             return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'])
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
