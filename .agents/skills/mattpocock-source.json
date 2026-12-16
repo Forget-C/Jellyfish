@@ -31,13 +31,23 @@
     "skills/productivity/writing-for-agents"
   ],
   "pathRefs": {
+    "skills/engineering/ask-matt": "4cf254eb8ad1036500595515332f8b3030c25cce",
     "skills/engineering/code-review": "4cf254eb8ad1036500595515332f8b3030c25cce",
     "skills/engineering/codebase-design": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
     "skills/engineering/domain-modeling": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/implement": "4cf254eb8ad1036500595515332f8b3030c25cce",
+    "skills/engineering/implement-spec": "4cf254eb8ad1036500595515332f8b3030c25cce",
+    "skills/engineering/improve-codebase-architecture": "4cf254eb8ad1036500595515332f8b3030c25cce",
     "skills/engineering/prototype": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
     "skills/engineering/research": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/retro": "4cf254eb8ad1036500595515332f8b3030c25cce",
+    "skills/engineering/setup-matt-pocock-skills": "4cf254eb8ad1036500595515332f8b3030c25cce",
     "skills/engineering/tdd": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/engineering/to-tickets": "4cf254eb8ad1036500595515332f8b3030c25cce",
+    "skills/engineering/wayfinder": "4cf254eb8ad1036500595515332f8b3030c25cce",
     "skills/engineering/wizard": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
-    "skills/productivity/grilling": "26fa27ad68141638ee4bc87a99b37dbca79a13da"
+    "skills/productivity/grilling": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+    "skills/productivity/handoff": "4cf254eb8ad1036500595515332f8b3030c25cce",
+    "skills/productivity/teach": "4cf254eb8ad1036500595515332f8b3030c25cce"
   }
 }
