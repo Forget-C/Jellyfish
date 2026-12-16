@@ -539,3 +539,11 @@ async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: 
         body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """原子保存本批正式修改和采用决定。回执丢失时可按原修订和决定重试，后续修订会使回执失效。"""
     return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))
+
+
+@router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
+async def analyze_chapter_source(
+    chapter_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """主动分析已保存的整章原文。"""
+    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body))

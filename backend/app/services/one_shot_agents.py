@@ -19,6 +19,8 @@ from app.core.contracts.directing.scene_objects import OrganizationInput, Organi
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput, NoteExtractionInput, NoteExtractionResult
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult
+from app.services.chapters.analysis import analyze
 from app.core.contracts.task import validate_public_text_field
 from app.core.contracts.task_presentation import TaskResultPresentation
 from app.schemas.skills.script_processing import (
@@ -163,6 +165,7 @@ def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> ScriptOp
     return optimize_source(llm, args)
 
 
+SOURCE_ANALYSIS = OneShotAgent("chapter_analysis", 1, AnalysisInput, AnalysisResult, analyze)
 SCRIPT_SIMPLIFICATION = OneShotAgent("script_simplify", 1, SimplificationInput, ScriptSimplificationResult, _simplify)
 SCRIPT_CONSISTENCY = OneShotAgent("script_consistency", 1, ChapterConsistencyInput, ScriptConsistencyCheckResult, _check_consistency)
 SCRIPT_REPAIR = OneShotAgent("script_optimize", 1, ChapterRepairInput, ScriptOptimizationResult, _optimize_source)
@@ -248,7 +251,7 @@ ASSET_ANALYSIS_AGENTS = {
 ONE_SHOT_AGENTS = {
     (agent.key, agent.version): agent
     for agent in (
-        SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
+        SOURCE_ANALYSIS, SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
         SCENE_OBJECT_EXTRACTION, CHAPTER_CLUES, NOTE_EXTRACTION, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }

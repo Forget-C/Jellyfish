@@ -128,6 +128,11 @@ class Chapter(Base, TimestampMixin):
     understanding: Mapped[dict | None] = mapped_column(JSON)
 
     @property
+    def understanding_unsaved(self):
+        """自动理解尚未被正式保存。"""
+        return bool((self.understanding or {}).get('_pending'))
+
+    @property
     def source_classifications(self):
         """向编辑器公开分类，其他理解内容由各自的业务入口维护。"""
         return (self.understanding or {}).get("classifications", [])

@@ -40,6 +40,7 @@ export type ChapterRead = {
     status?: ChapterStatus;
     id: string;
     understanding?: (Record<string, any> | null);
+    understanding_unsaved?: boolean;
     manual_decisions?: Array<Record<string, any>>;
     /**
      * 当前预计的下一个画布名称

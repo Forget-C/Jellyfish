@@ -128,6 +128,8 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if os.getenv('CANVAS_BROWSER_ANALYSIS'):
+            return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'])
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。

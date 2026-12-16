@@ -190,6 +190,12 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
 async def save(db, chapter: Chapter, update: dict):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
+    if chapter.understanding_unsaved:
+        chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != '_pending'}
+        # 分析前的最后一次正式保存才是判断是否有实质变化的基线。
+        latest = await db.scalar(select(ChapterHistory.content).where(
+            ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
+        previous = ChapterContent.model_validate(latest) if latest else None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(

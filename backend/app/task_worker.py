@@ -768,6 +768,12 @@ class TaskWorker:
                     result.clear()
                     result.update(candidate.model_dump(mode="json"))
 
+            elif task.kind == "chapter_analysis":
+                from app.services.chapters.analysis import deliver_analysis
+
+                async def deliver(db, current):
+                    await deliver_analysis(db, current, result)
+
             elif task.kind == "directing_review_revision":
                 async def deliver(db, current):
                     """候选和服务端预览同时完成，展示历史无需重读模型配置。"""
