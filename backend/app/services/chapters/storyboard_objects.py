@@ -113,9 +113,23 @@ def scene_key(draft, scene):
 
 def clue_input(draft):
     """仅手动划分且需要理解跨场关系时补分析。"""
-    missing = [scene for scene in draft.scenes if not (
-        (context := draft.contexts.get(scene.id)) and context.division_summary)]
-    if len(draft.scenes) < 2 or not missing:
+    selected = [scene for scene in draft.scenes if scene.selected]
+    labels = sorted((draft.adopted_understanding or {}).get('classifications', []), key=lambda row: row['start'])
+
+    def understood(scene):
+        if (context := draft.contexts.get(scene.id)) and context.division_summary:
+            return True
+        if not draft.production_suggestions.get(scene.id):
+            return False
+        # 身份或事件只证明局部理解，正文还有未分类部分时仍需核对跨场遗漏。
+        start = scene.span.start
+        for item in labels:
+            if item['start'] <= start < item['end']:
+                start = item['end']
+        return start >= scene.span.end
+
+    missing = [scene for scene in selected if not understood(scene)]
+    if len(selected) < 2 or not missing:
         return None
     return _clue_scope(draft, missing)
 
@@ -205,6 +219,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     context = draft.contexts.get(scene.id)
     clues_for_scene = division_evidence(context, narrative, explanations, scene)
     inputs = SceneObjectExtractionInput(
+        known_mentions=[] if suggestions else [item.model_dump() for item in draft.production_suggestions.get(scene.id, [])],
         chapter_clues=clues_for_scene, production_suggestions=suggestions or [],
         sequence_id=scene.id, script_text=narrative,
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
@@ -256,14 +271,17 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
     if clues is None:
-        clues = await chapter_clue_task(db, project_id, draft)
+        clues = await chapter_clue_task(db, project_id, draft, batch=True)
     if payload is None:
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None, clues)
+        await bind_operation(db, draft, [scene_id], clues, organization)
         organization_task = organization.task_id if organization else None
     return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
-        retry_of_task_id=previous.id if previous and previous.error_code == 'chapter_model_changed' else None,
+        retry_of_task_id=previous.id if previous and (previous.error_code == 'chapter_model_changed'
+            or previous.status in ('failed', 'cancelled') and clues.get('operation_root')
+            and previous.input_snapshot.get('operation_root') == clues['operation_root']) else None,
         snapshot_metadata={**clues, 'organization_task': organization_task, 'object_order': str(time_ns()), 'fallback_object_task': fallback,
                            'prior_candidate_edits': carried, 'prior_object_names': prior, 'prior_members': origins,
                            'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
@@ -342,6 +360,26 @@ async def queue_organization(db, project_id, draft, request_id, scenes, payload,
             'scene_context': draft_scene_context(draft), 'object_order': str(time_ns())})
 
 
+async def bind_operation(db, draft, scenes, clues, organization):
+    """补查、提取与整理在同一事务内绑定一次操作的累计额度。"""
+    root = clues.get('operation_root')
+    # 同一操作内仅重试未完成的场次，不重置累计消耗，也不改写原任务的冻结输入。
+    if not root and all(draft.object_task_statuses.get(key) in ('failed', 'cancelled') for key in scenes):
+        previous = await db.scalars(select(Task.input_snapshot['operation_root'].as_string()).where(
+            Task.id.in_([draft.object_task_ids[key] for key in scenes])))
+        roots = set(previous)
+        if len(roots) == 1:
+            root = roots.pop()
+    if organization:
+        root = root or organization.task_id
+    if root:
+        tasks = [clues.get('operation_root'), organization.task_id if organization else None]
+        clues['operation_root'] = root
+        for key in filter(None, tasks):
+            task = await db.get(Task, key)
+            task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+
+
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     """锁定划分版本和目标，按场次派发独立任务，重复请求沿用同一批次。"""
     if draft.stage != 'configure' or body.revision != draft.revision:
@@ -372,17 +410,9 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
         if clues is None:
-            clues = await chapter_clue_task(db, project_id, draft, batch=True)
+            clues = {} if body.suggestion_ids else await chapter_clue_task(db, project_id, draft, batch=True)
             organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload, clues)
-            root = clues.get('operation_root') or (organization.task_id if organization else None)
-            if root:
-                clues['operation_root'] = root
-                tasks = [root]
-                if organization and organization.task_id != root:
-                    tasks.append(organization.task_id)
-                for key in tasks:
-                    task = await db.get(Task, key)
-                    task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+            await bind_operation(db, draft, body.targets, clues, organization)
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,
                               suggestions=suggestions, organization_task=organization.task_id if organization else None)
 
@@ -431,9 +461,13 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             draft.object_task_statuses[key] = status
             sources[key] = task_id if status == 'succeeded' else fallback
     draft.clue_tasks = {}
-    if sources and (inputs := clue_input(draft)):
+    draft.object_clue_scope = []
+    if inputs := clue_input(draft):
         current = await current_clue_task(db, project_id, draft, sha256(inputs.model_dump_json().encode()).hexdigest())
-        if current and current.status != 'succeeded':
+        if not current:
+            missing, _, _ = await _missing_clues(db, project_id, draft, inputs)
+            draft.object_clue_scope = [item['scene_id'] for item in missing.chapter_scenes]
+        elif current.status != 'succeeded':
             draft.clue_tasks[current.id] = 'running' if current.status in ('queued', 'running') else 'failed'
     compare = {}
     for key, source in sources.items():

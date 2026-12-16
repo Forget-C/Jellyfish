@@ -1,4 +1,7 @@
 {
+  "补分析跨场线索：{{names}}": "Check missing cross-scene clues for {{names}}",
+  "{{names}} · 仅核对制作价值、形象差异、未决归属、遗漏和方案新增内容。": "{{names}} · Check production value, appearance differences, unresolved associations, omissions and plan additions only.",
+  "只准备勾选对象，不补分析跨场线索。": "Prepare checked objects only and skip cross-scene analysis.",
   "制作对象建议": "Production object suggestions",
   "准备所选对象": "Prepare selected objects",
   "仅勾选需要独立制作的对象。参与事件不代表实际出镜。": "Select objects that need separate production. Participants may be off screen.",

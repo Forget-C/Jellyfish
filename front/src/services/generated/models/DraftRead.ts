@@ -72,6 +72,10 @@ export type DraftRead = {
     organization_tasks?: Record<string, 'running' | 'failed' | 'cancelled'>;
     object_task_ids?: Record<string, string>;
     object_review_states?: Record<string, 'empty' | 'pending' | 'reviewed'>;
+    /**
+     * 准备对象时需要补分析跨场线索的场次。
+     */
+    object_clue_scope?: Array<string>;
     clue_tasks?: Record<string, 'failed' | 'running'>;
     object_task_statuses?: Record<string, string>;
     waiting_scene_ids?: Array<string>;

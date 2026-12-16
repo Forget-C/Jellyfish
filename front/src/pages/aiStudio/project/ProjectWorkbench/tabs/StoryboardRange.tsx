@@ -9,6 +9,17 @@ import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
+export function ObjectPreparationScope({ draft, scenes }: { draft: DraftRead; scenes: DraftScene[] }) {
+  const uiText = useUiText()
+  const missing = draft.scenes.filter(item => draft.object_clue_scope?.includes(item.id))
+  return <div style={{ overflowWrap: 'anywhere', maxHeight: '16dvh', overflowY: 'auto' }}>
+    {!!missing.length && <div>{uiText("补分析跨场线索：{{names}}", { names: missing.map(item => item.title).join('、') })}</div>}
+    <small>{uiText("{{names}} · 仅核对制作价值、形象差异、未决归属、遗漏和方案新增内容。", {
+      names: scenes.map(item => item.title).join('、'),
+    })}</small>
+  </div>
+}
+
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
 export function StoryboardRange({ saveScenes, projectId, chapterId, draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
   saveScenes: (scenes: DraftScene[]) => Promise<boolean>
@@ -194,6 +205,7 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
       okText={uiText(repeat ? "重新提取（{{count}} 场）" : "提取所选（{{count}} 场）", { count })}
       okButtonProps={{ disabled: toolsBlocked || !count || busy }} cancelText={uiText("取消")} onCancel={() => setMode(undefined)} onOk={confirm}>
       {error && <p role="alert">{error}</p>}
+      <ObjectPreparationScope draft={draft} scenes={targets} />
       <p>{uiText("将为 {{count}} 场各创建一个提取任务。", { count })}</p>
       <p>{uiText("仅生成候选，确认前保留现有对象与分镜。")}</p>
       {message && <p role="alert">{message}</p>}

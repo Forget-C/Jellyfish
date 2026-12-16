@@ -307,6 +307,7 @@ class DraftRead(DivisionFields):
         default_factory=dict, description='仍有候选的整理任务，按任务 ID 提供进度或单独重试入口。')
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_review_states: dict[str, Literal['empty', 'pending', 'reviewed']] = Field(default_factory=dict)
+    object_clue_scope: list[str] = Field(default_factory=list, description='准备对象时需要补分析跨场线索的场次。')
     clue_tasks: dict[str, Literal['failed', 'running']] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)

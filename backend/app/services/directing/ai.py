@@ -188,6 +188,9 @@ def generate_directing_result(kind: str, llm, args: dict):
             "及简短 appearance_name，如少年、老年、制服、便装、正常、受损；不使用场次号或描述长句。"
             "动作、表情、角度、别称和普通光照不区分形象。无明确差异留空使用默认形象。"
         )
+    if args.get('known_mentions'):
+        instruction += ("沿用 known_mentions 的故事身份和事件角色，勿重做原文分析。仅核对制作价值、形象差异、"
+                        "未决归属、遗漏和方案新增内容。仅被谈论或语音参与不能据此生成实体。")
     if args.get('production_suggestions'):
         instruction += ("只准备 production_suggestions 中明确选中的对象，不补其他遗漏。name 使用建议名或本场称呼，"
                         "excerpt 必须包含对应建议的原文位置，start/end 为本场字符偏移。仅语音参与不可据此生成实体或资产。")
