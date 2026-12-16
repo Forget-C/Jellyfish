@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
 from app.core.contracts.model_execution import ModelExecutionBasis
-from app.models import Chapter, FileItem, FileUsage, Task, TaskInput, TaskOutput
+from app.models import Actor, Chapter, Character, Costume, FileItem, FileUsage, Project, Prop, Scene, Task, TaskInput, TaskOutput
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.canvas_edit_approval import CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
@@ -45,6 +45,12 @@ def entries(value):
     return value if isinstance(value, list) else []
 
 
+def fixed_planning(value):
+    """新版授权及执行都要冻结场景关系和线索，允许明确的空集合。"""
+    return (isinstance(value.get('related_scenes'), list) and isinstance(value.get('chapter_clues'), list)
+            and isinstance(value.get('unrevealed_names'), dict))
+
+
 def legacy_waits(row):
     """仅移除缺少固定模型或生效依据的等待，混合记录逐场保留。"""
     if isinstance(row.waiting_authorizations, list):
@@ -57,26 +63,58 @@ def legacy_waits(row):
         except ValueError:
             expired.append(key)
             continue
-        if not {'basis', 'shooting_notes', 'source_explanations'} <= basis.keys():
+        if (not basis.get('basis') or not isinstance(basis.get('shooting_notes'), list)
+                or not isinstance(basis.get('source_explanations'), list)
+                or not fixed_planning(records(basis.get('planning')))):
             expired.append(key)
     return expired
 
 
+def scene_conflict(row):
+    """按方案保存的正文核对范围和承接，章节后续改稿不能使方案失效。"""
+    scenes = entries(row.scenes)
+    if row.stage not in ('division', 'configure') or not all(isinstance(item, dict) for item in scenes):
+        return None
+    seen = set()
+    ranges = []
+    for scene in scenes:
+        span = records(scene.get('span'))
+        start, end = span.get('start'), span.get('end')
+        if not scene.get('id') or not span:
+            return 'missing_scene_basis'
+        if not isinstance(scene['id'], str) or not isinstance(start, int) or not isinstance(end, int):
+            return None
+        if not 0 <= start < end <= len(row.raw_text) or not row.raw_text[start:end].strip():
+            return 'invalid_scene_range'
+        previous = scene.get('predecessor_id')
+        if scene['id'] in seen or (previous and (not isinstance(previous, str) or previous not in seen)):
+            return 'invalid_scene_identity'
+        seen.add(scene['id'])
+        ranges.append((start, end))
+    ranges.sort()
+    overlap = any(left[1] > right[0] for left, right in zip(ranges, ranges[1:]))
+    return 'overlapping_scenes' if overlap else None
+
+
 def draft_summary(row):
-    """沿用实际打开契约，不依据年龄、是否分析或人工来源作推断。"""
+    """只有明确的业务冲突可列为候选，单纯不能读取的记录留待核实。"""
+    blockers = []
+    conflict = scene_conflict(row)
     try:
         read_draft(row)
-        compatible = True
-    except (ValueError, TypeError, AttributeError, KeyError):
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError):
         compatible = False
+        if not conflict and row.stage not in DELIVERY_STAGES:
+            blockers.append('unclassified')
+    else:
+        compatible = not conflict
     members = [item for context in records(row.contexts).values()
                for item in entries(records(context).get('objects')) if isinstance(item, dict)]
-    blockers = []
-    if row.stage in DELIVERY_STAGES or (row.stage == 'delivered' and not row.canvas_id):
+    if row.delivery_request or row.stage in DELIVERY_STAGES or (row.stage == 'delivered' and not row.canvas_id):
         blockers.append('delivery_unknown')
     if row.waiting_authorizations:
         blockers.append('waiting_authorization')
-    return dict(compatible=compatible, blockers=blockers, legacy_waits=legacy_waits(row), stage=row.stage, canvas_id=row.canvas_id, members=len(members),
+    return dict(compatible=compatible, conflict=conflict, blockers=blockers, legacy_waits=legacy_waits(row), stage=row.stage, canvas_id=row.canvas_id, members=len(members),
                 groups=len({item['story_id'] for item in members if isinstance(item.get('story_id'), str)}
                            | records(row.story_names).keys() | records(row.appearances).keys()),
                 appearances=sum(len(records(items)) for items in records(row.appearances).values()),
@@ -99,6 +137,12 @@ def task_summary(task):
     except ValueError:
         compatible = False
     blockers = []
+    if task.target_type == 'storyboard_draft':
+        args = records(snapshot.get('run_args'))
+        compatible = compatible and bool(snapshot.get('scene_id') and args.get('source_version')
+                                         and args.get('script_text') and 'source_start' in args
+                                         and isinstance(args.get('source_explanations'), list)
+                                         and isinstance(args.get('shooting_notes'), list) and fixed_planning(args))
     if task.status in ('queued', 'running'):
         blockers.append('active_write')
     if task.stage == AWAITING_STORYBOARD_ANSWER or state.get('pending'):
@@ -107,8 +151,12 @@ def task_summary(task):
             or task.stage in (SUBMISSION_UNKNOWN, SUBMISSION_IN_FLIGHT) or task.provider_task_id):
         blockers.append('request_unknown')
     draft_id = records(snapshot.get('task_public_metadata')).get('draft_id')
+    if task.target_type not in ('storyboard_division', 'storyboard_objects'):
+        if draft_id and draft_id != task.target_id:
+            blockers.append('ownership_unknown')
+        draft_id = task.target_id
     return dict(compatible=compatible, blockers=blockers, target=task.target_type, status=task.status,
-                draft_id=draft_id if isinstance(draft_id, str) else task.target_id,
+                draft_id=draft_id if isinstance(draft_id, str) else None,
                 stage=task.stage, recovery=bool(state), candidates=len(entries(records(task.result).get('objects'))))
 
 
@@ -126,11 +174,14 @@ def references(value):
         yield from references(item)
 
 
-async def canvas_inventory(db, drafts, files):
+async def canvas_inventory(db, drafts, files, tasks):
     owners = {item['canvas_id'] for item in drafts.values() if item['canvas_id']}
     canvases = {}
     for row in await db.scalars(select(GenerationCanvas).order_by(GenerationCanvas.id)):
-        for key in files.keys() & set(references(row.document)):
+        links = set(references([row.document, row.detached_proofs]))
+        for key in tasks.keys() & links:
+            tasks[key]['protected_by_canvas'] = True
+        for key in files.keys() & links:
             files[key]['canvases'].append(row.id)
         source = records(records(row.document).get('fixed_source'))
         if row.id not in owners and not (row.kind == 'creating' or (
@@ -155,24 +206,38 @@ async def canvas_inventory(db, drafts, files):
 async def preflight(db):
     """只返回标识与范围，不输出原文、模型配置或文件内容。"""
     files = {key: dict(canvases=[], drafts=[], usages=[], tasks=[]) for key in await db.scalars(select(FileItem.id))}
-    tasks = {task.id: task_summary(task) for task in await db.scalars(
-        select(Task).where(Task.target_type.in_(TARGETS)).order_by(Task.id))}
+    protected = {}
+    for model in (Project, Chapter, Actor, Character, Costume, Prop, Scene, FileItem, GenerationCanvas):
+        protected[model.__tablename__] = list(await db.scalars(select(model.id).order_by(model.id)))
+    owners = dict((await db.execute(select(Chapter.id, Chapter.project_id))).all())
+    rows = list(await db.scalars(select(Task).order_by(Task.id)))
+    tasks = {row.id: task_summary(row) for row in rows if row.target_type in TARGETS}
+    shared = set()
+    for row in rows:
+        links = set(references([row.retry_of_task_id, row.input_snapshot, row.storyboard_interaction, row.result]))
+        shared.update((tasks.keys() & links) - {row.id})
     drafts = {}
     for row in await db.scalars(select(StoryboardDraft).order_by(StoryboardDraft.id)):
         drafts[row.id] = draft_summary(row)
+        drafts[row.id]['project_id'] = owners.get(row.chapter_id)
+        if not owners.get(row.chapter_id):
+            drafts[row.id]['blockers'].append('ownership_unknown')
         links = set(references([row.contexts, row.candidate_edits, row.appearances, row.task_ids, row.temporary_edits,
                                row.delivery_request, row.organization_state, row.waiting_authorizations]))
         for key in files.keys() & links:
             files[key]['drafts'].append(row.id)
         for key in tasks.keys() & links:
             tasks[key].setdefault('draft_references', []).append(row.id)
-    canvases = await canvas_inventory(db, drafts, files)
-    for key, task in tasks.items():
-        draft = drafts.get(task['draft_id'])
-        if draft and task['blockers']:
-            draft.setdefault('unresolved_tasks', []).append(key)
-        if draft and draft['blockers']:
-            task['protected_by_draft'] = True
+    canvases = await canvas_inventory(db, drafts, files, tasks)
+    for row in rows:
+        if row.id not in tasks:
+            continue
+        task = tasks[row.id]
+        owner = drafts.get(task['draft_id'])
+        if not owner or not row.project_id or owner['project_id'] != row.project_id:
+            task['ownership_unknown'] = True
+        if task.get('ownership_unknown') and not task['blockers']:
+            task['blockers'].append('ownership_unknown')
     for key, kind in await db.execute(select(FileUsage.file_id, FileUsage.usage_kind).order_by(FileUsage.id)):
         files[key]['usages'].append(kind)
     for model in (TaskInput, TaskOutput):
@@ -183,6 +248,16 @@ async def preflight(db):
             canvases[canvas_id]['blockers'] = ['run_reference']
         if task_id in tasks:
             tasks[task_id]['protected_by_canvas'] = True
+    for file in files.values():
+        shared.update(file['tasks'])
+    for key, task in tasks.items():
+        if key in shared or task.get('protected_by_canvas'):
+            task['blockers'].append('shared_reference')
+        draft = drafts.get(task['draft_id'])
+        if draft and task['blockers']:
+            draft.setdefault('unresolved_tasks', []).append(key)
+        if draft and draft['blockers']:
+            task['protected_by_draft'] = True
     candidates = {'drafts': [], 'tasks': [], 'creating_canvases': []}
     for key, draft in drafts.items():
         if draft['compatible'] or draft['blockers'] or draft.get('unresolved_tasks') or draft['stage'] == 'delivered':
@@ -196,7 +271,8 @@ async def preflight(db):
         candidates['drafts'].append(key)
     candidates['tasks'] = [key for key, task in tasks.items() if not task['compatible'] and not task['blockers']
                            and not task.get('draft_references') and not task.get('protected_by_draft') and not task.get('protected_by_canvas')]
-    return dict(drafts=drafts, tasks=tasks, candidates=candidates, canvases=canvases,
+    protected['generation_canvases'] = sorted(set(protected['generation_canvases']) - set(candidates['creating_canvases']))
+    return dict(protected=protected, drafts=drafts, tasks=tasks, candidates=candidates, canvases=canvases,
                 experimental_canvases=[key for key, item in canvases.items()
                                        if not item['compatible'] and item['kind'] != 'creating'],
                 protected_files={key: item for key, item in files.items() if any(item.values())},
