@@ -113,3 +113,21 @@ async def test_manual_identities_reject_pronouns_and_invalid_evidence(tmp_path):
             response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == []
+
+
+async def test_aliases_keep_separate_conditions_and_local_mentions(tmp_path):
+    path = CHAPTERS + '/ch1'
+    text = '林先生。林医生。他。刚才说话的人。'
+    title = dict(start=0, end=3, excerpt='林先生', conditions='医院，术前')
+    doctor = dict(start=4, end=7, excerpt='林医生')
+    first = dict(id='a', name='林渡', mentioned_only=False, source='manual', start=10, end=16,
+                 excerpt='刚才说话的人', aliases=[title, doctor])
+    second = dict(first, id='b', name='林父', aliases=[dict(title, conditions='家中')])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        result = await api.patch(path, json={'raw_text': text, 'source_identities': [first, second]})
+        assert result.status_code == 200, result.text
+        assert (await api.get(path)).json()['data']['source_identities'] == [first, second]
+        for invalid in [dict(start=8, end=9, excerpt='他'), dict(title, start=1)]:
+            response = await api.patch(path, json={'source_identities': [dict(first, aliases=[invalid])]})
+            assert response.status_code == 422, response.text
+        assert (await api.get(path)).json()['data']['source_identities'] == [first, second]

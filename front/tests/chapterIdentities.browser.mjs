@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { origin, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-identities-', port: 4999, apiPort: 8999, env: {},
+  prefix: 'jellyfish-identities-', port: 49110, apiPort: 49111, env: {},
 })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -24,7 +24,7 @@ try {
   await page.goto(url)
   await page.getByRole('button', { name: /新建章节/ }).click()
   await field('章节名称').fill('访客')
-  await raw.fill('🌙黑衣人是他自己。')
+  await raw.fill('🌙黑衣人是他自己。林先生，林医生。另一位林先生。')
   await raw.evaluate(field => field.setSelectionRange(2, 5))
   await button('原文理解').click()
   await button('故事身份').click()
@@ -55,6 +55,42 @@ try {
   await raw.evaluate(field => field.setSelectionRange(6, 7))
   await page.getByText('请选择姓名、称谓或可辨认的描述').waitFor()
   assert.ok(await add.isDisabled())
+  const select = async (start, end) => {
+    await raw.focus()
+    await raw.evaluate((el, range) => el.setSelectionRange(...range), [start, end])
+  }
+  const alias = button('选段加入称谓')
+  const conditions = field('称谓适用条件')
+  await select(10, 13)
+  await alias.click()
+  await conditions.fill('医院，术前')
+  await select(14, 17)
+  await alias.click()
+  await search.fill('林先生')
+  assert.equal(await name.inputValue(), '林渡')
+  await select(21, 24)
+  await add.click()
+  await name.first().fill('林父')
+  await alias.first().click()
+  await conditions.first().fill('家中')
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  await reopen()
+  await search.fill('林先生')
+  assert.equal(await name.count(), 2)
+  const filter = field('筛选称谓条件')
+  await filter.fill('术前')
+  assert.equal(await name.inputValue(), '林渡')
+  await filter.fill('家中')
+  assert.equal(await name.inputValue(), '林父')
+  await filter.fill('')
+  await search.fill('林医生')
+  assert.equal(await name.inputValue(), '林渡')
+  assert.equal(await conditions.count(), 2)
+  assert.equal(await raw.inputValue(), '🌙黑衣人是他自己。林先生，林医生。另一位林先生。')
+  await select(6, 7)
+  await page.getByText('请选择姓名、称谓或可辨认的描述').waitFor()
+  assert.ok(await alias.isDisabled())
 } finally {
   await cleanup()
 }

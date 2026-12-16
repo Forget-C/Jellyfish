@@ -79,6 +79,18 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
     update['understanding'] = understanding or None
 
 
+def validate_mention(item, text, previous):
+    """改稿后原有出处留待核对，新位置必须与原文一致。"""
+    start, end, excerpt = item['start'], item['end'], item['excerpt']
+    if (start, end, excerpt) in previous:
+        return
+    pronouns = '我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split()
+    if not 0 <= start < end <= len(text) or text[start:end] != excerpt:
+        raise HTTPException(422, '提及范围与原文摘录不匹配')
+    if not excerpt.strip() or excerpt.strip() in pronouns:
+        raise HTTPException(422, '请选择姓名、称谓或可辨认的描述')
+
+
 def apply_identities(update: dict, chapter: Chapter | None = None):
     """只改人工身份，沿用本次提交中已经处理的选段分类。"""
     items = update.pop('source_identities', None)
@@ -89,18 +101,15 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
         raise HTTPException(422, '故事身份编号不能重复')
     text = update.get('raw_text', chapter.raw_text if chapter else '')
     previous = {row['id']: row for row in current}
-    pronouns = '我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split()
     for item in items:
         if not item['name'].strip() or not item['id'].strip():
             raise HTTPException(422, '故事身份名称和编号不能为空')
         old = previous.get(item['id'])
-        if old and all(item[key] == old[key] for key in ('start', 'end', 'excerpt')):
-            continue  # 改稿后仍可修改名称，旧出处留待核对。
-        start, end, excerpt = item['start'], item['end'], item['excerpt']
-        if not 0 <= start < end <= len(text) or text[start:end] != excerpt:
-            raise HTTPException(422, '提及范围与原文摘录不匹配')
-        if not excerpt.strip() or excerpt.strip() in pronouns:
-            raise HTTPException(422, '请选择姓名、称谓或可辨认的描述')
+        validate_mention(item, text, {(old['start'], old['end'], old['excerpt'])} if old else set())
+        previous_mentions = {(row['start'], row['end'], row['excerpt'])
+                             for row in old.get('aliases', [])} if old else set()
+        for alias in item.get('aliases', []):
+            validate_mention(alias, text, previous_mentions)
     understanding = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
     if items:
         understanding['identities'] = items

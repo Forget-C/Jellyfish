@@ -17,7 +17,14 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
   const uiText = useUiText()
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
-  const visible = identities.filter(item => [item.name, item.excerpt].some(text => text.toLowerCase().includes(query)))
+  const [conditions, setConditions] = useState('')
+  const filter = conditions.trim().toLowerCase()
+  const matches = (text: string) => text.toLowerCase().includes(query)
+  const visible = identities.filter(item => {
+    const direct = matches(item.name) || matches(item.excerpt)
+    return (!filter && direct) || item.aliases?.some(alias =>
+      (matches(item.name) || matches(alias.excerpt)) && (alias.conditions ?? '').toLowerCase().includes(filter))
+  })
   const excerpt = span ? sourceSlice(raw, span) : ''
   const allowed = excerpt.trim() && !pronouns.has(excerpt.trim())
   const characters = Array.from(raw)
@@ -26,15 +33,19 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
     <Button disabled={disabled || !allowed} onClick={() => {
       if (!span || !allowed) return
       setSearch('')
+      setConditions('')
       onChange([{ id: crypto.randomUUID(), ...span, excerpt, name: excerpt.trim(), mentioned_only: false, source: 'manual' }, ...identities])
     }}>{uiText("以选段建立身份")}</Button>
     {!allowed && <p className="chapter-editor-meta">{uiText("请选择姓名、称谓或可辨认的描述")}</p>}
     <Input allowClear aria-label={searchLabel} placeholder={searchLabel} value={search}
       onChange={event => setSearch(event.target.value)} />
-    {query && !visible.length && <p>{uiText("没有匹配的故事身份")}</p>}
+    <Input allowClear aria-label={uiText("筛选称谓条件")} placeholder={uiText("筛选称谓条件")}
+      value={conditions} onChange={event => setConditions(event.target.value)} />
+    {(query || filter) && !visible.length && <p>{uiText("没有匹配的故事身份")}</p>}
     {visible.map(item => {
       const patch = (change: Partial<SourceIdentity>) =>
         onChange(identities.map(row => row.id === item.id ? { ...row, ...change } : row))
+      const aliases = item.aliases ?? []
       const located = item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
       return <section className="chapter-classification" key={item.id}>
         <label>{uiText("故事身份名称")}
@@ -55,6 +66,31 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
             {uiText("移除身份")}
           </Button>
         </Space>
+        <Button size="small" disabled={disabled || !allowed || aliases.some(alias =>
+          alias.start === span?.start && alias.end === span.end && alias.excerpt === excerpt)}
+          onClick={() => span && patch({ aliases: [...aliases, { ...span, excerpt }] })}>
+          {uiText("选段加入称谓")}
+        </Button>
+        {aliases.map((alias, index) => {
+          const valid = alias.end <= characters.length && sourceSlice(raw, alias) === alias.excerpt
+          return <div key={index}>
+            <Space wrap>
+              <strong>{alias.excerpt}</strong>
+              <Button type="link" disabled={!valid} onClick={() => locate(alias)}>
+                {uiText("第 {{start}}–{{end}} 字", { start: alias.start + 1, end: alias.end })}
+              </Button>
+              {!valid && uiText("原文已变，请核对出处")}
+              <Button type="text" danger disabled={disabled}
+                onClick={() => patch({ aliases: aliases.filter(row => row !== alias) })}>{uiText("移除称谓")}</Button>
+            </Space>
+            <Input aria-label={uiText("称谓适用条件")} placeholder={uiText("说话人、关系、时间、地点或剧情阶段")}
+              value={alias.conditions ?? ''} disabled={disabled}
+              onChange={event => {
+                setConditions('')
+                patch({ aliases: aliases.map(row => row === alias ? { ...row, conditions: event.target.value } : row) })
+              }} />
+          </div>
+        })}
       </section>
     })}
   </>
