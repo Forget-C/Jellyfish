@@ -360,3 +360,42 @@ async def test_narrative_ranges_preserve_references_and_exclusions(tmp_path):
         body['revision'] = reopened['revision']
         body['scenes'][1]['references'] = [dict(start=0, end=8)]
         assert (await api.put(url, json=body)).status_code == 422
+
+
+async def test_plan_ambiguity_only_blocks_actor_choice_in_selected_scene(tmp_path):
+    path = CHAPTERS + '/ch1'
+    raw = '甲乙。他走了。他笑了。'
+    refs = [dict(start=3, end=4, excerpt='他', targets=['a', 'b'], certainty='多候选',
+                 evidence=[dict(start=0, end=2, excerpt='甲乙')]),
+            dict(start=7, end=8, excerpt='他', targets=[], certainty='有意留白')]
+    identities = [dict(id=key, name=raw[i], start=i, end=i+1, excerpt=raw[i], source='manual',
+                       mentioned_only=False, references=refs if not i else []) for i, key in enumerate('ab')]
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        saved = await api.patch(path, json=dict(raw_text=raw, source_identities=identities))
+        assert saved.status_code == 200, saved.text
+        url = f'{path}/storyboard-drafts/{uuid4()}'
+        query = '?project_id=p1'
+        body = dict(stage='configure', revision=0, source_version=sha256(raw.encode()).hexdigest(),
+                    scenes=[dict(id='one', title='离开', span=dict(start=0, end=7)),
+                            dict(id='two', title='微笑', span=dict(start=7, end=len(raw)))])
+        saved = await api.put(url + query, json=body)
+        assert saved.status_code == 200, saved.text
+        draft = (await api.get(url + query)).json()['data']
+        assert draft['scene_blockers'] == {'one': {'ambiguity': '请先确定本场指代'}}
+        blocked = await api.post(url + '/generate' + query, json=dict(revision=draft['revision'], scene_id='one'))
+        assert blocked.status_code == 422 and '请先确定本场指代' in blocked.text
+        other = f'{path}/storyboard-drafts/{uuid4()}'
+        (await api.put(other + query, json=body)).raise_for_status()
+        choice = dict(revision=draft['revision'], scene_id='one', scope='decision', question_id='3-4')
+        for invalid in [dict(target='c'), dict(adaptation='路人'), dict(target='b', adaptation='路人')]:
+            rejected = await api.put(url + '/context' + query, json=dict(choice, decision=invalid))
+            assert rejected.status_code == 422
+        for plan, decision in [(url, dict(target='a')), (other, dict(adaptation='路人', adapted=True))]:
+            updated = await api.put(plan + '/context' + query, json=dict(choice, decision=decision))
+            assert updated.status_code == 200, updated.text
+        for plan, key, value in [(url, 'target', 'a'), (other, 'adaptation', '路人')]:
+            reopened = (await api.get(plan + query)).json()['data']
+            assert not reopened['scene_blockers']
+            assert reopened['contexts']['one']['decisions']['3-4'][key] == value
+        assert (await api.get(path)).json()['data']['raw_text'] == raw
+        assert (await api.get(path)).json()['data']['source_identities'][0]['references'] == refs

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftShootingNote } from './DraftShootingNote';
+import type { PlanDecision } from './PlanDecision';
 import type { ProductionMapping } from './ProductionMapping';
 import type { SourceSpan } from './SourceSpan';
 /**
@@ -13,7 +14,9 @@ export type SceneContextEdit = {
     appearance_name?: (string | null);
     revision: number;
     scene_id: string;
-    scope?: 'context' | 'references' | 'note' | 'allow_rediscovery' | 'remove_object' | 'shared_notes' | 'object';
+    scope?: 'context' | 'references' | 'note' | 'allow_rediscovery' | 'remove_object' | 'shared_notes' | 'object' | 'decision';
+    question_id?: (string | null);
+    decision?: (PlanDecision | null);
     object_id?: (string | null);
     object_kind?: ('character' | 'scene' | 'prop' | null);
     object_span?: (SourceSpan | null);

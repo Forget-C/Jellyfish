@@ -4,10 +4,12 @@
 /* eslint-disable */
 import type { AdoptedObject } from './AdoptedObject';
 import type { DivisionClue } from './DivisionClue';
+import type { PlanDecision } from './PlanDecision';
 /**
  * 按场次保存用户已确认的选择。
  */
 export type SceneContext = {
+    decisions?: Record<string, PlanDecision>;
     note?: string;
     model_id?: (string | null);
     model_name?: (string | null);
