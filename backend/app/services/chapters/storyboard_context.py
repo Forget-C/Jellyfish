@@ -415,6 +415,37 @@ async def latest_analysis(db, project_id, draft):
                          error=task.error_message) if task else DraftAnalysis(status='idle')
 
 
+def _reveal_limits(draft, scene):
+    """原文留白独立于制作对象。后文姓名仅留在本地，模型只收到本场可见范围。"""
+    reading = draft.adopted_understanding or {}
+    identities = reading.get('identities', [])
+    names = {m['identity_id']: m['name'] for m in reading.get('mentions', [])}
+    names.update({item['id']: item['name'] for item in identities})
+    refs = {(ref['start'], ref['end']): ref for ref in reading.get('references', []) + reading.get('blanks', [])}
+    refs.update({(ref['start'], ref['end']): {'targets': [item['id']], **ref}
+                 for item in identities for ref in item.get('references', [])})
+    hidden, limits = {}, []
+    narrative = scene_narrative(draft, scene)
+    for (start, end), ref in refs.items():
+        if not (scene.span.start <= start < end <= scene.span.end and ref['excerpt'] in narrative):
+            continue
+        if ref.get('concealed') or ref.get('certainty') == '有意留白':
+            limits.append(f"「{ref['excerpt']}」保留留白，不得揭示身份、面貌或在称呼、对白和提示词中暗示真名。")
+            for target in ref.get('targets', []):
+                if (name := names.get(target)) and name not in narrative:
+                    hidden[target] = [name]
+    for event in reading.get('events', []):
+        if (event.get('restriction') and scene.span.start <= event['start'] < event['end'] <= scene.span.end
+                and event['excerpt'] in narrative):
+            limit = f"「{event['excerpt']}」观众可知：{event['audience']}。不得揭示：{event['restriction']}"
+            for key, name in names.items():
+                if name and name not in narrative and name in limit:
+                    hidden[key] = [name]
+                    limit = limit.replace(name, '隐藏身份')
+            limits.append(limit)
+    return hidden, limits
+
+
 def execution_notes(draft, scene, context):
     """固定授权时命中的解释与本场补充。"""
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
@@ -425,6 +456,9 @@ def execution_notes(draft, scene, context):
                                                 else f"指向{ref['options'][choice.target]}（{choice.target}）")
             notes.append(ShootingNote(id=f'decision-{key}', text=f"本方案第{ref['start'] + 1}字「{ref['excerpt']}」{label}",
                                       scope=scene.span.model_dump()).model_dump(mode='json'))
+    for index, text in enumerate(_reveal_limits(draft, scene)[1]):
+        notes.append(ShootingNote(id=f'reveal-{index}', text=text, source='check',
+                                  scope=scene.span.model_dump()).model_dump(mode='json'))
     categories = {item.id: item.category for item in draft.source_notes}
     for note in selected_notes(draft.shooting_notes, scene, context.objects):
         kinds = {categories.get(key) for key in note.source_note_ids}
@@ -442,7 +476,7 @@ def _unrevealed_names(draft, scene, context):
     known = [scene_narrative(draft, item) for item in draft.scenes if item.span.end <= scene.span.end]
     names = {obj.name for obj in context.objects}
     stories = {obj.story_id or obj.id for obj in context.objects}
-    hidden = {}
+    hidden, _ = _reveal_limits(draft, scene)
     for later in draft.scenes:
         if later.span.start < scene.span.end or later.id not in draft.contexts:
             continue
