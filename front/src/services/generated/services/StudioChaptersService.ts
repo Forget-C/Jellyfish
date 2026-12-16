@@ -11,6 +11,7 @@ import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnal
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
+import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
@@ -203,6 +204,28 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'DELETE',
             url: '/api/v1/studio/chapters/{chapter_id}',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter History
+     * 按正式保存时间倒序查看章节只读记录。
+     * @returns ApiResponse_list_ChapterRecord__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterHistory({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_ChapterRecord__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/history',
             path: {
                 'chapter_id': chapterId,
             },

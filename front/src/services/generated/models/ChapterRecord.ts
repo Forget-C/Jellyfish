@@ -1,0 +1,18 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SourceExplanation } from './SourceExplanation';
+/**
+ * 一次正式保存的只读记录。
+ */
+export type ChapterRecord = {
+    title: string;
+    raw_text: string;
+    condensed_text: string;
+    source_explanations: Array<SourceExplanation>;
+    understanding: (Record<string, any> | null);
+    manual_decisions: Array<Record<string, any>>;
+    id: number;
+    saved_at: string;
+};

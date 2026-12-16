@@ -125,6 +125,8 @@ class Chapter(Base, TimestampMixin):
         self.canvas_serial = (self.canvas_serial or 0) + 1
         return name
 
+    understanding: Mapped[dict | None] = mapped_column(JSON)
+    manual_decisions: Mapped[list[dict] | None] = mapped_column(JSON)
     source_explanations: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     condensed_text: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="由模型精简后的原文（用于抽取/提示词）")
     status: Mapped[ChapterStatus] = mapped_column(
@@ -242,3 +244,12 @@ __all__ = [
     "ProjectPropLink",
     "ProjectCostumeLink",
 ]
+
+
+class ChapterHistory(Base, TimestampMixin):
+    """只追加的章节正式内容，按自增序号区分同秒保存。"""
+    __tablename__ = "chapter_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), index=True)
+    content: Mapped[dict] = mapped_column(JSON)

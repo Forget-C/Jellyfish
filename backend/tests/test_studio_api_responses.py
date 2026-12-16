@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_db
 from app.main import app
+from app.models.studio_projects import ChapterHistory
 from app.models.studio import (
     Chapter,
     ChapterStatus,
@@ -23,6 +24,7 @@ class _FakeStudioDB:
     """最小 Studio DB 替身：仅覆盖项目/章节/镜头接口测试所需行为。"""
 
     def __init__(self) -> None:
+        self.history = []
         self.projects: dict[str, Project] = {}
         self.chapters: dict[str, Chapter] = {}
 
@@ -37,6 +39,9 @@ class _FakeStudioDB:
         return None
 
     def add(self, obj: object) -> None:
+        if isinstance(obj, ChapterHistory):
+            self.history.append(obj)
+            return
         if isinstance(obj, Project):
             self.projects[obj.id] = obj
             return
@@ -44,6 +49,10 @@ class _FakeStudioDB:
             self.chapters[obj.id] = obj
             return
         raise TypeError(f"Unsupported object type: {type(obj)!r}")
+
+    async def scalar(self, stmt):
+        assert stmt.column_descriptions[0]['entity'] is ChapterHistory
+        return 1 if self.history else None
 
     async def flush(self) -> None:
         return None

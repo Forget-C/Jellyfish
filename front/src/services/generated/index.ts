@@ -81,6 +81,7 @@ export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
+export type { ApiResponse_list_ChapterRecord__ } from './models/ApiResponse_list_ChapterRecord__';
 export type { ApiResponse_list_ExperimentSessionRead__ } from './models/ApiResponse_list_ExperimentSessionRead__';
 export type { ApiResponse_list_HomeRecentAsset__ } from './models/ApiResponse_list_HomeRecentAsset__';
 export type { ApiResponse_list_HomeRecentCanvas__ } from './models/ApiResponse_list_HomeRecentCanvas__';
@@ -330,6 +331,7 @@ export type { ChapterConsistencyRequest } from './models/ChapterConsistencyReque
 export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
+export type { ChapterRecord } from './models/ChapterRecord';
 export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
 export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
 export type { ChapterSceneTarget } from './models/ChapterSceneTarget';

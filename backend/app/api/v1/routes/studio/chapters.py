@@ -14,7 +14,7 @@ from app.dependencies import get_db
 from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import storyboard_duplicates, storyboard_undo
+from app.services.chapters import history, storyboard_duplicates, storyboard_undo
 from app.services.chapters.explanations import validate_explanations, lock_explanation_update
 from app.services.common import (
     create_and_refresh,
@@ -22,9 +22,7 @@ from app.services.common import (
     entity_already_exists,
     entity_not_found,
     ensure_not_exists,
-    flush_and_refresh,
     get_or_404,
-    patch_model,
     require_entity,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
@@ -131,6 +129,7 @@ async def create_chapter(
     )
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
     obj = await create_and_refresh(db, Chapter(**body.model_dump()))
+    await history.archive(db, obj)
     return created_response(ChapterRead.model_validate(obj))
 
 
@@ -153,6 +152,13 @@ async def get_chapter(
     }))
 
 
+@router.get("/{chapter_id}/history", operation_id="chapter_history")
+async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[list[history.ChapterRecord]]:
+    """按正式保存时间倒序查看章节只读记录。"""
+    await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
+    return success_response(await history.records(db, chapter_id))
+
+
 @router.patch(
     "/{chapter_id}",
     response_model=ApiResponse[ChapterRead],
@@ -163,9 +169,12 @@ async def update_chapter(
     body: ChapterUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[ChapterRead]:
-    obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
     if body.expected_basis_version is not None:
         obj = await lock_explanation_update(db, chapter_id, body.expected_basis_version)
+    else:
+        obj = await db.get(Chapter, chapter_id, with_for_update=True)
+        if obj is None:
+            raise HTTPException(404, entity_not_found("Chapter"))
     update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version"})
     if body.source_explanations is not None:
         update["source_explanations"] = [item.model_dump() for item in body.source_explanations]
@@ -179,8 +188,7 @@ async def update_chapter(
         )
     validate_explanations((update.get("source_explanations") if "source_explanations" in update else obj.source_explanations) or [],
                           update.get("raw_text", obj.raw_text))
-    patch_model(obj, update)
-    await flush_and_refresh(db, obj)
+    await history.save(db, obj, update)
     return success_response(ChapterRead.model_validate(obj))
 
 
