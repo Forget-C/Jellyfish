@@ -60,6 +60,24 @@ try {
   assert.equal(items.length, 2)
   assert.ok(items[0].story_id && items[0].story_id === items[1].story_id)
   assert.notEqual(items[0].story_id, first.story_id)
+  // 同一已知身份和形象没有制作差异，重新整理也不需要模型重复判定。
+  const waitForReport = async (url, prior) => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const state = await send(url)
+      if (state.report && state.report.id !== prior) return state
+      await page.waitForTimeout(150)
+    }
+    assert.fail('等待整理报告超时')
+  }
+  const previous = (await waitForReport(review)).report.id
+  const count = async () => (await send(controls)).organization_calls?.length ?? 0
+  const before = await count()
+  await send(other + '/object-organization' + query, {
+    request_id: randomUUID(), revision: (await send(other + query)).revision, scope: 'all',
+    members: Object.fromEntries(items.map(item => [item.candidate.id, item.task_id])),
+  })
+  await waitForReport(review, previous)
+  assert.equal(await count(), before)
   const decisions = Object.fromEntries(items.map(row => [row.candidate.id,
     { story_id: row.story_id, task_id: row.task_id }]))
   await send(review, { revision: (await send(other + query)).revision, decisions })
@@ -147,9 +165,53 @@ try {
   assert.equal((await send(path + query)).contexts.s4.objects[0].story_id, first.story_id)
   assert.deepEqual((await send(chapter + query)).source_identities, identities)
   assert.ok(!(await send(other + query)).contexts.s4.objects[0].production_mapping)
+  // 两个不同的章节身份共享外观特征，模型错误归组时按方案保护。
+  const texts = ['哥哥左眉有疤。', '弟弟左眉有疤。']
+  const twins = texts.join('')
+  const people = texts.map((excerpt, i) => ({
+    id: 't' + i, name: excerpt.slice(0, 2), source: 'manual', mentioned_only: false,
+    start: twins.indexOf(excerpt), end: twins.indexOf(excerpt) + excerpt.length, excerpt,
+  }))
+  await send(studio + '/chapters', { id: 'twins', project_id: 'canvas-project', index: 1, title: '兄弟',
+    raw_text: twins, source_identities: people })
+  const plan = studio + '/chapters/twins/storyboard-drafts/' + randomUUID()
+  const initial = await send(plan + query, { revision: 0, stage: 'configure',
+    scenes: people.map(({ id, name, start, end }) => ({ id, title: name, span: { start, end } })),
+    source_version: createHash('sha256').update(twins).digest('hex') }, 'PUT')
+  await send(controls, { report_mode: 'pairs', organization_sources: Object.fromEntries(people.map(
+    ({ name, excerpt }) => [excerpt, [{ name, kind: 'character', excerpt, description: '左眉有疤' }]])) })
+  await send(plan + '/object-batch' + query, { revision: initial.revision, request_id: randomUUID(),
+    targets: { t0: null, t1: null } })
+  const result = await waitForReport(plan + '/cross-scene-objects' + query)
+  assert.equal(result.items.length, 2)
+  assert.notEqual(result.items[0].story_id, result.items[1].story_id)
+  assert.deepEqual(result.report.preview.map(item => item.reason), ['protected', 'protected'])
+  assert.deepEqual((await send(studio + '/chapters/twins' + query)).source_identities, people)
+  // 仅同场存在同一身份的两处候选，仍需核对重复，合并后保留原始出处。
+  const same = '船长挥手。老周登船。海浪翻涌。'
+  await send(studio + '/chapters', { id: 'port', project_id: 'canvas-project', index: 2, title: '码头',
+    raw_text: same, source_identities: [{ id: 'zhou', name: '老周', mentioned_only: false, source: 'manual',
+      start: 0, end: 5, excerpt: '船长挥手。', aliases: [{ start: 5, end: 10, excerpt: '老周登船。' }] }] })
+  const port = studio + '/chapters/port/storyboard-drafts/' + randomUUID()
+  const portDraft = await send(port + query, { revision: 0, stage: 'configure',
+    scenes: [{ id: 'd', title: '登船', span: { start: 0, end: 10 } },
+      { id: 'e', title: '起航', span: { start: 10, end: 15 } }],
+    source_version: createHash('sha256').update(same).digest('hex') }, 'PUT')
+  await send(controls, { report_mode: 'automatic_duplicates', organization_sources: {
+    '船长挥手。老周登船。': ['船长挥手。', '老周登船。'].map(excerpt => ({
+      kind: 'character', name: excerpt.slice(0, 2), excerpt, description: '白帽',
+    })), '海浪翻涌。': [],
+  } })
+  await send(port + '/object-batch' + query, { revision: portDraft.revision, request_id: randomUUID(),
+    targets: { d: null, e: null } })
+  const boarding = await waitForReport(port + '/cross-scene-objects' + query)
+  assert.equal(boarding.items.length, 1)
+  const kept = boarding.items[0].candidate
+  assert.equal(kept.excerpt, '船长挥手。')
+  assert.deepEqual((await send(port + query)).contexts.d.merged_sources[kept.id], ['老周登船。'])
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
+  await button('画布').first().click()
   await page.getByRole('button', { name: /^访客方案/ }).click()
   await button('查看来客详情').click()
   await page.getByText('故事身份 · 林渡', { exact: true }).waitFor()

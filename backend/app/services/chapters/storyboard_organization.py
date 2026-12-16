@@ -13,6 +13,7 @@ from app.services.chapters import storyboard_batches, storyboard_undo
 from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.explanations import division_evidence, identity_basis, object_explanations, object_notes, scene_narrative
 from app.services.chapters.storyboard_identity import OrganizationReport, overview
+from app.services.chapters.storyboard_objects import production_group
 from app.services.chapters.storyboards import read_draft
 from app.services.directing.storyboard_scope import source_span
 
@@ -41,6 +42,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     destinations.update(obj.story_id or obj.id for context in contexts.values()
                         for obj in context.objects if obj.id in context.manual_memberships)
     result = {}
+    scenes = {scene.id: scene for scene in draft.scenes}
     for item in review.items:
         obj = item.candidate
         scene = item.scene_id
@@ -68,6 +70,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
                               requested=bool(targets and obj.id in targets), story=story, appearance=item.appearance_id, label=profile.get('name'),
                               name=obj.name, description=obj.description, excerpt=obj.excerpt,
                               group_name=names.get(story))
+        source, default = production_group(draft, scenes[scene], obj)
+        if source:
+            result[obj.id]['source_identity_id'] = source
+            result[obj.id]['default_production'] = story == default
         # 只在 Worker 内比对，参考图和授权内容不交给文本模型。
         result[obj.id]['guard'] = (item.asset_id, item.image_file_id, item.reason_code == 'image_changed',
                                    appearances.get(story), (row.task_ids or {}).get(scene), waiting.get(scene),
@@ -134,7 +140,17 @@ def proposals(inputs):
 
     def comparable_pair(item, other):
         if item['scene'] == other['scene']:
-            return item['story'] != other['story'] and item['requested'] and other['requested']
+            if item['id'] == other['id']:
+                return False
+            if item['story'] == other['story']:
+                return bool(item.get('default_production') and other.get('default_production')
+                            and item['appearance'] == other['appearance'] and item['fresh'] and other['fresh'])
+            return item['requested'] and other['requested']
+        # 同一原文身份沿用默认制作归属，只有制作资料发生分歧才需要核对。
+        if (item.get('default_production') and other.get('default_production')
+                and item['story'] == other['story'] and item['appearance'] == other['appearance']
+                and item['description'] == other['description']):
+            return False
         return (item['story'] != other['story'] or item['appearance'] != other['appearance']
                 or item['requested'] and other['requested'])
 
@@ -286,7 +302,8 @@ def group_plan(group, entries, positions, manual):
     names = {item['name'] for item in entries}
     if len({item['scene'] for item in entries}) < 2:
         return None
-    story = next(iter(anchors), entries[0]['story'])
+    default_story = next((item['story'] for item in entries if item.get('default_production')), entries[0]['story'])
+    story = next(iter(anchors), default_story)
     if not manual:
         entries = [dict(item, fresh=True) if item['story'] != story else item for item in entries]
     formal = group.formal_name if group.formal_name and any(
@@ -594,6 +611,11 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 reasons[link.left] = 'existing'
                 reasons[link.right] = 'suggestion'
             continue
+        # 整条制作关系一起核对，防止通过不明成员间接合并已区分的身份。
+        identities = {item['source_identity_id'] for item in valid if item.get('source_identity_id')}
+        if len(identities) > 1 and not group.split_members:
+            reasons.update((item['id'], 'protected') for item in valid)
+            continue
         decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
         if decision == 'independent':
             reasons.update((item['id'], decision) for item in valid)
@@ -712,7 +734,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             continue
         story, scene, look = positions.get(key, (item['story'], item['scene'], item['appearance']))
         reason = reasons.get(key, 'unfinished' if key in participants and (item['fresh'] or item['requested']) else
-                             'existing' if not item['fresh'] else 'unrelated')
+                             'existing' if not item['fresh'] or item.get('default_production') else 'unrelated')
         if key not in positions:
             reason = 'merged' if key in initial else 'invalid'
         elif scene not in unchanged:
