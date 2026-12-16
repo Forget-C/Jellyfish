@@ -78,11 +78,13 @@ def _automatic_bindings(context, card, warnings, *, supports_subjects):
             continue
         roles = {key: role for key, role in roles.items() if key not in excluded or key in selected}
         identities = {reference_object_id(role) for role in roles.values()}
-        if len(identities) > 1:
-            stories = [objects[key].story_id for key in identities if key in objects]
-            if supports_subjects and len(stories) > len(set(stories)):
+        # 同一形象可有不同场次的独立选图。仅凭提示词不能把它们当成同组多角度输入。
+        scene_files = {role.image_binding.file_id for role in roles.values()
+                       if reference_object_id(role) in objects and role.image_binding}
+        if len(identities) > 1 or len(scene_files) > 1:
+            if supports_subjects and identities.intersection(objects) and not selected.intersection(roles):
                 warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', blocks=['run'],
-                    message=f'请在关联来源中选择「{name}」的具体形象',
+                    message=f'请在关联来源中选择「{name}」的具体形象和参考图',
                     target={'card_id': card.id, 'path': ['input_bindings']}))
             elif not selected.intersection(roles):
                 warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', severity='warning', blocks=[],

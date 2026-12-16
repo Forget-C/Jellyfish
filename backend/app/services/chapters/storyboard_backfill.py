@@ -180,7 +180,7 @@ async def _repair(db, row, scene, task, chosen):
     except ValueError as error:
         raise HTTPException(409, '引用调整涉及结构变化，请单独核对镜头方案') from error
     design = storyboard_design_inputs(args)
-    files = sorted({obj.image_file_id for obj in frozen.objects if obj.image_file_id})
+    files = sorted({obj['image_file_id'] for obj in args['objects'] if obj.get('image_file_id')})
     for file_id in files:
         await upsert_file_usage(db, file_id=file_id, project_id=task.project_id,
             chapter_id=snapshot['chapter_id'], usage_kind='canvas_storyboard_source',

@@ -153,6 +153,14 @@ try {
   }))
   const expected = [[[side[1]], [front[1]]], [[front[1], side[1]]], [[side[1]]], [[side[1]]], [[front[1], side[1]]]]
   assert.deepEqual(files(document), expected)
+  const preview = card_id => send(studio + '/generation-canvases/' + document.id + '/precheck' + query, { card_id })
+  for (const [i, shot] of shots.entries()) {
+    for (const [j, segment] of shot.segments.entries()) {
+      const check = await preview(segment.model_card_id)
+      assert.ok(check.can_run, JSON.stringify(check.diagnostics))
+      assert.deepEqual(check.input.video_media.subjects.flatMap(group => group.media.map(row => row.file_id)), expected[i][j])
+    }
+  }
   const { origins } = document.storyboard
   assert.deepEqual(shots.map(shot => shot.segments.map(segment => origins[segment.model_card_id].sources[0].excerpt)),
     [[gaze, reflection], [together], ['乙组。少年回头。'], ['少年举手。'], [parts[2]]])
@@ -285,5 +293,25 @@ try {
   assert.deepEqual(reopened.storyboard, manual.storyboard)
   assert.deepEqual(files(reopened), files(manual))
   assert.deepEqual([youngCard, oldCard].map(id => card(id, reopened).text), ['青色围巾配白衬衣', '戴红围巾'])
+  // 未关联对象的片段只给出形象名，不能把同一形象在两场的不同图片都发出去。
+  const { document: edit, revision } = await canvas()
+  const shot = edit.storyboard.shots[2]
+  const segment = shot.segments[0]
+  segment.object_ids = []
+  const video = card(segment.model_card_id, edit)
+  video.prompt.segments = [{ id: crypto.randomUUID(), kind: 'text', text: '林渡-少年回头' }]
+  video.input_bindings = []
+  video.excluded_subject_card_ids = []
+  shot.reference_uses.forEach(use => { use.active = false })
+  for (const ref of [target.reference_card_id, shared]) {
+    if (edit.edges.some(edge => edge.source_card === ref && edge.target_card === video.id)) continue
+    const id = crypto.randomUUID()
+    edit.edges.push({ id, source_card: ref, source_port: 'image', target_card: video.id, target_port: 'subject_image' })
+    edit.input_order[video.id].subject_image.push(id)
+  }
+  await send(canvasUrl, { document: edit, expected_revision: revision, request_id: crypto.randomUUID() }, 'PUT')
+  const blocked = await preview(video.id)
+  assert.ok(blocked.diagnostics.some(row => row.code === 'SUBJECT_IMAGE_AMBIGUOUS'), JSON.stringify(blocked.diagnostics))
+  assert.ok(!blocked.can_run && !blocked.preview_token)
   assert.deepEqual((await send(controls)).media_calls, [])
 } finally { await cleanup().finally(assistant.close) }

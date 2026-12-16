@@ -431,13 +431,14 @@ def _reveal_limits(draft, scene):
     refs = {(ref['start'], ref['end']): ref for ref in reading.get('references', []) + reading.get('blanks', [])}
     refs.update({(ref['start'], ref['end']): {'targets': [item['id']], **ref}
                  for item in identities for ref in item.get('references', [])})
-    hidden, limits = {}, []
+    hidden, limits, protected = {}, [], set()
     narrative = scene_narrative(draft, scene)
     for (start, end), ref in refs.items():
         if not (scene.span.start <= start < end <= scene.span.end and ref['excerpt'] in narrative):
             continue
         if ref.get('concealed') or ref.get('certainty') == '有意留白':
             limits.append(f"「{ref['excerpt']}」保留留白，不得揭示身份、面貌或在称呼、对白和提示词中暗示真名。")
+            protected.update(ref.get('targets', []))
             for target in ref.get('targets', []):
                 if (name := names.get(target)) and name not in narrative:
                     hidden[target] = [name]
@@ -450,7 +451,7 @@ def _reveal_limits(draft, scene):
                     hidden[key] = [name]
                     limit = limit.replace(name, '隐藏身份')
             limits.append(limit)
-    return hidden, limits
+    return hidden, limits, protected.union(hidden)
 
 
 def execution_notes(draft, scene, context):
@@ -488,7 +489,7 @@ def _unrevealed_names(draft, scene, context):
     known = [scene_narrative(draft, item) for item in draft.scenes if item.span.end <= scene.span.end]
     names = {obj.name for obj in context.objects}
     stories = {obj.story_id or obj.id for obj in context.objects}
-    hidden, _ = _reveal_limits(draft, scene)
+    hidden, _, _ = _reveal_limits(draft, scene)
     for later in draft.scenes:
         if later.span.start < scene.span.end or later.id not in draft.contexts:
             continue
@@ -540,10 +541,19 @@ async def execution_inputs(db, project_id, draft, scene, context):
             raise HTTPException(422, '请核对本场对象的原文选段')
     fields = {'id', 'kind', 'name', 'excerpt', 'description', 'asset_id', 'image_file_id', 'manual_scene_id'}
     objects = []
+    _, _, protected = _reveal_limits(draft, scene)
     for item in context.objects:
         story = item.story_id or item.id
         profile = draft.appearances.get(story, {}).get(item.appearance_id, {})
-        objects.append({**item.model_dump(include=fields | {'span'} if item.manual_scene_id else fields),
+        # 留白适用于本场的独立投影和群体，保留准备中的人工选图，只裁剪执行副本。
+        identities = {story, item.source_identity_id}
+        if item.production_mapping:
+            identities.update(item.production_mapping.identity_ids)
+        member = item.model_dump(include=fields | {'span'} if item.manual_scene_id else fields)
+        if protected.intersection(identities):
+            member.update(asset_id=None, image_file_id=None)
+            profile = {}
+        objects.append({**member,
                         'story_id': story, 'appearance_id': item.appearance_id,
                         'appearance_name': profile.get('name', ''),
                         'appearance_description': profile.get('description', '')})

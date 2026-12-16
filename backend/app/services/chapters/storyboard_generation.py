@@ -711,7 +711,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         args['continuity'] = continuity.model_dump(mode='json')
     design = storyboard_design_inputs(args)
     previous = next((item.title for item in draft.scenes if continuity and item.id == continuity.scene_id), None)
-    files = sorted({item.image_file_id for item in context.objects if item.image_file_id})
+    files = sorted({obj['image_file_id'] for obj in args['objects'] if obj.get('image_file_id')})
     for file_id in files:
         await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
             chapter_id=canvas.document.fixed_source.chapter_id, usage_kind='canvas_storyboard_source',
