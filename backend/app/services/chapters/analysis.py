@@ -18,7 +18,7 @@ def basis(chapter):
                          decisions=chapter.manual_decisions or [])
 
 
-def effective_understanding(inputs):
+def effective_understanding(inputs, events=()):
     """原文失效或等待复核的判断不能进入新方案或模型。"""
     def located(row):
         return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
@@ -35,7 +35,8 @@ def effective_understanding(inputs):
                                   if located(ref) and all(map(located, ref.get('evidence', [])))]
         identities.append(item)
     valid = [row for row in inputs.classifications if located(row)]
-    return dict(identities=identities, classifications=valid, decisions=inputs.decisions)
+    return dict(identities=identities, classifications=valid, decisions=inputs.decisions,
+                events=[event for event in events if located(event)])
 
 
 def model_input(inputs):

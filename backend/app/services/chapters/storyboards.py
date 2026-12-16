@@ -15,6 +15,7 @@ from app.core.contracts.directing.storyboard_interaction import SceneContinuity,
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.services.chapters.analysis import basis, effective_understanding
+from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs, note_basis
 from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
@@ -428,6 +429,11 @@ def _restore_notes(row, retained, notes):
     row.shooting_notes = restored
 
 
+def adopted_understanding(chapter):
+    """保留当前正式原文可复用的判断，不带分析暂存标记。"""
+    return effective_understanding(basis(chapter), (chapter.understanding or {}).get('events', []))
+
+
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                         edit: DivisionEdit, *, analyzing: bool = False) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
@@ -444,9 +450,9 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if not row:
         if await db.get(StoryboardAbandonment, draft_id.hex, with_for_update=True):
             raise HTTPException(409, '此草稿已放弃创建')
-        inputs = basis(chapter)
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text,
-                              source_explanations=inputs.explanations, adopted_understanding=effective_understanding(inputs))
+                              source_explanations=storyboard_explanations(chapter),
+                              adopted_understanding=adopted_understanding(chapter))
         if window := db.info.get('storyboard_window'):
             row.editor_window = window
             row.editor_epoch = 1
@@ -460,9 +466,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
-        inputs = basis(chapter)
-        row.source_explanations = inputs.explanations
-        row.adopted_understanding = effective_understanding(inputs)
+        row.source_explanations = storyboard_explanations(chapter)
+        row.adopted_understanding = adopted_understanding(chapter)
         row.shooting_notes = None
         row.source_notes = None
     raw = row.raw_text
