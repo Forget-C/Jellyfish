@@ -31,6 +31,7 @@ class SourceClassification(BaseModel):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
+    needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
     keep: list[SourceUse] = []
     exclude: list[SourceUse] = []
@@ -43,6 +44,7 @@ class SourceAlias(BaseModel):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
+    needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
     conditions: str = Field(default='', exclude_if=lambda value: not value)
 
 
@@ -52,6 +54,7 @@ class ReferenceEvidence(BaseModel):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
+    needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class SourceReference(ReferenceEvidence):
@@ -78,6 +81,7 @@ class SourceIdentity(BaseModel):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     excerpt: str = Field(min_length=1)
+    needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 def chapter_basis_version(text: str, items: list[dict] | None, title: str, condensed: str,

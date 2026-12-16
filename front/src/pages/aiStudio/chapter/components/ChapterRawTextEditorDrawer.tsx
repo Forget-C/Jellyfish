@@ -1,3 +1,4 @@
+import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
@@ -385,6 +386,18 @@ function ChapterEditor({
     return () => observer.disconnect()
   }, [showMarks, understanding, pane, syncMarks])
   const [identities, setIdentities] = useState<SourceIdentity[]>(local?.identities ?? [])
+  const [relocate] = useState(sourceRelocation)
+  const editRaw = (next: string) => {
+    const updated = relocate(rawText, next, identities, classifications, explanations, rawVersion)
+    setExplanations(updated.explanations)
+    if (updated.explanations.some(updated.canBind)) {
+      void sourceVersion(next).then(version => setExplanations(items => items.map(note =>
+        updated.explanations.includes(note) && updated.canBind(note) ? updated.bind(note, version) : note)))
+    }
+    setIdentities(updated.identities)
+    setClassifications(updated.classifications)
+    setRawText(next)
+  }
   const [classifications, setClassifications] = useState<SourceClassification[]>(local?.classifications ?? [])
   const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
@@ -765,7 +778,7 @@ function ChapterEditor({
 
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
-    setRawText(condensedText)
+    editRaw(condensedText)
     switchPane('body')
     setSimplifyOpen(false)
   }
@@ -1324,7 +1337,7 @@ function ChapterEditor({
                     <Input.TextArea ref={rawInput} onScroll={syncMarks} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
-                        setRawText(event.target.value)
+                        editRaw(event.target.value)
                       }} onSelect={event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
                   </span>
@@ -1346,7 +1359,11 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications identities={identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
+            {understanding && <SourceClassifications background={text => {
+              const id = crypto.randomUUID()
+              setExplanations(items => [...items, { id, text, ...explanationBinding() }])
+              setExpandedExplanation(id)
+            }} identities={identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
               disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
@@ -1413,7 +1430,7 @@ function ChapterEditor({
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
           {displayedRepair ? <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
             focusSourceAfterCheck.current = true
-            setRawText(displayedRepair.text)
+            editRaw(displayedRepair.text)
             setRepairPreview(undefined)
             switchPane('body')
             setCheckOpen(false)

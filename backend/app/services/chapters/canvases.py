@@ -102,7 +102,7 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
     # 改稿后章节仍保留失去定位的提及供复核，画布仅采用能核对原文的依据。
     def current(row):
-        return chapter.raw_text[row['start']:row['end']] == row['excerpt']
+        return not row.get('needs_review') and chapter.raw_text[row['start']:row['end']] == row['excerpt']
 
     identities = [dict(item, aliases=[alias for alias in item.get('aliases', []) if current(alias)],
                        references=[ref for ref in item.get('references', []) if current(ref)

@@ -9,4 +9,5 @@ export type ReferenceEvidence = {
     start: number;
     end: number;
     excerpt: string;
+    needs_review?: boolean;
 };

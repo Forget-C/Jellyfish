@@ -10,7 +10,8 @@ const categories: SourceClassification['category'][] = [
 ]
 const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
 
-export function SourceClassifications({ items, raw, span, onChange, locate, disabled, identities, onIdentities }: {
+export function SourceClassifications({ items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  background: (text: string) => void
   identities: SourceIdentity[]
   onIdentities: (items: SourceIdentity[]) => void
   items: SourceClassification[]
@@ -24,7 +25,7 @@ export function SourceClassifications({ items, raw, span, onChange, locate, disa
   const [tab, setTab] = useState('内容分类')
   const characters = Array.from(raw)
   const matches = (item: SourceClassification) =>
-    item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
+    !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
   const visible = items.filter(item => tab === '内容分类' || (tab === '待核对'
     ? item.question?.trim() || item.category === '待定事项' || !matches(item)
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
@@ -40,7 +41,7 @@ export function SourceClassifications({ items, raw, span, onChange, locate, disa
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
-    {tab === '故事身份' && <SourceIdentities identities={identities} onChange={onIdentities}
+    {tab === '故事身份' && <SourceIdentities background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled} />}
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab !== '故事身份' && !visible.length && <p className="chapter-editor-meta">{tab === '内容分类'
@@ -59,7 +60,7 @@ export function SourceClassifications({ items, raw, span, onChange, locate, disa
           </Button>
         </Space>
         <blockquote>{item.excerpt}</blockquote>
-        {!located && <Button disabled={!span || disabled} onClick={() => span && patch({ ...span, excerpt: sourceSlice(raw, span) })}>
+        {!located && <Button disabled={!span || disabled} onClick={() => span && patch({ ...span, needs_review: undefined, excerpt: sourceSlice(raw, span) })}>
           {uiText("原文已变，重新绑定选段")}
         </Button>}
         <Select aria-label={uiText("内容类别")} value={item.category} disabled={disabled || !located}
@@ -84,7 +85,7 @@ export function ClassificationMarks({ raw, items }: { raw: string; items: Source
   const pieces = []
   let cursor = 0
   for (const item of [...items].sort((a, b) => a.start - b.start)) {
-    if (item.end <= cursor || item.end > text.length || text.slice(item.start, item.end).join('') !== item.excerpt) continue
+    if (item.needs_review || item.end <= cursor || item.end > text.length || text.slice(item.start, item.end).join('') !== item.excerpt) continue
     if (item.start > cursor) pieces.push(text.slice(cursor, item.start).join(''))
     pieces.push(<mark key={item.id}>{text.slice(Math.max(cursor, item.start), item.end).join('')}</mark>)
     cursor = item.end

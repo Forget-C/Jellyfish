@@ -276,6 +276,8 @@ async def test_direct_canvas_freezes_only_current_evidence(tmp_path):
         (await api.patch(path, json=dict(source_identities=[dict(identity, name='林渡')]))).raise_for_status()
         second = await create()
         assert second['document']['fixed_source']['source_identities'][0]['name'] == '林渡'
+        (await api.patch(path, json=dict(source_identities=[dict(identity, needs_review=True)]))).raise_for_status()
+        assert not (await create())['document']['fixed_source'].get('source_identities')
         (await api.patch(path, json=dict(raw_text='次日。'))).raise_for_status()
         changed = (await create())['document']['fixed_source']
         assert not changed.get('source_identities') and not changed.get('source_explanations')
@@ -291,3 +293,20 @@ async def test_direct_canvas_freezes_only_current_evidence(tmp_path):
         document = reopened.raise_for_status().json()['data']['document']
         assert document['name'] == '另一方案'
         assert document['fixed_source'] == empty['document']['fixed_source']
+
+
+async def test_relocated_reference_retains_lost_evidence_but_cannot_invent_it(tmp_path):
+    path = CHAPTERS + '/ch1'
+    evidence = dict(start=2, end=4, excerpt='起身')
+    ref = dict(start=5, end=6, excerpt='他', evidence=[evidence])
+    item = dict(id='a', name='林渡', mentioned_only=False, source='manual',
+                start=0, end=2, excerpt='林渡', references=[ref])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        initial = await api.patch(path, json={'raw_text': '林渡起身。他走了。', 'source_identities': [item]})
+        assert initial.status_code == 200, initial.text
+        ref.update(start=3, end=4, evidence=[dict(evidence, needs_review=True)])
+        changed = await api.patch(path, json={'raw_text': '林渡。他走了。', 'source_identities': [item]})
+        assert changed.status_code == 200, changed.text
+        assert (await api.get(path)).json()['data']['source_identities'] == [item]
+        ref['evidence'][0]['excerpt'] = '伪造'
+        assert (await api.patch(path, json={'source_identities': [item]})).status_code == 422

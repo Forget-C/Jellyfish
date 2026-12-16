@@ -609,3 +609,31 @@ async def test_discarding_pending_analysis_by_restoring_latest_creates_no_duplic
     restored = await client.patch(path, json={'restore_record_id': records[0]['id']})
     assert restored.json()['data']['understanding'] is None
     assert (await client.get(path + '/history')).json()['data'] == records
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_ignores_unresolved_matches_without_erasing_them(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    header = dict(id='header', start=0, end=2, category='文档信息', excerpt='林渡', needs_review=True)
+    ref = dict(start=3, end=4, excerpt='他', needs_review=True, reason='旧的指向')
+    identity = dict(id='a', name='林渡', start=0, end=2, excerpt='林渡', source='manual',
+                    mentioned_only=False, references=[ref])
+    saved = await client.patch(path, json={'raw_text': '林渡。他走了。', 'source_classifications': [header],
+                                           'source_identities': [identity]})
+    assert saved.status_code == 200, saved.text
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'review'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            assert '旧的指向' not in prompts[-1].content
+            assert '林渡。他走了。' in prompts[-1].content
+            return super()._generate(prompts, **kwargs)
+
+    generated = {'classifications': [dict(excerpt='林渡。他走了。', category='剧情正文')]}
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(generated)))
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['source_identities'] == [identity]
+    assert [row['excerpt'] for row in chapter['source_classifications']] == ['林渡', '林渡。他走了。']

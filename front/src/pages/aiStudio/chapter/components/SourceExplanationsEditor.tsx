@@ -120,6 +120,9 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
           </>}
           <div className="chapter-explanation-footer">
             {(span || !item.excerpt) && <Button type="link" disabled={disabled} onClick={() => onLocate(span)}>{uiText("定位原文")}</Button>}
+            {!confirmed && item.excerpt && item.kind !== 'normal' && <Button disabled={disabled}
+              onClick={() => patch(item.id, { start: undefined, end: undefined, excerpt: '', source_version: '' })}>
+              {uiText("转为全章背景")}</Button>}
             <Button type="text" danger disabled={disabled} onClick={event => {
               // The row is removed, so leave focus on the list heading.
               event.currentTarget.closest('aside')?.querySelector('h2')?.focus()

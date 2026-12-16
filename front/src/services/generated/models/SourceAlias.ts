@@ -9,5 +9,6 @@ export type SourceAlias = {
     start: number;
     end: number;
     excerpt: string;
+    needs_review?: boolean;
     conditions?: string;
 };

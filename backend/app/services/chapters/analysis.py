@@ -20,8 +20,21 @@ def basis(chapter):
 
 def model_input(inputs):
     """纯文档位置用等长空白占位，避免改变其余引文坐标。人工另指定用途时保留。"""
-    valid = [row for row in inputs.classifications
-             if inputs.raw_text[row['start']:row['end']] == row['excerpt']]
+    def located(row):
+        return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
+
+    identities = []
+    for identity in inputs.identities:
+        if not located(identity):
+            continue
+        item = dict(identity)
+        if 'aliases' in item:
+            item['aliases'] = [row for row in item['aliases'] if located(row)]
+        if 'references' in item:
+            item['references'] = [ref for ref in item['references']
+                                  if located(ref) and all(map(located, ref.get('evidence', [])))]
+        identities.append(item)
+    valid = [row for row in inputs.classifications if located(row)]
     included = [row for row in valid if row['category'] != '文档信息' or row.get('keep')]
     text = list(inputs.raw_text)
     for row in valid:
@@ -29,7 +42,7 @@ def model_input(inputs):
             text[row['start']:row['end']] = ' ' * len(row['excerpt'])
     for row in included:
         text[row['start']:row['end']] = row['excerpt']
-    return inputs.model_copy(update={'raw_text': ''.join(text), 'classifications': included})
+    return inputs.model_copy(update={'raw_text': ''.join(text), 'classifications': included, 'identities': identities})
 
 
 def analyze(llm, inputs):
@@ -76,7 +89,7 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     rows = []
     protected = sorted((row['start'], row['end']) for row in existing
-                       if chapter.raw_text[row['start']:row['end']] == row['excerpt'])
+                       if not row.get('needs_review') and chapter.raw_text[row['start']:row['end']] == row['excerpt'])
     for row in result['classifications']:
         # 模型的整句分类可能跨过已人工指定的短语，只发布其余部分。
         start, end = row['start'], row['end']
