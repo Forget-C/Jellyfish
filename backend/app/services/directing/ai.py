@@ -101,7 +101,9 @@ def generate_directing_result(kind: str, llm, args: dict):
         ),
         'directing_object_organize': (
             '综合 scene_context 中的全章剧情、动作延续、时空关系和适用解释，结合各场原文、别称和已有身份判断。'
-            '仅整理 fresh 或 requested 成员与其他成员的关系。充分关联且无反证时按故事身份分组，保留各场称呼和局部出镜。'
+            '仅整理 fresh 或 requested 成员与其他成员的关系。按本方案的制作对象分组，保留各场称呼和局部出镜。'
+            'source_identity_id 是已采纳的章节故事身份，不重新裁定。不同已知身份不得自动合并，同一身份默认沿用制作归属，'
+            '核对分类、同场重复、形象及临时状态，尊重本方案的人工拆分。章节身份有疑问时保持待定，另行反馈。'
             '若新反证明示原同组是不同身份，单列原组全部成员及双端 links，split_members 列明其中要独立为另一身份的成员，'
             'counter_scene 引用反证场次 ID，counter_quote 逐字引用能辨别两者的反证，evidence 说明拆分理由。不得因临时变化拆分。'
             '先按实际用途核实空间与设备。同一实体跨场分类不一致时以双端原文 links 举证，'
