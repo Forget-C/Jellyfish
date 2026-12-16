@@ -202,7 +202,7 @@ async def save(db, chapter: Chapter, update: dict):
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if 'source_classifications' in update and not any(
                 row['id'].startswith('auto-') for row in update['source_classifications']):
-            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != 'analyzed'} or None
+            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events')} or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(
@@ -214,6 +214,11 @@ async def save(db, chapter: Chapter, update: dict):
                           update.get('raw_text', chapter.raw_text))
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    understanding = update.get('understanding', chapter.understanding) or {}
+    if update.get('raw_text', chapter.raw_text) != chapter.raw_text and understanding.get('events'):
+        # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。
+        update['understanding'] = {**understanding, 'events': [
+            dict(event, needs_review=True) for event in understanding['events']]}
     patch_model(chapter, update)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
