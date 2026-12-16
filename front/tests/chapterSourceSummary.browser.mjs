@@ -51,6 +51,14 @@ try {
   assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth))
   await summary.getByRole('button', { name: first }).first().click()
   assert.equal(await raw.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), first)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await raw.fill(first + bridge.replace('窗边人正是林渡', '窗边人走进大厅') + second)
+  await page.getByText('改稿影响', { exact: true }).waitFor({ timeout: 4000 })
+  await page.getByText('改稿影响', { exact: true }).click()
+  await page.getByText('所依赖的窗边人归属失效，身份待定', { exact: false }).first().waitFor()
+  assert.equal((await (await page.request.get(studio + '/chapters/summary')).json()).data.raw_text, first + bridge + second)
+  await raw.fill(first + bridge + second)
+  await summary.getByText('林渡 · 制服男 · 窗边人').waitFor()
 } finally {
   await cleanup()
 }

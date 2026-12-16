@@ -14,6 +14,7 @@ from app.services.common import flush_and_refresh, patch_model
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import validate_explanations
+from app.services.chapters.revision import relocate
 from app.services.chapters.source_lookup import summarize
 
 
@@ -219,6 +220,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     values['understanding'] = {**(current or {}), 'analyzed': True}
+    values['understanding'].pop('needs_update', None)
     for key in ('mentions', 'events', 'features', 'references'):
         if task.result.get(key):
             values['understanding'][key] = task.result[key]
@@ -229,19 +231,28 @@ async def adopt_draft_analysis(db, values, chapter=None):
 def review_references(chapter, update, understanding):
     """只调整逐处指代时保留独立的自动判断，已采用的位置不再重复显示。"""
     old = {row['id']: row for row in chapter.source_identities or []}
-    current = {row['id']: row for row in update.get('source_identities') or []}
-    def identity(row):
-        return {key: value for key, value in row.items() if key != 'references'}
+    current = {row['id']: row for row in update.get('source_identities', chapter.source_identities) or []}
 
-    changed = any(key in update and (update[key] or []) != (getattr(chapter, key) or [])
-                  for key in ('source_explanations', 'source_classifications'))
-    changed |= any(key not in current or identity(current[key]) != identity(row) for key, row in old.items())
-    for key in current.keys() - old.keys():
-        changed |= not any(m['identity_id'] == key and not m.get('needs_review') and
-                           all(m[field] == current[key][field] for field in ('name', 'start', 'end', 'excerpt'))
-                           for m in understanding.get('mentions', []))
-    if changed:
-        return [dict(ref, needs_review=True) for ref in understanding['references']]
+    def meaning(row):
+        return {key: value for key, value in row.items()
+                if key not in ('references', 'start', 'end', 'source_version') and value}
+
+    changed = {key for key, row in old.items() if key not in current or meaning(current[key]) != meaning(row)}
+    # 解释与用途只影响覆盖的依据。全章解释没有局部范围。
+    spans = []
+    for key in ('source_explanations', 'source_classifications'):
+        if key not in update:
+            continue
+        previous = {row['id']: row for row in getattr(chapter, key) or []}
+        submitted = {row['id']: row for row in update[key] or []}
+        for name in previous.keys() | submitted.keys():
+            if meaning(previous.get(name, {})) != meaning(submitted.get(name, {})):
+                spans.append(submitted.get(name) or previous[name])
+
+    def impacted(ref):
+        return changed.intersection(ref.get('targets', [])) or any(
+            span.get('start') is None or (span['start'] < row['end'] and row['start'] < span['end'])
+            for span in spans for row in (ref, *ref.get('evidence', [])))
 
     def positions(items):
         return {(ref['start'], ref['end']): ref for item in items.values() for ref in item.get('references', [])}
@@ -249,6 +260,7 @@ def review_references(chapter, update, understanding):
     before, after = positions(old), positions(current)
     affected = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     remaining = [ref for ref in understanding['references'] if (ref['start'], ref['end']) not in after]
+    affected.update((ref['start'], ref['end']) for ref in remaining if impacted(ref))
     return review_passages(remaining, update.get('raw_text', chapter.raw_text), affected)
 
 
@@ -283,6 +295,7 @@ def recheck_mentions(rows, text, identities, previous):
         row = dict(original)
         result.append(row)
         if row.get('needs_review'):
+            changed.append(row['excerpt'])
             continue
         start, end = row['start'], row['end']
         if text[start:end] != row['excerpt']:
@@ -290,13 +303,15 @@ def recheck_mentions(rows, text, identities, previous):
             changed.append(row['excerpt'])
             continue
         if not row.get('evidence'):
+            if any(c.get('needs_review') for c in row.get('clues', [])):
+                row['needs_review'] = True
             continue
         if row.get('target') not in people:
             dependents.setdefault(row.get('target'), []).append(row)
         clues = row.get('clues', [])
         support = row['evidence'] if row['evidence'] in text else None
         if clues:
-            valid = [c for c in clues if text[c['start']:c['end']] == c['quote']]
+            valid = [c for c in clues if not c.get('needs_review') and text[c['start']:c['end']] == c['quote']]
             support = next((c['quote'] for c in valid if c['kind'] in ('直接', '间接')), None)
             row['clues'] = valid
         person = people.get(row['identity_id'])
@@ -346,21 +361,20 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
     understanding = update.get('understanding', chapter.understanding) or {}
+    text = update.get('raw_text', chapter.raw_text)
+    if text != chapter.raw_text and understanding:
+        understanding = relocate(understanding, chapter.raw_text, text)
+        update['understanding'] = understanding
     if understanding.get('references') and any(
             key in update and (update[key] or []) != (getattr(chapter, key) or [])
             for key in ('source_identities', 'source_explanations', 'source_classifications')):
         # 身份、解释或用途变更后，既有指代可能失去依据。新草稿分析在下方另行核验采用。
         understanding = {**understanding, 'references': review_references(chapter, update, understanding)}
         update['understanding'] = understanding
-    text = update.get('raw_text', chapter.raw_text)
     if understanding.get('mentions') and (text != chapter.raw_text or 'source_identities' in update):
         rows = understanding['mentions']
-        if text != chapter.raw_text and text.startswith(chapter.raw_text):
-            # 新增后文尚未取证，不能推断它和既有判断无关。
-            rows = [dict(row, needs_review=True) for row in rows]
-        else:
-            rows = recheck_mentions(rows, text, update.get('source_identities', chapter.source_identities) or [],
-                                    chapter.source_identities)
+        rows = recheck_mentions(rows, text, update.get('source_identities', understanding.get('identities')) or [],
+                                chapter.source_identities)
         understanding = {**understanding, 'mentions': rows}
         update['understanding'] = understanding
     if text != chapter.raw_text:
@@ -371,6 +385,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    if preview and not update.get('identity_changes'):
+        return dict(reason='改稿影响', evidence=[], conflicts=[], confirmation=None,
+                    understanding=summarize(update.get('understanding', understanding), text) or {})
     impact = apply_changes(update, chapter, preview)
     if preview:
         return impact

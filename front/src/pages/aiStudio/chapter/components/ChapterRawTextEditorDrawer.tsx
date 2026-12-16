@@ -1,3 +1,4 @@
+import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
 import type { AutomaticReading } from './ReferenceReader'
 import { sourceRelocation } from './sourceRelocation'
@@ -1153,6 +1154,9 @@ function ChapterEditor({
     ...(restore || rawChanged ? { raw_text: rawText } : {}),
     ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
   }
+  const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && rawChanged && !!(restore ?? base)?.understanding
+  const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
+  const checks = reviewItems({ reading: (receipt ? draftReading?.reading : base?.understanding) ?? {}, identities, classifications })
   const hasUnsavedChanges = !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
@@ -1417,7 +1421,8 @@ function ChapterEditor({
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
               : receipt || (base?.understanding?.analyzed && !rawChanged) ? <Space>
-              <span>{uiText('待核对')} {classifications.filter(row => row.question).length}</span>
+              <span>{uiText(base?.understanding?.needs_update && !receipt ? '待更新' : '已完成')}</span>
+              <span>{uiText('待核对')} {checks.stale.length + checks.questions.length}</span>
               {(receipt || base?.understanding_unsaved) && <span>{uiText('理解尚未保存')}</span>}
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
@@ -1451,6 +1456,9 @@ function ChapterEditor({
           </Space>
         </div>}
         <div className="chapter-editor-feedback" ref={saveFeedback}>
+          {previewRevision && (revision?.reading
+            ? <RevisionImpact reading={revision.reading} identities={identities} classifications={classifications} />
+            : <span>{uiText(revision ? '预览失败' : '未完成')}</span>)}
           {saveError && <Alert type="error" showIcon message={saveError} />}
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
@@ -1552,7 +1560,7 @@ function ChapterEditor({
                 if (!response.data) throw new Error(uiText("预览失败"))
                 return response.data
               },
-            }} reading={identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading :
+            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? (receipt ? draftReading?.reading :
               !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
                 ? (restore ?? base)?.understanding : undefined)} background={text => {
               const id = crypto.randomUUID()
