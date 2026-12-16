@@ -1,8 +1,13 @@
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const output = process.env.JELLYFISH_BROWSER_OUTPUT
+
 async function verify(certainty, repair = false) {
+  // 每种指代判断都会启动新的 Worker 和数据库，不能重复初始化同一份测试库。
+  if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : certainty ?? 'missing')
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1' },
   })

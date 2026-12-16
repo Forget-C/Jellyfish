@@ -101,7 +101,7 @@ export function StoryboardFeedback(props: Props) {
   }}>
     <Button disabled={disabled} loading={busy && !chapter} onClick={load}>{t('反馈到章节')}</Button>
     {!chapter && <span role="status">{status}</span>}
-    <Modal cancelText={t('暂不反馈')} open={!!chapter} title={t('核对原意纠正')} onCancel={() => !busy && setChapter(undefined)}
+    <Modal centered className="storyboard-decision-dialog" cancelText={t('暂不反馈')} open={!!chapter} title={t('核对原意纠正')} onCancel={() => !busy && setChapter(undefined)}
       onOk={submit} okText={t('确认为故事设定并反馈')} confirmLoading={busy}
       okButtonProps={{ disabled: disabled || !valid || !!status }}>
       <p>{chapter?.title} · {question.start + 1}–{question.end}「{question.excerpt}」</p>

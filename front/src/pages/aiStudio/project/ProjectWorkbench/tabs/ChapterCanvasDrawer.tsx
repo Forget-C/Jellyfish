@@ -9,7 +9,7 @@ import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
-import { CloseOutlined } from '@ant-design/icons'
+import { CloseOutlined, SyncOutlined } from '@ant-design/icons'
 import { Alert, Button, Dropdown, Input, Modal, Popover, Typography } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -87,16 +87,16 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
     } finally { setLoading(false) }
   }
   return <>
-    <Alert type="info" message={uiText("章节依据已更新，当前方案仍沿用原理解")} action={<Button type="link" aria-label={uiText("预览同步影响")} loading={loading}
-      onClick={inspect}>{uiText("预览同步影响")}</Button>} />
-    <Modal open={!!preview || !!error} title={uiText("章节依据已更新，当前方案仍沿用原理解")} onCancel={close}
+    <Button type="link" aria-label={uiText("预览同步影响")} loading={loading}
+      title={uiText("章节依据已更新，当前方案仍沿用原理解")} icon={<SyncOutlined />} onClick={inspect} />
+    <Modal centered className="storyboard-decision-dialog" open={!!preview || !!error} title={uiText("章节依据已更新，当前方案仍沿用原理解")} onCancel={close}
       footer={<>
         <Button disabled={loading} onClick={close}>{uiText("暂缓同步")}</Button>
         {preview && !preview.same_text && <Button disabled={loading} onClick={() => setRedivide(!redivide)}>
           {uiText(redivide ? "返回增量同步" : "重新划分")}</Button>}
         {preview && <Button type="primary" danger={redivide} disabled={!ready} loading={loading} onClick={submit}>
           {uiText(preview.same_text ? "同步理解" : redivide ? "确认切换并重新划分" : "增量同步")}</Button>}
-      </>} styles={{ body: { maxHeight: '60vh', overflowY: 'auto' } }}>
+      </>}>
       {error && <Alert type="error" message={error} />}
       {preview && redivide && <>
         <Alert type="warning" message={uiText("重新划分将清空本方案的场次、配置、改编和参考，撤下全部成果与等待授权。历史任务保留。")} />
@@ -428,13 +428,13 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           {draft?.explanations_updated && <SourceExplanationUpdate key={draft.id} draft={draft} projectId={projectId}
             chapterId={chapter.id} disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty}
             onUpdate={updateDraft} />}
+          {draft?.understanding_updated && <PlanSyncPreview key={draft.id} draft={draft} projectId={projectId} chapterId={chapter.id}
+            disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty} onUpdate={updateDraft} />}
           {editor.takeover}
         </span>
       </>}
       onClose={() => detailBack.current ? detailBack.current() : context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
-      {draft?.understanding_updated && <PlanSyncPreview key={draft.id} draft={draft} projectId={projectId} chapterId={chapter.id}
-        disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty} onUpdate={updateDraft} />}
       {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
       {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
         <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}
