@@ -1,7 +1,7 @@
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Checkbox, Collapse, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
   CommentOutlined,
@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons'
 import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
-import type { SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
+import type { ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
@@ -37,6 +37,7 @@ import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number }
 type LocalChapter = {
+  restore?: ChapterRecord
   base?: ChapterRead
   pending?: PendingSave
   title: string
@@ -95,13 +96,6 @@ const checkTime = () => new Intl.DateTimeFormat(currentLanguage(), {
   hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
-type HistoryItem = {
-  id: string
-  at: number
-  rawText: string
-  condensedText: string
-}
-
 type ChapterEditorProps = {
   open: boolean
   onClose: () => void
@@ -157,7 +151,22 @@ function ChapterEditor({
   const [extracting, setExtracting] = useState(false)
   const [checkingConsistency, setCheckingConsistency] = useState(false)
   const [optimizingScript, setOptimizingScript] = useState(false)
+  const [restore, setRestore] = useState(local?.restore)
+  const [records, setRecords] = useState<ChapterRecord[]>()
+  const [selected, setSelected] = useState<ChapterRecord>()
+  const [historyError, setHistoryError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
+  useEffect(() => {
+    if (!historyOpen || !chapterId) return
+    let active = true
+    setRecords(undefined)
+    setSelected(undefined)
+    setHistoryError('')
+    StudioChaptersService.chapterHistory({ chapterId })
+      .then(({ data }) => { if (active) setRecords(data ?? []) })
+      .catch(error => { if (active) setHistoryError(apiErrorMessage(error)) })
+    return () => { active = false }
+  }, [historyOpen, chapterId])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean } | undefined>(creating && local?.condensed ? {} : undefined)
@@ -631,6 +640,7 @@ function ChapterEditor({
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            setRestore(undefined)
             setPending(undefined)
           }
         }
@@ -953,19 +963,19 @@ function ChapterEditor({
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
-  const hasUnsavedChanges = !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const hasUnsavedChanges = !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ base, pending, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, base, pending, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [chapterId, draftKey, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -988,6 +998,7 @@ function ChapterEditor({
         if (!canWrite()) return false
         if (data) {
           setPending(undefined)
+          setRestore(undefined)
           setBase(data)
           setSavedTitle(data.title)
           setSavedRawText(data.raw_text ?? '')
@@ -1004,12 +1015,13 @@ function ChapterEditor({
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
-        ...(chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
-        ...(identitiesChanged ? { source_identities: identities } : {}),
-        ...(classificationsChanged ? { source_classifications: classifications } : {}),
-        ...(rawChanged ? { raw_text: rawText } : {}),
-        ...(JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
-        ...(condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
+        restore_record_id: restore?.id,
+        ...(restore || chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
+        ...(restore || identitiesChanged ? { source_identities: identities } : {}),
+        ...(restore || classificationsChanged ? { source_classifications: classifications } : {}),
+        ...(restore || rawChanged ? { raw_text: rawText } : {}),
+        ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
+        ...(restore || condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
       } })
       if (!canWrite()) return false
       flushSync(() => {
@@ -1018,6 +1030,7 @@ function ChapterEditor({
         setSavedRawText(rawText)
         setSavedCondensedText(condensedText)
         setBase(saved.data ?? undefined)
+        setRestore(undefined)
         setPending(undefined)
         setSavedIdentities(identities)
         setSavedClassifications(classifications)
@@ -1026,7 +1039,7 @@ function ChapterEditor({
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
       if (currentText.current !== input) return false
-      onSaved?.({ title: chapterTitle.trim(), rawText: rawText, condensedText: condensedText })
+      onSaved?.({ title: chapterTitle.trim(), rawText: historyOpen ? undefined : rawText, condensedText: condensedText })
       message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
@@ -1045,16 +1058,17 @@ function ChapterEditor({
   // 仅在用户核对后采用新基线。正文按整份选择，不自动合并段落。
   const resolveConflict = (latest: ChapterRead, keep: boolean) => {
     if (!canWrite()) return
-    if (!keep || chapterTitle === base?.title) setChapterTitle(latest.title)
-    if (!keep || rawText === base?.raw_text) setRawText(latest.raw_text ?? '')
-    if (!keep || condensedText === base?.condensed_text) setCondensedText(latest.condensed_text ?? '')
-    if (!keep || JSON.stringify(explanations) === JSON.stringify(base?.source_explanations ?? [])) {
+    if (!keep) setRestore(undefined)
+    if (!keep || !restore && chapterTitle === base?.title) setChapterTitle(latest.title)
+    if (!keep || !restore && rawText === base?.raw_text) setRawText(latest.raw_text ?? '')
+    if (!keep || !restore && condensedText === base?.condensed_text) setCondensedText(latest.condensed_text ?? '')
+    if (!keep || !restore && JSON.stringify(explanations) === JSON.stringify(base?.source_explanations ?? [])) {
       setExplanations(latest.source_explanations ?? [])
     }
-    if (!keep || JSON.stringify(classifications) === JSON.stringify(base?.source_classifications ?? [])) {
+    if (!keep || !restore && JSON.stringify(classifications) === JSON.stringify(base?.source_classifications ?? [])) {
       setClassifications(latest.source_classifications ?? [])
     }
-    if (!keep || JSON.stringify(identities) === JSON.stringify(base?.source_identities ?? [])) {
+    if (!keep || !restore && JSON.stringify(identities) === JSON.stringify(base?.source_identities ?? [])) {
       setIdentities(latest.source_identities ?? [])
     }
     setSavedIdentities(latest.source_identities ?? [])
@@ -1076,6 +1090,7 @@ function ChapterEditor({
       if (!canWrite()) return
       flushSync(() => {
         setPending(undefined)
+        setRestore(undefined)
         setIdentities(savedIdentities)
         setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
@@ -1090,23 +1105,28 @@ function ChapterEditor({
     if (showRawConfirmation) saveFeedback.current?.scrollIntoView({ block: 'nearest' })
   }, [showRawConfirmation])
 
-  const mockHistory: HistoryItem[] = useMemo(
-    () => [
-      {
-        id: 'h-1',
-        at: Date.now() - 1000 * 60 * 60 * 2,
-        rawText: "【原文】示例版本 1（预置数据）",
-        condensedText: "【精简】示例版本 1（预置数据）",
-      },
-      {
-        id: 'h-2',
-        at: Date.now() - 1000 * 60 * 22,
-        rawText: "【原文】示例版本 2（预置数据）",
-        condensedText: "【精简】示例版本 2（预置数据）",
-      },
-    ],
-    [],
-  )
+  const restoreDraft = (record: ChapterRecord) => {
+    if (!canWrite() || conflict || actionsLoading) return
+    setDecisions({})
+    setIntent({})
+    setRepairPreview(undefined)
+    setRestore(record)
+    setChapterTitle(record.title)
+    setRawText(record.raw_text)
+    setCondensedText(record.condensed_text)
+    setSimplifyResult(record.condensed_text ? {} : undefined)
+    setExplanations(record.source_explanations)
+    setClassifications(record.understanding?.classifications ?? [])
+    setIdentities(record.understanding?.identities ?? [])
+    setSelectingFor(undefined)
+    setEditingExplanation(undefined)
+    setExpandedExplanation(undefined)
+    setRawSelection(undefined)
+    setConfirmRaw(undefined)
+    setSaveError('')
+    switchPane('body')
+    setHistoryOpen(false)
+  }
 
   const restoreResultFocus = (trigger: HTMLButtonElement | null) => {
     const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
@@ -1118,7 +1138,7 @@ function ChapterEditor({
       <ResourceEditorFrame id={drawerId} open={open} drawer className="chapter-editor-drawer" onBodyReady={setDrawerBody}
         title={creating ? uiText("新建章节") : savedTitle ? uiText("编辑章节 · {{savedTitle}}", { savedTitle }) : uiText("编辑章节")}
         titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
-        backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => setHistoryOpen(false) : handleRequestClose}
+        backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => { if (!saving) setHistoryOpen(false) } : handleRequestClose}
         actions={creating
           ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={actionsLoading}
             onClick={() => void createChapter(true)}>{uiText("创建并继续")}</Button>
@@ -1150,8 +1170,8 @@ function ChapterEditor({
               [uiText("补充解释"), explanations, conflict.source_explanations ?? []],
               [uiText("故事身份"), identities, conflict.source_identities ?? []],
               [uiText("选段分类"), classifications, conflict.source_classifications ?? []],
-              [uiText("原文理解"), base?.understanding, conflict.understanding],
-              [uiText("人工决定"), base?.manual_decisions, conflict.manual_decisions],
+              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding],
+              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions],
             ] as const).map(([name, mine, theirs]) => JSON.stringify(mine) !== JSON.stringify(theirs) &&
               <div key={name} style={{ whiteSpace: 'pre-wrap' }}><strong>{name}</strong>
                 <div>{uiText("本地")} · {typeof mine === 'string' ? mine : JSON.stringify(mine)}</div>
@@ -1477,54 +1497,61 @@ function ChapterEditor({
         open={historyOpen}
         focusTriggerAfterClose={false}
         afterClose={() => historyTrigger.current?.focus({ preventScroll: true })}
-        onCancel={() => setHistoryOpen(false)}
+        closable={!saving}
+        onCancel={() => { if (!saving) setHistoryOpen(false) }}
         width={920}
-        footer={
-          <Button type="primary" onClick={() => setHistoryOpen(false)}>
-            {uiText("关闭")}
-          </Button>
-        }
-        styles={{ body: { maxHeight: '70vh', overflow: 'auto' } }}
+        footer={<>
+          {selected && impact && <Alert type="warning" message={impact} />}
+          {selected && saveError && <Alert type="error" message={saveError} />}
+          {selected && conflict && <Alert type="warning" message={uiText("正式章节已更新")} />}
+          <Space wrap>
+            <Button disabled={saving} onClick={() => setHistoryOpen(false)}>{uiText(selected ? "取消恢复" : "关闭")}</Button>
+            {selected && <Button danger={hasUnsavedChanges} disabled={actionsLoading || !!conflict || !!pending}
+              onClick={() => restoreDraft(selected)}>
+              {uiText(hasUnsavedChanges ? "放弃修改并恢复到草稿" : "整条恢复到草稿")}
+            </Button>}
+            {selected && hasUnsavedChanges && <Button type="primary" disabled={actionsLoading || !!conflict} loading={saving}
+              onClick={async () => {
+                if (await handleSave(true)) restoreDraft(selected)
+              }}>{uiText("先保存再恢复到草稿")}</Button>}
+          </Space>
+        </>}
+        styles={{ body: { maxHeight: '65vh', overflow: 'auto' } }}
       >
-        {/* TODO: 历史版本接口未接入，当前为预置数据；后续接入后按时间线渲染即可 */}
-        <div className="text-xs text-gray-500 mb-3">{uiText("内容默认折叠，仅展示时间线节点。")}</div>
-        <div className="space-y-3">
-          {mockHistory.map((h) => (
-            <div key={h.id} className="border border-gray-200 rounded-lg p-3 bg-white">
-              <div className="chapter-editor-meta mb-2">{new Date(h.at).toLocaleString(currentLanguage())}</div>
-              <Collapse
-                items={[
-                  {
-                    key: 'content',
-                    label: uiText("展开查看内容"),
-                    children: (
-                      <div className="chapter-compare grid grid-cols-2 gap-4">
-                        <div>
-                          <div className="chapter-editor-label">{uiText("原文内容")}</div>
-                          <Input.TextArea
-                            value={h.rawText}
-                            readOnly
-                            rows={8}
-                            className="chapter-editor-text"
-                          />
-                        </div>
-                        <div>
-                          <div className="chapter-editor-label">{uiText("精简内容")}</div>
-                          <Input.TextArea
-                            value={h.condensedText}
-                            readOnly
-                            rows={8}
-                            className="chapter-editor-text"
-                          />
-                        </div>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
-            </div>
+        {historyError ? <Alert type="error" message={historyError} /> : !records ? <Spin /> :
+          !records.length ? <Empty description={uiText("暂无保存记录")} /> :
+          <Space wrap style={{ maxHeight: '15vh', overflow: 'auto' }}>
+            {records.map(item => <Button key={item.id} disabled={saving} aria-pressed={selected === item}
+              type={selected === item ? 'primary' : 'default'} onClick={() => setSelected(item)}>
+              {uiText("比较记录")} #{item.id} · {new Date(item.saved_at).toLocaleString(currentLanguage())}
+            </Button>)}
+          </Space>}
+        {selected && <>
+          <Alert type="info" message={uiText("可选中文字复制。整条恢复将替换本地草稿，正式保存后才更新章节。")} />
+          {([
+            [uiText("章节名称"), chapterTitle, selected.title],
+            [uiText("章节原文"), rawText, selected.raw_text],
+            [uiText("精简内容"), condensedText, selected.condensed_text],
+            [uiText("补充解释"), explanations, selected.source_explanations],
+            [uiText("故事身份"), identities, selected.understanding?.identities ?? []],
+            [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
+            [uiText("原文理解"), (restore ?? base)?.understanding, selected.understanding],
+            [uiText("人工决定"), (restore ?? base)?.manual_decisions, selected.manual_decisions],
+          ] as const).map(([name, mine, theirs]) => (
+            <section key={name}>
+              <strong>{name}</strong>
+              {JSON.stringify(mine) !== JSON.stringify(theirs) && <Tag color="orange">{uiText("有差异")}</Tag>}
+              <div className="chapter-compare grid grid-cols-2 gap-4">
+                {([ [uiText("当前"), mine], [uiText("记录"), theirs] ] as const).map(([label, value]) =>
+                  <label key={label}>{label}
+                    <Input.TextArea readOnly aria-label={label + ' · ' + name} className="chapter-editor-text"
+                      autoSize={{ minRows: 1, maxRows: 8 }}
+                      value={typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />
+                  </label>)}
+              </div>
+            </section>
           ))}
-        </div>
+        </>}
       </Modal>
     </>
   )

@@ -7,6 +7,10 @@ import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
 export type ChapterUpdate = {
+    /**
+     * 先恢复本章整条保存记录，再应用本次编辑。
+     */
+    restore_record_id?: (number | null);
     request_id?: (string | null);
     expected_basis_version?: (string | null);
     project_id?: (string | null);

@@ -11,6 +11,7 @@ from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveRecei
 from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
 from app.schemas.source_explanations import SourceExplanation
+from app.services.chapters.explanations import validate_explanations
 
 
 class ChapterContent(BaseModel):
@@ -124,6 +125,15 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
 async def save(db, chapter: Chapter, update: dict):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
+    # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
+    if (record_id := update.pop('restore_record_id', None)) is not None:
+        record = await db.scalar(select(ChapterHistory).where(
+            ChapterHistory.chapter_id == chapter.id, ChapterHistory.id == record_id))
+        if record is None:
+            raise HTTPException(404, '章节保存记录不存在')
+        patch_model(chapter, ChapterContent.model_validate(record.content).model_dump())
+    validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
+                          update.get('raw_text', chapter.raw_text))
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
     patch_model(chapter, update)
