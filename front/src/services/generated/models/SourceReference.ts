@@ -10,6 +10,7 @@ export type SourceReference = {
     start: number;
     end: number;
     excerpt: string;
+    needs_review?: boolean;
     targets?: (Array<string> | null);
     excluded?: Array<string>;
     origin?: '人工决定' | '原文明示' | '模型推断';

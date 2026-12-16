@@ -16,7 +16,7 @@ export function ReferenceReader({ raw, identities }: { raw: string; identities: 
   const back = useRef<HTMLButtonElement>(null)
   const mark = useRef<HTMLElement>(null)
   const text = Array.from(raw)
-  const valid = (row: ReferenceEvidence) => row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
+  const valid = (row: ReferenceEvidence) => !row.needs_review && row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
   useLayoutEffect(() => {
     if (target) back.current?.focus()
     else trigger.current?.focus({ preventScroll: true })
@@ -30,7 +30,7 @@ export function ReferenceReader({ raw, identities }: { raw: string; identities: 
   const pieces = []
   let cursor = 0
   if (open) {
-    const links = identities.flatMap(identity => (identity.references ?? []).filter(valid)
+    const links = identities.flatMap(identity => (identity.references ?? []).filter(ref => valid(ref) && (ref.evidence ?? []).every(valid))
       .map(reference => ({ identity, reference }))).sort((a, b) => a.reference.end - b.reference.end)
     for (const link of links) {
       const { reference } = link

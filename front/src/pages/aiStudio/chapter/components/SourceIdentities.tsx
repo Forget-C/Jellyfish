@@ -1,4 +1,4 @@
-import { ReferenceDecision, propagateUncertainty } from './ReferenceDecision'
+import { ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Space } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
@@ -8,7 +8,8 @@ import { sameSpan, sourceSlice } from '../../directing/sourceSelection'
 
 const pronouns = new Set('我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split(' '))
 
-export function SourceIdentities({ identities, raw, span, onChange, locate, disabled }: {
+export function SourceIdentities({ identities, raw, span, onChange, locate, disabled, background }: {
+  background: (text: string) => void
   identities: SourceIdentity[]
   raw: string
   span?: SourceSpan
@@ -28,6 +29,7 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
       (matches(item.name) || matches(alias.excerpt)) && (alias.conditions ?? '').toLowerCase().includes(filter))
   })
   const excerpt = span ? sourceSlice(raw, span) : ''
+  const binding = { ...span, excerpt, needs_review: undefined }
   const allowed = excerpt.trim() && !pronouns.has(excerpt.trim())
   const characters = Array.from(raw)
   const searchLabel = uiText("搜索名称或原文提及")
@@ -50,7 +52,7 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
         onChange(propagateUncertainty(identities.map(row => row.id === item.id ? { ...row, ...change } : row)))
       const references = item.references ?? []
       const aliases = item.aliases ?? []
-      const located = item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
+      const located = !item.needs_review && item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
       return <section className="chapter-classification" key={item.id}>
         <label>{uiText("故事身份名称")}
           <Input aria-label={uiText("故事身份名称")} value={item.name} disabled={disabled}
@@ -65,7 +67,8 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
           <Button type="link" disabled={!located} onClick={() => locate(item)}>
             {uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })}
           </Button>
-          {!located && uiText("原文已变，请核对出处")}
+          {!located && <Button disabled={disabled || !allowed} onClick={() => patch(binding)}>
+            {uiText("原文已变，重新绑定选段")}</Button>}
           <Button type="text" danger disabled={disabled || identities.some(other => other !== item &&
             other.references?.some(ref => ref.targets?.includes(item.id) || ref.excluded?.includes(item.id)))}
             onClick={() => onChange(identities.filter(row => row.id !== item.id))}>
@@ -80,13 +83,21 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
           const evidence = ref.evidence ?? []
           const update = (change: Partial<typeof ref>) =>
             patch({ references: references.map(row => row === ref ? { ...row, ...change } : row) })
-          const valid = ref.end <= characters.length && sourceSlice(raw, ref) === ref.excerpt
+          const valid = !ref.needs_review && ref.end <= characters.length && sourceSlice(raw, ref) === ref.excerpt
           return <div key={index}>
             <Space wrap>
               <Button type="link" disabled={!valid} onClick={() => locate(ref)}>
                 {ref.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: ref.start + 1, end: ref.end })}
               </Button>
-              {!valid && uiText("原文已变，请核对出处")}
+              {!valid && <>
+                {uiText("原文已变，请核对出处")}
+                <Button disabled={disabled || !span} onClick={() => update(binding)}>{uiText("重新绑定指代")}</Button>
+                <Button disabled={disabled} onClick={() => {
+                  background([ref.excerpt, referenceLabel({ identity: item, reference: ref, identities }), ref.reason,
+                    ...evidence.map(row => row.excerpt)].filter(Boolean).join(' · '))
+                  patch({ references: references.filter(row => row !== ref) })
+                }}>{uiText("指代转为全章背景")}</Button>
+              </>}
               <Button type="text" danger disabled={disabled}
                 onClick={() => patch({ references: references.filter(row => row !== ref) })}>{uiText("移除指代")}</Button>
             </Space>
@@ -96,10 +107,12 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
             <Button size="small" disabled={disabled || !span || evidence.some(row => sameSpan(row, span) && row.excerpt === excerpt)}
               onClick={() => span && update({ evidence: [...evidence, { ...span, excerpt }] })}>{uiText("选段加入依据")}</Button>
             {evidence.map((row, i) => {
-              const current = row.end <= characters.length && sourceSlice(raw, row) === row.excerpt
+              const current = !row.needs_review && row.end <= characters.length && sourceSlice(raw, row) === row.excerpt
               return <Space wrap key={i}>
                 <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.excerpt}</Button>
-                {!current && uiText("原文已变，请核对出处")}
+                {!current && <Button disabled={disabled || !span} onClick={() =>
+                  update({ evidence: evidence.map(entry => entry === row ? { ...entry, ...binding } : entry) })}>
+                  {uiText("原文已变，重新绑定选段")}</Button>}
                 <Button type="text" danger disabled={disabled}
                   onClick={() => update({ evidence: evidence.filter(entry => entry !== row) })}>{uiText("移除此依据")}</Button>
               </Space>
@@ -112,14 +125,16 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
           {uiText("选段加入称谓")}
         </Button>
         {aliases.map((alias, index) => {
-          const valid = alias.end <= characters.length && sourceSlice(raw, alias) === alias.excerpt
+          const valid = !alias.needs_review && alias.end <= characters.length && sourceSlice(raw, alias) === alias.excerpt
           return <div key={index}>
             <Space wrap>
               <strong>{alias.excerpt}</strong>
               <Button type="link" disabled={!valid} onClick={() => locate(alias)}>
                 {uiText("第 {{start}}–{{end}} 字", { start: alias.start + 1, end: alias.end })}
               </Button>
-              {!valid && uiText("原文已变，请核对出处")}
+              {!valid && <Button disabled={disabled || !allowed} onClick={() =>
+                patch({ aliases: aliases.map(row => row === alias ? { ...row, ...binding } : row) })}>
+                {uiText("原文已变，重新绑定选段")}</Button>}
               <Button type="text" danger disabled={disabled}
                 onClick={() => patch({ aliases: aliases.filter(row => row !== alias) })}>{uiText("移除称谓")}</Button>
             </Space>

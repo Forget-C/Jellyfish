@@ -6056,5 +6056,8 @@
   "确认调整时长并复查": "Confirm timing and review",
   "更换本场视频模型，保留镜头和时长，调用文本模型复查，不生成视频。": "Change this scene’s video model and review the same shots and timing with the text model. No video will be generated.",
   "改用 {{model}} 并复查": "Switch to {{model}} and review",
+  "重新绑定指代": "Rebind reference",
+  "指代转为全章背景": "Move reference to chapter background",
+  "转为全章背景": "Move to chapter background",
   "确定": "OK"
 }

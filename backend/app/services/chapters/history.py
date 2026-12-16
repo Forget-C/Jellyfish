@@ -70,7 +70,8 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
         uses = item['keep'] + item['exclude']
         if len(uses) != len(set(uses)):
             raise HTTPException(422, '分类用途重复或冲突')
-        if item == previous.get(item['id']):
+        old = previous.get(item['id'])
+        if item == old or (old and item == dict(old, needs_review=True)):
             continue  # 改稿后保留旧引文供核对，禁止新增错位引文。
         start, end = item['start'], item['end']
         if not 0 <= start < end <= len(text) or text[start:end] != item['excerpt'] or not item['excerpt'].strip():
@@ -120,6 +121,8 @@ def validate_references(item, old, text, identities):
         return row['start'], row['end'], row['excerpt']
 
     previous = {key(row): row for row in (old or {}).get('references', [])}
+    # 重新绑定指代后，旧证据仍须能追溯到同一身份，且只能作为待复核摘录保留。
+    citations = {key(row) for ref in previous.values() for row in ref.get('evidence', [])}
     seen = set()
     for ref in item.get('references', []):
         validate_targets(ref, item["id"], identities)
@@ -131,7 +134,7 @@ def validate_references(item, old, text, identities):
         known = {key(row) for row in saved.get('evidence', [])}
         for row in ([ref] if not saved else []) + ref.get('evidence', []):
             start, end, excerpt = key(row)
-            if row is not ref and key(row) in known:
+            if row is not ref and (key(row) in known or (row.get('needs_review') and key(row) in citations)):
                 continue
             if end > len(text) or not excerpt.strip() or text[start:end] != excerpt:
                 raise HTTPException(422, '指代或依据与原文不匹配')
