@@ -17,6 +17,7 @@ type Draft = {
   saveBlockedReason?: string
   preserveOnStageChange?: boolean
   save?: () => Promise<boolean>
+  keep?: () => void
   discard: () => void
 }
 type Transition = { wait?: boolean; action: () => void; cancel?: () => void }
@@ -74,12 +75,14 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
     if (dirtyDrafts().length || busyDrafts().length) { event.preventDefault(); event.returnValue = '' }
   }, [dirtyDrafts, busyDrafts]))
   const cancel = () => { if (!saving) { pending?.cancel?.(); setPending(undefined); setError('') } }
-  const finish = async (save: boolean) => {
+  const finish = async (choice: 'save' | 'discard' | 'keep') => {
     if (!pending || saving || busyDrafts().length) return
     setSaving(true); setError('')
     try {
       for (const draft of dirtyDrafts()) {
-        if (save) {
+        if (choice === 'keep') {
+          draft.current.keep?.()
+        } else if (choice === 'save') {
           // 暂存重试成功后，按最新编辑状态决定继续离开或核对尚未保存的正式修改。
           if (draft.current.retry) {
             if (await draft.current.retry()) setPending({ ...pending, wait: true })
@@ -109,8 +112,10 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
   return <Context.Provider value={value}>{children}
     <Modal zIndex={2000} title={labels ? labels.title : processing ? uiText("当前操作尚未完成") : configuration ? uiText("有未提交的配置") : hasChanges ? uiText("有未保存的修改") : uiText("当前操作已结束")} open={!!pending} onCancel={cancel} closable={!saving} maskClosable={false} footer={<Space wrap>
       <Button disabled={saving} onClick={cancel}>{labels ? labels.cancel : processing ? uiText("留在当前页") : configuration ? uiText("继续填写") : uiText("取消，继续编辑")}</Button>
-      {(hasChanges || processing) && <Button danger disabled={saving || processing} onClick={() => { void finish(false) }}>{labels ? labels.confirm : configuration ? uiText("放弃配置") : uiText("放弃修改并继续")}</Button>}
-      {!configuration && <Button type="primary" loading={saving} disabled={processing || !!saveBlocked} onClick={() => { void finish(true) }}>{labels?.save ?? (hasChanges || processing ? uiText("保存后继续") : uiText("继续"))}</Button>}
+      {hasChanges && !processing && dirtyDrafts().every(draft => draft.current.keep) &&
+        <Button disabled={saving} onClick={() => void finish('keep')}>{uiText("暂时离开")}</Button>}
+      {(hasChanges || processing) && <Button danger disabled={saving || processing} onClick={() => { void finish('discard') }}>{labels ? labels.confirm : configuration ? uiText("放弃配置") : uiText("放弃修改并继续")}</Button>}
+      {!configuration && <Button type="primary" loading={saving} disabled={processing || !!saveBlocked} onClick={() => { void finish('save') }}>{labels?.save ?? (hasChanges || processing ? uiText("保存后继续") : uiText("继续"))}</Button>}
     </Space>}>
       <p>{labels ? labels.description : processing ? uiText("请等待当前操作完成后再切换。") : configuration ? uiText("切换前，请处理尚未提交的配置。")
         : hasChanges ? uiText("继续前，请处理以下修改。保存不会确认版本、开始生成或改变当前采用。") : uiText("当前没有未保存的修改，可以继续切换。")}</p>

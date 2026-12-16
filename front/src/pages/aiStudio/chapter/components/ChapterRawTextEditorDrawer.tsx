@@ -35,6 +35,28 @@ import './chapter-editor.css'
 
 export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations'>
 
+type LocalChapter = { title: string; raw: string; condensed: string; notes: SourceExplanation[] }
+
+function readChapterDraft(key: string): LocalChapter | undefined {
+  try {
+    const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
+        typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
+      return draft
+    }
+  } catch { /* 缺失或损坏的暂存不能阻止打开正式章节。 */ }
+}
+
+function newChapterDrafts(prefix: string) {
+  try {
+    return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+      const draft = readChapterDraft(key)
+      return draft ? [{ key, name: (draft.title.trim() || draft.raw.trim()).slice(0, 32) }] : []
+    })
+  } catch { return [] }
+}
+
 type EditorPane = 'body' | 'explanations'
 type SimplificationSubmission = { source: string; requestId: string }
 
@@ -80,6 +102,13 @@ export function ChapterRawTextEditorDrawer({
 }) {
   const uiText = useUiText()
   const creating = !!onCreate
+  const prefix = 'jellyfish:chapter:' + encodeURIComponent(projectId) + ':'
+  const [draftKey, setDraftKey] = useState(() => prefix + (chapterId ? 'edit:' + chapterId : 'new:' + crypto.randomUUID()))
+  const [local] = useState(() => chapterId ? readChapterDraft(draftKey) : undefined)
+  const [available] = useState(() => creating ? newChapterDrafts(prefix + 'new:') : [])
+  const stored = useRef(!!local)
+  const [protectedLocally, setProtectedLocally] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   const consistencyTaskCopy = TASK_COPY.consistencyCheck
   const simplifyTaskCopy = TASK_COPY.scriptSimplify
   const optimizeTaskCopy = TASK_COPY.scriptOptimize
@@ -528,16 +557,16 @@ export function ChapterRawTextEditorDrawer({
         if (!data || data.project_id !== projectId) throw new Error(uiText("章节不存在或不属于当前项目"))
         if (!active) return
         setCanvasCount(data.canvas_count ?? 0)
-        setChapterTitle(data.title); setSavedTitle(data.title)
+        setChapterTitle(local?.title ?? data.title); setSavedTitle(data.title)
         const nextRaw = data?.raw_text ?? ''
         const nextCondensed = data?.condensed_text ?? ''
-        setRawText(nextRaw)
+        setRawText(local?.raw ?? nextRaw)
         if (!appliedSimplify.current) {
-          setCondensedText(nextCondensed)
-          setSimplifyResult(nextCondensed ? {} : undefined)
+          setCondensedText(local?.condensed ?? nextCondensed)
+          setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
         }
         setBasisVersion(data.basis_version)
-        setExplanations(data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
+        setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
         setPane('body')
@@ -547,7 +576,7 @@ export function ChapterRawTextEditorDrawer({
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, open, chapterId, projectId, retry])
+  }, [uiText, open, chapterId, projectId, retry, local])
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)
@@ -801,6 +830,7 @@ export function ChapterRawTextEditorDrawer({
         condensed_text: condensedText,
         source_explanations: explanations,
       }, enter)
+      try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
       return true
     } catch (cause) {
       setSaveError(apiErrorMessage(cause))
@@ -812,6 +842,18 @@ export function ChapterRawTextEditorDrawer({
 
   const rawChanged = rawText !== savedRawText
   const hasUnsavedChanges = JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  useLayoutEffect(() => {
+    if (loading || loadError || !open) return
+    try {
+      if (hasUnsavedChanges) {
+        localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations }))
+      } else if (stored.current) {
+        localStorage.removeItem(draftKey)
+      }
+      stored.current = hasUnsavedChanges
+      setProtectedLocally(hasUnsavedChanges)
+    } catch { setProtectedLocally(false) }
+  }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations])
   const impact = rawChanged && !!canvasCount
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
@@ -847,7 +889,8 @@ export function ChapterRawTextEditorDrawer({
     } catch (cause) { setSaveError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: open && !loadError && hasUnsavedChanges,
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: open && !loadError && !leaving && hasUnsavedChanges,
+    keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: actionsLoading && !loading && !loadError,
     saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
       flushSync(() => {
@@ -902,9 +945,25 @@ export function ChapterRawTextEditorDrawer({
             disabled={actionsLoading || !hasUnsavedChanges} onClick={() => void handleSave()}>{uiText("保存")}</Button>
         </Space>}
       >
+        {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
+          {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
+            <Button key={key} disabled={actionsLoading} onClick={() => {
+              const draft = readChapterDraft(key)
+              if (!draft) { message.warning(uiText("暂存已不可用")); return }
+              rawInput.current?.focus()
+              setDraftKey(key)
+              setChapterTitle(draft.title)
+              setRawText(draft.raw)
+              setCondensedText(draft.condensed)
+              setSimplifyResult(draft.condensed ? {} : undefined)
+              setExplanations(draft.notes)
+            }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
+        </Space>}
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={actionsLoading} onChange={event => setChapterTitle(event.target.value)} /></label>
+          {hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
+            message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
@@ -985,7 +1044,10 @@ export function ChapterRawTextEditorDrawer({
                     onClick={() => addExplanation(selectedRaw.whole ? undefined : selectedRaw.span)} />
                 </Tooltip>}
               </div>}
-              <div ref={textStats} className="chapter-editor-meta chapter-editor-stats">{plainWordCount} {uiText("字 ·")} {paragraphCount} {uiText("段")}</div>
+              <div ref={textStats} className="chapter-editor-meta chapter-editor-stats">
+                <span>{plainWordCount} {uiText("字 ·")} {paragraphCount} {uiText("段")}</span>
+                {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
+              </div>
             </section>
             {!creating && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
