@@ -3,7 +3,7 @@
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass
 import asyncio
-from datetime import UTC
+from datetime import UTC, datetime
 import hashlib
 import json
 import re
@@ -192,6 +192,8 @@ async def verify_capability(
         except (httpx.HTTPError, httpx.InvalidURL, KeyError, IndexError, ValueError, TypeError, TimeoutError):
             reason = "request_failed"
     row = ModelCapabilityVerification(
+        # SQLite 默认时间仅精确到秒，同秒复测不能由随机 ID 决定准入。
+        created_at=datetime.now(UTC),
         id=uuid4().hex, model_id=model.id, model_name=model.name, capability=capability,
         provider_id=provider.id, provider_name=provider.name, endpoint=route.endpoint_label,
         configuration_hash=route.configuration_hash, reason=reason,

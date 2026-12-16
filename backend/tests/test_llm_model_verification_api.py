@@ -205,3 +205,18 @@ async def test_responses_only_gateway_verifies_tool_results(model_http):
     assert result.json()["data"]["reason"] == "verified"
     assert result.json()["data"]["endpoint"].endswith("/responses")
     assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_tool_admission_follows_latest_completed_check(model_http):
+    path = "models/model1/capability-verifications"
+
+    async def upstream(_transport, request):
+        return _tool_reply(request, follow_through=uses_result)
+
+    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", upstream):
+        for uses_result in (True, False) * 4:
+            result = await model_http.post(path, json={"capability": "tool_calling"})
+            assert result.json()["data"]["outcome"] == ("passed" if uses_result else "failed")
+            current, = (await model_http.get(path, params={"current_tool_only": True})).json()["data"]
+            assert current == result.json()["data"]
