@@ -483,6 +483,9 @@ def adopted_understanding(chapter):
             continue
         options = {key: names[key] for key in ref.get('targets', []) if key in names}
         result.setdefault('questions', {})[f'{start}-{end}'] = dict(ref, options=options)
+    blanks = [ref for key, ref in automatic.items() if key not in manual and ref['certainty'] == '有意留白']
+    if blanks:
+        result['blanks'] = blanks
     if refs:
         result['references'] = refs
     if mentions or refs:
