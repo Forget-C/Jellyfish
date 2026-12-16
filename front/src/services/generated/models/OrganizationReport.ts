@@ -2,10 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { OrganizationCorrection } from './OrganizationCorrection';
 import type { OrganizationEntry } from './OrganizationEntry';
 import type { OrganizationLink } from './OrganizationLink';
 import type { OrganizationPreview } from './OrganizationPreview';
 export type OrganizationReport = {
+    corrections?: Array<OrganizationCorrection>;
     links?: Array<OrganizationLink>;
     unchecked_clues?: Record<string, Array<string>>;
     preview?: Array<OrganizationPreview>;

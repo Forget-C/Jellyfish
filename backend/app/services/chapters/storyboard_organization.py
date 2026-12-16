@@ -492,6 +492,7 @@ async def deliver(db, task, original, groups, result, context):
     if not row or row.stage != 'configure':
         return
     _apply(row, task, original, groups, result, context, positions, reviewed, current)
+    result['report']['corrections'] = result.pop('corrections', [])
     result['report']['preview'] = result.pop('preview')
     result['report']['links'] = result.pop('links', [])
 

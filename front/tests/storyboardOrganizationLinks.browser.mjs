@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-async function verify(certainty) {
+async function verify(certainty, repair = false) {
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1' },
   })
@@ -21,7 +21,7 @@ async function verify(certainty) {
     }))
     const texts = Object.keys(sources)
     const controls = data => page.request.post(api + '/test/runtime-controls', { data })
-    await controls({ organization_sources: sources, report_mode: 'bridge' })
+    await controls({ organization_sources: sources, report_mode: repair ? 'bridge-fix' : 'bridge' })
     const raw = texts.join('')
     await send(studio + '/chapters', { id: 'org-preview', project_id: project, title: '交接', index: 0, raw_text: raw })
     const scenes = texts.map((text, i) => {
@@ -60,6 +60,30 @@ async function verify(certainty) {
 
     const keys = original.items.map(item => item.candidate.id)
     const { report } = original
+    if (certainty !== '已确定') {
+      const { repairs, organization_evidence } = await calls()
+      assert.equal(repairs.length, 1)
+      assert.equal(organization_evidence[0].context.text, texts[2])
+      assert.equal(report.corrections[0].accepted, repair)
+      assert.equal(report.corrections[0].rejected[0].left_quote, '他撑地的手一滑')
+    }
+    if (repair) {
+      assert.deepEqual(report.entries.map(entry => entry.story), Array(5).fill(keys[0]))
+      assert.equal(report.links[2].left_quote, '负责调试设备')
+      assert.equal(report.links.filter(link => link.effective).length, 4)
+      await page.reload()
+      await button('全场对象管理').click()
+      await button('最近整理报告').click()
+      const region = page.getByRole('region', { name: '最近整理报告' })
+      await region.waitFor()
+      const summary = await region.innerText()
+      assert.match(summary, /首判.*他撑地的手一滑/)
+      assert.match(summary, /业务反馈.*地点2/)
+      assert.match(summary, /修正.*负责调试设备/)
+      assert.match(summary, /最终生效/)
+      assert.match(summary, /人工处理/)
+      return
+    }
     if (certainty === '已确定') {
       assert.deepEqual(report.preview.map(entry => entry.story), Array(5).fill(keys[0]))
       assert.ok(report.links[2].effective)
@@ -68,6 +92,9 @@ async function verify(certainty) {
     assert.deepEqual(report.preview.map(entry => entry.story), [...Array(3).fill(keys[0]), keys[3], keys[3]])
     assert.deepEqual(report.links.map(link => link.effective), [true, true, false, true])
     const broken = report.links[2]
+    const [feedback] = (await calls()).repairs ?? []
+    assert.deepEqual(feedback?.rejected_links, [broken])
+    assert.deepEqual(feedback.valid_links, report.links.filter(link => link.effective))
     assert.deepEqual([broken.left, broken.right, broken.left_quote], [keys[2], keys[3], '他撑地的手一滑'])
     assert.deepEqual(broken.missing, [keys[2]])
     assert.equal(broken.reason, 'invalid_evidence')
@@ -86,6 +113,7 @@ async function verify(certainty) {
   }
 }
 
+await verify(undefined, true)
 await verify('已确定')
 await verify('有倾向')
 await verify()

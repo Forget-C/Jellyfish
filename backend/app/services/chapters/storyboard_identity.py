@@ -134,7 +134,17 @@ class OrganizationLink(StoryLink):
     missing: list[str]
 
 
+class OrganizationCorrection(Contract):
+    """保留修正前的断点和复核结果，便于区分提议与写入。"""
+
+    rejected: list[OrganizationLink]
+    issues: list[OrganizationPreview]
+    checked: list[OrganizationLink]
+    accepted: bool
+
+
 class OrganizationReport(Contract):
+    corrections: list[OrganizationCorrection] = Field(default_factory=list)
     links: list[OrganizationLink] = Field(default_factory=list)
     unchecked_clues: dict[str, list[str]] = Field(default_factory=dict)
     preview: list[OrganizationPreview] = Field(default_factory=list)
