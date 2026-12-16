@@ -13,6 +13,7 @@ from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.explanations import validate_explanations
+from app.services.chapters.source_lookup import summarize
 
 
 class ChapterContent(BaseModel):
@@ -212,7 +213,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
                         manual_decisions=chapter.manual_decisions if chapter else [],
                         understanding={'classifications': inputs['classifications'],
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
-    if (basis(candidate).model_dump(mode='json') != inputs
+    if (basis(candidate, chapter).model_dump(mode='json') != inputs
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
@@ -264,6 +265,7 @@ async def save(db, chapter: Chapter, update: dict):
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
     patch_model(chapter, update)
+    chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
 

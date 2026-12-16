@@ -134,6 +134,7 @@ async def create_chapter(
     await history.adopt_draft_analysis(db, values)
     history.apply_classifications(values)
     history.apply_identities(values)
+    values['understanding'] = history.summarize(values.get('understanding'), values.get('raw_text', ''))
     obj = await create_and_refresh(db, Chapter(**values))
     await history.archive(db, obj)
     return created_response(await history.record_result(db, obj, body))

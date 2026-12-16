@@ -166,6 +166,6 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
     target = sha256(str(owner).encode()).hexdigest()
     return await submit_one_shot_task(
-        db, operation=SOURCE_ANALYSIS, inputs=basis(draft), request_id=body.request_id,
+        db, operation=SOURCE_ANALYSIS, inputs=basis(draft, chapter), request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
         metadata=owner, reject_active=True, title='分析原文')

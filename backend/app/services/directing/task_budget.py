@@ -133,6 +133,7 @@ class ChapterBudget(ExecutionBudget):
         self.options = {}
         self.output_key = 'max_tokens'
         self.output_cap = OUTPUT_LIMIT
+        self.input_cap = INPUT_LIMIT
         # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
         self.request_key = None
         self.responses = list(state.get('unvalidated_responses', []))
@@ -160,6 +161,7 @@ class ChapterBudget(ExecutionBudget):
             if params.get(key):
                 self.output_key = key
                 break
+        self.input_cap = capability.max_input_tokens or INPUT_LIMIT
         self.output_cap = min(capability.max_output_tokens or OUTPUT_LIMIT, params.get(self.output_key) or OUTPUT_LIMIT)
 
     def model_middleware(self):
@@ -223,6 +225,12 @@ class ChapterBudget(ExecutionBudget):
             raise BudgetExceeded('任务自主修正轮次已达上限')
         self.usage['corrections'] += 1
         self.correction = stage
+
+    def remaining_input(self, messages, tools):
+        """按下一轮完整消息预留容量，避免查证结果挤掉已有上下文。"""
+        request = [self.model_system_message(messages[0]), *messages[1:]]
+        size = sum(len(str(message).encode()) for message in request) + len(str(tools).encode())
+        return min(self.input_cap, INPUT_LIMIT - self.usage['input']) - size
 
     def start_request(self, messages, tools=()):
         """每次调用前扣减，包括格式纠错。"""
