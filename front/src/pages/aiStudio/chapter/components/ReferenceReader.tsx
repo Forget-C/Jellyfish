@@ -52,10 +52,15 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
     }
   }
   const closeDetail = () => { setTarget(undefined); setCitation(undefined) }
+  const close = () => target ? closeDetail() : setOpen(false)
   return <>
     <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>
     <Modal open={open} title={target ? referenceLabel({ ...target, identities: names }) : uiText("指代原文")} footer={null}
-      onCancel={() => target ? closeDetail() : setOpen(false)}>
+      onCancel={close} modalRender={node => <div onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.stopPropagation()
+        close()
+      }}>{node}</div>}>
       <section aria-label={uiText("指代原文")} className="chapter-reference-reader" hidden={!!target}>
         {pieces}{text.slice(cursor).join('')}
       </section>
