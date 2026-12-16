@@ -77,6 +77,53 @@ try {
     assert.ok(i < 99, JSON.stringify(run))
     await delay(150)
   }
+  await button('反馈到章节').click({ timeout: 5000 })
+  await page.getByText(/人工决定冲突/).waitFor()
+  const accept = button('确认为故事设定并反馈')
+  assert.equal(await accept.isDisabled(), true)
+  await page.getByLabel('确认替换这条人工决定').check()
+  await accept.click()
+  await page.getByText('已反馈到章节', { exact: true }).waitFor()
+  const ref = (await send(chapter)).source_identities[0].references[0]
+  assert.deepEqual(ref.targets, ['a'])
+  const fresh = await send(chapter + '/storyboard-drafts/' + randomUUID() + query, {
+    revision: 0, stage: 'configure', source_version, scenes,
+    source_notes: [{ id: 'cast', category: 'excluded', span: { start: 0, end: 3 } }],
+  }, 'PUT')
+  assert.equal(fresh.adopted_understanding.questions?.['3-5'], undefined)
+  assert.ok((await read()).adopted_understanding.questions['3-5'])
+  await page.getByText('本方案指向甲', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const other = studio + '/chapters/rewrite'
+  await send(studio + '/chapters', { id: 'rewrite', project_id: 'canvas-project', title: '另章', index: 1,
+    raw_text, source_identities })
+  const rewrite = randomUUID()
+  const path = other + '/storyboard-drafts/' + rewrite + query
+  await send(path, { revision: 0, stage: 'configure', source_version, scenes,
+    source_notes: [{ id: 'cast', category: 'excluded', span: { start: 0, end: 3 } }] }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=rewrite&draft=' + rewrite)
+  await page.getByLabel('改编说明', { exact: true }).fill('旁人起身')
+  await button('确认本场改编').click()
+  await button('反馈到章节').click()
+  const input = page.getByLabel('故事设定说明')
+  await input.fill('旁人是守卫', { timeout: 5000 })
+  await page.keyboard.press('Escape')
+  await button('反馈到章节').click()
+  assert.equal(await input.inputValue(), '旁人是守卫')
+  assert.deepEqual((await send(other)).source_explanations ?? [], [])
+  await send(other, { title: '新章名' }, 'PATCH')
+  await accept.click()
+  await button('未确认保存，请重新核对最新章节').click()
+  await page.getByText(/新章名 · 4/).waitFor()
+  assert.equal(await input.inputValue(), '旁人是守卫')
+  await accept.click()
+  await page.getByText('已反馈到章节', { exact: true }).waitFor()
+  const saved = await send(other)
+  assert.equal(saved.title, '新章名')
+  assert.equal(saved.source_explanations[0].text, '旁人是守卫')
+  assert.equal(saved.source_explanations[0].excerpt, '起身')
+  assert.deepEqual(saved.source_identities[0].references[0].targets, ['a', 'b'])
+  assert.equal((await send(path)).contexts.one.decisions['3-5'].adaptation, '旁人起身')
 } finally {
   await cleanup()
 }

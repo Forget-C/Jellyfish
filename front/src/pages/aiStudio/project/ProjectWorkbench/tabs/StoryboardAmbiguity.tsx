@@ -1,3 +1,4 @@
+import { StoryboardFeedback } from './StoryboardFeedback'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { DraftRead, DraftScene, PlanDecision, SourceReference } from '../../../../../services/generated'
@@ -5,7 +6,8 @@ import { useUiText } from '../../../../../uiText'
 
 type Question = SourceReference & { options: Record<string, string>; role?: string }
 
-export function StoryboardAmbiguity({ draft, scene, disabled, save }: {
+export function StoryboardAmbiguity({ chapterId, draft, scene, disabled, save }: {
+  chapterId: string
   draft: DraftRead
   scene: DraftScene
   disabled: boolean
@@ -25,19 +27,22 @@ export function StoryboardAmbiguity({ draft, scene, disabled, save }: {
     {adaptations.map(([key, choice]) => {
       const [start, end] = key.split('-').map(Number)
       return <div key={key}><strong>「{text.slice(start, end).join('')}」</strong>
-        <p>{t('本方案改编为{{text}}', { text: choice.adaptation })}</p></div>
+        <p>{t('本方案改编为{{text}}', { text: choice.adaptation })}</p>
+        <StoryboardFeedback chapterId={chapterId} draft={draft} disabled={disabled} decision={choice}
+          question={{ start, end, excerpt: text.slice(start, end).join(''), options: {} }} />
+      </div>
     })}
     {items.map(([id, ref]) => {
       const decision = draft.contexts?.[scene.id]?.decisions?.[id]
       const input = inputs[id] ?? ''
       return <div key={id}>
         <strong>{ref.role}「{ref.excerpt}」</strong>
-        {decision ? <p>{decision.target ? t('本方案指向{{name}}', { name: ref.options[decision.target] })
-          : decision.blank ? t('本方案保留留白') : t('本方案改编为{{text}}', { text: decision.adaptation })}</p> :
-          <Button type="link" aria-expanded={opened === id} onClick={() => setOpened(opened === id ? undefined : id)}>
-            {opened === id ? t('收起原文与证据') : t('查看原文与证据')}
-          </Button>}
-        {opened === id && !decision && <div>
+        {decision && <p>{decision.target ? t('本方案指向{{name}}', { name: ref.options[decision.target] })
+          : decision.blank ? t('本方案保留留白') : t('本方案改编为{{text}}', { text: decision.adaptation })}</p>}
+        <Button type="link" aria-expanded={opened === id} onClick={() => setOpened(opened === id ? undefined : id)}>
+          {opened === id ? t('收起原文与证据') : t('查看原文与证据')}
+        </Button>
+        {opened === id && <div>
           {[ref, ...(ref.evidence ?? [])].map((item, index) => <p key={index}>
             {index ? t('证据') : t('原文')} · {item.start + 1}–{item.end}{' '}
             {text.slice(Math.max(0, item.start - 24), item.start).join('')}
@@ -45,6 +50,7 @@ export function StoryboardAmbiguity({ draft, scene, disabled, save }: {
           </p>)}
           {ref.reason && <p>{ref.reason}</p>}
         </div>}
+        {decision && <StoryboardFeedback chapterId={chapterId} draft={draft} question={ref} decision={decision} disabled={disabled} />}
         {!decision && <>
           <Space wrap>
             {Object.entries(ref.options).map(([target, name]) => <Button disabled={disabled} key={target}

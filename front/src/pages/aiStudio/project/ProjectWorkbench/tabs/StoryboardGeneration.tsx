@@ -833,7 +833,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </StoryboardMenu>
             </>}
           </header>}
-          <StoryboardAmbiguity draft={draft} scene={scene} disabled={busy || browsing}
+          <StoryboardAmbiguity chapterId={chapterId} draft={draft} scene={scene} disabled={busy || browsing}
             save={async (question_id, decision) => {
               setBusy(true)
               setError('')
