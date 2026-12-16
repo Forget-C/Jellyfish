@@ -1,4 +1,13 @@
 {
+  "选段指向此身份": "Link selection to this identity",
+  "移除指代": "Remove reference",
+  "指代理由": "Reference rationale",
+  "选段加入依据": "Add selection as evidence",
+  "移除此依据": "Remove this citation",
+  "展开指代注解": "Read with references",
+  "指代原文": "Annotated source",
+  "返回注解": "Back to reference",
+  "依据 {{index}} {{excerpt}}": "Evidence {{index}} {{excerpt}}",
   "先保存再恢复到草稿": "Save current changes and restore to draft",
   "比较记录": "Compare record",
   "记录": "Record",

@@ -46,13 +46,28 @@ class SourceAlias(BaseModel):
     conditions: str = Field(default='', exclude_if=lambda value: not value)
 
 
+class ReferenceEvidence(BaseModel):
+    """按 Unicode 字符定位，保留改稿前的原始表达。"""
+    model_config = ConfigDict(extra='forbid')
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str = Field(min_length=1)
+
+
+class SourceReference(ReferenceEvidence):
+    """本身份在具体词句或动作上的人工指代。"""
+    reason: str = Field(default='', max_length=1000, exclude_if=lambda value: not value)
+    evidence: list[ReferenceEvidence] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
 class SourceIdentity(BaseModel):
     """人工建立的故事身份，名称与建立时的原文提及分别保存。"""
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra="forbid", json_schema_mode_override="validation")
     id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1)
     mentioned_only: bool
     source: Literal['manual']
+    references: list[SourceReference] = Field(default_factory=list, exclude_if=lambda value: not value)
     aliases: list[SourceAlias] = Field(default_factory=list, exclude_if=lambda value: not value)
     start: int = Field(ge=0)
     end: int = Field(gt=0)

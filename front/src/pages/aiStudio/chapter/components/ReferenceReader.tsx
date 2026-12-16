@@ -1,0 +1,71 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Button, Modal, Space } from 'antd'
+import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+
+type Target = { identity: SourceIdentity; reference: SourceReference }
+
+/** 标签用伪元素展示，选择并复制跨注解的正文时只包含原文。 */
+export function ReferenceReader({ raw, identities }: { raw: string; identities: SourceIdentity[] }) {
+  const uiText = useUiText()
+  const [open, setOpen] = useState(false)
+  const [target, setTarget] = useState<Target>()
+  const [citation, setCitation] = useState<ReferenceEvidence>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const mark = useRef<HTMLElement>(null)
+  const text = Array.from(raw)
+  const valid = (row: ReferenceEvidence) => row.end <= text.length && text.slice(row.start, row.end).join('') === row.excerpt
+  useLayoutEffect(() => {
+    if (target) back.current?.focus()
+    else trigger.current?.focus({ preventScroll: true })
+  }, [target])
+  useLayoutEffect(() => {
+    mark.current?.scrollIntoView({ block: 'center' })
+  }, [citation])
+  if (!identities.some(item => item.references?.length)) return null
+
+  // 在表达末尾插入独立标签，交叠或共用同一处的注解都能分别打开。
+  const pieces = []
+  let cursor = 0
+  if (open) {
+    const links = identities.flatMap(identity => (identity.references ?? []).filter(valid)
+      .map(reference => ({ identity, reference }))).sort((a, b) => a.reference.end - b.reference.end)
+    for (const link of links) {
+      const { identity, reference } = link
+      pieces.push(text.slice(cursor, reference.end).join(''))
+      cursor = reference.end
+      const label = '【' + identity.name + '】'
+      pieces.push(<button type="button" key={pieces.length} className="chapter-reference-link"
+        aria-label={reference.excerpt + label} data-label={label}
+        onClick={event => { trigger.current = event.currentTarget; setTarget(link) }} />)
+    }
+  }
+  const closeDetail = () => { setTarget(undefined); setCitation(undefined) }
+  return <>
+    <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>
+    <Modal open={open} title={target?.identity.name ?? uiText("指代原文")} footer={null}
+      onCancel={() => target ? closeDetail() : setOpen(false)}>
+      <section aria-label={uiText("指代原文")} className="chapter-reference-reader" hidden={!!target}>
+        {pieces}{text.slice(cursor).join('')}
+      </section>
+      {target && <div style={{ maxHeight: '60dvh', overflowY: 'auto' }}>
+        <Button ref={back} onClick={closeDetail}>{uiText("返回注解")}</Button>
+        <blockquote>{target.reference.excerpt}【{target.identity.name}】</blockquote>
+        <p>{target.reference.reason}</p>
+        <Space wrap>
+          <Button disabled={!valid(target.identity)} onClick={() => setCitation(target.identity)}>
+            {target.identity.excerpt}
+          </Button>
+          {target.reference.evidence?.map((row, index) => <Button key={index} disabled={!valid(row)}
+            onClick={() => setCitation(row)}>
+            {uiText("依据 {{index}} {{excerpt}}", { index: index + 1, excerpt: row.excerpt })}
+          </Button>)}
+        </Space>
+        {citation && <div className="chapter-reference-reader" style={{ maxHeight: '30dvh' }}>
+          {text.slice(0, citation.start).join('')}<mark ref={mark}>{citation.excerpt}</mark>{text.slice(citation.end).join('')}
+        </div>}
+      </div>}
+    </Modal>
+  </>
+}

@@ -189,3 +189,19 @@ async def test_restore_only_from_same_chapter_then_edit_without_reviving_by_text
         newest, *older = (await api.get(path + '/history')).json()['data']
         assert older == before
         assert newest['understanding'] == record['understanding']
+
+
+async def test_reference_keeps_exact_action_and_checks_every_citation(tmp_path):
+    path = CHAPTERS + '/ch1'
+    text = '🌙林渡看他，扶桌。'
+    mention = dict(start=1, end=3, excerpt='林渡')
+    action = dict(start=6, end=8, excerpt='扶桌', reason='连续动作',
+                  evidence=[mention, dict(start=3, end=4, excerpt='看')])
+    first = dict(id='a', name='林渡', mentioned_only=False, source='manual', **mention, references=[action])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        result = await api.patch(path, json={'raw_text': text, 'source_identities': [first]})
+        assert result.status_code == 200, result.text
+        for invalid in [dict(action, start=4), dict(action, evidence=[mention, dict(mention, end=4)])]:
+            response = await api.patch(path, json={'source_identities': [dict(first, references=[invalid])]})
+            assert response.status_code == 422, response.text
+        assert (await api.get(path)).json()['data']['source_identities'] == [first]
