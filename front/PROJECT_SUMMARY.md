@@ -66,7 +66,7 @@ npm install
 npm run dev
 ```
 
-浏览器将自动打开 `http://localhost:5173`
+默认不会自动打开浏览器。可手动访问终端显示的地址（通常为 `http://localhost:5173`），或用 `npm run dev -- --open` 启动并自动打开页面。
 
 ### 3. 构建生产版本
 

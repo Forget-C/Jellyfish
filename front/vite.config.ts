@@ -7,7 +7,6 @@ export default defineConfig({
   appType: 'spa',
   server: {
     port: 5173,
-    open: true,
   },
   build: {
     outDir: 'dist',
