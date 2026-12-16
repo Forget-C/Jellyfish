@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Input, Select, Space } from 'antd'
-import type { SourceClassification, SourceSpan } from '../../../../services/generated'
+import { SourceIdentities } from './SourceIdentities'
+import type { SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sourceSlice } from '../../directing/sourceSelection'
 
@@ -9,7 +10,9 @@ const categories: SourceClassification['category'][] = [
 ]
 const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
 
-export function SourceClassifications({ items, raw, span, onChange, locate, disabled }: {
+export function SourceClassifications({ items, raw, span, onChange, locate, disabled, identities, onIdentities }: {
+  identities: SourceIdentity[]
+  onIdentities: (items: SourceIdentity[]) => void
   items: SourceClassification[]
   raw: string
   span?: SourceSpan
@@ -37,8 +40,10 @@ export function SourceClassifications({ items, raw, span, onChange, locate, disa
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
-    {tab === '故事身份' && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
-    {!visible.length && <p className="chapter-editor-meta">{tab === '内容分类'
+    {tab === '故事身份' && <SourceIdentities identities={identities} onChange={onIdentities}
+      raw={raw} span={span} locate={locate} disabled={disabled} />}
+    {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
+    {tab !== '故事身份' && !visible.length && <p className="chapter-editor-meta">{tab === '内容分类'
       ? uiText("选中原文中的词句后添加分类，同一处可多次选择。") : uiText("暂无对应选段")}</p>}
     {visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>

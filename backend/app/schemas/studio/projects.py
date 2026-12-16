@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.schemas.source_explanations import chapter_basis_version
-from app.schemas.source_explanations import SourceClassification, SourceExplanation
+from app.schemas.source_explanations import SourceClassification, SourceExplanation, SourceIdentity
 
 from app.models.studio import ChapterStatus, ProjectStyle, ProjectVisualStyle
 
@@ -78,6 +78,7 @@ class ChapterBase(BaseModel):
     raw_text: str = Field("", description="章节原文")
     source_explanations: list[SourceExplanation] | None = None
     source_classifications: list[SourceClassification] | None = None
+    source_identities: list[SourceIdentity] | None = None
     condensed_text: str = Field("", description="精简原文")
     status: ChapterStatus = Field(ChapterStatus.draft, description="章节状态")
 
@@ -95,6 +96,7 @@ class ChapterUpdate(BaseModel):
     raw_text: str | None = None
     source_explanations: list[SourceExplanation] | None = None
     source_classifications: list[SourceClassification] | None = None
+    source_identities: list[SourceIdentity] | None = None
     condensed_text: str | None = None
     status: ChapterStatus | None = None
 
@@ -106,9 +108,10 @@ class ChapterRead(ChapterBase):
     @computed_field
     @property
     def basis_version(self) -> str:
-        """当前原文、分类与全部解释的编辑基线。"""
+        """当前原文、身份、分类与全部解释的编辑基线。"""
         return chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
-                                     [item.model_dump() for item in self.source_classifications or []])
+                                     [item.model_dump() for item in self.source_classifications or []],
+                                     [item.model_dump() for item in self.source_identities or []])
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     canvas_count: int | None = Field(None, description="已交付章节画布数")

@@ -5,6 +5,7 @@
 import type { ChapterStatus } from './ChapterStatus';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
+import type { SourceIdentity } from './SourceIdentity';
 export type ChapterCreate = {
     /**
      * 所属项目 ID
@@ -28,6 +29,7 @@ export type ChapterCreate = {
     raw_text?: string;
     source_explanations?: (Array<SourceExplanation> | null);
     source_classifications?: (Array<SourceClassification> | null);
+    source_identities?: (Array<SourceIdentity> | null);
     /**
      * 精简原文
      */

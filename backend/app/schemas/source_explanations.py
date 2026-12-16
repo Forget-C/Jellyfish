@@ -37,6 +37,22 @@ class SourceClassification(BaseModel):
     question: str | None = Field(default=None, max_length=1000, exclude_if=lambda value: value is None)
 
 
-def chapter_basis_version(text: str, items: list[dict] | None, classifications: list[dict] | None = None) -> str:
+class SourceIdentity(BaseModel):
+    """人工建立的故事身份，名称与建立时的原文提及分别保存。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1)
+    mentioned_only: bool
+    source: Literal['manual']
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    excerpt: str = Field(min_length=1)
+
+
+def chapter_basis_version(text: str, items: list[dict] | None, classifications: list[dict] | None = None,
+                          identities: list[dict] | None = None) -> str:
     """包含待复核条目的编辑基线，用于避免并发覆盖。"""
-    return sha256(json.dumps([text, items or [], classifications or []], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    basis = [text, items or [], classifications or []]
+    if identities:
+        basis.append(identities)
+    return sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

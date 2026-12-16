@@ -607,6 +607,7 @@ export type { ShotProduction } from './models/ShotProduction';
 export type { Source } from './models/Source';
 export type { SourceClassification } from './models/SourceClassification';
 export type { SourceExplanation } from './models/SourceExplanation';
+export type { SourceIdentity } from './models/SourceIdentity';
 export type { SourceNote } from './models/SourceNote';
 export type { SourceSpan } from './models/SourceSpan';
 export type { StageUsage } from './models/StageUsage';
