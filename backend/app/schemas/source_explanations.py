@@ -2,7 +2,7 @@
 import json
 from hashlib import sha256
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 SOURCE_POLICY_VERSION = 2
@@ -21,6 +21,7 @@ class SourceExplanation(BaseModel):
     source_version: str = Field(pattern=r'^(?:[0-9a-f]{64})?$')
 
 
+SourceMarker = Literal['场号', '镜号', '场数统计', '时长估算', '明示拍法', '拍摄约束']
 SourceUse = Literal['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
 
 
@@ -33,9 +34,20 @@ class SourceClassification(BaseModel):
     excerpt: str = Field(min_length=1)
     needs_review: bool = Field(default=False, exclude_if=lambda value: not value)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
+    marker: SourceMarker | None = Field(default=None, exclude_if=lambda value: value is None)
+    scope: str | None = Field(default=None, min_length=1, max_length=1000, exclude_if=lambda value: value is None)
     keep: list[SourceUse] = []
     exclude: list[SourceUse] = []
     question: str | None = Field(default=None, max_length=1000, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def validate_marker(self):
+        """场记引用的镜号不能成为原稿镜头。"""
+        if self.marker:
+            expected = '剧本结构' if self.marker in ('场号', '镜号', '场数统计') else '拍摄要求'
+            if self.category != expected:
+                raise ValueError('原稿标记与内容类别不符')
+        return self
 
 
 class SourceAlias(BaseModel):
