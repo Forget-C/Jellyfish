@@ -6,6 +6,17 @@ import type { AutomaticReading } from './ReferenceReader'
 
 type Options = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
 
+export function analysisGaps(text: string[], items: SourceClassification[]) {
+  const gaps: SourceSpan[] = []
+  let cursor = 0
+  for (const { start, end } of [...items.filter(row => !row.needs_review).sort((a, b) => a.start - b.start),
+    { start: text.length, end: text.length }]) {
+    if (start > cursor && text.slice(cursor, start).join('').trim()) gaps.push({ start: cursor, end: start })
+    cursor = Math.max(cursor, end)
+  }
+  return gaps
+}
+
 /** 在用户确认前只读当前文本与理解，关联证据随身份一并展示。 */
 export function AnalysisScope({ raw, items, identities, reading, selected, disabled, submit }: {
   raw: string; items: SourceClassification[]; identities: SourceIdentity[]; reading: AutomaticReading
@@ -16,13 +27,7 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
   const [person, setPerson] = useState<string>()
   const [checked, setChecked] = useState<number[]>([])
   const text = Array.from(raw)
-  const gaps: SourceSpan[] = []
-  let cursor = 0
-  for (const { start, end } of [...items.filter(row => !row.needs_review).sort((a, b) => a.start - b.start),
-    { start: text.length, end: text.length }]) {
-    if (start > cursor && text.slice(cursor, start).join('').trim()) gaps.push({ start: cursor, end: start })
-    cursor = Math.max(cursor, end)
-  }
+  const gaps = analysisGaps(text, items)
   const people = new Map<string, string>()
   const linked: SourceSpan[] = []
   for (const identity of identities.filter(row => !row.needs_review)) {

@@ -96,7 +96,9 @@ def read_source(llm, inputs, prompt, validate):
         response = lookup.run(llm, [system, HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
         return validate(response, lookup, inputs, left, right)
     # 长章每段一次、全章复核一次，另留两次补查或失败续做，累计输入输出和时长不变。
-    budget.requests = len(spans) + 3
+    # 智能划分的补查和后续划分共用原有请求上限。
+    if budget.kind == 'chapter_analysis':
+        budget.requests = len(spans) + 3
     if not budget.analysis:
         budget.analysis = dict(capacity=capacity, unprocessed=spans, verified={'classifications': []})
     combined = AnalysisResult.model_validate(budget.analysis['verified'])

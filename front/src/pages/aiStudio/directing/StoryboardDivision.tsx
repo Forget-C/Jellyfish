@@ -1,10 +1,11 @@
+import { analysisGaps } from '../chapter/components/AnalysisScope'
 import { useModelConfirmation, useStoryboardToolsBlocked } from './StoryboardToolAdmission'
 import { useSceneContinuity } from './useSceneContinuity'
 import { candidateChanged, useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
 import { storyboardImpact, useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space, Tooltip } from 'antd'
+import { Alert, Button, Grid, Dropdown, Input, Modal, Radio, Select, Space, Tooltip } from 'antd'
 import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
@@ -131,6 +132,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         if (data.status === 'queued' || data.status === 'running') {
           timer = setTimeout(poll, 1000)
           return
+        }
+        if (data.status === 'failed') {
+          const latest = await openDivision(projectId, chapterId, initial.id)
+          if (!active) return
+          if (latest.revision === initial.revision) onUpdate({ ...initial, adopted_understanding: latest.adopted_understanding })
         }
         if (data.status === 'succeeded') {
           setScenes(data.candidates)
@@ -372,6 +378,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   const revised = (initial.stage === 'configure' || !!conversion) && dirty && !candidate
   const onlyNotes = !scenes.length && !!notes.length
   const saveNotes = onlyNotes && (candidate || revised)
+  const missingAnalysis = analysisGaps(chars, initial.adopted_understanding?.classifications ?? [])
+  const [showRanges, setShowRanges] = useState(false)
   const automatic = failed || !scenes.length && !candidate && !revised
   const discard = () => {
     setConversion(undefined)
@@ -467,6 +475,13 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (!missing) return uiText("{{count}} 场 · 全部覆盖", { count })
     return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered: chars.length - missing, missing })
   }
+  const wide = Grid.useBreakpoint().md
+  const scopeNotice = !running && (automatic || (!candidate && !revised)) && !readOnly && <Alert type="info"
+        message={!missingAnalysis.length ? uiText("智能划分将复用已有理解，无需补分析。")
+          : missingAnalysis.length === 1 && missingAnalysis[0].start === 0 && missingAnalysis[0].end === chars.length
+            ? uiText("智能划分将先补分析全文，共用本次操作额度。")
+            : <>{uiText("智能划分将先补分析 {{count}} 处缺口，共用本次操作额度。", { count: missingAnalysis.length })}
+              <Button type="link" size="small" onClick={() => setShowRanges(true)}>{uiText("查看范围")}</Button></>} />
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(<>
       {!running && <StoryboardSecondary actions={[secondary()]} />}
@@ -476,6 +491,10 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       </Button>
     </>, actions)}
     <WorkspaceScrollPanel className="management-division">
+      {!wide && scopeNotice}
+      <Modal open={showRanges} title={uiText("补分析范围")} footer={null} onCancel={() => setShowRanges(false)}>
+        {missingAnalysis.map(({ start, end }) => <p key={start}>{start + 1}–{end} · {chars.slice(start, end).join('')}</p>)}
+      </Modal>
       {error && <Alert type="error" message={error} />}
       {latestVersion && <Alert type="info" message={uiText("章节原文已更新，当前仍沿用原版本")}
         action={<Space wrap>
@@ -554,6 +573,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               </>}
           </>} />
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
+          {wide && scopeNotice}
           <div className="storyboard-division-summary">
             <span role="status">{summary()}</span>
             {conversion && <Button type="link" disabled={locked || !!edit || !!span} onClick={() => {

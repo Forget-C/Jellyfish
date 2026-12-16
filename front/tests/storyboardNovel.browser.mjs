@@ -22,6 +22,8 @@ try {
   await button('画布').click()
   await button('新建画布').click()
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await page.getByText('智能划分将先补分析全文，共用本次操作额度。').waitFor({ timeout: 5000 })
+  assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).model_invocations ?? 0, 0)
   await button('智能划分').click()
   await button('放弃候选').waitFor()
   await button('确认划分').click()
@@ -42,6 +44,7 @@ try {
     assert.equal(raw.slice(offset + candidate.span.start, offset + candidate.span.end), '手持金色奖杯')
   }
   const calls = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.deepEqual(calls.division_readings, [raw])
   assert.equal(calls.note_objects.length, 2)
   assert.equal(calls.organization_calls.length, 1)
   assert.equal(calls.clue_calls?.length ?? 0, 0)

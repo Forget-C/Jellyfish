@@ -45,7 +45,9 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
                                source_explanations=[item.model_dump(mode='json') for item in draft.current_explanations],
-                               division_baseline={}, storyboard_division=True, instruction=(
+                               division_baseline={}, storyboard_division=True,
+                               understanding=draft.adopted_understanding or {}, instruction=(
+                                   '依据 understanding 中有效的原文分类、结构标记、人工决定和剧情事件划分场次。'
                                    '明确场号和剧本结构优先，其次时空转换和剧情变化，最后看整体语义。镜号不单独拆场。'
                                    '场次 scenes 保留有画面旁白、闪回、回忆、动作、对白和运镜，勿因标题含说明而排除。'
                                    '归属不明时优先留在场次并标 needs_review。制作说明、背景设定、拍摄要求、连续性说明、'
@@ -71,11 +73,14 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     previous = await db.scalar(select(Task).where(
         Task.project_id == project_id, Task.kind == CHAPTER_DIVISION.key, Task.target_type == 'storyboard_division',
         Task.target_id == f'{draft.id}:{edit.revision}', Task.status == 'failed'))
+    if previous and (previous.storyboard_interaction or {}).get('analysis', {}).get('completed') == inputs.understanding:
+        # 补分析已入方案，重试仍沿用同一操作的冻结输入与已用额度。
+        inputs.understanding = previous.input_snapshot['agent_input']['understanding']
     if previous and previous.input_snapshot['agent_input'] != inputs.model_dump(mode='json'):
         previous = None
     return await submit_one_shot_task(
         db, retry_of_task_id=previous.id if previous else None,
-        operation=CHAPTER_DIVISION, inputs=inputs, request_id=target, target_type='storyboard_division',
+        operation=CHAPTER_DIVISION, inputs=inputs, request_id=target, request_payload=edit.model_dump(mode="json"), target_type='storyboard_division',
         target_id=target, project_id=project_id, reject_active=True, title='智能划分场次',
         metadata={'chapter_id': chapter_id, 'draft_id': draft.id, 'revision': draft.revision})
 

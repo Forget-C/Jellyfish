@@ -170,6 +170,10 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if '你负责整章原文分析' in messages[0].content:
+            control.setdefault('division_readings', []).append(args['raw_text'])
+            return AIMessage(content=json.dumps(dict(classifications=[
+                dict(excerpt=args['raw_text'], category='剧情正文')])))
         if division := control.get('sample_division'):
             if 'division_baseline' in args or 'selected_notes' in args:
                 if 'local' in division:

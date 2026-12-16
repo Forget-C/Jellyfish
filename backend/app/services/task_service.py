@@ -115,7 +115,7 @@ class TaskService:
             retry_of_task_id=retry_of_task_id,
         )
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
-                                    target_type == 'storyboard_organization' or snapshot.get('operation_root') or
+                                    target_type in ('storyboard_organization', 'storyboard_division') or snapshot.get('operation_root') or
                                     (previous.storyboard_interaction or {}).get('analysis'))
         if carry_usage and not snapshot.get('budget_extension') and ChapterBudget.applies(row):
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
@@ -641,9 +641,16 @@ class TaskService:
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
             row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
         if analysis := (row.storyboard_interaction or {}).get('analysis'):
-            if status == TaskStatus.failed:
+            if row.target_type == 'storyboard_division' and 'completed' in analysis:
+                from app.models.directing import StoryboardDraft
+                metadata = row.input_snapshot['task_public_metadata']
+                await self.db.execute(update(StoryboardDraft).where(
+                    StoryboardDraft.id == metadata['draft_id'],
+                    StoryboardDraft.analysis_revision == metadata['revision']
+                ).values(adopted_understanding=analysis['completed']))
+            if status == TaskStatus.failed and 'unprocessed' in analysis:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
-            else:
+            elif status != TaskStatus.failed:
                 row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'analysis'}
         row.status = status
         row.stage = "finished"

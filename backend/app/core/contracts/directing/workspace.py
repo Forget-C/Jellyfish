@@ -187,6 +187,7 @@ class DivisionTaskInput(Contract):
     source_version: Identity
     division_baseline: dict[str, int]
     storyboard_division: bool = False
+    understanding: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     source_explanations: list[dict] = Field(default_factory=list)
 
 

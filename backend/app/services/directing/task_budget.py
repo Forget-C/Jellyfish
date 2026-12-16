@@ -116,6 +116,7 @@ class ChapterBudget(ExecutionBudget):
     def __init__(self, kind, worker_seconds, state):
         self.requests, seconds = LIMITS[kind]
         super().__init__(min(worker_seconds, seconds), used_seconds=state.get('used_seconds', 0))
+        self.kind = kind
         self.by_issue = kind == 'directing_storyboard'
         self.task_id = self.provider = self.model = ''
         self.operation_root = None
@@ -315,6 +316,12 @@ class BudgetedModel:
                 self.budget.usage['tools'] -= 1
                 self.budget.stage['tools'] -= 1
                 raise
+
+    def checkpoint_division(self, understanding):
+        """先保存已核验的原文理解，再发起划分，接管时复用。"""
+        self.budget.analysis = dict(completed=understanding)
+        self.budget.responses.clear()
+        asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
     def checkpoint_analysis(self, result):
         """核验成功才推进范围。恢复时只重放最后一个未验证的请求。"""

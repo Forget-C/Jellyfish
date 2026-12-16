@@ -9,8 +9,11 @@ try {
   const scenes = Array.from({ length: 5 }, (_, i) =>
     `第${i + 1}场｜雨夜。镜${3*i+1} 雨落。镜${3*i+2} 旁白中浮现童年回忆。镜${3*i+3} 镜头推向窗外。${'屋外雨声渐弱。'.repeat(35)}`)
   const note = '场记衔接说明：雨伞始终留在门口。'
+  const noteStart = scenes.join('\n').length + 1
+  const source_classifications = [{ id: 'note', start: noteStart, end: noteStart + note.length,
+    excerpt: note, category: '连续性说明' }]
   const response = await page.request.post(studio + '/chapters', {
-    data: { id: 'preview', project_id: 'canvas-project', title: '雨夜', index: 1, raw_text: [...scenes, note].join('\n') },
+    data: { id: 'preview', project_id: 'canvas-project', title: '雨夜', index: 1, source_classifications, raw_text: [...scenes, note].join('\n') },
   })
   assert.ok(response.ok(), await response.text())
   const llm = api + '/api/v1/llm'
@@ -62,9 +65,15 @@ try {
     const response = await page.request.post(controls, { data: { division_failure } })
     assert.ok(response.ok())
   }
+  await page.getByText('智能划分将先补分析 1 处缺口，共用本次操作额度。', { exact: false }).first().waitFor()
+  await button('查看范围').click()
+  await page.getByRole('dialog').getByText('1–' + noteStart + ' · 第1场', { exact: false }).waitFor()
+  await page.getByRole('dialog').filter({ hasText: '补分析范围' }).last().getByRole('button').first().click()
+  assert.equal((await (await page.request.get(controls)).json()).model_invocations ?? 0, 0)
   await fail('rate-limit')
   await button('智能划分').click()
   await button('重试划分').waitFor()
+  await page.getByText('智能划分将复用已有理解，无需补分析。').waitFor()
   await fail('timeout')
   await button('重试划分').click()
   await page.getByText('正在分析原文…').waitFor()
@@ -76,6 +85,7 @@ try {
   await button('重试划分').click()
   await button('放弃候选').click()
   assert.equal(await count(), before + 1)
+  assert.deepEqual((await (await page.request.get(controls)).json()).division_readings, [scenes.join('\n') + '\n'])
   const reader = page.getByRole('region', { name: '完整章节原文' })
   const text = reader.getByText(/镜1 雨落/).first()
   await text.hover()

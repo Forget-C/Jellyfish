@@ -380,3 +380,25 @@ def merge_classifications(raw_text, existing, result):
                 rows.append({**row, 'id': f'auto-{start}-{stop}', 'start': start, 'end': stop, 'excerpt': excerpt})
             start = max(start, right)
     return sorted(existing + rows, key=lambda row: row['start'])
+
+
+def supplement_division(llm, inputs):
+    """只补方案缺失的原文范围。补查与划分使用同一模型、计量和恢复记录。"""
+    if completed := (llm.budget.analysis or {}).get('completed'):
+        return completed
+    reading = inputs.understanding
+    text = inputs.script_text
+    rows = reading.get('classifications', [])
+    spans = list(gaps(text, rows, [[0, len(text)]]))
+    if not spans:
+        return reading
+    request = AnalysisInput(raw_text=text, explanations=inputs.source_explanations,
+                            classifications=rows, identities=reading.get('identities', []),
+                            decisions=reading.get('decisions', []), authorized=spans)
+    result = analyze(llm, request).model_dump(mode='json')
+    combined = dict(reading, classifications=merge_classifications(text, rows, result))
+    for key in ('events', 'mentions', 'features', 'references'):
+        if result[key]:
+            combined[key] = sorted(reading.get(key, []) + result[key], key=lambda item: item['start'])
+    llm.checkpoint_division(combined)
+    return combined

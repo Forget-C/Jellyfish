@@ -1804,3 +1804,45 @@ async def test_production_suggestions_use_local_event_and_confirmed_reference(ch
     assert (voice['name'], voice['excerpt'], voice['role']) == ('阿旧', '他', '语音角色')
     assert voice['identity_id'] == chapter['understanding']['mentions'][0]['identity_id']
     assert (terminal['name'], terminal['role']) == ('终端', '实际出镜')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('partial', [False, True])
+async def test_division_supplement(chapter_task_client, monkeypatch, partial):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '旧城下雨。天晴。'
+    await client.patch(path, json={'raw_text': raw})
+    if partial:
+        saved = await client.patch(path, json=dict(source_classifications=[
+            dict(id='manual', start=0, end=5, excerpt='旧城下雨。', category='拍摄要求')]))
+        assert saved.status_code == 200, saved.text
+    calls = []
+    budgets = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            args = json.loads(prompts[-1].content)
+            calls.append(args)
+            budgets.append(prompts[0].content)
+            if 'raw_text' in args:
+                self._response = json.dumps(dict(classifications=[
+                    dict(excerpt=args['raw_text'], category='剧情正文')]))
+            else:
+                self._response = json.dumps(dict(scenes=[dict(title='雨后', excerpt=raw, purpose='天气变化')]))
+            return super()._generate(prompts, **kwargs)
+
+    url = f'{path}/storyboard-drafts/{uuid4()}/analysis?project_id=project'
+    for revision in range(2):
+        response = await client.post(url, json=dict(stage='division', revision=revision, scenes=[],
+                                                    source_version=sha256(raw.encode()).hexdigest()))
+        assert response.status_code == 200, response.text
+        await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
+        result = (await client.get(url)).json()['data']
+        assert result['candidates'][0]['title'] == '雨后', result
+        assert len(calls) == revision + 2
+        assert calls[0]['raw_text'] == ('天晴。' if partial else raw)
+        assert '模型请求 0/6' in budgets[0] and '模型请求 1/6' in budgets[1]
+        categories = [item['category'] for item in calls[-1]['understanding']['classifications']]
+        assert categories == (['拍摄要求', '剧情正文'] if partial else ['剧情正文'])
+    assert len((await client.get(path)).json()['data']['source_classifications']) == int(partial)
