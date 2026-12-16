@@ -197,8 +197,6 @@ async def update_chapter(
             detail=entity_not_found("Project"),
             status_code=400,
         )
-    validate_explanations((update.get("source_explanations") if "source_explanations" in update else obj.source_explanations) or [],
-                          update.get("raw_text", obj.raw_text))
     await history.save(db, obj, update)
     return success_response(await history.record_result(db, obj, body))
 

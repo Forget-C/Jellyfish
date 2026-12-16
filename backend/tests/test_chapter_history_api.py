@@ -168,3 +168,24 @@ async def test_aliases_keep_separate_conditions_and_local_mentions(tmp_path):
             response = await api.patch(path, json={'source_identities': [dict(first, aliases=[invalid])]})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == [first, second]
+
+
+async def test_restore_only_from_same_chapter_then_edit_without_reviving_by_text(tmp_path):
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        identity = dict(id='one', start=0, end=2, excerpt='兄弟', name='兄弟', source='manual', mentioned_only=True,
+                        aliases=[dict(start=3, end=5, excerpt='店中')])
+        assert (await api.patch(path, json={'source_identities': [identity]})).status_code == 200
+        record = (await api.get(path + '/history')).json()['data'][0]
+        restore = {'restore_record_id': record['id']}
+        assert (await api.patch(CHAPTERS + '/ch2', json=restore)).status_code == 404
+        await api.patch(path, json={'source_identities': [], 'raw_text': '离店'})
+        typed = await api.patch(path, json={'raw_text': record['raw_text']})
+        assert typed.json()['data']['source_identities'] == []
+        before = (await api.get(path + '/history')).json()['data']
+        for _ in range(2):
+            result = await api.patch(path, json=restore)
+            assert result.json()['data']['source_identities'] == [identity]
+        newest, *older = (await api.get(path + '/history')).json()['data']
+        assert older == before
+        assert newest['understanding'] == record['understanding']

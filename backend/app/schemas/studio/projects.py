@@ -89,6 +89,7 @@ class ChapterCreate(ChapterBase):
 
 
 class ChapterUpdate(BaseModel):
+    restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")
     request_id: str | None = Field(None, min_length=1, max_length=64)
     expected_basis_version: str | None = None
     project_id: str | None = None
