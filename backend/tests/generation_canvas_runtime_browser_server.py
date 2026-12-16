@@ -144,8 +144,9 @@ class ControlledModel:
         if control.get('sample_analysis') or control.get('sample_text'):
             args = json.loads(messages[1].content)
             if 'raw_text' in args:
-                control.setdefault('sample_text', args['raw_text'])
-            # 复杂改稿旅程会切换提供方应答，继续统计改前、改后任一版全文。
+                if not control.get('revised_sample') or 'sample_text' not in control:
+                    control['sample_text'] = args['raw_text']
+            # 多组样本各自统计全文，复杂改稿同时保留改前、改后两版。
             sources = {control['sample_text'], control.get('revised_sample')} - {None}
             sizes.update(full_text=sum(message.content.count(json.dumps(source, ensure_ascii=escaped)[1:-1])
                                        for message in messages for source in sources for escaped in (True, False)),
@@ -275,9 +276,9 @@ class ControlledModel:
                                                                   args={'scene': scene})])
                 lookup = json.loads(messages[-1].content)
                 control.setdefault('organization_evidence', []).append(lookup)
-                quote = '负责调试设备' if control['report_mode'] == 'bridge-fix' else '他撑地的手一滑。'
+                quote = '异怪举起椅子，前景的工程师抬头' if control['report_mode'] == 'bridge-fix' else '他撑地的手一滑。'
                 return AIMessage(content=json.dumps({'groups': [dict(
-                    members=[link['left'], link['right']], evidence='同一位工程师调试设备',
+                    members=[link['left'], link['right']], evidence='举椅到落椅，工程师在林渡前方',
                     links=[dict(left=link['left'], right=link['right'], basis='action',
                                 left_quote=quote, right_quote=link['right_quote'])])]}))
             if control.get('report_mode') == 'fail-repair':
@@ -427,10 +428,10 @@ class ControlledModel:
             if control.get('report_mode') in ('bridge', 'bridge-fix'):
                 rows = sorted(args['organization_members'], key=lambda item: item['scene'])
                 return SimpleNamespace(content=json.dumps({'groups': [dict(
-                    members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
+                    members=[item['id'] for item in rows], evidence='举椅到落椅，工程师在林渡前方',
                     links=[dict(left=a['id'], right=b['id'], basis='action',
-                                left_quote='他撑地的手一滑' if a['scene'] == 'c' else '负责调试设备',
-                                right_quote='负责调试设备') for a, b in zip(rows, rows[1:])])]}))
+                                left_quote='他撑地的手一滑' if a['scene'] == 'c' else a['excerpt'],
+                                right_quote='椅子落向工程师' if b['scene'] == 'd' else b['excerpt']) for a, b in zip(rows, rows[1:])])]}))
             if control.get('report_mode') in ('engineers', 'repair'):
                 rows = args['organization_members']
                 if control['report_mode'] == 'repair':
