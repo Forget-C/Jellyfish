@@ -226,6 +226,38 @@ async def adopt_draft_analysis(db, values, chapter=None):
             values['understanding'].pop(key, None)
 
 
+def review_references(chapter, update, understanding):
+    """只调整逐处指代时保留独立的自动判断，已采用的位置不再重复显示。"""
+    old = {row['id']: row for row in chapter.source_identities or []}
+    current = {row['id']: row for row in update.get('source_identities') or []}
+    def identity(row):
+        return {key: value for key, value in row.items() if key != 'references'}
+
+    changed = any(key in update and (update[key] or []) != (getattr(chapter, key) or [])
+                  for key in ('source_explanations', 'source_classifications'))
+    changed |= any(key not in current or identity(current[key]) != identity(row) for key, row in old.items())
+    for key in current.keys() - old.keys():
+        changed |= not any(m['identity_id'] == key and not m.get('needs_review') and
+                           all(m[field] == current[key][field] for field in ('name', 'start', 'end', 'excerpt'))
+                           for m in understanding.get('mentions', []))
+    if changed:
+        return [dict(ref, needs_review=True) for ref in understanding['references']]
+
+    def positions(items):
+        return {(ref['start'], ref['end']): ref for item in items.values() for ref in item.get('references', [])}
+
+    before, after = positions(old), positions(current)
+    affected = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+    remaining = [ref for ref in understanding['references'] if (ref['start'], ref['end']) not in after]
+    while True:
+        dependent = {(r['start'], r['end']) for r in remaining
+                     if any((e['start'], e['end']) in affected for e in r.get('evidence', []))}
+        if dependent <= affected:
+            break
+        affected.update(dependent)
+    return [dict(r, needs_review=True) if (r['start'], r['end']) in affected else r for r in remaining]
+
+
 async def save(db, chapter: Chapter, update: dict, *, preview=False):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
@@ -253,8 +285,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
             key in update and (update[key] or []) != (getattr(chapter, key) or [])
             for key in ('source_identities', 'source_explanations', 'source_classifications')):
         # 身份、解释或用途变更后，既有指代可能失去依据。新草稿分析在下方另行核验采用。
-        understanding = {**understanding, 'references': [
-            dict(ref, needs_review=True) for ref in understanding['references']]}
+        understanding = {**understanding, 'references': review_references(chapter, update, understanding)}
         update['understanding'] = understanding
     if update.get('raw_text', chapter.raw_text) != chapter.raw_text:
         # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。

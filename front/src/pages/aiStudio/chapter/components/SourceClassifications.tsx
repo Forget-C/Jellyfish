@@ -1,3 +1,4 @@
+import { ReviewReferences } from './ReviewReferences'
 import { IdentityChanges, type IdentityActions } from './IdentityChanges'
 import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
 import { useState } from 'react'
@@ -45,13 +46,15 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
+    {tab === '待核对' && <ReviewReferences key={raw} empty={!visible.length} {...{ span, raw, identities, reading, locate, onIdentities }}
+      disabled={disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges identities={identities} reading={reading} actions={identityActions} />}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}
     {tab === '故事身份' && <SourceIdentities reading={reading} background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled || !!identityActions.draft} />}
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
-    {tab !== '故事身份' && !visible.length && <p className="chapter-editor-meta">{tab === '内容分类'
-      ? uiText("选中原文中的词句后添加分类，同一处可多次选择。") : uiText("暂无对应选段")}</p>}
+    {tab === '内容分类' && !visible.length && <p className="chapter-editor-meta">
+      {uiText("选中原文中的词句后添加分类，同一处可多次选择。")}</p>}
     {visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))
