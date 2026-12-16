@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const operation = process.env.CANVAS_TEST_OPERATION
 const switchModel = process.env.CANVAS_TEST_MODEL_CHANGE === '1'
 const timeout = process.env.CANVAS_TEST_BUDGET_TIMEOUT === '1'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-budget-', port: timeout ? 5682 : 5782, apiPort: timeout ? 9682 : 9782,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_INPUT_TOKENS: '4400' },
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_INPUT_TOKENS: operation === 'tools' ? '65536' : '4400' },
 })
 try {
   const page = await device()
@@ -21,7 +22,11 @@ try {
   }))
   const texts = ['甲组。', '乙组。'].map(prefix => prefix + props.map(prop => prop.excerpt).join(''))
   const setup = await page.request.post(api + '/test/runtime-controls', { data: {
-    inspect_budget: true, report_mode: timeout || switchModel ? 'timeout' : 'empty', organization_sources: Object.fromEntries(texts.map(text => [text, props])),
+    budget_usage: operation === 'input' ? { input_tokens: 1000000, output_tokens: 5, total_tokens: 1000005 } : null,
+    inspect_budget: true, hold_reference_update: operation === 'output',
+    report_mode: ({ tools: 'exhaust-tools', corrections: 'malformed', seconds: 'timeout' })[operation]
+      || (timeout || switchModel ? 'timeout' : 'empty'),
+    organization_sources: Object.fromEntries(texts.map(text => [text, props])),
   } })
   assert.ok(setup.ok())
   const raw = texts.join('')
@@ -39,6 +44,16 @@ try {
   assert.equal((await calls()).model_invocations || 0, 0)
   await button('批量提取对象').click()
   await button('提取所选（2 场）').click()
+  if (operation === 'output') {
+    try {
+      for (let i = 0; i < 100 && ((await calls()).model_invocations || 0) < 3; i++) await new Promise(resolve => setTimeout(resolve, 100))
+      const caps = (await calls()).budget_output_caps.slice(1)
+      assert.equal(caps.length, 2)
+      assert.ok(caps.every(value => value > 0) && caps[0] + caps[1] <= 100000, JSON.stringify(caps))
+    } finally {
+      await page.request.post(api + '/test/runtime-controls', { data: { hold_reference_update: false } })
+    }
+  }
   const details = button('整理达到限额')
   const checkTimeout = async () => {
     try {
@@ -171,7 +186,42 @@ try {
     const batches = (await calls()).organization_calls
     assert.equal(batches.length, 14)
     assert.notDeepEqual(batches[0], batches[2])
+  } else if (operation) {
+    await details.waitFor()
+    await page.reload()
+    const draft = await send(path + query)
+    const task = Object.keys(draft.organization_tasks)[0]
+    const receipt = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    if (operation === 'seconds') {
+      assert.equal((await calls()).organization_calls.length, 2)
+      assert.match(receipt.result.stop_reason, /执行时间/)
+      assert.ok(receipt.usage.elapsed_ms <= 3000)
+    } else if (operation === 'tools') {
+      assert.equal(receipt.usage.stages.semantic.tools, 1)
+      assert.equal(receipt.usage.stages.semantic.corrections, 1)
+      assert.equal((await calls()).model_invocations, 5)
+    } else {
+      assert.equal((await calls()).model_invocations, 4)
+    }
+    if (operation === 'input') assert.equal(receipt.usage.stages.initial.input_tokens, 1000000)
+    assert.match(receipt.result.stop_reason, /操作总预算/)
+    assert.equal(receipt.result.completed_batches, operation === 'corrections' ? 0 : 1)
+    assert.equal(receipt.result.failed_batches.length, operation === 'tools' ? 1 : 66 - receipt.result.completed_batches)
+    assert.equal((await send(path + '/cross-scene-objects' + query)).items.length, 24)
+    if (operation === 'requests') {
+      await details.click()
+      await button('追加额度并继续').click()
+      await details.waitFor()
+      const next = Object.keys((await send(path + query)).organization_tasks)[0]
+      const continued = await send(api + '/api/v1/film/tasks/' + next + '/result')
+      assert.equal(continued.usage.stages.additional.requests, 12)
+      assert.equal((await calls()).model_invocations, 16)
+      assert.equal((await calls()).note_objects.length, 2)
+    }
   } else await (timeout ? checkTimeout() : checkLimits())
 } finally {
+  if (operation === 'seconds') await fetch(api + '/test/runtime-controls', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report_mode: 'empty' }),
+  })
   await cleanup()
 }

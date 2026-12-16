@@ -22,6 +22,18 @@ from app.models.studio import Project
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker, WorkerLimits
 import app.task_worker as worker_module
+from app.services.directing import task_budget
+
+if operation := os.getenv('CANVAS_TEST_OPERATION'):
+    task_budget.OPERATION_LIMITS.update({
+        'output': dict(requests=4, output=100000),
+        'corrections': dict(corrections=0),
+        'seconds': dict(seconds=3),
+        'tools': dict(tools=1),
+        'input': dict(input=1_000_001),
+        'requests': dict(requests=4),
+        'retry': dict(requests=6),
+    }[operation])
 
 database_url = os.environ.get('CANVAS_BROWSER_DATABASE_URL')
 if database_url:
@@ -416,7 +428,7 @@ class ControlledModel:
                 return AIMessage(content=json.dumps({'groups': [], 'decisions': [
                     dict(member=item['id'], outcome='independent', evidence='各有独立的旅客编号')
                     for item in args['organization_members'][:-1]]}))
-            if control.get('report_mode') in ('empty', 'timeout'):
+            if control.get('report_mode') in ('empty', 'timeout') or os.getenv('CANVAS_TEST_OPERATION') == 'tools':
                 return SimpleNamespace(content='{"groups":[]}')
             if control.get('report_mode') == 'reject':
                 keys = [item['id'] for item in args['organization_members']]

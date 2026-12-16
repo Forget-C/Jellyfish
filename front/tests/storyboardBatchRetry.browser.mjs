@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const limited = process.env.CANVAS_TEST_OPERATION === 'retry'
 await checkRetry(false)
 if (process.env.JELLYFISH_BROWSER_OUTPUT) process.env.JELLYFISH_BROWSER_OUTPUT += '/timeout'
-await checkRetry(true)
+if (!limited) await checkRetry(true)
 
 async function checkRetry(timeout) {
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -64,6 +65,16 @@ async function checkRetry(timeout) {
     await page.request.post(api + '/test/runtime-controls', { data: { fail_props: false } })
     await button('重试失败范围').filter({ visible: true }).first().click()
     await send(path + '/object-organization/' + failed + '/retry' + query, {})
+    if (limited) {
+      await button('整理达到限额').waitFor()
+      const [task] = Object.keys((await read()).organization_tasks)
+      const receipt = await send(api + '/api/v1/film/tasks/' + task + '/result')
+      assert.match(receipt.result.stop_reason, /操作总预算/)
+      assert.equal((await calls()).model_invocations, 6)
+      assert.deepEqual(success(await review()), initial)
+      assert.deepEqual((await read()).object_task_ids, before.object_task_ids)
+      return
+    }
     for (let i = 0; i < 100 && Object.keys((await read()).organization_tasks).length; i++) {
       await new Promise(resolve => setTimeout(resolve, 150))
     }

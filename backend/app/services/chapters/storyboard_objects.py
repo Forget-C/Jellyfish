@@ -130,7 +130,7 @@ async def current_clue_task(db, project_id, draft, key, lock=False):
     return (await db.execute(query.with_for_update() if lock else query)).first()
 
 
-async def chapter_clue_task(db, project_id, draft):
+async def chapter_clue_task(db, project_id, draft, *, batch=False):
     """锁定最新任务直至本批依赖写入，避免错过终态唤醒。"""
     if not (inputs := clue_input(draft)):
         return {}
@@ -143,7 +143,10 @@ async def chapter_clue_task(db, project_id, draft):
         db, operation=CHAPTER_CLUES, request_id=key, inputs=inputs, target_type='storyboard_clues',
         target_id=draft.id, project_id=project_id, reject_active=False, title='分析章节线索',
         metadata={'draft_id': draft.id}, snapshot_metadata={'clue_key': key, 'scene_basis': basis, 'retained_clues': retained})
-    return {'clue_task': receipt.task_id, 'await_clues': True}
+    clues = {'clue_task': receipt.task_id, 'await_clues': True}
+    if batch and not receipt.reused:
+        clues['operation_root'] = receipt.task_id
+    return clues
 
 
 async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None,
@@ -327,8 +330,17 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
         if clues is None:
-            clues = await chapter_clue_task(db, project_id, draft)
+            clues = await chapter_clue_task(db, project_id, draft, batch=True)
             organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload, clues)
+            root = clues.get('operation_root') or (organization.task_id if organization else None)
+            if root:
+                clues['operation_root'] = root
+                tasks = [root]
+                if organization and organization.task_id != root:
+                    tasks.append(organization.task_id)
+                for key in tasks:
+                    task = await db.get(Task, key)
+                    task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,
                               organization_task=organization.task_id if organization else None)
 

@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from time import monotonic
 
 from langchain.agents.middleware import wrap_model_call
@@ -28,6 +29,8 @@ def save_usage(task, budget=None):
                         'elapsed_ms': round(elapsed * 1000), 'stages': budget.usage['stages']}}
 
 
+OPERATION_LIMITS = {'requests': 144, 'tools': 32, 'seconds': 1800, 'corrections': 12,
+                    'input': 8_388_608, 'output': 1_048_576}
 TOOL_LIMIT = 16
 CORRECTION_LIMIT = 2
 INPUT_LIMIT = 1_048_576
@@ -50,6 +53,32 @@ class BudgetExceeded(DirectingOutputError):
     """区分应停止后续批次的额度错误与单批格式错误。"""
 
 
+def account_operation(root, row, budget, pending):
+    """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
+    state = root.storyboard_interaction or {}
+    used = dict(state.get('operation_usage', {}))
+    previous = (row.storyboard_interaction or {}).get('budget_usage', {})
+    for key in ('requests', 'input', 'output', 'corrections', 'tools'):
+        used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
+    if used['tools'] > budget.operation_limits['tools']:
+        raise BudgetExceeded('操作总预算：工具次数已达上限')
+    if pending:
+        if used['requests'] > budget.operation_limits['requests']:
+            raise BudgetExceeded('操作总预算：模型请求次数已达上限')
+        if used['corrections'] > budget.operation_limits['corrections']:
+            raise BudgetExceeded('操作总预算：自主修正轮次已达上限')
+        if used['input'] > budget.operation_limits['input']:
+            raise BudgetExceeded('操作总预算：输入 Token 额度不足')
+        remaining = budget.operation_limits['output'] - used['output']
+        if remaining <= 0:
+            raise BudgetExceeded('操作总预算：输出 Token 额度已用尽')
+        budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
+        used['output'] += budget.options[budget.output_key]
+    elif pending is False:
+        used['output'] -= budget.options[budget.output_key]
+    root.storyboard_interaction = {**state, 'operation_usage': used}
+
+
 class ChapterBudget(ExecutionBudget):
     """一次任务独占一个计数器，跨同步模型步骤复用。"""
 
@@ -66,6 +95,13 @@ class ChapterBudget(ExecutionBudget):
         budget = cls(kind, worker_seconds, task.storyboard_interaction or {})
         budget.task_id = task.id
         snapshot = task.input_snapshot
+        budget.operation_root = snapshot.get('operation_root')
+        if extensions := snapshot.get('operation_extensions'):
+            # 只有明确追加的整理任务获得一个任务上限，普通重试沿用原累计上限。
+            extra = dict(requests=budget.requests, seconds=budget.limit_seconds, tools=TOOL_LIMIT,
+                         input=INPUT_LIMIT, output=OUTPUT_LIMIT, corrections=CORRECTION_LIMIT)
+            for key, value in extra.items():
+                budget.operation_limits[key] += extensions * value
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
         if snapshot.get('budget_extension'):
             budget.base_stage = 'additional'
@@ -80,6 +116,9 @@ class ChapterBudget(ExecutionBudget):
         super().__init__(min(worker_seconds, seconds), used_seconds=state.get('used_seconds', 0))
         self.by_issue = kind == 'directing_storyboard'
         self.task_id = self.provider = self.model = ''
+        self.operation_root = None
+        self.operation_limits = OPERATION_LIMITS.copy()
+        self.time_error = '任务执行时间已达上限'
         self.plan_id = None
         self.base_stage = 'initial'
         self.correction = None
@@ -89,6 +128,7 @@ class ChapterBudget(ExecutionBudget):
         self.local = None
         self.progress = ''
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
+        self.options = {}
         self.output_key = 'max_tokens'
         self.output_cap = OUTPUT_LIMIT
 
@@ -187,7 +227,8 @@ class ChapterBudget(ExecutionBudget):
         self.stage['unavailable'] += 1
         self.usage['requests'] += 1
         self.usage['input'] += estimate
-        return estimate, {self.output_key: min(remaining, self.output_cap)}
+        self.options = {self.output_key: min(remaining, self.output_cap)}
+        return estimate, self.options
 
     @contextmanager
     def request(self, messages, tools=()):
@@ -228,6 +269,17 @@ class BudgetedModel:
         self.budget = budget
         self.loop = asyncio.get_running_loop()
 
+    def tool(self):
+        """整理工具须在读取场次前取得操作额度。"""
+        self.budget.tool()
+        if self.budget.operation_root:
+            try:
+                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            except BudgetExceeded:
+                self.budget.usage['tools'] -= 1
+                self.budget.stage['tools'] -= 1
+                raise
+
     def invoke(self, messages, *, tools=()):
         """保留原始消息，纠错时重新报告实际余量。"""
         if not tools and any(isinstance(message, AIMessage) for message in messages):
@@ -236,9 +288,15 @@ class BudgetedModel:
         request = [system, *messages[1:]]
         if self.budget.verify:
             asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
+        previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
         with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:
-                asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
+                try:
+                    asyncio.run_coroutine_threadsafe(self.budget.persist(True), self.loop).result()
+                except BudgetExceeded:
+                    if previous:
+                        self.budget.usage = previous
+                    raise
             model = self.model.bind_tools(tools) if tools else self.model
             response = model.invoke(request, **options)
         self.budget.finish_request(response, estimate)

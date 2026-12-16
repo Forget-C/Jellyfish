@@ -352,6 +352,9 @@ class TaskWorker:
                         budget.verify = verify
                         budget.persist = persist
                         token = active_budget.set(budget)
+                        if budget.operation_root:
+                            async with self.sessions.begin() as db:
+                                await TaskService(db).reserve_operation_time(budget, task)
                         if task.kind == 'directing_object_organize':
                             # 截止后仍需核对并交付已完成批次，期限在分批执行处生效。
                             await self._text(task, budget)
@@ -420,7 +423,7 @@ class TaskWorker:
             await self._stop_chapter_budget(task_id, str(error))
         except TimeoutError:
             if token and not active_budget.get().remaining_seconds:
-                await self._stop_chapter_budget(task_id, '任务执行时间已达上限')
+                await self._stop_chapter_budget(task_id, active_budget.get().time_error)
             elif not await self._preserve_unknown_submission(task_id):
                 await self._fail(task_id, "execution_timeout", "任务执行超时")
         except ContinuityNotReady as error:

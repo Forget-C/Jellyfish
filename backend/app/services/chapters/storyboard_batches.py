@@ -152,7 +152,7 @@ def timeout_result(inputs, budget):
     else:
         groups, result = _summary(finished, omitted, failed)
     if result.get('failed_batches'):
-        result.update(stop_reason='任务执行时间已达上限', pending_request=True,
+        result.update(stop_reason=budget.time_error, pending_request=True,
                       completed_batches=len(finished), request_limit=budget.requests, seconds_limit=budget.limit_seconds)
     result['preview'] = inputs['preview'](groups, result)
     return groups, result
@@ -319,7 +319,7 @@ def _ask(llm, inputs, data, allowed, cache):
             return OrganizationResult.model_validate_json(fence['body'] if fence else body)
         messages.append(response)
         for call in response.tool_calls:
-            llm.budget.tool()
+            llm.tool()
             scene = call['args'].get('scene')
             if (call['name'] != 'read_organization_scene' or not isinstance(scene, str)
                     or scene not in context or scene in cache or not call.get('id')):

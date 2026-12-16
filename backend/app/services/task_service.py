@@ -22,6 +22,7 @@ from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
+from app.services.directing import task_budget
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.model_capabilities import require_storyboard_tools
@@ -156,6 +157,8 @@ class TaskService:
             snapshot.pop('await_extractions', None)
             snapshot['object_order'] = str(time_ns())
             snapshot['budget_extension'] = bool((source.result or {}).get('stop_reason'))
+            if snapshot.get('operation_root') and snapshot['budget_extension']:
+                snapshot['operation_extensions'] = snapshot.get('operation_extensions', 0) + 1
             snapshot.setdefault('organization_root', source.id)
             if failed := (source.result or {}).get('failed_batches'):
                 snapshot['retry_batches'] = failed
@@ -174,7 +177,7 @@ class TaskService:
             )
         except ValueError as error:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
-        if source.target_type == 'storyboard_organization' and not snapshot['budget_extension']:
+        if (source.target_type == 'storyboard_organization' or snapshot.get('operation_root')) and not snapshot.get('budget_extension'):
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = source.storyboard_interaction or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
@@ -621,6 +624,7 @@ class TaskService:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
         save_usage(row)
+        await self._settle_operation_time(row)
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         row.status = status
@@ -644,11 +648,52 @@ class TaskService:
         task.result = {**task.result, 'application_error': reason}
         await self.db.flush()
 
+    async def _operation_root(self, task_id):
+        # SQLite 不支持 FOR UPDATE，先获取写锁再读共享用量。
+        if self.db.get_bind().dialect.name == 'sqlite':
+            await self.db.execute(update(Task).where(Task.id == task_id).values(stage=Task.stage))
+        return await self._lock(task_id)
+
+    async def reserve_operation_time(self, budget, task):
+        """先占用当前执行段，恢复同一任务时沿用已预留的截止点。"""
+        root = await self._operation_root(budget.operation_root)
+        state = root.storyboard_interaction or {}
+        seconds = dict(state.get('operation_seconds', {}))
+        available = budget.operation_limits['seconds'] - sum(seconds.values())
+        if task.id in seconds:
+            limit = seconds[task.id] + (task.storyboard_interaction or {}).get('previous_task_seconds', 0)
+        else:
+            # 同批提取并发时给其他场次留出执行时间。
+            if task.target_type == 'storyboard_objects':
+                available /= 2
+            limit = min(budget.limit_seconds, budget.previously_used + available)
+            seconds[task.id] = limit - budget.previously_used
+            root.storyboard_interaction = {**state, 'operation_seconds': seconds}
+        if limit < budget.limit_seconds:
+            budget.time_error = '操作总预算：执行时间已达上限'
+            if limit <= budget.used_seconds:
+                raise task_budget.BudgetExceeded(budget.time_error)
+            budget.limit_seconds = limit
+
+    async def _settle_operation_time(self, row):
+        budget = task_budget.active_budget.get()
+        if not budget or budget.task_id != row.id or not budget.operation_root:
+            return
+        root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
+        state = root.storyboard_interaction or {}
+        seconds = dict(state.get('operation_seconds', {}))
+        if row.id in seconds:
+            seconds[row.id] = budget.used_seconds - (row.storyboard_interaction or {}).get('previous_task_seconds', 0)
+            root.storyboard_interaction = {**state, 'operation_seconds': seconds}
+
     async def record_chapter_request(self, budget, worker_id, pending, *, organization=None):
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
+        root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id or row.cancel_requested_at:
             raise ValueError('章节任务已停止')
+        if root and organization is None:
+            task_budget.account_operation(root, row, budget, pending)
         save_usage(row, budget)
         row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
