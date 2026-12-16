@@ -1,5 +1,6 @@
 """一次性整合已核对的分镜，保存回执和草稿结束在同一事务内生效。"""
 import logging
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -83,7 +84,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
             or task.project_id != result.get('document', {}).get('project_id')):
         raise HTTPException(409, '分镜任务不属于当前草稿')
     args = snapshot['run_args']
-    if (args['source_version'], args['script_text'], args['source_start']) != (draft.source_version, excerpt, start):
+    if args['script_text'] != excerpt or (args['source_version'] == draft.source_version and args['source_start'] != start):
         raise HTTPException(409, '场次原文依据已变化')
     document = CanvasDocument.model_validate(result['document'])
     # 保留既有任务时，前面新增或移除场次会改变显示序号，不改变镜头身份。
@@ -97,7 +98,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
                 card.name = new + card.name.removeprefix(old)
     index = document.storyboard
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
-            or index.source_version != draft.source_version):
+            or index.source_version != args['source_version']):
         raise HTTPException(409, '分镜候选不属于当前画布')
     objects = delivery_members(draft, scene.id, task)
     storyboard_corrections.apply(document, task, overrides)
@@ -121,7 +122,37 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, overrides) -
     for key, origin in index.origins.items():
         if origin.semantic_key.startswith('source_explanation:'):
             document.display_titles[f'card:{key}'] += f' · {scene.title}'
+    if index.source_version != draft.source_version:
+        _relocate_retained_scene(document, draft, scene, args)
     return document
+
+
+def _relocate_retained_scene(document, draft, scene, args):
+    """增量同步仅保留未受影响的任务。核验旧原文和场内摘录后，只移动交付副本的定位。"""
+    fixed = document.fixed_source
+    basis = next(card for card in document.cards if card.id == fixed.card_id)
+    previous = args['source_start']
+    end = previous + len(args['script_text'])
+    if (not fixed.whole_chapter or fixed.chapter_version != args['source_version']
+            or sha256(basis.text.encode()).hexdigest() != fixed.chapter_version
+            or basis.text[previous:end] != args['script_text']):
+        raise HTTPException(409, '场次原文依据已变化')
+    delta = scene.span.start - previous
+    for origin in document.storyboard.origins.values():
+        for source in origin.sources:
+            if source.card_id != basis.id:
+                continue
+            if (source.source_version != fixed.chapter_version or source.start is None or source.end is None
+                    or not previous <= source.start < source.end <= end
+                    or basis.text[source.start:source.end] != source.excerpt):
+                raise HTTPException(409, '场次原文依据已变化')
+            source.start += delta
+            source.end += delta
+            source.source_version = draft.source_version
+    document.storyboard.source_version = fixed.chapter_version = draft.source_version
+    basis.text = draft.raw_text
+    basis.selection_end = len(draft.raw_text)
+    basis.source_locator = f'{draft.name} · {draft.source_version[:8]}'
 
 
 def append_notes(document, draft, tasks):

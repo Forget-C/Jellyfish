@@ -141,13 +141,14 @@ class ControlledModel:
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。
         sizes = {'input_bytes': sum(len(message.content.encode()) for message in messages)}
-        if control.get('sample_analysis'):
+        if control.get('sample_analysis') or control.get('sample_text'):
             args = json.loads(messages[1].content)
             if 'raw_text' in args:
                 control.setdefault('sample_text', args['raw_text'])
-            source = control['sample_text']
+            # 复杂改稿旅程会切换提供方应答，继续统计改前、改后任一版全文。
+            sources = {control['sample_text'], control.get('revised_sample')} - {None}
             sizes.update(full_text=sum(message.content.count(json.dumps(source, ensure_ascii=escaped)[1:-1])
-                                       for message in messages for escaped in (True, False)),
+                                       for message in messages for source in sources for escaped in (True, False)),
                          tool_bytes=sum(len(m.content.encode()) for m in messages if m.type == 'tool'),
                          script_chars=len(args.get('script_text', '')))
         control.setdefault('text_sizes', []).append(sizes)
@@ -1192,7 +1193,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('sample_analysis', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

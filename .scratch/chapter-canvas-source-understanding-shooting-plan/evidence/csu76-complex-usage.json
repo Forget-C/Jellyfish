@@ -1,0 +1,528 @@
+{
+  "steps": [
+    {
+      "stage": "章节分析与划分",
+      "counts": [
+        0,
+        0,
+        0
+      ],
+      "elapsedMs": 8247,
+      "requests": 1
+    },
+    {
+      "stage": "原始",
+      "counts": [
+        69,
+        66,
+        63
+      ],
+      "elapsedMs": 9769,
+      "requests": 15
+    },
+    {
+      "stage": "场记转说明",
+      "counts": [
+        56,
+        53,
+        50
+      ],
+      "elapsedMs": 13957,
+      "requests": 15
+    },
+    {
+      "stage": "独立提炼",
+      "counts": [
+        56,
+        53,
+        50
+      ],
+      "elapsedMs": 16156,
+      "requests": 16
+    },
+    {
+      "stage": "人工拆分与局部失败",
+      "counts": [
+        56,
+        49,
+        44
+      ],
+      "elapsedMs": 18760,
+      "requests": 21
+    },
+    {
+      "stage": "自动整理",
+      "counts": [
+        56,
+        45,
+        40
+      ],
+      "elapsedMs": 19067,
+      "requests": 23
+    },
+    {
+      "stage": "跨设备撤销",
+      "counts": [
+        56,
+        53,
+        48
+      ],
+      "elapsedMs": 20451,
+      "requests": 23
+    },
+    {
+      "stage": "再次整理",
+      "counts": [
+        56,
+        45,
+        40
+      ],
+      "elapsedMs": 21221,
+      "requests": 27
+    },
+    {
+      "stage": "人工应用",
+      "counts": [
+        56,
+        44,
+        40
+      ],
+      "elapsedMs": 22848,
+      "requests": 27
+    },
+    {
+      "stage": "补漏续修",
+      "counts": [
+        57,
+        45,
+        38
+      ],
+      "elapsedMs": 25213,
+      "requests": 34
+    },
+    {
+      "stage": "改稿同步",
+      "counts": [
+        17,
+        7,
+        0
+      ],
+      "elapsedMs": 27310,
+      "requests": 34
+    },
+    {
+      "stage": "其余四场设计",
+      "counts": [
+        17,
+        7,
+        0
+      ],
+      "elapsedMs": 28838,
+      "requests": 54
+    },
+    {
+      "stage": "交付重开",
+      "elapsedMs": 30085,
+      "requests": 54
+    }
+  ],
+  "manualCorrections": 2,
+  "corrections": {
+    "sceneToNote": 1,
+    "missedObject": 1
+  },
+  "retries": 1,
+  "directScenes": 1,
+  "choices": {
+    "identityUndo": 1,
+    "split": 1,
+    "appearance": 2,
+    "reference": 1,
+    "organizationUndo": 1,
+    "applySuggestion": 1,
+    "deliver": 1
+  },
+  "shots": 15,
+  "requests": 54,
+  "designs": 5,
+  "prompts": 16,
+  "sizes": [
+    {
+      "input_bytes": 17293,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 2628
+    },
+    {
+      "input_bytes": 3907,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 10931,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 37995
+    },
+    {
+      "input_bytes": 10509,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 146,
+      "output_bytes": 46365
+    },
+    {
+      "input_bytes": 11550,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 100,
+      "output_bytes": 21498
+    },
+    {
+      "input_bytes": 10435,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 118,
+      "output_bytes": 37995
+    },
+    {
+      "input_bytes": 11234,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 121,
+      "output_bytes": 30059
+    },
+    {
+      "input_bytes": 10840,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 38222
+    },
+    {
+      "input_bytes": 88101,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 90170,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 59110,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 89206,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 58672,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 59674,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 15012,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 3547,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 147
+    },
+    {
+      "input_bytes": 3469,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 89972,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 2179
+    },
+    {
+      "input_bytes": 70987,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1429
+    },
+    {
+      "input_bytes": 73129,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 552
+    },
+    {
+      "input_bytes": 13993,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0
+    },
+    {
+      "input_bytes": 13993,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1587
+    },
+    {
+      "input_bytes": 7864,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 13
+    },
+    {
+      "input_bytes": 89972,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 2179
+    },
+    {
+      "input_bytes": 70987,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1429
+    },
+    {
+      "input_bytes": 73129,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 552
+    },
+    {
+      "input_bytes": 13993,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1587
+    },
+    {
+      "input_bytes": 23555,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 100,
+      "output_bytes": 1383
+    },
+    {
+      "input_bytes": 9628,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 16,
+      "output_bytes": 105
+    },
+    {
+      "input_bytes": 8454,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 6,
+      "output_bytes": 77
+    },
+    {
+      "input_bytes": 8958,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 78,
+      "output_bytes": 277
+    },
+    {
+      "input_bytes": 19499,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 100,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 9025,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 78,
+      "output_bytes": 277
+    },
+    {
+      "input_bytes": 19729,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 100,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 23791,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 121,
+      "output_bytes": 1490
+    },
+    {
+      "input_bytes": 21162,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 118,
+      "output_bytes": 1248
+    },
+    {
+      "input_bytes": 21663,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 1452
+    },
+    {
+      "input_bytes": 21162,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 1380
+    },
+    {
+      "input_bytes": 8680,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 31,
+      "output_bytes": 150
+    },
+    {
+      "input_bytes": 8476,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 31,
+      "output_bytes": 150
+    },
+    {
+      "input_bytes": 8233,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 16,
+      "output_bytes": 105
+    },
+    {
+      "input_bytes": 8233,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 16,
+      "output_bytes": 105
+    },
+    {
+      "input_bytes": 8149,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 6,
+      "output_bytes": 77
+    },
+    {
+      "input_bytes": 8149,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 6,
+      "output_bytes": 77
+    },
+    {
+      "input_bytes": 8149,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 6,
+      "output_bytes": 77
+    },
+    {
+      "input_bytes": 8149,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 6,
+      "output_bytes": 77
+    },
+    {
+      "input_bytes": 9085,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 84,
+      "output_bytes": 285
+    },
+    {
+      "input_bytes": 9055,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 118,
+      "output_bytes": 379
+    },
+    {
+      "input_bytes": 9028,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 103,
+      "output_bytes": 334
+    },
+    {
+      "input_bytes": 18958,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 121,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 17424,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 8857,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 96,
+      "output_bytes": 313
+    },
+    {
+      "input_bytes": 18200,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 140,
+      "output_bytes": 14
+    },
+    {
+      "input_bytes": 16962,
+      "full_text": 0,
+      "tool_bytes": 0,
+      "script_chars": 118,
+      "output_bytes": 14
+    }
+  ]
+}
