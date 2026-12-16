@@ -1,3 +1,4 @@
+import { StoryboardAmbiguity } from './StoryboardAmbiguity'
 import { useModelConfirmation, useStoryboardToolsBlocked } from '../../../directing/StoryboardToolAdmission'
 import { useStoryboardObjectDeletion } from '../../../directing/useStoryboardObjectDeletion'
 import { sourceSlice } from '../../../directing/sourceSelection'
@@ -492,6 +493,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const kinds = Object.keys(issuesFor(scene))
     if (!kinds.length) return ''
     if (kinds.length > 1) return uiText("{{count}} 项待处理", { count: kinds.length })
+    if (kinds[0] === 'ambiguity') return uiText("请先确定本场指代")
     if (kinds[0] === 'model') return uiText("模型不可用")
     if (kinds[0] === 'continuity') return uiText("请补充承接说明")
     if (kinds[0] === 'predecessor') return uiText("前场受阻")
@@ -831,6 +833,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </StoryboardMenu>
             </>}
           </header>}
+          <StoryboardAmbiguity draft={draft} scene={scene} disabled={busy || browsing}
+            save={async (question_id, decision) => {
+              setBusy(true)
+              setError('')
+              try {
+                const { data } = await StudioChaptersService.saveStoryboardContext({
+                  ...location, requestBody: { revision: draft.revision, scene_id: scene.id,
+                    scope: 'decision', question_id, decision, expected_impact: {} },
+                })
+                if (data) onUpdate(data)
+              } catch (cause) { setError(apiErrorMessage(cause)) }
+              finally { setBusy(false) }
+            }} />
           {progress && draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
           {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&

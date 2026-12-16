@@ -74,12 +74,29 @@ class DraftAnalysis(Contract):
     error: str | None = None
 
 
+def scene_questions(draft, scene):
+    """只需决定本场正在拍摄的动作，引用场次的背景不要求重新决定。"""
+    return {key: ref for key, ref in (draft.adopted_understanding or {}).get('questions', {}).items()
+            if ref['start'] < scene.span.end and ref['end'] > scene.span.start}
+
+
+class PlanDecision(Contract):
+    """明确选用原文候选、保留未知，或确认本场改编。"""
+
+    target: Text | None = None
+    blank: bool = False
+    adapted: bool = False
+    adaptation: Text | None = Field(default=None, max_length=1000)
+
+
 class SceneContextEdit(AppearanceChoice):
     """references 只处理对象参考，note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。"""
 
     revision: int
     scene_id: Identity
-    scope: Literal['context', 'references', 'note', 'allow_rediscovery', 'remove_object', 'shared_notes', 'object'] = 'context'
+    scope: Literal['context', 'references', 'note', 'allow_rediscovery', 'remove_object', 'shared_notes', 'object', 'decision'] = 'context'
+    question_id: Identity | None = None
+    decision: PlanDecision | None = None
     object_id: Identity | None = None
     object_kind: Literal['character', 'scene', 'prop'] | None = None
     object_span: SourceSpan | None = None
@@ -104,6 +121,7 @@ class SceneContextEdit(AppearanceChoice):
 class SceneContext(Contract):
     """按场次保存用户已确认的选择。"""
 
+    decisions: dict[str, PlanDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     note: str = ''
     model_id: str | None = None
     model_name: str | None = None
@@ -190,7 +208,20 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         return
     previous = draft.contexts.get(scene.id, SceneContext())
     affected = set()
-    if edit.scope == 'allow_rediscovery':
+    if edit.scope == 'decision':
+        question = scene_questions(draft, scene).get(edit.question_id)
+        choice = edit.decision
+        if not question or not choice or not scene.selected:
+            raise HTTPException(422, '请核对本场待决定的指代')
+        if (choice.adapted != bool(choice.adaptation)
+                or sum((bool(choice.target), choice.blank, choice.adapted)) != 1
+                or choice.target and choice.target not in question['options']):
+            raise HTTPException(422, '请选择原文候选、保留留白或明确确认改编')
+        context = previous.model_copy(deep=True)
+        context.decisions[edit.question_id] = choice
+        if previous.decisions != context.decisions:
+            affected.add(scene.id)
+    elif edit.scope == 'allow_rediscovery':
         options = await object_options(db, project_id, draft, scene.id)
         if not previous.rejected_objects or options.status in ('queued', 'running'):
             raise HTTPException(409, '请刷新后核对已删除对象')
@@ -240,6 +271,8 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
         context.rejected_objects = {**previous.rejected_objects, **context.rejected_objects}
     if edit.object_action == 'undo_discard':
         context.rejected_objects.pop(edit.object_id, None)
+    if edit.scope != 'decision':
+        context.decisions = previous.decisions
     context.division_summary = previous.division_summary
     context.division_clues = previous.division_clues
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
@@ -386,6 +419,12 @@ def execution_notes(draft, scene, context):
     """固定授权时命中的解释与本场补充。"""
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
+    for key, ref in scene_questions(draft, scene).items():
+        if choice := context.decisions.get(key):
+            label = '保留留白' if choice.blank else (f'明确改编为{choice.adaptation}' if choice.adapted
+                                                else f"指向{ref['options'][choice.target]}（{choice.target}）")
+            notes.append(ShootingNote(id=f'decision-{key}', text=f"本方案第{ref['start'] + 1}字「{ref['excerpt']}」{label}",
+                                      scope=scene.span.model_dump()).model_dump(mode='json'))
     categories = {item.id: item.category for item in draft.source_notes}
     for note in selected_notes(draft.shooting_notes, scene, context.objects):
         kinds = {categories.get(key) for key in note.source_note_ids}

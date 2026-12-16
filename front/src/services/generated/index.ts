@@ -525,6 +525,7 @@ export type { PaginatedData_ProviderRead_ } from './models/PaginatedData_Provide
 export type { Pagination } from './models/Pagination';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
+export type { PlanDecision } from './models/PlanDecision';
 export type { ProductionMapping } from './models/ProductionMapping';
 export type { ProductionSuggestion } from './models/ProductionSuggestion';
 export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';

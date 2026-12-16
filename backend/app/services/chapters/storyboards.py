@@ -311,7 +311,7 @@ class DraftRead(DivisionFields):
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
     video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
-    scene_blockers: dict[str, dict[Literal['references', 'predecessor', 'continuity', 'model'], str]] = Field(default_factory=dict)
+    scene_blockers: dict[str, dict[Literal['references', 'predecessor', 'continuity', 'model', 'ambiguity'], str]] = Field(default_factory=dict)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
     object_impact: dict[str, str | None] = Field(
         default_factory=dict, description='对象修改前的成果及等待授权快照，包括未选场次。')
@@ -463,12 +463,27 @@ def adopted_understanding(chapter):
     """保留当前正式原文可复用的判断，不带分析暂存标记。"""
     reading = chapter.understanding or {}
     result = effective_understanding(basis(chapter), reading.get('events', []))
-    refs = [ref for ref in reading.get('references', []) if not ref.get('needs_review')
+    # 手动指代优先。未决候选只用于方案提问，不参与已确定身份的自动匹配。
+    manual = {(r['start'], r['end']): r for item in result['identities'] for r in item.get('references', [])}
+    automatic = {(r['start'], r['end']): r for r in reading.get('references', []) if not r.get('needs_review')}
+    refs = [ref for key, ref in automatic.items() if key not in manual
             and ref['certainty'] == '已确定' and ref['scope'] != '部分成员未知']
-    if refs:
-        result['references'] = refs
     mentions = [m for m in reading.get('mentions', []) if not m.get('needs_review')
                 and chapter.raw_text[m['start']:m['end']] == m['excerpt']]
+    names = {m['identity_id']: m['name'] for m in mentions}
+    names.update({item['id']: item['name'] for item in result['identities']})
+    for (start, end), ref in (automatic | manual).items():
+        if ref.get('certainty') not in ('多候选', '未知') or ref.get('excluded') and not ref.get('targets'):
+            continue
+        if ref.get('concealed') or any(term in ref.get('role', '') for term in ('提及', '被谈及', '背景')):
+            continue
+        if any(c['start'] <= start and end <= c['end'] and c['category'] in ('文档信息', '背景设定', '待定事项')
+               for c in result['classifications']):
+            continue
+        options = {key: names[key] for key in ref.get('targets', []) if key in names}
+        result.setdefault('questions', {})[f'{start}-{end}'] = dict(ref, options=options)
+    if refs:
+        result['references'] = refs
     if mentions or refs:
         result['mentions'] = mentions
     return result

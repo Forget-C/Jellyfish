@@ -1110,6 +1110,14 @@ async def test_auto_reference_dialogue_and_action(chapter_task_client, monkeypat
     assert seen['start'] == actor['start'] + 3
     assert actor['origin'] == '模型推断' and actor['certainty'] == '已确定'
     assert [e['excerpt'] for e in actor['evidence']] == ['甲对乙说', '甲招手']
+    client, _ = chapter_task_client
+    url = f'{client.chapter_path}/storyboard-drafts/{uuid4()}?project_id=project'
+    text = chapter['raw_text']
+    response = await client.put(url, json=dict(stage='configure', revision=0,
+        scenes=[dict(id='talk', title='谈话', span=dict(start=0, end=len(text)))],
+        source_version=sha256(text.encode()).hexdigest()))
+    assert response.status_code == 200, response.text
+    assert not (await client.get(url)).json()['data']['scene_blockers']
 
 
 @pytest.mark.asyncio

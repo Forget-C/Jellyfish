@@ -438,6 +438,8 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
         if scene.id not in selected:
             continue
         reasons = {}
+        if storyboard_context.scene_questions(draft, scene).keys() - context.decisions.keys():
+            reasons['ambiguity'] = '请先确定本场指代'
         if scene.id in draft.expired_reference_ids:
             reasons['references'] = '请更新失效的对象参考'
         elif reason := storyboard_objects.object_blocker(draft, scene.id):
