@@ -1,3 +1,4 @@
+import { fixedCanvasSource } from './fixedCanvasSource'
 import { useUiText } from '../../../uiText'
 import { useId, useRef, useState } from 'react'
 import { Alert, Input, InputNumber, Space } from 'antd'
@@ -38,6 +39,8 @@ export function TextContentEditor({ card, disabled, onChange, document, onLocate
   const [importedName, setImportedName] = useState('')
   const [reading, setReading] = useState(false)
   const basis = card.type === 'content.basis' ? card as CreativeBasisCard : undefined
+  const fixed = basis && document && fixedCanvasSource(document, card.id)
+  const identities = fixed?.source_identities ?? []
   const origin = 'origin' in card ? card.origin : undefined
   const readOnly = disabled || !onChange
   return <div className="generation-text-content-editor">
@@ -56,6 +59,24 @@ export function TextContentEditor({ card, disabled, onChange, document, onLocate
         }).catch(() => setError(uiText("文本文件读取失败，原内容已保留"))).finally(() => setReading(false))
       }} />}
     {error && <Alert type="error" message={error} />}
+    {fixed?.whole_chapter && <details>
+      <summary>{uiText("固定原文依据")}</summary>
+      {!identities.length && !fixed.source_classifications?.length && !fixed.source_explanations?.length &&
+        <p>{uiText("此画布未记录原文注解或故事身份。")}</p>}
+      {fixed.source_explanations?.map(note => <p key={note.id}>{note.excerpt} {note.text}</p>)}
+      {fixed.source_classifications?.map(row => <p key={row.id}>
+        {row.excerpt} · {row.category} {row.question}
+      </p>)}
+      {identities.map(item => <div key={item.id}>
+        <strong>{item.excerpt} · {item.name}</strong>
+        {item.mentioned_only && <span> · {uiText("仅被谈及")}</span>}
+        {item.aliases?.map(alias => <p key={alias.start}>{alias.excerpt} · {alias.conditions}</p>)}
+        {item.references?.map(ref => <p key={ref.start}>
+          {ref.excerpt} · {(ref.targets ?? [item.id]).map(id => identities.find(row => row.id === id)?.name).join('、')}
+          {' '}{ref.certainty} {ref.reason}
+        </p>)}
+      </div>)}
+    </details>}
     {basis && <Space direction="vertical">
       <Input aria-label={uiText("依据来源定位")} value={basis.source_locator || ''} disabled={readOnly} onChange={event => onChange?.({ ...basis, source_locator: event.target.value })} />
       <Space wrap><InputNumber aria-label={uiText("原文选取起点")} min={0} value={basis.selection_start} disabled={readOnly} onChange={selection_start => onChange?.({ ...basis, selection_start })} />

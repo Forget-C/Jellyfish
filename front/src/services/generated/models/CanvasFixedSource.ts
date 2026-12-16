@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { SourceClassification } from './SourceClassification';
+import type { SourceIdentity } from './SourceIdentity';
 /**
  * 服务端建立的固定原文身份，适用于从任一入口打开的同一画布。
  */
@@ -11,5 +13,7 @@ export type CanvasFixedSource = {
     chapter_version: string;
     whole_chapter?: boolean;
     source_explanations?: Array<Record<string, any>>;
+    source_identities?: Array<SourceIdentity>;
+    source_classifications?: Array<SourceClassification>;
     shooting_notes?: Array<Record<string, any>>;
 };

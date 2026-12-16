@@ -249,3 +249,45 @@ async def test_reference_uncertainty_flows_through_cited_actions(tmp_path):
         actual = (await api.get(path)).json()['data']['source_identities'][0]['references']
         assert [ref.get('certainty') for ref in actual] == ['有倾向', '有倾向', '有意留白']
         assert actual[0]['concealed'] is True
+
+
+async def test_direct_canvas_freezes_only_current_evidence(tmp_path):
+    from uuid import uuid4
+    from hashlib import sha256
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        async def create():
+            response = await api.post(path + '/canvases', params={'project_id': 'p1', 'request_id': str(uuid4())})
+            return response.raise_for_status().json()['data']
+
+        empty = await create()
+        assert len(empty['document']['cards']) == 1
+        text = '黑衣人来了'
+        identity = dict(id='a', name='过客', mentioned_only=False, source='manual', start=0, end=3, excerpt='黑衣人')
+        note = dict(id='one', text='来客是旧友', policy_version=2, source_version=sha256(text.encode()).hexdigest())
+        (await api.patch(path, json=dict(raw_text=text, source_identities=[identity],
+                                         source_explanations=[note]))).raise_for_status()
+        record = (await api.get(path + '/history')).json()['data'][0]
+        first = await create()
+        assert len(first['document']['cards']) == 1
+        fixed = first['document']['fixed_source']
+        assert fixed['source_identities'] == [identity]
+        assert fixed['source_explanations'][0]['text'] == '来客是旧友'
+        (await api.patch(path, json=dict(source_identities=[dict(identity, name='林渡')]))).raise_for_status()
+        second = await create()
+        assert second['document']['fixed_source']['source_identities'][0]['name'] == '林渡'
+        (await api.patch(path, json=dict(raw_text='次日。'))).raise_for_status()
+        changed = (await create())['document']['fixed_source']
+        assert not changed.get('source_identities') and not changed.get('source_explanations')
+        (await api.patch(path, json={'restore_record_id': record['id']})).raise_for_status()
+        for canvas in (empty, first, second):
+            response = await api.get('/api/v1/studio/generation-canvases/' + canvas['id'], params={'project_id': 'p1'})
+            assert response.raise_for_status().json()['data']['document'] == canvas['document']
+        saved = await api.put('/api/v1/studio/generation-canvases/' + empty['id'], params={'project_id': 'p1'},
+                              json={'request_id': 'edit-old', 'expected_revision': empty['revision'],
+                                    'document': dict(empty['document'], name='另一方案')})
+        saved.raise_for_status()
+        reopened = await api.get('/api/v1/studio/generation-canvases/' + empty['id'], params={'project_id': 'p1'})
+        document = reopened.raise_for_status().json()['data']['document']
+        assert document['name'] == '另一方案'
+        assert document['fixed_source'] == empty['document']['fixed_source']
