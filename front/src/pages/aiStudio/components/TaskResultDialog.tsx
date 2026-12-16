@@ -79,7 +79,7 @@ const stageLabels: Record<string, string> = {
 }
 
 function usageSummary(stage: StageUsage) {
-  const tokens = (reported = 0, estimated = 0) => estimated ? `${reported} + ${uiText('估算')} ${estimated}` : reported
+  const tokens = (reported = 0, estimated = 0) => estimated ? `${reported} + ${uiText('按 UTF-8 字节数估算')} ${estimated}` : reported
   return <span>
     {uiText('请求')} {stage.requests} · {uiText('工具')} {stage.tools} · {uiText('修正')} {stage.corrections} · {stage.elapsed_ms} ms
     <br />Token · {uiText('输入')} {tokens(stage.input_tokens, stage.estimated_input)} · {uiText('输出')} {tokens(stage.output_tokens, stage.estimated_output)}
@@ -126,6 +126,9 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
         <Typography.Paragraph className="whitespace-pre-wrap">{result.partial_result.text}</Typography.Paragraph>
       </section> : null}
+      {typeof result.result?.reused_batches === 'number' && <Typography.Paragraph>
+        {uiText('复用已完成批次')} × {result.result.reused_batches} · {uiText('请求')} 0
+      </Typography.Paragraph>}
       {result.usage ? <UsageReceipt usage={result.usage} /> : null}
       {sections}
       {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}

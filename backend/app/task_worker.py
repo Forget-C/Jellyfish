@@ -700,6 +700,8 @@ class TaskWorker:
                     raise
                 groups, result = storyboard_batches.timeout_result(payload, budget)
 
+            if reused := task.input_snapshot.get('reused_batches'):
+                result['reused_batches'] = reused
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
