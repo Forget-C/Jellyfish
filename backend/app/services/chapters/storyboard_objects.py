@@ -28,6 +28,8 @@ class AdoptedObject(SceneObjectCandidate):
     span: SourceSpan | None
     manual_scene_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     image_file_id: str | None = None
+    source_identity_id: str | None = Field(default=None, exclude_if=lambda value: value is None,
+                                           description='确认时关联的原文故事身份，独立于本方案的制作分组。')
     story_id: str | None = None
     appearance_id: str = 'default'
 
@@ -558,6 +560,31 @@ async def object_options(db, project_id, draft, scene_id):
     return options
 
 
+def production_group(draft, scene, obj):
+    """仅按方案采纳的唯一原文位置建立关联。分组标识按方案和对象类型隔离。"""
+    reading = draft.adopted_understanding or {}
+    if not reading or not obj.span:
+        return None, None
+
+    def matches(row):
+        return (row['start'], row['end']) == (scene.span.start + obj.span.start, scene.span.start + obj.span.end)
+
+    keys = {row['identity_id'] for row in reading.get('mentions', []) if matches(row)}
+    for identity in reading.get('identities', []):
+        if matches(identity) or any(map(matches, identity.get('aliases', []))):
+            keys.add(identity['id'])
+        for ref in identity.get('references', []):
+            if matches(ref) and ref.get('certainty', '已确定') == '已确定' and ref.get('scope') != '部分成员未知':
+                keys.update(ref.get('targets', [identity['id']]))
+    for ref in reading.get('references', []):
+        if matches(ref):
+            keys.update(ref['targets'])
+    if len(keys) != 1:
+        return None, None
+    source = keys.pop()
+    return source, uuid5(UUID(str(draft.id)), f'production:{obj.kind}:{source}').hex
+
+
 def manual_object(draft, edit):
     """只从当前草稿的场次原文取摘录，保留用户选中的具体位置。"""
     if edit.scope != 'object' or not edit.object_kind or not edit.object_name:
@@ -654,7 +681,12 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 item.description = edit.object_description.strip()
         assignment = assignments.get(identity, {}) if identity not in objects else {}
         story_id = edit.story_ids.get(identity) or assignment.get('story')
-        if edit.scope == 'object' and identity in objects and not story_id:
+        default_group = None
+        if identity not in objects:
+            item.source_identity_id, default_group = production_group(draft, resolve_scene(draft, edit.scene_id), item)
+        if default_group and not (identity in staged and staged[identity].story_id) and not assignment and story_id in (None, identity):
+            item.story_id = default_group
+        elif edit.scope == 'object' and identity in objects and not story_id:
             item.story_id = objects[identity].story_id
         elif (edit.scope == 'object' and story_id == identity and (identity, item.kind) in available
               and identity in objects and not objects[identity].story_id):
@@ -662,7 +694,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
             item.story_id = uuid4().hex
         elif story_id and story_id != identity:
             confirmed = edit.object_action == 'adopt' and identity in staged and staged[identity].story_id == story_id
-            if not confirmed and story_id != assignment.get('story') and (story_id, item.kind) not in available:
+            if not confirmed and story_id != default_group and story_id != assignment.get('story') and (story_id, item.kind) not in available:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             item.story_id = story_id
         old = objects.get(identity)

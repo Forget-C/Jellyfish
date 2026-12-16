@@ -69,7 +69,7 @@ try {
     assert.match(await first.innerText(), /Ａｌｅｘ１/)
     assert.match(await first.innerText(), /3 场/)
     assert.match(await first.innerText(), /待确认 3 个/)
-    assert.equal(await button('修改故事身份名称').count(), 1)
+    assert.equal(await button('修改制作对象名称').count(), 1)
     assert.equal(await first.getAttribute('aria-current'), 'true')
     assert.equal(await groups.locator('button[aria-current]').getByRole('img').count(), 0)
     const frame = await groups.boundingBox()
@@ -224,11 +224,11 @@ try {
     if (mode === '全场' || mode === '放弃首场') {
       await button('全场对象管理').click()
       await button(mode === '全场' ? '已确认 0/3' : '已确认 0/2').waitFor()
-      const rename = button('修改故事身份名称')
+      const rename = button('修改制作对象名称')
       const groups = page.getByRole('navigation', { name: '对象分组' })
       await groups.locator('button[aria-current]').filter({ hasText: '男人' }).waitFor({ timeout: 5000 })
       if (mode === '全场') {
-        const input = page.getByRole('textbox', { name: '故事身份名称', exact: true })
+        const input = page.getByRole('textbox', { name: '制作对象名称', exact: true })
         await rename.click({ timeout: 5000 })
         await input.fill('临时名字')
         await input.press('Escape')

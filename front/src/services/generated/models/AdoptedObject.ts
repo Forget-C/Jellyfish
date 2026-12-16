@@ -19,6 +19,10 @@ export type AdoptedObject = {
     asset_id?: (string | null);
     manual_scene_id?: (string | null);
     image_file_id?: (string | null);
+    /**
+     * 确认时关联的原文故事身份，独立于本方案的制作分组。
+     */
+    source_identity_id?: (string | null);
     story_id?: (string | null);
     appearance_id?: string;
 };
