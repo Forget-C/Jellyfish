@@ -449,6 +449,12 @@ async def test_storyboard_first_delivery(monkeypatch):
                     assert replay == first.json()['data']
                     if not index:
                         assert replay == second.json()['data']
+                        # 只按重读得到的任务号恢复交付，不依赖首次响应里的画布标识。
+                        recovered = {**payload, 'task_ids': list(latest['delivered_tasks'].values())}
+                        receipt = (await client.post(target, params=query, json=recovered)).raise_for_status().json()['data']
+                        listing_after = (await client.get(listing, params=query)).raise_for_status().json()['data']
+                        assert receipt == replay
+                        assert [item['id'] for item in listing_after['items']] == [receipt['canvas_id']]
                         assert latest['delivered_tasks'] == {'rain': queued['runs'][0]['task_id']}
                         assert len(state['contexts']['rain']['objects']) == len(state['runs']) == 1
                     assert replay['canvas_id'] == state['canvas_id']
@@ -1775,6 +1781,12 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 entered.clear()
                 release.clear()
                 calls.clear()
+                if action == 'started':
+                    classification = dict(id='opening', start=0, end=3, excerpt='起身。', category='剧情正文')
+                    (await client.patch(f'chapters/{chapter}', json={'source_classifications': [classification]})).raise_for_status()
+                    preview = (await client.get(path + '/sync-preview', params=query)).raise_for_status().json()['data']
+                    assert preview['direct'] == ['0'] and preview['dependent'] == ['2']
+                    assert not preview['waiting']
                 start = (await client.post(path + '/generate', params=query, json=body)).raise_for_status().json()['data']
                 assert start['waiting_scene_ids'] == ['2']
                 if action == 'legacy':
@@ -1790,6 +1802,12 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                         break
                     await asyncio.sleep(.05)
                 assert entered.is_set()
+                if action == 'started':
+                    waiting = (await client.get(path + '/sync-preview', params=query)).raise_for_status().json()['data']
+                    assert waiting['waiting'] == ['2']
+                    sync = dict(request_id=str(uuid4()), version=preview['version'], choices={})
+                    assert (await client.post(path + '/sync', params=query, json=sync)).status_code == 409
+                    assert (await client.get(path + '/sync-preview', params=query)).json()['data'] == waiting
                 if action == 'keep':
                     # 前场仍运行且后场等待授权时，确认未勾选场次不能撤权。
                     await confirm_unrelated(first)
@@ -1852,6 +1870,8 @@ async def test_waiting_authorization_survives_only_unchanged_continuity(monkeypa
                 assert not state['waiting_scene_ids']
                 assert all(run['review_status'] == 'passed' for run in state['runs'])
                 if action == 'started':
+                    assert (await client.post(path + '/sync', params=query, json={
+                        **sync, 'version': waiting['version']})).status_code == 409
                     # 前场完成并启动后场，旧的撤权决定不能撤掉刚生成的成果。
                     assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
                     latest = (await client.get(path, params=query)).raise_for_status().json()['data']
@@ -2167,6 +2187,139 @@ async def test_partial_organization_undo(monkeypatch):
             assert all(not item['story_id'] for item in latest[2:])
             assert not (await overview())['undo']
     finally:
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_parallel_extraction_reserves_operation_budget(monkeypatch):
+    """补查、两场提取和整理共四次。接管与重放都不能为修正重置额度。"""
+    import json
+    from threading import Event
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from app import task_worker
+    from app.services.directing import task_budget
+
+    monkeypatch.setitem(task_budget.OPERATION_LIMITS, 'requests', 4)
+    monkeypatch.setitem(task_budget.OPERATION_LIMITS, 'output', 100_000)
+    release = Event()
+    received = []
+    analysis_calls = []
+    parts = ['林甲左眉有疤。', '林乙左眉有疤。']
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'parallel-test'
+
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            args = json.loads(messages[1].content)
+            cap = kwargs['max_tokens']
+            if 'raw_text' in args:
+                analysis_calls.append('supplement')
+                result = {'classifications': [{'excerpt': raw, 'category': '剧情正文'}]}
+            elif 'division_baseline' in args:
+                analysis_calls.append('division')
+                result = {'scenes': [{'title': '相遇', 'excerpt': raw, 'purpose': '揭示身份'}]}
+            elif 'chapter_scenes' in args:
+                received.append(('clues', cap))
+                result = {'clues': []}
+            elif 'organization_members' in args or 'organization_repair' in args:
+                received.append(('organize', cap))
+                result = {'groups': []}
+            else:
+                text = args['script_text']
+                received.append((text, cap))
+                assert release.wait(20)
+                result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text}]}
+            message = AIMessage(content=json.dumps(result), usage_metadata={
+                'input_tokens': 500, 'output_tokens': 100, 'total_tokens': 600})
+            return ChatResult(generations=[ChatGeneration(message=message)])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    project, chapter = uuid4().hex, uuid4().hex
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = ''.join(parts)
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '雨中',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': raw.index(text), 'end': raw.index(text)+len(text)}}
+                               for key, text in zip('ab', parts, strict=True)]}
+            draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+            old, new = [{'X-Storyboard-Window': str(uuid4())} for _ in range(2)]
+            opened = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
+            body = dict(revision=draft['revision'], request_id=str(uuid4()), targets=dict.fromkeys('ab'))
+
+            async def submit(window):
+                return await client.post(path + '/object-batch', params=query, headers=window, json=body)
+
+            async def until(done):
+                for _ in range(100):
+                    await worker.tick()
+                    state = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    if done(state):
+                        return state
+                    await asyncio.sleep(.05)
+                pytest.fail(str((received, state['object_task_statuses'], state['organization_tasks'])))
+
+            for response in await asyncio.gather(submit(old), submit(old)):
+                response.raise_for_status()
+            pending = await until(lambda _: len(received) >= 3)
+            assert received[0][0] == 'clues'
+            assert sorted(name for name, _ in received[1:]) == sorted(parts)
+            assert all(cap > 0 for _, cap in received)
+            assert sum(cap for _, cap in received[1:]) <= 99_900
+            take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+            (await submit(new)).raise_for_status()
+            # 同章另一份划分与在途提取独立计费，相同划分请求只受理一次。
+            analysis = f'chapters/{chapter}/storyboard-drafts/{uuid4()}/analysis'
+            division = {**edit, 'stage': 'division', 'scenes': []}
+            submissions = await asyncio.gather(*(client.post(analysis, params=query, json=division) for _ in range(2)))
+            first, replay = [response.raise_for_status().json()['data'] for response in submissions]
+            assert first['task_id'] == replay['task_id']
+            release.set()
+            final = await until(lambda state: 'failed' in state['organization_tasks'].values())
+            assert final['object_task_ids'] == pending['object_task_ids']
+            assert final['object_task_statuses'] == dict.fromkeys('ab', 'succeeded')
+            task, = final['organization_tasks']
+            result = await client.get(f'http://test/api/v1/film/tasks/{task}/result')
+            assert '操作总预算' in result.raise_for_status().json()['data']['result']['stop_reason']
+            assert len(received) == 4 and received[-1][0] == 'organize'
+            for _ in range(100):
+                await worker.tick()
+                saved = (await client.get(analysis, params=query)).raise_for_status().json()['data']
+                if saved['status'] in ('succeeded', 'failed'):
+                    break
+                await asyncio.sleep(.05)
+            assert saved['task_id'] == first['task_id']
+            assert [scene['title'] for scene in saved['candidates']] == ['相遇'], saved
+            assert analysis_calls == ['supplement', 'division']
+    finally:
+        release.set()
+        await asyncio.gather(*worker.jobs.values(), return_exceptions=True)
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()
