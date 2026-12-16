@@ -1,3 +1,4 @@
+import { ReferenceDecision, propagateUncertainty } from './ReferenceDecision'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Space } from 'antd'
 import type { SourceIdentity, SourceSpan } from '../../../../services/generated'
@@ -46,7 +47,7 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
     {(query || filter) && !visible.length && <p>{uiText("没有匹配的故事身份")}</p>}
     {visible.map(item => {
       const patch = (change: Partial<SourceIdentity>) =>
-        onChange(identities.map(row => row.id === item.id ? { ...row, ...change } : row))
+        onChange(propagateUncertainty(identities.map(row => row.id === item.id ? { ...row, ...change } : row)))
       const references = item.references ?? []
       const aliases = item.aliases ?? []
       const located = item.end <= characters.length && characters.slice(item.start, item.end).join('') === item.excerpt
@@ -65,7 +66,9 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
             {uiText("第 {{start}}–{{end}} 字", { start: item.start + 1, end: item.end })}
           </Button>
           {!located && uiText("原文已变，请核对出处")}
-          <Button type="text" danger disabled={disabled} onClick={() => onChange(identities.filter(row => row.id !== item.id))}>
+          <Button type="text" danger disabled={disabled || identities.some(other => other !== item &&
+            other.references?.some(ref => ref.targets?.includes(item.id) || ref.excluded?.includes(item.id)))}
+            onClick={() => onChange(identities.filter(row => row.id !== item.id))}>
             {uiText("移除身份")}
           </Button>
         </Space>
@@ -87,6 +90,7 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
               <Button type="text" danger disabled={disabled}
                 onClick={() => patch({ references: references.filter(row => row !== ref) })}>{uiText("移除指代")}</Button>
             </Space>
+            <ReferenceDecision identity={item} reference={ref} identities={identities} disabled={disabled} update={update} />
             <Input aria-label={uiText("指代理由")} placeholder={uiText("指代理由")} disabled={disabled}
               value={ref.reason ?? ''} maxLength={1000} onChange={event => update({ reason: event.target.value })} />
             <Button size="small" disabled={disabled || !span || evidence.some(row => sameSpan(row, span) && row.excerpt === excerpt)}

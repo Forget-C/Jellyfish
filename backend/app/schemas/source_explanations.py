@@ -55,7 +55,13 @@ class ReferenceEvidence(BaseModel):
 
 
 class SourceReference(ReferenceEvidence):
-    """本身份在具体词句或动作上的人工指代。"""
+    """未指定 targets 时沿用所属身份；空列表表示不指定任何身份。"""
+    targets: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    excluded: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    origin: Literal['人工决定', '原文明示', '模型推断'] = Field(default='人工决定', exclude_if=lambda v: v == '人工决定')
+    certainty: Literal['已确定', '有倾向', '多候选', '未知', '有意留白'] = Field(default='已确定', exclude_if=lambda v: v == '已确定')
+    scope: Literal['成员', '群体本身', '部分成员未知'] = Field(default='成员', exclude_if=lambda v: v == '成员')
+    concealed: bool = Field(default=False, exclude_if=lambda v: not v)
     reason: str = Field(default='', max_length=1000, exclude_if=lambda value: not value)
     evidence: list[ReferenceEvidence] = Field(default_factory=list, exclude_if=lambda value: not value)
 
