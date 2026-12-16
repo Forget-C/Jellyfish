@@ -5,6 +5,8 @@ import json
 
 from fastapi import HTTPException
 
+from app.services.chapters.source_lookup import summarize
+
 
 def merge(rows, source, target):
     """保留原称谓出处，旧名称和人工决定另随依据存档。"""
@@ -174,7 +176,7 @@ def apply_changes(update, chapter=None, preview=False):
         payload = json.dumps([text, state, decisions, decision], ensure_ascii=False, sort_keys=True)
         token = sha256(payload.encode()).hexdigest()
         if preview and index == len(changes) - 1:
-            return dict(reason=change['reason'], evidence=evidence, understanding=state,
+            return dict(reason=change['reason'], evidence=evidence, understanding=summarize(state, text),
                         conflicts=conflicts, confirmation=None if conflicts else token)
         if conflicts or confirmation != token:
             raise HTTPException(409, '请重新预览并确认身份调整')

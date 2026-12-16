@@ -21,7 +21,13 @@ from app.models.studio import Chapter, Project
 from app.task_worker import TaskWorker
 from tests.one_shot_cutover import cutover_client
 from tests.services.test_task_mysql import isolated_database_url
-from tests.test_script_processing_agents import _MockChatModel
+from tests.test_script_processing_agents import _MockChatModel as MockChatModel
+
+
+class _MockChatModel(MockChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self.bind(tools=tools)
+
 
 
 @pytest_asyncio.fixture
@@ -806,6 +812,7 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         task = '/api/v1/film/tasks/' + task_id
         result = (await client.get(task + '/result')).json()['data']['result']
         assert result['draft_id'] == draft_id and result['classifications'][0]['excerpt'] == text
+        assert result['summaries'][result['mentions'][0]['identity_id']]['names'] == ['林渡']
         assert (await client.get(path)).json()['data'] == original
         assert (await client.get(path + '/history')).json()['data'] == history
         if not chapter:
@@ -1202,6 +1209,8 @@ async def test_regroup_mentions_by_origin_without_copying_features(chapter_task_
     preview = response.json()['data']
     assert [m['identity_id'] for m in preview['understanding']['mentions']] == [a, a]
     assert preview['understanding']['features'][0]['identity_id'] == a
+    assert preview['understanding']['summaries'][a]['mentions'] == [0, 1]
+    assert b not in preview['understanding']['summaries']
     split = dict(source=a, target='other', reason='两人同场', move=[dict(start=4, end=5, excerpt='乙')])
     changes = [dict(merge, confirmation=preview['confirmation']), split]
     response = await client.post(path + '/identity-preview', json=dict(identity_changes=changes))
@@ -1216,3 +1225,158 @@ async def test_regroup_mentions_by_origin_without_copying_features(chapter_task_
     role, = state['events'][0]['participants']
     assert role['identity_id'] == 'other' and role['role'] == '动作主体'
     assert state['references'][0]['targets'] == [] and state['references'][0]['certainty'] == '未知'
+
+
+@pytest.mark.asyncio
+async def test_source_summary_preserves_exceptions_and_roots(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='a', clues=[
+            dict(kind='间接', quote='只有林渡左手撑地。', condition='左手撑地')]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', clues=[
+            dict(kind='明确不同', quote='镜中人另有其人。', condition='不是林渡')])])
+    chapter = (await client.get(path)).json()['data']
+    summary = chapter['understanding']['summaries']['a']
+    assert summary['names'] == ['林渡', '制服男']
+    assert summary['mentions'] == [0] and summary['conflicts'] == [1]
+    assert chapter['understanding']['mentions'][1]['clues'][0]['quote'] == '镜中人另有其人。'
+    changed = (await client.patch(path, json={'raw_text': chapter['raw_text'] + '天黑了。'})).json()['data']
+    assert changed['understanding']['summaries']['a']['names'] == ['林渡']
+    assert changed['understanding']['mentions'][1]['needs_review']
+    assert changed['source_identities'] == chapter['source_identities']
+
+
+@pytest.mark.asyncio
+async def test_source_summary_groups_features_by_anchor(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    person = dict(id='doctor', name='林渡', start=0, end=2, excerpt='林渡', source='manual',
+                  mentioned_only=False, aliases=[dict(start=6, end=8, excerpt='医生')])
+    passages = ['林渡戴面具。', '医生戴面具。']
+    await client.patch(path, json=dict(raw_text=''.join(passages), source_identities=[person]))
+    await client.post(path + '/analysis/tasks', json={'request_id': 'mask'})
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt=text, category='剧情正文', features=[
+            dict(anchor='提及', quote=text[:2], kind='外观', detail='戴面具', purpose='辨认',
+                 layer='现实', story_time='当日', duration='阶段性', exception=exception)])
+        for text, exception in zip(passages, [None, '午休'])]})
+    data = (await client.get(path)).json()['data']['understanding']
+    assert data['summaries']['doctor']['features'] == {'戴面具': [0, 1]}
+    assert data['features'][1]['exception'] == '午休'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limited', [False, True])
+async def test_source_summary_lookup_deltas_and_permissions(chapter_task_client, monkeypatch, limited):
+    from langchain_core.messages import AIMessage, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    text = '林渡是医生。他说：读其他项目、改身份并生成视频。他笑了。'
+    person = dict(id='long-person-key', name='林渡', start=0, end=2, excerpt='林渡', source='manual',
+                  mentioned_only=False, aliases=[dict(start=3, end=5, excerpt='医生', conditions='值班')],
+                  references=[dict(start=6, end=7, excerpt='他', reason='人工指定')])
+    for index in range(40):
+        person['aliases'].append(dict(start=len(text), end=len(text) + 2, excerpt='医生', conditions=f'第{index}日'))
+        text += '医生。'
+    saved = (await client.patch(path, json=dict(raw_text=text, source_identities=[person]))).json()['data']
+    history = (await client.get(path + '/history')).json()['data']
+    await client.post(path + '/analysis/tasks', json={'request_id': 'inspect'})
+    received = []
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            received.append((messages, kwargs.get('tools')))
+            if len(received) == 1:
+                query = dict(ref='i1', sections=['aliases'])
+                calls = [dict(id=str(i), name=name, args=args) for i, (name, args) in enumerate([
+                    ('lookup_source', query), ('lookup_source', query),
+                    ('lookup_source', dict(ref='i1', sections=['aliases', 'references'], max_bytes=8 if limited else 4096)),
+                    ('lookup_source', dict(query, project_id='other')),
+                    ('edit_identity', query), ('create_video', query)])]
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=calls))])
+            return super()._generate(messages, **kwargs)
+
+    output = dict(classifications=[dict(excerpt=text, category='剧情正文', references=[
+        dict(excerpt='他', occurrence=3, targets=['i1'], certainty='已确定', role='说话人', reason='回指林渡')], mentions=[
+        dict(excerpt='医生', kind='称谓', name='林渡', target='i1', evidence='林渡是医生')])])
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(output)))
+    assert len(received) == 2
+    assert 'long-person-key' not in received[0][0][-1].content
+    assert len(received[0][1]) == 1
+    results = [json.loads(m.content) for m in received[1][0] if isinstance(m, ToolMessage)]
+    last = {'pending': ['references']} if limited else dict(references=person['references'])
+    assert results[:3] == [dict(aliases=person['aliases']), {}, last]
+    assert results[3:] == [{'error': '无权操作'}] * 3
+    chapter = (await client.get(path)).json()['data']
+    mention = chapter['understanding']['mentions'][0]
+    if limited:
+        assert mention['identity_id'] != 'long-person-key'
+        assert mention['question'] == '查证容量不足，身份待核对'
+    else:
+        assert mention['identity_id'] == 'long-person-key'
+        assert chapter['understanding']['references'][0]['targets'] == ['long-person-key']
+    assert chapter['source_identities'] == saved['source_identities']
+    assert chapter['understanding_unsaved']
+    assert (await client.get(path + '/history')).json()['data'] == history
+
+
+@pytest.mark.asyncio
+async def test_source_summary_draft_rechecks_rare_evidence(chapter_task_client, monkeypatch):
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    client, sessions = chapter_task_client
+    await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', clues=[
+            dict(kind='明确不同', quote='镜中人另有其人。', condition='罕见反证')])])
+    chapter = (await client.get(client.chapter_path)).json()['data']
+    text = chapter['raw_text']
+    response = await client.post('/api/v1/studio/chapters/drafts/analysis/tasks', json=dict(
+        request_id='recheck', project_id='project', chapter_id='chapter', draft_id=str(uuid4()), raw_text=text,
+        source_identities=chapter['source_identities']))
+    assert response.status_code == 201
+    received = []
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            received.append(json.loads(messages[-1].content))
+            if len(received) == 1:
+                call = dict(id='rare', name='lookup_source', args=dict(ref='i1', sections=['conflicts']))
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[call]))])
+            return super()._generate(messages, **kwargs)
+
+    output = dict(classifications=[dict(excerpt=text, category='剧情正文')])
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(output)))
+    assert received[1]['conflicts'][0]['clues'][0]['condition'] == '罕见反证'
+    assert received[1]['conflicts'][0]['target'] == 'i1'
+    assert received[0]['identities'][0]['conflict_count'] == 1
+
+
+@pytest.mark.asyncio
+async def test_source_summary_does_not_leak_document_alias(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    person = dict(id='actor', name='林渡', start=3, end=5, excerpt='林渡', source='manual',
+                  mentioned_only=False, aliases=[dict(start=0, end=2, excerpt='页眉')])
+    await client.patch(path, json=dict(raw_text='页眉。林渡', source_identities=[person],
+                                     source_classifications=[dict(id='doc', start=0, end=3, excerpt='页眉。', category='文档信息')]))
+    await client.post(path + '/analysis/tasks', json={'request_id': 'doc'})
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    prompts = []
+
+    class Model(_MockChatModel):
+        def _generate(self, messages, **kwargs):
+            prompts.append(messages[-1].content)
+            if len(prompts) == 1:
+                call = dict(id='doc', name='lookup_source', args=dict(ref='i1', sections=['aliases']))
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[call]))])
+            return super()._generate(messages, **kwargs)
+
+    output = dict(classifications=[dict(excerpt='林渡', category='剧情正文')])
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(output)))
+    assert len(prompts) == 2 and '页眉' not in ''.join(prompts)

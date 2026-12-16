@@ -347,3 +347,14 @@
 .chapter-reference-link::after {
   content: attr(data-label);
 }
+
+.chapter-identity-evidence { overflow-wrap: anywhere; }
+.chapter-identity-evidence summary { cursor: pointer; }
+.chapter-identity-evidence section { margin-top: 10px; }
+.chapter-identity-evidence .ant-btn-link {
+  max-width: 100%;
+  height: auto;
+  white-space: pre-wrap;
+  text-align: start;
+  padding: 3px 6px;
+}

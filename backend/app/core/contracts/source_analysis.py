@@ -14,6 +14,7 @@ class AnalysisInput(BaseModel):
     classifications: list[dict]
     identities: list[dict]
     decisions: list[dict]
+    prior: dict[str, list[dict]] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class ContextFeature(BaseModel):
@@ -118,6 +119,7 @@ class LocatedMention(Mention):
     end: int
     clues: list[LocatedClue] = Field(default_factory=list, exclude_if=lambda value: not value)
     identity_id: str
+    question: str | None = Field(default=None, exclude_if=lambda value: value is None)
     origin: Literal['模型推断'] = '模型推断'
 
 

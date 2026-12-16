@@ -1,3 +1,4 @@
+import type { EvidenceReading } from './IdentityEvidence'
 import { referenceLabel } from './ReferenceDecision'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, Modal, Space } from 'antd'
@@ -5,9 +6,8 @@ import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../.
 import { useUiText } from '../../../../uiText'
 
 type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string } }
-export type AutomaticReading = {
+export type AutomaticReading = EvidenceReading & {
   references?: Target['reference'][]
-  mentions?: (ReferenceEvidence & { name: string; identity_id: string })[]
 }
 
 /** 标签用伪元素展示，选择并复制跨注解的正文时只包含原文。 */
