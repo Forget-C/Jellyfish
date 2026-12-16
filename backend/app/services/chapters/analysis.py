@@ -4,7 +4,7 @@ from typing import get_args
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, LocatedFeature, LocatedMention, Reading
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
@@ -63,7 +63,7 @@ def _excluded_uses(item):
     return []
 
 
-def locate_mentions(item, start, inputs):
+def locate_mentions(item, start, inputs, groups):
     """重复引文按出现次序定位，不按名称合并。"""
     cursor = 0
     for mention in item.mentions:
@@ -82,7 +82,24 @@ def locate_mentions(item, start, inputs):
         protected = any(ref['start'] == left and ref['end'] == right and
                         (ref.get('origin', '人工决定') == '人工决定' or mention.target in ref.get('excluded', []))
                         for owner in inputs.identities for ref in owner.get('references', []))
-        evidence = mention.evidence
+        roots = {}
+        for clue in mention.clues:
+            position = inputs.raw_text.index(clue.quote)
+            if inputs.raw_text.find(clue.quote, position + 1) >= 0:
+                raise ValueError
+            # 同源支持只计一次，反证不能被同一句的支持遮掉。
+            role = '支持' if clue.kind in ('直接', '间接', '弱相关') else clue.kind
+            sentence = max(inputs.raw_text.rfind(mark, 0, position) for mark in '。！？!?\n')
+            key = (sentence, role, None) if role == '支持' else (position, role, clue.against)
+            if key not in roots or len(clue.quote) > len(roots[key].quote):
+                roots[key] = LocatedClue(**clue.model_dump(), start=position, end=position + len(clue.quote))
+        clues = list(roots.values())
+        if identity:
+            group = groups[identity['id']]
+            protected |= any(c.kind == '明确不同' and (not c.against or c.against in group) for c in clues)
+        evidence = next((c.quote for c in clues if c.kind in ('直接', '间接')), None)
+        if not clues and not mention.via:
+            evidence = mention.evidence
         if identity and not protected and evidence and evidence in inputs.raw_text and evidence != mention.excerpt:
             key = identity['id']
             name = identity['name']
@@ -92,7 +109,8 @@ def locate_mentions(item, start, inputs):
                 key += '-'
             name = mention.excerpt if mention.target else mention.name
             evidence = None
-        yield LocatedMention(**mention.model_dump(exclude={'target', 'name', 'evidence'}),
+        yield LocatedMention(**mention.model_dump(exclude={'target', 'name', 'evidence', 'clues'}),
+                             target=mention.target if identity else None, clues=clues,
                              name=name, evidence=evidence, start=left, end=right, identity_id=key)
 
 
@@ -109,7 +127,10 @@ def analyze(llm, inputs):
               '说明只供承接、限制或核对，不能把提及的事件直接当作要拍的场次或新增对象。'
               'mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
-              '只有全章证据充分才填 target 为既有身份 id，evidence 逐字引用明确支持本次指向的原文，单凭同名不够。'
+              '候选 target 写既有身份 id，在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
+              '摘要和转述均引用最初的同一完整原句。引用其他对象的推断只在 via 写对应提及，不算独立依据。'
+              '明示同一为直接，连续动作等能区分当前候选的线索为间接，同名或共有制服等仅相似为弱相关。'
+              '反证也写入 clues，against 填被反驳的身份 id 或组内另一提及，区分明确不同和误认、镜像、时空差异、分身。'
               '按行动或变化切分剧情片段并填写 events，同一出处可有多件事。story_time 写故事时间，未知写待定。'
               '分别判断事实性质和叙述层次，计划、假设、否定、回顾不得当成本次实际发生，回忆和梦境只在各自范围成立。'
               'participants 分列每个参与者的故事身份和作用，无制作对象也保留。递交者、接收者、所有者、物品共享一次事件。'
@@ -134,6 +155,12 @@ def analyze(llm, inputs):
         mentions = []
         features = []
         cursor = 0
+        # 先收齐整章提出的同一候选组，避免反证效力随片段先后变化。
+        groups = {i['id']: {i['id'], i['name'], i['excerpt']} for i in inputs.identities}
+        for passage in reading.classifications:
+            for mention in passage.mentions:
+                if mention.target in groups:
+                    groups[mention.target].add(mention.excerpt)
         for item in reading.classifications:
             start = inputs.raw_text.find(item.excerpt, cursor)
             if start < 0 or inputs.raw_text[cursor:start].strip() or not item.excerpt.strip():
@@ -145,7 +172,7 @@ def analyze(llm, inputs):
             cursor = start + len(item.excerpt)
             if item.category == '文档信息' and (item.events or item.features):
                 raise ValueError
-            mentions.extend(locate_mentions(item, start, inputs))
+            mentions.extend(locate_mentions(item, start, inputs, groups))
             for feature in item.features:
                 if feature.anchor == '提及' and feature.quote in PRONOUNS:
                     raise ValueError
