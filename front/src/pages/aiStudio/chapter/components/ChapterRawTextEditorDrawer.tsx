@@ -28,6 +28,7 @@ import { useTaskPageContext } from '../../components/taskPageContext'
 import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { sourceSlice, textareaSpan } from '../../directing/sourceSelection'
+import { useCanvasEditOwnership, type CanvasEditOwnership } from '../../generationCanvas/useCanvasEditOwnership'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 
 import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame'
@@ -88,28 +89,45 @@ type HistoryItem = {
   condensedText: string
 }
 
-export function ChapterRawTextEditorDrawer({
-  open,
-  onClose,
-  chapterId,
-  projectId,
-  onSaved,
-  onCreate,
-  onReviewCanvases,
-}: {
+type ChapterEditorProps = {
   open: boolean
   onClose: () => void
   chapterId?: string
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
   onReviewCanvases?: () => void
-  onCreate?: (draft: ChapterDraft, enter: boolean) => Promise<void>
-}) {
+  onCreate?: (draft: ChapterDraft, enter: boolean, canWrite: () => boolean, clear: () => void) => Promise<boolean>
+}
+
+export function ChapterRawTextEditorDrawer(props: ChapterEditorProps) {
+  const prefix = 'jellyfish:chapter:' + encodeURIComponent(props.projectId) + ':'
+  const [draftKey, setDraftKey] = useState(() => prefix + (props.chapterId ? 'edit:' + props.chapterId : 'new:' + crypto.randomUUID()))
+  return <ChapterWindow key={draftKey} {...props} prefix={prefix} draftKey={draftKey} setDraftKey={setDraftKey} />
+}
+
+type ChapterWindowProps = ChapterEditorProps & { prefix: string; draftKey: string; setDraftKey: (key: string) => void }
+
+/** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
+function ChapterWindow(props: ChapterWindowProps) {
+  const ownership = useCanvasEditOwnership(props.draftKey)
+  if (ownership.state === 'checking') return null
+  return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} />
+}
+
+function ChapterEditor({
+  open, onClose, chapterId, projectId, onSaved, onCreate, onReviewCanvases,
+  prefix, draftKey, setDraftKey, ownership,
+}: ChapterWindowProps & { ownership: CanvasEditOwnership }) {
   const uiText = useUiText()
   const creating = !!onCreate
-  const prefix = 'jellyfish:chapter:' + encodeURIComponent(projectId) + ':'
-  const [draftKey, setDraftKey] = useState(() => prefix + (chapterId ? 'edit:' + chapterId : 'new:' + crypto.randomUUID()))
-  const [local] = useState(() => chapterId ? readChapterDraft(draftKey) : undefined)
+  const [local] = useState(() => readChapterDraft(draftKey))
+  // 旧编辑器的异步回执即使在本窗口再次接管后到达，也不能操作新会话。
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const canWrite = () => mounted.current && ownership.editable && ownership.canEdit()
   const [available] = useState(() => creating ? newChapterDrafts(prefix + 'new:') : [])
   const stored = useRef(!!local)
   const [protectedLocally, setProtectedLocally] = useState(false)
@@ -128,7 +146,7 @@ export function ChapterRawTextEditorDrawer({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
-  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean }>()
+  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const simplifySessionKey = chapterId ? `jellyfish:simplification:${projectId}:${chapterId}` : undefined
@@ -142,7 +160,7 @@ export function ChapterRawTextEditorDrawer({
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
   const focusSourceAfterCheck = useRef(false)
-  const [chapterTitle, setChapterTitle] = useState('')
+  const [chapterTitle, setChapterTitle] = useState(local?.title ?? '')
   const [savedTitle, setSavedTitle] = useState('')
   const [canvasCount, setCanvasCount] = useState<number>()
   const [loadError, setLoadError] = useState('')
@@ -237,8 +255,8 @@ export function ChapterRawTextEditorDrawer({
     reselectReturn.current = undefined
   }, [selectingFor, pane])
   const rawInput = useRef<ComponentRef<typeof Input.TextArea>>(null)
-  const [rawText, setRawText] = useState('')
-  const [condensedText, setCondensedText] = useState('')
+  const [rawText, setRawText] = useState(local?.raw ?? '')
+  const [condensedText, setCondensedText] = useState(local?.condensed ?? '')
   const selectedRaw = rawSelection?.source === rawText ? rawSelection : undefined
   const captureRawSelection = useCallback((input: HTMLTextAreaElement) => {
     if (document.activeElement !== input) return
@@ -343,9 +361,9 @@ export function ChapterRawTextEditorDrawer({
     syncMarks()
     return () => observer.disconnect()
   }, [showMarks, understanding, pane, syncMarks])
-  const [classifications, setClassifications] = useState<SourceClassification[]>([])
+  const [classifications, setClassifications] = useState<SourceClassification[]>(local?.classifications ?? [])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
-  const [explanations, setExplanations] = useState<SourceExplanation[]>([])
+  const [explanations, setExplanations] = useState<SourceExplanation[]>(local?.notes ?? [])
   const [basisVersion, setBasisVersion] = useState<string>()
   const [savedExplanations, setSavedExplanations] = useState<SourceExplanation[]>([])
   const [rawVersion, setRawVersion] = useState('')
@@ -535,7 +553,7 @@ export function ChapterRawTextEditorDrawer({
   const paragraphCount = useMemo(() => rawText.split(/\n\s*\n/).filter((p) => p.trim()).length, [rawText])
   const consistencyBusy = checkingConsistency || !!consistencyTask || readingConsistency
   const repairBusy = optimizingScript || !!optimizeTask || readingOptimize
-  const rawLocked = loading || !!loadError || saving || consistencyBusy || repairBusy
+  const rawLocked = !ownership.editable || loading || !!loadError || saving || consistencyBusy || repairBusy
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
   const actionsLoading = rawLocked || simplifyBusy
@@ -847,19 +865,19 @@ export function ChapterRawTextEditorDrawer({
   })
 
   const createChapter = async (enter: boolean): Promise<boolean> => {
-    if (!onCreate || actionsLoading) return false
+    if (!canWrite() || !onCreate || actionsLoading) return false
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     setSaving(true); setSaveError('')
     try {
-      await onCreate({
+      return await onCreate({
         title: chapterTitle.trim(),
         raw_text: rawText,
         condensed_text: condensedText,
         source_explanations: explanations,
         ...(classifications.length ? { source_classifications: classifications } : {}),
-      }, enter)
-      try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
-      return true
+      }, enter, canWrite, () => {
+        try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
+      })
     } catch (cause) {
       setSaveError(apiErrorMessage(cause))
       return false
@@ -872,7 +890,7 @@ export function ChapterRawTextEditorDrawer({
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
   const hasUnsavedChanges = classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
-    if (loading || loadError || !open) return
+    if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
         localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, classifications }))
@@ -883,6 +901,9 @@ export function ChapterRawTextEditorDrawer({
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
   }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, classifications])
+  useLayoutEffect(() => {
+    ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
+  }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
   const impact = rawChanged && !!canvasCount
     ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
@@ -890,7 +911,7 @@ export function ChapterRawTextEditorDrawer({
 
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
-    if (!chapterId || actionsLoading || canvasCount === undefined) return false
+    if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (!hasUnsavedChanges) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (impact && !confirmed) { setConfirmRaw(rawText); return false }
@@ -904,6 +925,7 @@ export function ChapterRawTextEditorDrawer({
         ...(JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
         ...(condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
       } })
+      if (!canWrite()) return false
       flushSync(() => {
         setChapterTitle(chapterTitle.trim()); setSavedTitle(chapterTitle.trim())
         setRawText(rawText); setSavedRawText(rawText)
@@ -920,10 +942,11 @@ export function ChapterRawTextEditorDrawer({
     } catch (cause) { setSaveError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: open && !loadError && !leaving && hasUnsavedChanges,
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && hasUnsavedChanges,
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
-    busy: actionsLoading && !loading && !loadError,
+    busy: ownership.editable && actionsLoading && !loading && !loadError,
     saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
+      if (!canWrite()) return
       flushSync(() => {
         setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
@@ -977,25 +1000,21 @@ export function ChapterRawTextEditorDrawer({
             disabled={actionsLoading || !hasUnsavedChanges} onClick={() => void handleSave()}>{uiText("保存")}</Button>
         </Space>}
       >
+        {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
+          ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
+          action={ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
             <Button key={key} disabled={actionsLoading} onClick={() => {
               const draft = readChapterDraft(key)
               if (!draft) { message.warning(uiText("暂存已不可用")); return }
-              rawInput.current?.focus()
               setDraftKey(key)
-              setChapterTitle(draft.title)
-              setRawText(draft.raw)
-              setCondensedText(draft.condensed)
-              setSimplifyResult(draft.condensed ? {} : undefined)
-              setClassifications(draft.classifications ?? [])
-              setExplanations(draft.notes)
             }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
         </Space>}
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={actionsLoading} onChange={event => setChapterTitle(event.target.value)} /></label>
-          {hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
+          {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             <Space wrap>
