@@ -217,12 +217,11 @@ async def adopt_draft_analysis(db, values, chapter=None):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     values['understanding'] = {**(current or {}), 'analyzed': True}
-    if task.result.get('mentions'):
-        values['understanding']['mentions'] = task.result['mentions']
-    else:
-        values['understanding'].pop('mentions', None)
-    if task.result.get('events'):
-        values['understanding']['events'] = task.result['events']
+    for key in ('mentions', 'events', 'features'):
+        if task.result.get(key):
+            values['understanding'][key] = task.result[key]
+        else:
+            values['understanding'].pop(key, None)
 
 
 async def save(db, chapter: Chapter, update: dict):
@@ -237,7 +236,7 @@ async def save(db, chapter: Chapter, update: dict):
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if 'source_classifications' in update and not any(
                 row['id'].startswith('auto-') for row in update['source_classifications']):
-            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events', 'mentions')} or None
+            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events', 'mentions', 'features')} or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(
@@ -250,7 +249,7 @@ async def save(db, chapter: Chapter, update: dict):
     understanding = update.get('understanding', chapter.understanding) or {}
     if update.get('raw_text', chapter.raw_text) != chapter.raw_text:
         # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。
-        for key in ('events', 'mentions'):
+        for key in ('events', 'mentions', 'features'):
             if understanding.get(key):
                 understanding = {**understanding, key: [dict(row, needs_review=True) for row in understanding[key]]}
                 update['understanding'] = understanding
