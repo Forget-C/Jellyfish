@@ -43,6 +43,7 @@
     "storyboard-voice": { "file": "storyboardVoice.browser.mjs", "ports": [5556, 9556], "timeoutMs": 120000 },
     "storyboard-division-clues": { "file": "storyboardDivisionClues.browser.mjs", "ports": [5517, 9517], "timeoutMs": 180000 },
     "storyboard-division-notes": { "file": "storyboardDivisionNotes.browser.mjs", "ports": [5511, 9511], "timeoutMs": 180000 },
+    "storyboard-original-division": { "file": "storyboardOriginalDivision.browser.mjs", "ports": [4942, 8942], "timeoutMs": 120000 },
     "storyboard-division-preview": { "file": "storyboardDivisionPreview.browser.mjs", "ports": [4892, 8892], "timeoutMs": 180000 },
     "storyboard-duplicate-members": { "file": "storyboardDuplicateMembers.browser.mjs", "ports": [4835, 8835], "timeoutMs": 180000 },
     "storyboard-detail-review": { "file": "storyboardDetailReview.browser.mjs", "ports": [5917, 9917], "timeoutMs": 180000 },

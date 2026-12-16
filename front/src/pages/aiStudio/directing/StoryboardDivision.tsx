@@ -8,7 +8,8 @@ import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space, Tooltip } 
 import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
-import { useEffect, useState } from 'react'
+import { originalDivision } from './originalDivision'
+import { useEffect, useMemo, useState } from 'react'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { ApiError, FilmService, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan, type SourceNote } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
@@ -31,7 +32,9 @@ export async function openDivision(projectId: string, chapterId: string, draftId
   if (!data?.raw_text?.trim() || data.project_id !== projectId) throw new Error('请先保存本章原文')
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.raw_text))
   const id = crypto.randomUUID().replace(/-/g, '')
-  return { id, revision: 0, raw_text: data.raw_text, stage: 'division', scenes: [], name: data.next_canvas_name || data.title,
+  const classifications = data.source_classifications ?? []
+  const { scenes, notes } = classifications.length ? originalDivision(data.raw_text, classifications) : { scenes: [], notes: [] }
+  return { id, revision: 0, adopted_understanding: { classifications }, source_notes: scenes.length ? notes : [], raw_text: data.raw_text, stage: 'division', scenes, name: data.next_canvas_name || data.title,
     source_version: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
 }
 
@@ -163,6 +166,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
+  const original = useMemo(() => originalDivision(initial.raw_text, initial.adopted_understanding?.classifications ?? []),
+    [initial.raw_text, initial.adopted_understanding])
   const chars = Array.from(initial.raw_text)
   // 说明可与场次相交，扫描并集时只推进最远的右端点。
   const gaps: (SourceSpan & { text: string })[] = []
@@ -445,7 +450,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (failed && unconfirmed) return uiText("划分结果未核实，重试可能重复计费")
     if (failed) return uiText("智能划分失败，请重试或手动划分")
     const count = scenes.length
-    if (candidate || conversion) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })
+    if (candidate || conversion || (!initial.revision && scenes.length && original.markers.length)) return missing ? uiText("{{count}} 场 · 待确认 · 未覆盖 {{missing}} 字", { count, missing })
       : uiText("{{count}} 场 · 待确认 · 全部覆盖", { count })
     if (!missing) return uiText("{{count}} 场 · 全部覆盖", { count })
     return uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count, covered: chars.length - missing, missing })
@@ -572,6 +577,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
           <div className="storyboard-division-scenes">
             {!scenes.length && !running && !failed && <div className="storyboard-division-empty">
               <PartitionOutlined aria-hidden />
+              {!initial.revision && !notes.length && original.scenes.length > 0 &&
+                <Button disabled={locked || !!span} onClick={() => {
+                  setScenes(original.scenes)
+                  setNotes(original.notes)
+                }}>{uiText("沿用原稿")}</Button>}
               <strong>{uiText(onlyNotes ? "未识别到可拍摄内容" : "还没有场次")}</strong>
               <span>{uiText("可使用智能划分，或在原文中手动选段添加场次。")}</span>
             </div>}
@@ -595,6 +605,8 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
                   <b title={scene.title}>{scene.title}</b>
                   <small>{analysis?.uncertain_scene_ids.includes(scene.id) && uiText("待核对") + ' · '}
                     {uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
+                  {original.markers.length > 0 && <span>{original.markers.filter(row => row.start >= scene.span.start && row.end <= scene.span.end)
+                    .map(row => row.excerpt).join(' · ')}</span>}
                   <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
                 </button>
               )}
