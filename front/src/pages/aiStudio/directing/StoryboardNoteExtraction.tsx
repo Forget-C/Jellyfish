@@ -72,7 +72,7 @@ export function StoryboardNoteExtraction({ draft, projectId, chapterId, disabled
         {pending ? pending.length ? pending.map(item => <p key={item.id}>
           {uiText(item.conflict_span ? "正文冲突" : item.explicit ? "确认后生效" : "待采用")} · {item.text}<br />
           <small>{item.scene_ids ? draft.scenes.filter(s => item.scene_ids?.includes(s.id)).map(s => s.title).join('、') : uiText("全章")}</small>
-        </p>) : <p>{uiText("没有新增解释")}</p> : draft.source_notes?.map((item, i) =>
+        </p>) : <p>{uiText("没有新增解释")}</p> : draft.source_notes?.filter(item => item.category !== 'excluded').map((item, i) =>
           <div key={item.id}><Checkbox disabled={disabled || busy} checked={selected.includes(item.id)}
             onChange={event => setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))}>
             {uiText("说明 {{n}}", { n: i + 1 })} · {sourceSlice(draft.raw_text, item.span)}

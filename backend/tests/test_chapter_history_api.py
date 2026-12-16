@@ -340,3 +340,23 @@ async def test_independent_plans_keep_adopted_understanding(tmp_path):
         assert (await api.get(first)).json()['data']['adopted_understanding'] == old['adopted_understanding']
         assert (await api.get(second)).json()['data']['scenes'] == current['scenes']
         assert (await api.get(path)).json()['data']['source_classifications'] == [item]
+
+
+async def test_narrative_ranges_preserve_references_and_exclusions(tmp_path):
+    url = f'{CHAPTERS}/ch1/storyboard-drafts/{uuid4()}?project_id=p1'
+    reference = dict(start=0, end=2)
+    body = dict(stage='configure', revision=0, source_version=sha256('兄弟在店中交谈'.encode()).hexdigest(),
+                scenes=[dict(id='one', title='兄弟', span=reference, selected=False),
+                        dict(id='two', title='交谈', span=dict(start=5, end=7), references=[reference])],
+                source_notes=[dict(id='skip', span=dict(start=2, end=5), category='excluded')])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        saved = await api.put(url, json=body)
+        assert saved.status_code == 200, saved.text
+        reopened = (await api.get(url)).json()['data']
+        assert reopened['raw_text'] == '兄弟在店中交谈'
+        assert reopened['scenes'][0]['selected'] is False
+        assert reopened['scenes'][1]['references'] == [reference]
+        assert reopened['source_notes'][0]['category'] == 'excluded'
+        body['revision'] = reopened['revision']
+        body['scenes'][1]['references'] = [dict(start=0, end=8)]
+        assert (await api.put(url, json=body)).status_code == 422
