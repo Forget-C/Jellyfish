@@ -4,9 +4,10 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from hashlib import sha256
 from time import monotonic
 
-from langchain.agents.middleware import wrap_model_call
+from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
@@ -131,6 +132,26 @@ class ChapterBudget(ExecutionBudget):
         self.options = {}
         self.output_key = 'max_tokens'
         self.output_cap = OUTPUT_LIMIT
+        # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
+        self.request_key = None
+        self.responses = list(state.get('unvalidated_responses', []))
+        self.recovering = iter(self.responses.copy())
+
+    def recover(self, messages):
+        """按顺序消费同一阶段的回包，输入变化时停止，避免误用或再次付费。"""
+        self.request_key = sha256(repr([message.content for message in messages]).encode()).hexdigest()
+        saved = next(self.recovering, None)
+        if not saved:
+            return None
+        if saved['key'] != self.request_key:
+            raise BudgetExceeded('待校验结果的输入已变化，请核对后再继续')
+        return AIMessage.model_validate(saved['response'])
+
+    def remember(self, response):
+        """仅保存校验需要的内容，排除提供方头信息等传输元数据。"""
+        self.responses.append(dict(key=self.request_key, response={
+            'content': response.content, 'tool_calls': getattr(response, 'tool_calls', []),
+            'invalid_tool_calls': getattr(response, 'invalid_tool_calls', [])}))
 
     def configure_output(self, params, capability):
         """保留提供方和模型的更小输出限制，不同时发送多个同义参数。"""
@@ -143,6 +164,8 @@ class ChapterBudget(ExecutionBudget):
     def model_middleware(self):
         @wrap_model_call
         async def account(request, handler):
+            if saved := self.recover(request.messages):
+                return ModelResponse(result=[saved])
             system = self.model_system_message(request.system_message)
             tools = [convert_to_openai_tool(tool) for tool in request.tools]
             if self.verify:
@@ -151,7 +174,9 @@ class ChapterBudget(ExecutionBudget):
                 if self.persist:
                     await self.persist(True)
                 response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
-            self.finish_request(next(item for item in response.result if isinstance(item, AIMessage)), estimate)
+            message = next(item for item in response.result if isinstance(item, AIMessage))
+            self.finish_request(message, estimate)
+            self.remember(message)
             if self.persist:
                 await self.persist(False)
             return response
@@ -282,6 +307,8 @@ class BudgetedModel:
 
     def invoke(self, messages, *, tools=()):
         """保留原始消息，纠错时重新报告实际余量。"""
+        if saved := self.budget.recover(messages):
+            return saved
         if not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
@@ -300,6 +327,7 @@ class BudgetedModel:
             model = self.model.bind_tools(tools) if tools else self.model
             response = model.invoke(request, **options)
         self.budget.finish_request(response, estimate)
+        self.budget.remember(response)
         if self.budget.persist:
             asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
         return response

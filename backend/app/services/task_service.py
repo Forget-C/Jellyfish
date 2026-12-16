@@ -72,6 +72,7 @@ class TaskService:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
+        previous = None
         if target_type in {'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
             if retry_of_task_id:
@@ -113,6 +114,18 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
+                                    target_type == 'storyboard_organization' or snapshot.get('operation_root'))
+        if carry_usage and not snapshot.get('budget_extension') and ChapterBudget.applies(row):
+            # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
+            state = previous.storyboard_interaction or {}
+            usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
+            measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
+            used = max(state.get('used_seconds', 0), measured)
+            saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
+            row.storyboard_interaction = dict(organization=saved, budget_usage=usage,
+                                                used_seconds=used, previous_task_seconds=used)
         self.db.add(row)
         await self.db.flush()
         self._publish_status(row)
@@ -179,16 +192,6 @@ class TaskService:
             )
         except ValueError as error:
             raise HTTPException(409, detail="task_retry_input_unavailable") from error
-        if (source.target_type == 'storyboard_organization' or snapshot.get('operation_root')) and not snapshot.get('budget_extension'):
-            # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
-            state = source.storyboard_interaction or {}
-            usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
-            # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
-            measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
-            used = max(state.get('used_seconds', 0), measured)
-            saved = state.get('organization') if source.error_code == 'chapter_request_unknown' else None
-            child.storyboard_interaction = dict(organization=saved, budget_usage=usage,
-                                                used_seconds=used, previous_task_seconds=used)
         return child, False
 
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
@@ -390,7 +393,10 @@ class TaskService:
             }}
         if ChapterBudget.applies(row) and ('review_draft' in draft or 'storyboard_structure' in draft):
             save_usage(row)
-            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'request_state': 'ready'}
+            if budget := task_budget.active_budget.get():
+                budget.responses.clear()
+            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'request_state': 'ready',
+                                          'unvalidated_responses': []}
         if used_seconds is not None:
             state = row.storyboard_interaction or {}
             row.storyboard_interaction = {**state, 'used_seconds': used_seconds,
@@ -435,7 +441,7 @@ class TaskService:
         row.stage = AWAITING_STORYBOARD_ANSWER
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
-        self._storyboard_event(row, 'storyboard.question', question, pending=question,
+        self._storyboard_event(row, 'storyboard.question', question, pending=question, unvalidated_responses=[],
                                pending_scope=question_scope, pending_groups=groups, pending_alternatives=alternatives, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
                                resume=None, repair=None, budget_usage=budget_usage, used_seconds=used_seconds, claim_start_used_seconds=None)
         self._publish_status(row)
@@ -629,6 +635,8 @@ class TaskService:
         await self._settle_operation_time(row)
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
+        if (row.storyboard_interaction or {}).get('unvalidated_responses'):
+            row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -701,7 +709,9 @@ class TaskService:
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
         if organization is not None:
+            budget.responses.clear()
             row.storyboard_interaction.update(organization=organization, request_state='ready')
+        row.storyboard_interaction['unvalidated_responses'] = list(budget.responses)
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
@@ -732,7 +742,8 @@ class TaskService:
         interactive_checkpoint = (not ChapterBudget.applies(row) and row.kind == 'directing_storyboard'
                                   and 'interactive_initial_revision' in row.input_snapshot
                                   and (set(row.result or {}) & {'review_draft', 'storyboard_structure'}))
-        if row.stage == AWAITING_STORYBOARD_ANSWER or (request_state != 'ready' and not interactive_checkpoint):
+        received = request_state == 'received' and (row.storyboard_interaction or {}).get('unvalidated_responses')
+        if row.stage == AWAITING_STORYBOARD_ANSWER or (request_state != 'ready' and not interactive_checkpoint and not received):
             return False
         now = utcnow()
         # After a crash only the last committed update establishes active time.

@@ -43,6 +43,14 @@ try {
   assert.equal(text.includes('missing'), false)
   const question = (await pending()).runs[0].question
   assert.equal(question.alternatives.length, 1)
+  const calls = (await send(controls)).model_invocations
+  await send(controls, { restart_worker: true })
+  for (let i = 0; i < 100 && !(await send(controls)).restarts; i++) await page.waitForTimeout(50)
+  assert.equal((await send(controls)).restarts, 1)
+  await page.reload()
+  await button('同意建议').waitFor()
+  assert.deepEqual((await pending()).runs[0].question, question)
+  assert.equal((await send(controls)).model_invocations, calls)
   await button('拒绝建议').click()
   await button('确认本场警告').waitFor()
   assert.equal(await button('创建画布').count(), 0)
