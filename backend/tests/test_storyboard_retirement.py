@@ -185,7 +185,8 @@ async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
     engine = create_async_engine(copy_url)
     project, chapter, draft, task, live = (uuid4().hex for _ in range(5))
     basis = dict(model_id='m', model_name='m', provider_key='p', provider_id='p', base_url=None, model_params={})
-    current = dict(basis={}, shooting_notes=[], source_explanations=[], model_execution_basis=basis)
+    current = dict(basis='a' * 64, shooting_notes=[], source_explanations=[], model_execution_basis=basis,
+                   planning=dict(unrevealed_names={}, related_scenes=[], chapter_clues=[]))
     try:
         async with async_sessionmaker(engine).begin() as db:
             db.add(Project(id=project, name='合成副本', style='other'))
@@ -194,11 +195,14 @@ async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
             await db.flush()
             db.add(StoryboardDraft(id=draft, chapter_id=chapter, name='旧等待', revision=1, raw_text='正文',
                                    stage='configure', scenes=[], task_ids={'a': task, 'b': live},
-                                   waiting_authorizations={'c': {'basis': {}}, 'd': current}))
+                                   waiting_authorizations={'c': {**current, 'planning': {}}, 'd': current}))
             db.add(Task(id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
                         status='failed', storyboard_interaction={'repair': {'scope': 'a'}}))
             db.add(Task(id=live, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
-                        status='succeeded', input_snapshot={'model_execution_basis': basis}))
+                        status='succeeded', project_id=project, input_snapshot={
+                            'model_execution_basis': basis, 'scene_id': 'b', 'run_args': {
+                                'script_text': '正文', 'source_version': 'a' * 64, 'source_start': 0,
+                                'source_explanations': [], 'shooting_notes': [], **current['planning']}}))
         assert task in inspect_copy(copy_url, '--retire-tasks', task)['blocked']
         rejected = inspect_copy(copy_url, '--retire-tasks', task, live, '--retire-waiting', draft)
         assert live in rejected['blocked']
@@ -311,3 +315,62 @@ async def test_review_experiment_separately_and_reopen_official_canvas(copy_url,
     assert (await client.get(url)).raise_for_status().json()['data']['document'] == doc
     assert (await client.post(url + '/precheck', json={'card_id': 'm'})).raise_for_status().json()['data']['can_run']
     assert not inspect_copy(copy_url, *options)['removed_canvases']
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_preflight_checks_saved_scene_meaning_before_listing_candidates(copy_url):
+    engine = create_async_engine(copy_url)
+    project, chapter, invalid, uncertain, delivery = (uuid4().hex for _ in range(5))
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Project(id=project, name='合成副本', style='other'))
+            await db.flush()
+            db.add(Chapter(id=chapter, project_id=project, index=1, title='改稿', raw_text='更长的新正文'))
+            await db.flush()
+            for key in (invalid, uncertain, delivery):
+                scene = dict(id='a', title='场次', span=dict(start=0, end=3 if key == invalid else 2))
+                db.add(StoryboardDraft(id=key, chapter_id=chapter, name='方案', revision=1,
+                                       raw_text='正文', stage='configure', scenes=[scene],
+                                       contexts={'a': {'unknown_field': 1}} if key == uncertain else None,
+                                       delivery_request={'request_id': 'pending'} if key == delivery else None))
+        report = inspect_copy(copy_url)
+        assert invalid in report['candidates']['drafts']
+        assert 'unclassified' in report['drafts'][uncertain]['blockers']
+        assert uncertain not in report['candidates']['drafts']
+        assert 'delivery_unknown' in report['drafts'][delivery]['blockers']
+        assert report == inspect_copy(copy_url)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_preflight_distinguishes_missing_authority_unknown_owner_and_shared_recovery(copy_url):
+    engine = create_async_engine(copy_url)
+    project, chapter, draft, legacy, orphan, shared = (uuid4().hex for _ in range(6))
+    model = dict(model_id='m', model_name='m', provider_key='p', provider_id='p', base_url=None, model_params={})
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Project(id=project, name='合成副本', style='other'))
+            await db.flush()
+            db.add(Chapter(id=chapter, project_id=project, index=1, title='正文'))
+            await db.flush()
+            db.add(StoryboardDraft(id=draft, chapter_id=chapter, revision=1, name='方案', stage='configure',
+                                   raw_text='正文', scenes=[dict(id='a', title='门', span=dict(start=0, end=2))]))
+            for key in (legacy, orphan, shared):
+                db.add(Task(id=key, kind='directing_storyboard', target_type='storyboard_draft',
+                            target_id=draft if key != orphan else None, status='failed', project_id=project,
+                            input_snapshot={'model_execution_basis': model, 'scene_id': 'a',
+                                            'run_args': {'script_text': '正文'}}))
+            await db.flush()
+            db.add(Task(id=uuid4().hex, kind='other', status='failed', retry_of_task_id=shared))
+        report = inspect_copy(copy_url)
+        assert legacy in report['candidates']['tasks']
+        assert 'ownership_unknown' in report['tasks'][orphan]['blockers']
+        assert 'shared_reference' in report['tasks'][shared]['blockers']
+        assert not {shared, orphan} & set(report['candidates']['tasks'])
+        assert chapter in report['protected']['chapters']
+        assert project in report['protected']['projects']
+    finally:
+        await engine.dispose()
