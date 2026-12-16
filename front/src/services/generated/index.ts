@@ -134,6 +134,7 @@ export type { ApiResponse_StoryboardBasis_ } from './models/ApiResponse_Storyboa
 export type { ApiResponse_StoryboardDiff_ } from './models/ApiResponse_StoryboardDiff_';
 export type { ApiResponse_StoryboardRetryBasis_ } from './models/ApiResponse_StoryboardRetryBasis_';
 export type { ApiResponse_StoryboardTaskRead_ } from './models/ApiResponse_StoryboardTaskRead_';
+export type { ApiResponse_SyncPreview_ } from './models/ApiResponse_SyncPreview_';
 export type { ApiResponse_TaskCancelRead_ } from './models/ApiResponse_TaskCancelRead_';
 export type { ApiResponse_TaskCreatedRead_ } from './models/ApiResponse_TaskCreatedRead_';
 export type { ApiResponse_TaskOutputPageRead_ } from './models/ApiResponse_TaskOutputPageRead_';
@@ -676,6 +677,7 @@ export type { StoryboardUserIssue } from './models/StoryboardUserIssue';
 export type { StoryGroupDeletion } from './models/StoryGroupDeletion';
 export type { StoryNameEdit } from './models/StoryNameEdit';
 export type { StyleOption } from './models/StyleOption';
+export type { SyncPreview } from './models/SyncPreview';
 export type { TaskCancelRead } from './models/TaskCancelRead';
 export type { TaskCancelRequest } from './models/TaskCancelRequest';
 export type { TaskCreatedRead } from './models/TaskCreatedRead';

@@ -10,12 +10,12 @@ import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { CloseOutlined } from '@ant-design/icons'
-import { Alert, Button, Dropdown, Input, Popover, Typography } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Popover, Typography } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { ApiError, StudioChaptersService, type DraftRead, type StoryboardDraftSummary } from '../../../../../services/generated'
+import { ApiError, StudioChaptersService, type DraftRead, type SourceSpan, type SyncPreview, type StoryboardDraftSummary } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivision'
@@ -33,6 +33,50 @@ type Props = {
   onEdit: (mode: string) => void
   onClose: () => void
   onDeleted: () => void
+}
+
+/** 用户主动核对时才读取最新正式依据，暂缓只关闭本地预览。 */
+function PlanSyncPreview({ draft, projectId, chapterId }: { draft: DraftRead; projectId: string; chapterId: string }) {
+  const uiText = useUiText()
+  const [preview, setPreview] = useState<SyncPreview>()
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const inspect = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.storyboardSyncPreview({ projectId, chapterId, draftId: draft.id })
+      setPreview(data ?? undefined)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setLoading(false) }
+  }
+  const title = (key: string) => draft.scenes.find(s => s.id === key)?.title ?? key
+  const list = (keys: string[]) => keys.map(title).join('、') || uiText("无")
+  const position = (span: SourceSpan | null) => span ? `${span.start + 1}–${span.end}` : uiText("待核对")
+  const close = () => { setPreview(undefined); setError('') }
+  return <>
+    <Alert type="info" message={uiText("章节依据已更新，当前方案仍沿用原理解")} action={<Button type="link" aria-label={uiText("预览同步影响")} loading={loading}
+      onClick={inspect}>{uiText("预览同步影响")}</Button>} />
+    <Modal open={!!preview || !!error} title={uiText("章节依据已更新，当前方案仍沿用原理解")} onCancel={close}
+      footer={<Button onClick={close}>{uiText("暂缓同步")}</Button>} styles={{ body: { maxHeight: '60vh', overflowY: 'auto' } }}>
+      {error && <Alert type="error" message={error} />}
+      {preview && <>
+        <p>{uiText("直接影响")} · {list(preview.direct)}</p>
+        <p>{uiText("承接影响")} · {list(preview.dependent)}</p>
+        <p>{uiText("已有成果")} · {list(preview.results)}</p>
+        <p>{uiText("等待授权")} · {list(preview.waiting)}</p>
+        <p>{uiText("人工决定冲突")} · {Object.entries(preview.conflicts).flatMap(([id, keys]) => keys.map(key => {
+          const [start, end] = key.split('-').map(Number)
+          return title(id) + '「' + Array.from(draft.raw_text).slice(start, end).join('') + '」'
+        })).join('、') || uiText("无")}</p>
+        <strong>{uiText("位置映射")}</strong>
+        {draft.scenes.map(scene => <div key={scene.id}>
+          {scene.title} · {position(scene.span)} → {position(preview.positions[scene.id])}
+          {scene.references?.map((ref, i) => <div key={i}>{uiText("引用")} · {position(ref)} → {position(preview.references[scene.id]?.[i])}</div>)}
+        </div>)}
+      </>}
+    </Modal>
+  </>
 }
 
 /** 预览的解释与提交时重新核对的版本一致，关闭提示不改动当前依据。 */
@@ -301,7 +345,6 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             copyable={{ text: retained, tooltips: [uiText("复制未保存输入"), uiText("正文已复制")] }}>{retained}</Typography.Paragraph>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}
-          {draft?.understanding_updated && <Typography.Text type="warning">{uiText("章节依据已更新，当前方案仍沿用原理解")}</Typography.Text>}
           {draft?.explanations_updated && <SourceExplanationUpdate key={draft.id} draft={draft} projectId={projectId}
             chapterId={chapter.id} disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty}
             onUpdate={updateDraft} />}
@@ -310,6 +353,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       </>}
       onClose={() => detailBack.current ? detailBack.current() : context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
+      {draft?.understanding_updated && <PlanSyncPreview key={draft.id} draft={draft} projectId={projectId} chapterId={chapter.id} />}
       {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
       {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
         <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}
