@@ -20,7 +20,7 @@ import {
   CONSISTENCY_CHECK_RELATION_TYPE,
   SCRIPT_OPTIMIZATION_RELATION_TYPE,
   SCRIPT_SIMPLIFICATION_RELATION_TYPE,
-  loadActiveRelationTask, toRelationTaskStateFromStatusRead, useCancelableRelationTask,
+  isActiveTaskStatus, loadActiveRelationTask, toRelationTaskStateFromStatusRead, useCancelableRelationTask,
 } from '../../project/ProjectWorkbench/relationTasks'
 import { executeAsyncTaskCreate, executeTaskCancel, notifyExistingTask } from '../../components/taskActionHelpers'
 import { handleTaskResultSafely } from '../../components/taskResultHelpers'
@@ -37,7 +37,7 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number }
-type DraftReading = { id: string; source: string; completed?: string }
+type DraftReading = { id: string; source?: string; completed?: string }
 type LocalChapter = {
   draftReading?: DraftReading
   analysisId?: string
@@ -547,6 +547,8 @@ function ChapterEditor({
 
   const [submittingAnalysis, setSubmittingAnalysis] = useState(false)
   const [draftReading, setDraftReading] = useState(local?.draftReading)
+  const currentReading = useRef({ draftReading, restore })
+  useLayoutEffect(() => { currentReading.current = { draftReading, restore } }, [draftReading, restore])
   const analysisSource = JSON.stringify([rawText, classifications, explanations, identities])
   const receipt = draftReading?.completed && draftReading.source === analysisSource
     ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined
@@ -572,9 +574,10 @@ function ChapterEditor({
             const reading = result as { draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
-              if (!mounted.current || reading.draft_id !== draftReading?.id || reading.project_id !== projectId ||
+              const active = currentReading.current.draftReading
+              if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
-              if (draftReading.source !== JSON.stringify([raw, items, notes, mentions])) {
+              if (active.source !== JSON.stringify([raw, items, notes, mentions])) {
                 setOldAnalysis(reading.classifications)
                 return
               }
@@ -595,7 +598,7 @@ function ChapterEditor({
             }
             setBase(data)
             setSavedClassifications(data.source_classifications ?? [])
-            if (restore || raw !== data.raw_text || JSON.stringify([items, notes, mentions]) !==
+            if (currentReading.current.restore || raw !== data.raw_text || JSON.stringify([items, notes, mentions]) !==
                 JSON.stringify([base?.source_classifications ?? [], data.source_explanations ?? [], data.source_identities ?? []])) {
               setOldAnalysis(reading.classifications)
               return
@@ -632,13 +635,31 @@ function ChapterEditor({
       setSubmittingAnalysis(false)
     }
   }
+  const pendingCancel = useRef<{ taskId: string; result: Promise<boolean> }>()
   const cancelAnalysis = async () => {
-    if (!analysis.task) return
-    await executeTaskCancel({
-      taskId: analysis.task.taskId, reason: '取消原文分析', applyCancelData: analysis.applyCancelData,
+    if (!analysis.task || analysis.task.cancelRequested) return true
+    const { taskId } = analysis.task
+    if (pendingCancel.current?.taskId === taskId) return pendingCancel.current.result
+    const result = executeTaskCancel({
+      taskId, reason: '取消原文分析', applyCancelData: analysis.applyCancelData,
       cancelledImmediatelyMessage: uiText('已取消分析'), cancelRequestedMessage: uiText('正在取消分析'),
       fallbackErrorMessage: uiText('取消原文分析失败'),
-    }).catch(() => undefined)
+    }).then(async receipt => {
+      if (receipt) return true
+      // 取消可能已生效但响应丢失，先查询原任务，不能据此解除保存限制。
+      const { data } = await FilmService.getTaskStatusApiV1FilmTasksTaskIdStatusGet({ taskId })
+      if (!data) return false
+      analysis.setTrackedTask(toRelationTaskStateFromStatusRead(data), taskId)
+      return !!data.cancel_requested || !isActiveTaskStatus(data.status)
+    }).catch(() => false)
+    pendingCancel.current = { taskId, result }
+    try { return await result }
+    finally { if (pendingCancel.current?.taskId === taskId) pendingCancel.current = undefined }
+  }
+
+  const stopDraftAnalysis = async () => {
+    if (!draftReading || !analysis.task || analysis.task.taskId !== analysisId) return true
+    return cancelAnalysis()
   }
 
   const [lastCheckAt, setLastCheckAt] = useState<number>()
@@ -772,6 +793,7 @@ function ChapterEditor({
         const running = tracked ?? await loadActiveRelationTask('chapter_analysis', chapterId)
         if (!active) return
         if (running) {
+          if (!tracked) setDraftReading(undefined)
           setAnalysisId(running.taskId)
           analysis.setTrackedTask(running)
         }
@@ -1202,9 +1224,10 @@ function ChapterEditor({
     finally { setSaving(false) }
   }
   // 仅在用户核对后采用新基线。正文按整份选择，不自动合并段落。
-  const resolveConflict = (latest: ChapterRead, keep: boolean) => {
+  const resolveConflict = async (latest: ChapterRead, keep: boolean) => {
     if (!canWrite()) return
     if (!keep) {
+      if (!await stopDraftAnalysis() || !canWrite()) return
       setRestore(undefined)
       setDraftReading(undefined)
       setAnalysisId(undefined)
@@ -1238,7 +1261,12 @@ function ChapterEditor({
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
-    saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
+    saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: async () => {
+      if (!canWrite()) return
+      // 正式章节的独立分析仍应继续。草稿任务须先确认停止请求再清除本地回执。
+      if (!await stopDraftAnalysis()) {
+        throw new Error('取消原文分析失败')
+      }
       if (!canWrite()) return
       flushSync(() => {
         setPending(undefined)
@@ -1264,6 +1292,8 @@ function ChapterEditor({
     setDecisions({})
     setIntent({})
     setRepairPreview(undefined)
+    // 同文历史记录也属于新的人工选择，只保留在途任务身份供查回执和取消。
+    setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
