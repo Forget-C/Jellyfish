@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons'
 import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
-import type { SourceClassification, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
+import type { SourceIdentity, SourceClassification, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
@@ -35,14 +35,19 @@ import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame
 import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
-export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations' | 'source_classifications'>
+export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations' | 'source_classifications' | 'source_identities'>
 
-type LocalChapter = { title: string; raw: string; condensed: string; notes: SourceExplanation[]; classifications?: SourceClassification[] }
+type LocalChapter = { title: string; raw: string; condensed: string; notes: SourceExplanation[]; classifications?: SourceClassification[]; identities?: SourceIdentity[] }
 
 function readChapterDraft(key: string): LocalChapter | undefined {
   try {
     const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
+      && (draft.identities === undefined || (Array.isArray(draft.identities)
+        && draft.identities.every((item: SourceIdentity) => typeof item?.id === 'string'
+          && typeof item.name === 'string' && typeof item.excerpt === 'string'
+          && Number.isInteger(item.start) && Number.isInteger(item.end)
+          && typeof item.mentioned_only === 'boolean' && item.source === 'manual')))
       && (draft.classifications === undefined || (Array.isArray(draft.classifications)
         && draft.classifications.every((item: SourceClassification) => typeof item?.id === 'string'
           && typeof item.excerpt === 'string' && typeof item.category === 'string'
@@ -361,7 +366,9 @@ function ChapterEditor({
     syncMarks()
     return () => observer.disconnect()
   }, [showMarks, understanding, pane, syncMarks])
+  const [identities, setIdentities] = useState<SourceIdentity[]>(local?.identities ?? [])
   const [classifications, setClassifications] = useState<SourceClassification[]>(local?.classifications ?? [])
+  const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
   const [explanations, setExplanations] = useState<SourceExplanation[]>(local?.notes ?? [])
   const [basisVersion, setBasisVersion] = useState<string>()
@@ -609,7 +616,9 @@ function ChapterEditor({
           setSimplifyResult((local?.condensed ?? nextCondensed) ? {} : undefined)
         }
         setBasisVersion(data.basis_version)
+        setIdentities(local?.identities ?? data.source_identities ?? [])
         setClassifications(local?.classifications ?? data.source_classifications ?? [])
+        setSavedIdentities(data.source_identities ?? [])
         setSavedClassifications(data.source_classifications ?? [])
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
@@ -874,6 +883,7 @@ function ChapterEditor({
         raw_text: rawText,
         condensed_text: condensedText,
         source_explanations: explanations,
+        ...(identities.length ? { source_identities: identities } : {}),
         ...(classifications.length ? { source_classifications: classifications } : {}),
       }, enter, canWrite, () => {
         try { localStorage.removeItem(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
@@ -887,20 +897,21 @@ function ChapterEditor({
   }
 
   const rawChanged = rawText !== savedRawText
+  const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
-  const hasUnsavedChanges = classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const hasUnsavedChanges = identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, classifications])
+  }, [chapterId, draftKey, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -920,6 +931,7 @@ function ChapterEditor({
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         expected_basis_version: basisVersion,
         ...(chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
+        ...(identitiesChanged ? { source_identities: identities } : {}),
         ...(classificationsChanged ? { source_classifications: classifications } : {}),
         ...(rawChanged ? { raw_text: rawText } : {}),
         ...(JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
@@ -931,6 +943,7 @@ function ChapterEditor({
         setRawText(rawText); setSavedRawText(rawText)
         setCondensedText(condensedText); setSavedCondensedText(condensedText)
         setBasisVersion(saved.data?.basis_version)
+        setSavedIdentities(identities)
         setSavedClassifications(classifications)
         setSavedExplanations(explanations)
         setConfirmRaw(undefined); setSaving(false)
@@ -948,6 +961,7 @@ function ChapterEditor({
     saveWarning: impact, save: () => creating ? createChapter(false) : handleSave(true), discard: () => {
       if (!canWrite()) return
       flushSync(() => {
+        setIdentities(savedIdentities)
         setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
       })
@@ -1116,7 +1130,7 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications items={classifications} raw={rawText} span={selectedRaw?.span}
+            {understanding && <SourceClassifications identities={identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
               disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
             {!creating && !understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}

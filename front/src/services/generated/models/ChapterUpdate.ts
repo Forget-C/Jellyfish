@@ -5,6 +5,7 @@
 import type { ChapterStatus } from './ChapterStatus';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
+import type { SourceIdentity } from './SourceIdentity';
 export type ChapterUpdate = {
     expected_basis_version?: (string | null);
     project_id?: (string | null);
@@ -14,6 +15,7 @@ export type ChapterUpdate = {
     raw_text?: (string | null);
     source_explanations?: (Array<SourceExplanation> | null);
     source_classifications?: (Array<SourceClassification> | null);
+    source_identities?: (Array<SourceIdentity> | null);
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
 };

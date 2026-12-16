@@ -130,6 +130,7 @@ async def create_chapter(
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
     values = body.model_dump()
     history.apply_classifications(values)
+    history.apply_identities(values)
     obj = await create_and_refresh(db, Chapter(**values))
     await history.archive(db, obj)
     return created_response(ChapterRead.model_validate(obj))

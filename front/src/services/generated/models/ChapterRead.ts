@@ -5,6 +5,7 @@
 import type { ChapterStatus } from './ChapterStatus';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
+import type { SourceIdentity } from './SourceIdentity';
 export type ChapterRead = {
     /**
      * 所属项目 ID
@@ -28,6 +29,7 @@ export type ChapterRead = {
     raw_text?: string;
     source_explanations?: (Array<SourceExplanation> | null);
     source_classifications?: (Array<SourceClassification> | null);
+    source_identities?: (Array<SourceIdentity> | null);
     /**
      * 精简原文
      */
@@ -50,7 +52,7 @@ export type ChapterRead = {
      */
     sequence_count?: number;
     /**
-     * 当前原文、分类与全部解释的编辑基线。
+     * 当前原文、身份、分类与全部解释的编辑基线。
      */
     readonly basis_version: string;
 };

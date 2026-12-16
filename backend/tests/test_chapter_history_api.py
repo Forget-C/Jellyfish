@@ -77,3 +77,39 @@ async def test_classifications_reject_mismatched_quotes_and_conflicting_uses(tmp
         assert (await api.patch(path, json={'raw_text': '独自离开'})).status_code == 200
         saved, = (await api.get(path)).json()['data']['source_classifications']
         assert saved['question'] == '是谁？' and saved['excerpt'] == '兄弟'
+
+
+async def test_rename_preserves_distinct_manual_identities_with_identical_mentions(tmp_path):
+    path = CHAPTERS + '/new'
+    identities = [
+        dict(id='a', name='来客', mentioned_only=True, source='manual', start=1, end=4, excerpt='黑衣人'),
+        dict(id='b', name='来客', mentioned_only=False, source='manual', start=6, end=9, excerpt='黑衣人'),
+    ]
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        created = await api.post(CHAPTERS, json={
+            'id': 'new', 'project_id': 'p1', 'index': 2, 'title': '夜行',
+            'raw_text': '🌙黑衣人？另黑衣人。', 'source_identities': identities})
+        assert created.status_code == 201, created.text
+        data = created.json()['data']
+        assert data['source_identities'] == identities
+        identities[0]['name'] = '林渡'
+        update = dict(source_identities=identities, expected_basis_version=data['basis_version'])
+        assert (await api.patch(path, json=update)).status_code == 200
+        assert (await api.patch(path, json=update)).status_code == 409
+        assert (await api.get(path)).json()['data']['source_identities'] == identities
+        newest, original = (await api.get(path + '/history')).json()['data']
+        assert newest['understanding']['identities'] == identities
+        assert original['understanding']['identities'][0]['name'] == '来客'
+
+
+async def test_manual_identities_reject_pronouns_and_invalid_evidence(tmp_path):
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        item = dict(id='a', name='过客', mentioned_only=False, source='manual', start=0, end=3, excerpt='黑衣人')
+        text = '黑衣人说他自己'
+        for items in ([item, item], [dict(item, name=' ')], [dict(item, end=4)],
+                      [dict(item, start=4, end=5, excerpt='他')],
+                      [dict(item, start=5, end=7, excerpt='自己')]):
+            response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
+            assert response.status_code == 422, response.text
+        assert (await api.get(path)).json()['data']['source_identities'] == []
