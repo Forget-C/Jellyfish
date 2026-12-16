@@ -13,7 +13,7 @@ type Props = {
   reading?: AutomaticReading | null
   disabled: boolean
   locate: (span: SourceSpan) => void
-  onIdentities: (items: SourceIdentity[]) => void
+  onIdentities: (items: SourceIdentity[], batch?: boolean) => void
 }
 
 export function ReviewReferences({ span, empty, raw, identities, reading, disabled, locate, onIdentities }: Props) {
@@ -56,7 +56,7 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
   const rank = (row: typeof rows[number]) => deferred.includes(row.revision) ? priority.length : row.active ? -1 : priority.indexOf(row.status)
   rows.sort((a, b) => rank(a) - rank(b) || a.ref.start - b.ref.start)
   const selected = rows.filter(row => !row.stale && opened.includes(row.key) && checked.includes(row.revision))
-  const update = (refs: SourceReference[], change: Partial<SourceReference> | 'exclude') => {
+  const update = (refs: SourceReference[], change: Partial<SourceReference> | 'exclude', batch = false) => {
     const patch = (ref: SourceReference, identity: SourceIdentity): Partial<SourceReference> =>
       change === 'exclude' ? {
         targets: [], certainty: '未知', concealed: false, scope: '成员', origin: '人工决定',
@@ -71,15 +71,15 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
         const references = [...(item.references ?? []), ...added.filter(row => row.identity === item).map(row => row.ref)]
         return references.some(ref => refs.includes(ref))
           ? { ...item, references: references.map(ref => refs.includes(ref) ? { ...ref, ...patch(ref, item) } : ref) } : item
-      })))
+      })), batch)
     setChecked([])
   }
   if (!rows.length) return empty ? <p>{t('暂无待核对事项')}</p> : null
   return <>
     <Button disabled={disabled || !selected.length} onClick={() =>
-      update(selected.map(row => row.ref), { certainty: '已确定', origin: '人工决定' })}>{t('确认已选位置')}</Button>
+      update(selected.map(row => row.ref), { certainty: '已确定', origin: '人工决定' }, true)}>{t('确认已选位置')}</Button>
     <Button disabled={disabled || !selected.length} onClick={() =>
-      update(selected.map(row => row.ref), 'exclude')}>{t('排除已选指向')}</Button>
+      update(selected.map(row => row.ref), 'exclude', true)}>{t('排除已选指向')}</Button>
     {rows.map(({ identity, ref, key, revision, stale, status, clues, role, active }) =>
       <section key={key} className="chapter-classification">
         {active && <span>{t('影响当前选段')}</span>}

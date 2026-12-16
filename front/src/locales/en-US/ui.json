@@ -6104,5 +6104,15 @@
   "重新绑定指代": "Rebind reference",
   "指代转为全章背景": "Move reference to chapter background",
   "转为全章背景": "Move to chapter background",
+  "后续修改涉及身份或指向，已保留当前决定。请逐项纠正。": "Later edits affect identities or references. Your decisions were kept. Correct them individually.",
+  "选择分类": "Select classification",
+  "批量更改类别": "Change selected categories",
+  "撤销批量分类": "Undo batch classification",
+  "原文或分类已有修改，已保留当前分类。请逐项纠正。": "The source or classifications changed. Current classifications were kept. Correct them individually.",
+  "撤销分析结果": "Undo analysis results",
+  "放弃暂存的身份调整": "Discard the pending identity change",
+  "仅放弃本次合并或拆分，保留正文和分类修改。": "Only this merge or split will be discarded. Text and classification edits will be kept.",
+  "放弃调整": "Discard change",
+  "撤销指向调整": "Undo reference changes",
   "确定": "OK"
 }

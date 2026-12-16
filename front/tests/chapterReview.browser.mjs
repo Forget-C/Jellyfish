@@ -33,6 +33,21 @@ try {
   await button('查看依据与反证').last().click({ timeout: 5000 })
   await page.getByRole('checkbox', { name: '已核对此处' }).check()
   await button('确认已选位置').click()
+  await button('撤销指向调整').click({ timeout: 2500 })
+  assert.equal(await page.getByText(/^未处理 · 模型推断/).count(), 2)
+  assert.equal(await button('撤销指向调整').count(), 0)
+  await page.getByRole('checkbox', { name: '已核对此处' }).check()
+  await button('确认已选位置').click()
+  const reason = page.getByRole('textbox', { name: '补充解释', exact: true })
+  await reason.fill('后续手改')
+  await button('撤销指向调整').click()
+  await page.getByText('后续修改涉及身份或指向，已保留当前决定。请逐项纠正。').waitFor({ timeout: 2500 })
+  assert.equal(await reason.inputValue(), '后续手改')
+  await page.reload()
+  await button('原文理解').click()
+  await button('待核对').click()
+  await page.getByText(/^已确定 · 人工决定/).waitFor()
+  assert.equal(await button('撤销指向调整').count(), 0)
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   const chapter = (await (await page.request.get(studio + '/chapters/review')).json()).data
@@ -87,6 +102,28 @@ try {
   const excluded = (await (await page.request.get(studio + '/chapters/review')).json()).data.source_identities[0]
   assert.deepEqual(excluded.references[0].excluded, ['lin'])
   assert.equal(excluded.references[1].excluded?.length ?? 0, 0)
+
+  const third = await page.request.post(studio + '/chapters', { data: {
+    id: 'undo-review', index: 100, project_id: 'canvas-project', title: '傍晚', raw_text: '林渡走来，他坐下，他笑了。',
+  } })
+  assert.ok(third.ok(), await third.text())
+  let analyses = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/analysis/')) analyses++
+  })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters')
+  await page.getByRole('button', { name: /傍晚 · 编辑章节/ }).click()
+  await button('分析原文').click()
+  await page.getByText('理解尚未保存').last().waitFor()
+  await button('原文理解').click()
+  await button('撤销分析结果').click({ timeout: 3000 })
+  await page.getByText('选中原文中的词句后添加分类，同一处可多次选择。').waitFor()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const undone = (await (await page.request.get(studio + '/chapters/undo-review')).json()).data
+  assert.deepEqual(undone.source_classifications, [])
+  assert.ok(!undone.understanding?.analyzed)
+  assert.equal(analyses, 1)
 } finally {
   await cleanup()
 }

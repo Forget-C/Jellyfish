@@ -413,6 +413,11 @@ function ChapterEditor({
     setRawText(next)
   }
   const [classifications, setClassifications] = useState<SourceClassification[]>(local?.classifications ?? [])
+  // 一次编辑只保留最后一项操作，暂存只写入当前结果。
+  const [undoChange, setUndoChange] = useState<
+    | { kind: 'references'; raw: string; before: SourceIdentity[]; after: SourceIdentity[] }
+    | { kind: 'classification' | 'analysis'; raw: string; before: SourceClassification[]; after: SourceClassification[] }
+  >()
   const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
   const [explanations, setExplanations] = useState<SourceExplanation[]>(local?.notes ?? [])
@@ -585,6 +590,7 @@ function ChapterEditor({
                 setOldAnalysis(reading.classifications)
                 return
               }
+              setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setClassifications(reading.classifications)
               setDraftReading({ reading: { mentions: reading.mentions, references: reading.references,
                 summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
@@ -608,6 +614,7 @@ function ChapterEditor({
               setOldAnalysis(reading.classifications)
               return
             }
+            setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [] })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
           },
@@ -1182,6 +1189,7 @@ function ChapterEditor({
         if (data) {
           setPending(undefined)
           setRestore(undefined)
+          setUndoChange(undefined)
           setBase(data)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -1214,6 +1222,7 @@ function ChapterEditor({
         setSavedTitle(chapterTitle.trim())
         setSavedRawText(rawText)
         setSavedCondensedText(condensedText)
+        setUndoChange(undefined)
         setBase(saved.data ?? undefined)
         setAnalysisId(undefined)
         setDraftReading(undefined)
@@ -1277,6 +1286,7 @@ function ChapterEditor({
     setSavedExplanations(latest.source_explanations ?? [])
     setSavedClassifications(latest.source_classifications ?? [])
     setCanvasCount(latest.canvas_count ?? 0)
+    setUndoChange(undefined)
     setBase(latest)
     setPending(undefined)
     setConflict(undefined)
@@ -1299,6 +1309,7 @@ function ChapterEditor({
         setDraftReading(undefined)
         setAnalysisId(undefined)
         setIdentityDraft(undefined)
+        setUndoChange(undefined)
         setIdentities(savedIdentities)
         setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
@@ -1321,6 +1332,7 @@ function ChapterEditor({
     // 同文历史记录也属于新的人工选择，只保留在途任务身份供查回执和取消。
     setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
     setIdentityDraft(undefined)
+    setUndoChange(undefined)
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
@@ -1456,6 +1468,21 @@ function ChapterEditor({
               onClick={() => { setUnderstanding(false); switchPane('body') }}>{uiText("编辑原文")}</Button>
             <Button aria-pressed={understanding} type={understanding ? 'primary' : 'text'}
               onClick={() => { setUnderstanding(true); switchPane('explanations') }}>{uiText("原文理解")}</Button>
+            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
+              if (undoChange.kind !== 'references') {
+                if (rawText !== undoChange.raw || JSON.stringify(classifications) !== JSON.stringify(undoChange.after)) {
+                  message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
+                  return
+                }
+                if (undoChange.kind === 'analysis') setDraftReading(undefined)
+                setClassifications(undoChange.before)
+              } else if (rawText !== undoChange.raw || JSON.stringify(identities) !== JSON.stringify(undoChange.after)) {
+                message.warning(uiText('后续修改涉及身份或指向，已保留当前决定。请逐项纠正。'))
+                return
+              } else setIdentities(undoChange.before)
+              setUndoChange(undefined)
+            }}>{uiText(undoChange.kind === 'analysis' ? '撤销分析结果'
+              : undoChange.kind === 'classification' ? '撤销批量分类' : '撤销指向调整')}</Button>}
             {understanding && <Checkbox checked={showMarks} onChange={event => setShowMarks(event.target.checked)}>
               {uiText("显示分类标记")}
             </Checkbox>}
@@ -1509,8 +1536,9 @@ function ChapterEditor({
               </div>
             </section>
             {understanding && <SourceClassifications identityActions={{
+              restored: !!identityDraft && identityDraft === local?.identityDraft,
               draft: identityDraft,
-              stage: setIdentityDraft,
+              stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },
               disabled: actionsLoading || analysisBusy || !!conflict,
               preview: async change => {
                 const response = chapterId
@@ -1530,8 +1558,14 @@ function ChapterEditor({
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
-            }} identities={identityDraft?.impact.understanding.identities ?? identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
-              disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
+            }} identities={identityDraft?.impact.understanding.identities ?? identities} onIdentities={(next, batch) => {
+              if (batch) setUndoChange({ kind: 'references', raw: rawText, before: identities, after: next })
+              setIdentities(next)
+            }} items={classifications} raw={rawText} span={selectedRaw?.span}
+              disabled={actionsLoading} onChange={(next, batch) => {
+                if (batch) setUndoChange({ kind: 'classification', raw: rawText, before: classifications, after: next })
+                setClassifications(next)
+              }} locate={selectInRaw} />}
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
