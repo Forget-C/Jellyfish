@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProductionMapping } from './ProductionMapping';
 import type { SourceSpan } from './SourceSpan';
 /**
  * 经用户确认的项目主图身份。
@@ -17,6 +18,11 @@ export type AdoptedObject = {
     suggested_asset_id?: (string | null);
     suggested_story_id?: (string | null);
     asset_id?: (string | null);
+    /**
+     * 另行制作前的分组，撤销映射时恢复。
+     */
+    previous_story_id?: (string | null);
+    production_mapping?: (ProductionMapping | null);
     manual_scene_id?: (string | null);
     image_file_id?: (string | null);
     /**

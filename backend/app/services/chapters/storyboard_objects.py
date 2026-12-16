@@ -1,6 +1,7 @@
 """逐场提取的候选与采用结果分离，不写入章节工作台。"""
 from hashlib import sha256
 from time import time_ns
+from typing import Literal
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
@@ -22,10 +23,41 @@ from app.services.task_service import WAITING_EXTRACTIONS
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 
 
+class ProductionMapping(Contract):
+    """本场成员在方案中的表现方式，原型和整体由故事身份标识。"""
+
+    relation: Literal['projection', 'part', 'group']
+    identity_ids: list[str] = Field(min_length=1)
+    important_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None,
+                                            description='群体必须明确指定重要角色，空列表表示全为背景成员。')
+    adaptation: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode='after')
+    def validate_mapping(self):
+        """重要程度由导演决定，合并重要角色须另行确认改编。"""
+        identities = set(self.identity_ids)
+        if len(identities) != len(self.identity_ids):
+            raise ValueError('请选择不同的故事身份')
+        if self.relation == 'group':
+            if len(identities) < 2 or self.important_ids is None:
+                raise ValueError('请选择至少两个身份并核对重要角色')
+            important = set(self.important_ids)
+            if not important <= identities or len(important) != len(self.important_ids):
+                raise ValueError('请核对群体中的重要角色')
+            if bool(important) != self.adaptation:
+                raise ValueError('合并重要角色须明确确认改编')
+        elif len(identities) != 1 or self.important_ids is not None or self.adaptation:
+            raise ValueError('请只选择一个原型或整体')
+        return self
+
+
 class AdoptedObject(SceneObjectCandidate):
     """经用户确认的项目主图身份。"""
 
     span: SourceSpan | None
+    previous_story_id: str | None = Field(default=None, exclude_if=lambda value: value is None,
+                                          description='另行制作前的分组，撤销映射时恢复。')
+    production_mapping: ProductionMapping | None = Field(default=None, exclude_if=lambda value: value is None)
     manual_scene_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     image_file_id: str | None = None
     source_identity_id: str | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -703,17 +735,37 @@ async def adopt_objects(db, project_id, draft, edit, context):
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             item.story_id = story_id
         old = objects.get(identity)
+        split = False
+        if 'production_mapping' in edit.model_fields_set:
+            mapping = edit.production_mapping
+            if mapping:
+                reading = draft.adopted_understanding or {}
+                known = {row['id'] for row in reading.get('identities', [])}
+                known.update(row['identity_id'] for row in reading.get('mentions', []))
+                if not known.issuperset(mapping.identity_ids):
+                    raise HTTPException(422, '请选择本方案已采纳的故事身份')
+                if not item.production_mapping:
+                    if old:
+                        item.previous_story_id = old.story_id or old.id
+                    item.story_id = uuid4().hex
+                    split = True
+            elif item.previous_story_id:
+                item.story_id = item.previous_story_id
+                item.previous_story_id = None
+            item.production_mapping = mapping
         # 与全场确认一致，人工匹配在确认后继续受整理和重提保护。
-        if staged_story and identity not in context.manual_memberships:
-            context.manual_memberships.append(identity)
+        if (staged_story or item.production_mapping) and item.id not in context.manual_memberships:
+            context.manual_memberships.append(item.id)
         assigned = assignment.get('appearance') if story_id == assignment.get('story') else None
         if assigned and assigned != 'default' and 'name' in assignment:
             draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
         current = old.appearance_id if old else (staged_item and staged_item.appearance_id) or assigned or 'default'
         source_story = (old.story_id or old.id) if old else None
         target_story = item.story_id or item.id
-        if old and story_id == identity and source_story != target_story:
+        if old and (split or story_id == identity) and source_story != target_story:
             copy_appearance(draft, source_story, target_story, current)
+            source_story = target_story
+        if old and old.previous_story_id == target_story and current in draft.appearances.get(target_story, {}):
             source_story = target_story
         item.appearance_id = choose_appearance(draft, target_story, edit, current, source_story)
         if not item.name.strip():
