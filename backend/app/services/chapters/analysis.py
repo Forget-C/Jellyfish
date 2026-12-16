@@ -18,8 +18,8 @@ def basis(chapter):
                          decisions=chapter.manual_decisions or [])
 
 
-def model_input(inputs):
-    """纯文档位置用等长空白占位，避免改变其余引文坐标。人工另指定用途时保留。"""
+def effective_understanding(inputs, events=()):
+    """原文失效或等待复核的判断不能进入新方案或模型。"""
     def located(row):
         return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
 
@@ -35,6 +35,15 @@ def model_input(inputs):
                                   if located(ref) and all(map(located, ref.get('evidence', [])))]
         identities.append(item)
     valid = [row for row in inputs.classifications if located(row)]
+    return dict(identities=identities, classifications=valid, decisions=inputs.decisions,
+                events=[event for event in events if located(event)])
+
+
+def model_input(inputs):
+    """纯文档位置用等长空白占位，避免改变其余引文坐标。人工另指定用途时保留。"""
+    effective = effective_understanding(inputs)
+    identities = effective['identities']
+    valid = effective['classifications']
     included = [row for row in valid if row['category'] != '文档信息' or row.get('keep')]
     text = list(inputs.raw_text)
     for row in valid:

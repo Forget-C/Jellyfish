@@ -72,7 +72,7 @@ try {
   }
   const received = parts.map(part => calls.find(item => item.script_text === part)?.shooting_notes.map(note => note.text))
   assert.deepEqual(received, [['保留窗框', '保持侧光'], ['窗外有影'], ['保持侧光', '窗外有影'], [], ['保持侧光']])
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   if (await button('原文与解释').isVisible()) await button('原文与解释').click()
   await edit.click()
   await button('适用全章').click()

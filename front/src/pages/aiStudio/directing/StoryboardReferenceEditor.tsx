@@ -242,7 +242,7 @@ export function StoryboardReferenceEditor({ focusId, onCross, onDirty, readOnly,
   return <WorkspaceScrollPanel>
     <section aria-label={uiText("管理本场对象")}>
       <Space wrap>
-        <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
+        <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回拍摄准备")}</Button>
         <strong>{scene.title} · {uiText("对象参考")}</strong>
         {!batch && action !== 'adopt' && <Button type="primary" disabled={readOnly || !action || loading || (action === 'saved' && expired)}
           aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>}

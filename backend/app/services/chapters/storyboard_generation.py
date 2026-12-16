@@ -495,6 +495,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     if draft.delivered:
         return draft
     chapter = await db.get(Chapter, row.chapter_id)
+    draft.understanding_updated = (chapter.raw_text != row.raw_text or
+                                   row.adopted_understanding != storyboards.adopted_understanding(chapter))
     draft.explanation_update = explanation_update(draft, chapter)
     draft.explanations_updated = draft.explanation_update is not None
     await check_scene_inputs(db, project_id, draft, row.task_ids or {})

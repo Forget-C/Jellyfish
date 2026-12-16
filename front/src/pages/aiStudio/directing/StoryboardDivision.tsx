@@ -436,7 +436,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     if (running) return uiText("划分中…")
     if (automatic) return failed ? uiText("重试划分") : uiText("智能划分")
     if (saveNotes) return uiText("保存说明")
-    if (confirmed) return uiText("进入配置")
+    if (confirmed) return uiText("进入拍摄准备")
     return revised ? uiText("确认修改") : uiText("确认划分")
   }
   const summary = () => {

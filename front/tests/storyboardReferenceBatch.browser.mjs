@@ -191,7 +191,7 @@ try {
   // 离开时等待正式修改保存，不改变候选的确认状态。
   await page.getByRole('article', { name: '场景0 · 小张' }).getByRole('button', { name: /^更多操作：/ }).click()
   await menu('清除关联').click()
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('全场对象管理').waitFor()
   assert.deepEqual(await references(), [null, null, null, 'object-browser-character', null])
   assert.deepEqual(preserved(await send(review)), preserved(final))

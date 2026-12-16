@@ -264,7 +264,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     }
     const steps = [
       { id: 'division', label: uiText("场次划分"), enabled: true },
-      { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
+      { id: 'configure', label: uiText("拍摄准备"), enabled: confirmed },
       { id: 'progress', label: uiText("分镜生成"), enabled: confirmed && !!draft?.canvas_id },
     ]
     const lock = editor.readOnly && (!editor.browsing || step === 'division' || !!context)
@@ -301,6 +301,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             copyable={{ text: retained, tooltips: [uiText("复制未保存输入"), uiText("正文已复制")] }}>{retained}</Typography.Paragraph>}>
             <Button type="link">{uiText("核对未保存输入")}</Button>
           </Popover>}
+          {draft?.understanding_updated && <Typography.Text type="warning">{uiText("章节依据已更新，当前方案仍沿用原理解")}</Typography.Text>}
           {draft?.explanations_updated && <SourceExplanationUpdate key={draft.id} draft={draft} projectId={projectId}
             chapterId={chapter.id} disabled={editor.readOnly || autosave.blocked || editingDivision || referencesDirty}
             onUpdate={updateDraft} />}

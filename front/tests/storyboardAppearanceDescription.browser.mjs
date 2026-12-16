@@ -88,7 +88,7 @@ try {
   await button('生成分镜（3 场）').click()
   await page.getByRole('navigation', { name: '场次进度' }).waitFor()
   await page.getByRole('strong').filter({ hasText: '3/3' }).waitFor()
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('查看场次 · 乙场').click()
   await button('查看林医生详情').click()
   const before = await read()

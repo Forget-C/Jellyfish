@@ -63,7 +63,7 @@ try {
   const { group_designs, budget_calls } = await (await page.request.get(api + '/test/runtime-controls')).json()
   assert.match(budget_calls[0], /模型请求 0\/30.*执行时间 .*\/600 秒/)
   assert.equal(group_designs[0].shooting_notes[0].continuity_fact, true)
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('查看场次 · 关机').click()
   const list = page.getByRole('region', { name: '解释列表' })
   const edit = title => list.getByRole('article').filter({ has: page.getByText(title, { exact: true }) }).getByRole('button', { name: '编辑解释' })

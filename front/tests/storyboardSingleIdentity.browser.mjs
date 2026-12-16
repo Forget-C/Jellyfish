@@ -51,7 +51,7 @@ try {
   await button('创建画布').waitFor()
   const generated = await send(path + query)
   assert.equal(generated.runs.length, 1)
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('全场对象管理').click()
   await button('修改故事身份名称').click()
   const input = page.getByRole('textbox', { name: '故事身份名称', exact: true })

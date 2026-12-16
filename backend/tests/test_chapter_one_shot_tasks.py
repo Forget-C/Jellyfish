@@ -827,3 +827,23 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         assert archived[0]['understanding']['analyzed']
         assert archived[0]['understanding']['classifications'] == result['classifications']
         assert archived[0]['understanding']['events'] == result['events']
+
+
+@pytest.mark.asyncio
+async def test_plan_adopts_only_valid_events(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    _, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='雨停了。', category='剧情正文', events=[
+            dict(action='雨停', nature='实际发生', story_time='现在', layer='现实', audience='雨停了')])])
+
+    async def create(raw):
+        url = f'{path}/storyboard-drafts/{uuid4()}?project_id=project'
+        result = await client.put(url, json=dict(stage='division', revision=0, scenes=[],
+                                                 source_version=sha256(raw.encode()).hexdigest()))
+        assert result.status_code == 200, result.text
+        return result.json()['data']['adopted_understanding']['events']
+
+    assert await create('雨停了。') == chapter['understanding']['events']
+    await client.patch(path, json={'raw_text': '雨没停。'})
+    assert await create('雨没停。') == []

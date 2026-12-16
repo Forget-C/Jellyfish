@@ -67,7 +67,7 @@ try {
   assert.deepEqual(first.runs.map(run => run.context.objects.map(item => item.name)), [['小张']])
   assert.equal(first.object_review_states.s0, 'pending')
   assert.deepEqual((await send(controls)).media_calls, [])
-  await button('分镜配置').click()
+  await button('拍摄准备').click()
   await button('查看场次 · 场景2').click()
   await page.getByRole('toolbar', { name: '本场操作' }).getByRole('button', { name: '对象提取失败' }).click()
   await page.getByRole('menuitem', { name: '跳过对象参考' }).click()

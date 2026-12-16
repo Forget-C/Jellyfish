@@ -154,7 +154,7 @@ try {
   await other.goto(configure)
   await press('生成本场分镜')
   await other.getByRole('navigation', { name: '场次进度' }).getByText('已完成').first().waitFor()
-  await press('分镜配置')
+  await press('拍摄准备')
   await press('生成剩余分镜（4 场）')
   await other.getByRole('button', { name: '创建画布', exact: true }).waitFor()
   const canvasId = (await read()).canvas_id
