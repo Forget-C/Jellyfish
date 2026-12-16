@@ -665,7 +665,9 @@ async def adopt_objects(db, project_id, draft, edit, context):
     batch = draft.candidate_edits.get(edit.scene_id)
     staged = batch.items if batch and batch.task_id == options.candidate_task_id else {}
     for identity, asset_id in edit.choices.items():
-        if edit.object_action == 'adopt' and identity in candidates and identity not in staged:
+        staged_item = staged.get(identity) if edit.object_action == 'adopt' else None
+        staged_story = staged_item.story_id if staged_item else None
+        if edit.object_action == 'adopt' and identity in candidates and not staged_story:
             if (assignments.get(identity, {}).get('match_required')
                     or identity not in assignments and storyboard_candidates.match_options(context, candidates[identity])):
                 raise HTTPException(409, '请先匹配已有形象或新建形象')
@@ -680,14 +682,14 @@ async def adopt_objects(db, project_id, draft, edit, context):
             if edit.object_description is not None:
                 item.description = edit.object_description.strip()
         assignment = assignments.get(identity, {}) if identity not in objects else {}
-        story_id = edit.story_ids.get(identity) or assignment.get('story')
+        story_id = edit.story_ids.get(identity) or staged_story or assignment.get('story')
         default_group = None
         if identity not in objects:
             item.source_identity_id, default_group = production_group(draft, resolve_scene(draft, edit.scene_id), item)
-        if (edit.object_action == 'adopt' and not assignment and not (identity in staged and staged[identity].story_id)
+        if (edit.object_action == 'adopt' and not assignment and not staged_story
                 and storyboard_candidates.ambiguous_appearance(draft, default_group)):
             raise HTTPException(409, '请先匹配已有形象或新建形象')
-        if default_group and not (identity in staged and staged[identity].story_id) and not assignment and story_id in (None, identity):
+        if default_group and not staged_story and not assignment and story_id in (None, identity):
             item.story_id = default_group
         elif edit.scope == 'object' and identity in objects and not story_id:
             item.story_id = objects[identity].story_id
@@ -696,12 +698,14 @@ async def adopt_objects(db, project_id, draft, edit, context):
             # 本对象的 ID 仍被其他场次共用。只为本场另建身份，保留其他场次的引用。
             item.story_id = uuid4().hex
         elif story_id and story_id != identity:
-            confirmed = edit.object_action == 'adopt' and identity in staged and staged[identity].story_id == story_id
+            confirmed = staged_story == story_id
             if not confirmed and story_id != default_group and story_id != assignment.get('story') and (story_id, item.kind) not in available:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             item.story_id = story_id
         old = objects.get(identity)
-        staged_item = staged.get(identity)
+        # 与全场确认一致，人工匹配在确认后继续受整理和重提保护。
+        if staged_story and identity not in context.manual_memberships:
+            context.manual_memberships.append(identity)
         assigned = assignment.get('appearance') if story_id == assignment.get('story') else None
         if assigned and assigned != 'default' and 'name' in assignment:
             draft.appearances.setdefault(story_id, {}).setdefault(assigned, {'name': assignment['name']})
