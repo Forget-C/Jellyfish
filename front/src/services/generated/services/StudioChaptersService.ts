@@ -285,7 +285,7 @@ export class StudioChaptersService {
     }
     /**
      * Identity Preview
-     * 仅在章节副本上计算调整后的关系与确认依据。
+     * 仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。
      * @returns ApiResponse_IdentityImpact_ Successful Response
      * @throws ApiError
      */

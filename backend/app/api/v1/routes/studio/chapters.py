@@ -199,7 +199,7 @@ def chapter_update_values(body):
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
 async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
-    """仅在章节副本上计算调整后的关系与确认依据。"""
+    """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
     obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
     draft = Chapter(id=obj.id, project_id=obj.project_id, **history.content(obj).model_dump())
     return success_response(await history.save(db, draft, chapter_update_values(body), preview=True))
