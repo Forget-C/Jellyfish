@@ -14,7 +14,7 @@ for (const [size, total] of [[5, 50], [20, 200], [60, 800], [100, 1500]]) {
 async function verify(size, total) {
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'jellyfish-scale-', port: 5600 + size, apiPort: 9600 + size,
-    env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SCALE: '1', CANVAS_TEST_INPUT_TOKENS: '65536' },
+    env: { CANVAS_TEST_MEASURE_TEXT: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SCALE: '1', CANVAS_TEST_INPUT_TOKENS: '65536' },
   })
   try {
     const page = await device({ viewport: { width: 1600, height: 1000 } })
@@ -33,14 +33,27 @@ async function verify(size, total) {
           : size === 5 && member === 2 && index < 2 ? '戴红帽手捧蓝花' : '入场'
         return { name, excerpt: name + evidence + '。', kind: 'character', description: evidence }
       })
-      const text = '甲组。' + rows.map(row => row.excerpt).join('')
+      const prefix = '甲组。站长左眉有疤，另一位站长没有疤。' + '候车厅传来检票声。'.repeat(8)
+      const text = prefix + '他在门边。他招手。他转身。另一个他并非前者。' + rows.map(row => row.excerpt).join('')
       sources[text] = rows
       const start = raw.length
       raw += text
       return { id: 's' + index, title: '车站' + index, span: { start, end: raw.length } }
     })
-    await control({ organization_sources: sources, report_mode: 'pairs', pause_worker: true })
-    await send(studio + '/chapters', { id: 'scale', project_id: 'canvas-project', index: 0, title: '车站', raw_text: raw })
+    const span = (start, excerpt) => ({ start, end: start + excerpt.length, excerpt })
+    const first = span(raw.indexOf('站长'), '站长')
+    const references = scenes.flatMap(({ span: range }) => {
+      const at = raw.indexOf('他', range.start)
+      return [...raw.slice(at, range.end).matchAll(/他/g)].map((match, i) => ({
+        ...span(at + match.index, '他'), evidence: [first],
+        ...(i === 3 ? { targets: [], certainty: '未知', excluded: ['a'] } : { targets: ['a'] }),
+      }))
+    })
+    const person = { name: '站长', source: 'manual', mentioned_only: false }
+    const identities = [{ ...person, id: 'a', ...first, references },
+      { ...person, id: 'b', ...span(raw.indexOf('站长', first.end), '站长') }]
+    await control({ organization_sources: sources, inspect_budget: true, report_mode: 'pairs', pause_worker: true })
+    await send(studio + '/chapters', { id: 'scale', project_id: 'canvas-project', index: 0, title: '车站', raw_text: raw, source_identities: identities })
     await send(path + query, { revision: 0, stage: 'configure', scenes,
       source_version: createHash('sha256').update(raw).digest('hex') }, 'PUT')
     const button = name => page.getByRole('button', { name, exact: true })
@@ -53,6 +66,9 @@ async function verify(size, total) {
     await button('重新提取').waitFor()
     await page.reload()
     await button('重新提取').waitFor()
+    await control({ restart_worker: true })
+    for (let i = 0; i < 100 && !(await calls()).restarts; i++) await delay(100)
+    assert.equal((await calls()).restarts, 1)
     await control({ pause_worker: false })
     const before = await calls()
     const start = Date.now()
@@ -92,6 +108,8 @@ async function verify(size, total) {
     const elapsed = Date.now() - start
     const data = await calls()
     const { organization_calls: batches, note_objects: objects, clue_calls: analysis, format_repairs: repairs } = data
+    assert.equal(references.length, size * 4)
+    assert.deepEqual((await send(studio + '/chapters/scale')).source_identities, identities)
     assert.equal(analysis.length, 1)
     assert.equal(objects.length, size)
     assert.equal(new Set(objects.map(item => item.sequence_id)).size, size)
@@ -100,7 +118,8 @@ async function verify(size, total) {
     ranges.push(batches.length - previous)
     assert.ok(ranges.at(-1) <= 12)
     const signature = batch => batch.organization_members.map(item => item.id).sort().join(',')
-    assert.equal(new Set(batches.map(signature)).size, batches.length)
+    const duplicateBatches = batches.length - new Set(batches.map(signature)).size
+    assert.equal(duplicateBatches, 0)
     const seen = new Set()
     let memberVisits = 0
     for (const batch of batches) {
@@ -112,6 +131,8 @@ async function verify(size, total) {
       }
     }
     assert.equal(seen.size, total)
+    assert.deepEqual(new Set(objects.map(row => row.script_text)), new Set(Object.keys(sources)))
+    assert.ok(batches.some(batch => batch.organization_members.filter(row => row.excerpt.includes('左眉有疤')).length === 2))
     const review = await reviewObjects()
     assert.equal(review.items.length, total)
     const paired = review.items.filter(item => item.candidate.excerpt.includes('左眉有疤'))
@@ -174,6 +195,7 @@ async function verify(size, total) {
       assert.deepEqual(restored.items.map(item => item.story_id), review.items.map(item => item.story_id))
       assert.equal((await calls()).model_invocations, beforeUndo)
     }
+    let extraTools = 0
     if (size === 20) {
       await search.fill('')
       await control({ report_mode: 'exhaust-tools' })
@@ -189,11 +211,27 @@ async function verify(size, total) {
       assert.ok(id, '第17次工具调用应被拒绝')
       const task = await send(api + '/api/v1/film/tasks/' + id + '/result')
       assert.match(task.result.stop_reason, /任务工具次数已达上限/)
-      assert.equal(task.usage.stages.semantic.tools, 16)
+      extraTools = task.usage.stages.semantic.tools
+      assert.equal(extraTools, 16)
       assert.equal((await calls()).model_invocations - data.model_invocations, 2)
       assert.equal((await reviewObjects()).items.length, total)
     }
-    console.log(JSON.stringify({ size, total, elapsed, sql: data.sql_queries - before.sql_queries,
+    const measured = await calls()
+    const sum = key => data.text_sizes.reduce((total, row) => total + row[key], 0)
+    assert.equal(data.text_sizes.length, data.model_invocations)
+    assert.equal(before.model_invocations ?? 0, 0)
+    assert.ok(data.extraction_peak > 1 && data.extraction_peak <= 4)
+    const limits = [...new Set(data.budget_calls.map(line =>
+      [...line.matchAll(/(?:模型请求|执行时间|工具|自主修正) [0-9]+\/([0-9]+)/g)].map(m => Number(m[1])).join('/')))]
+    assert.equal(data.budget_calls.length, data.model_invocations)
+    const tools = Math.max(...data.budget_calls.map(line => Number(line.match(/工具 (\d+)/)?.[1])))
+    assert.equal(tools, 0)
+    assert.deepEqual(limits, ['6/180/16/2', '5/120/16/2', '12/300/16/2'])
+    console.log(JSON.stringify({ size, total, chars: raw.length, references: references.length,
+      inputBytes: sum('input_bytes'), outputBytes: sum('output_bytes'), inputLimit: 65536,
+      limits, outputCaps: [...new Set(data.budget_output_caps)], tools, duplicateBatches,
+      extraRequests: measured.model_invocations - data.model_invocations,
+      extraTools, restarts: data.restarts, elapsed, sql: data.sql_queries - before.sql_queries,
       repeatedReads: data.repeated_reads - before.repeated_reads, concurrency: data.extraction_peak,
       requests: data.model_invocations, ranges, additions: attempts.size, analysis: analysis.length,
       extracted: objects.length, batches: batches.length, memberVisits, repairs, extractionRetries: objects.length - size,
