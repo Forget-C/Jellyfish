@@ -109,8 +109,9 @@ try {
   const adopted = await send(mirror + '/context' + query, {
     revision: (await send(mirror + query)).revision, scene_id: 's4', scope: 'object', object_action: 'adopt',
     object_id: resolved.candidate.id, object_task: resolved.task_id, choices: { [resolved.candidate.id]: null },
-    story_ids: { [resolved.candidate.id]: resolved.story_id },
   }, 'PUT')
+  assert.deepEqual(adopted.contexts.s4.manual_memberships, [resolved.candidate.id])
+  assert.equal(adopted.contexts.s4.objects[0].story_id, pair[0].story_id)
   assert.equal(adopted.contexts.s4.objects[0].appearance_id, pair[1].appearance_id)
   assert.equal(adopted.contexts.s4.objects[0].source_identity_id, 'a')
   const button = name => page.getByRole('button', { name, exact: true })
