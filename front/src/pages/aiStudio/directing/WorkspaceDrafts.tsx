@@ -18,7 +18,7 @@ type Draft = {
   preserveOnStageChange?: boolean
   save?: () => Promise<boolean>
   keep?: () => void
-  discard: () => void
+  discard: () => void | Promise<void>
 }
 type Transition = { wait?: boolean; action: () => void; cancel?: () => void }
 type DraftContext = {
@@ -89,7 +89,7 @@ export function WorkspaceDrafts({ children }: { children: ReactNode }) {
             return
           }
           if (!await draft.current.save?.()) { setError(uiText("{{name}}未保存成功，请处理页面中的提示后重试。", { name: draft.current.name })); return }
-        } else draft.current.discard()
+        } else await draft.current.discard()
       }
       const action = pending.action
       flushSync(() => setPending(undefined))
