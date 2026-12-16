@@ -63,6 +63,7 @@
     "storyboard-overlap": { "file": "storyboardOverlap.browser.mjs", "ports": [5126, 9126], "timeoutMs": 180000 },
     "storyboard-organization-preview": { "file": "storyboardOrganizationPreview.browser.mjs", "ports": [5818, 9818], "timeoutMs": 180000 },
     "storyboard-organization-repair": { "file": "storyboardOrganizationRepair.browser.mjs", "ports": [5820, 9820], "timeoutMs": 180000 },
+    "storyboard-organization-links": { "file": "storyboardOrganizationLinks.browser.mjs", "ports": [5821, 9821], "timeoutMs": 180000 },
     "storyboard-partial-grouping": { "file": "storyboardPartialGrouping.browser.mjs", "ports": [4824, 8824], "timeoutMs": 180000 },
     "storyboard-partial-undo": { "file": "storyboardPartialUndo.browser.mjs", "ports": [4838, 8838], "timeoutMs": 180000 },
     "storyboard-pending-match": { "file": "storyboardPendingMatch.browser.mjs", "ports": [4828, 8828], "timeoutMs": 180000 },

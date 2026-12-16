@@ -390,6 +390,13 @@ class ControlledModel:
                         continue
                     groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
+            if control.get('report_mode') == 'bridge':
+                rows = sorted(args['organization_members'], key=lambda item: item['scene'])
+                return SimpleNamespace(content=json.dumps({'groups': [dict(
+                    members=[item['id'] for item in rows], evidence='同一位工程师调试设备',
+                    links=[dict(left=a['id'], right=b['id'], basis='action',
+                                left_quote='他撑地的手一滑' if a['scene'] == 'c' else '负责调试设备',
+                                right_quote='负责调试设备') for a, b in zip(rows, rows[1:])])]}))
             if control.get('report_mode') in ('engineers', 'repair'):
                 rows = args['organization_members']
                 if control['report_mode'] == 'repair':
