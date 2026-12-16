@@ -107,14 +107,29 @@ def analyze(llm, inputs):
 
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
+    if task.target_type == 'chapter_draft_analysis':
+        inputs = task.input_snapshot['agent_input']
+        result.update(task.input_snapshot['task_public_metadata'])
+        result['classifications'] = merge_classifications(inputs['raw_text'], inputs['classifications'], result)
+        return
     chapter = await db.get(Chapter, task.target_id, with_for_update=True)
     if not chapter or basis(chapter).model_dump(mode='json') != task.input_snapshot['agent_input']:
         result['applied'] = False
         return
     existing = chapter.source_classifications
+    result['applied'] = True
+    understanding = dict(chapter.understanding or {})
+    if result.get('events'):
+        understanding['events'] = result['events']
+    chapter.understanding = {**understanding, 'classifications': merge_classifications(
+        chapter.raw_text, existing, result), 'analyzed': True, '_pending': True}
+
+
+def merge_classifications(raw_text, existing, result):
+    """保留人工分类，只补足未分类的原文。"""
     rows = []
     protected = sorted((row['start'], row['end']) for row in existing
-                       if not row.get('needs_review') and chapter.raw_text[row['start']:row['end']] == row['excerpt'])
+                       if not row.get('needs_review') and raw_text[row['start']:row['end']] == row['excerpt'])
     for row in result['classifications']:
         # 模型的整句分类可能跨过已人工指定的短语，只发布其余部分。
         start, end = row['start'], row['end']
@@ -122,12 +137,7 @@ async def deliver_analysis(db, task, result):
             if start >= end:
                 break
             stop = min(left, end)
-            if start < stop and (excerpt := chapter.raw_text[start:stop]).strip():
+            if start < stop and (excerpt := raw_text[start:stop]).strip():
                 rows.append({**row, 'id': f'auto-{start}-{stop}', 'start': start, 'end': stop, 'excerpt': excerpt})
             start = max(start, right)
-    result['applied'] = True
-    understanding = dict(chapter.understanding or {})
-    if result.get('events'):
-        understanding['events'] = result['events']
-    chapter.understanding = {**understanding, 'classifications': sorted(
-        existing + rows, key=lambda row: row['start']), 'analyzed': True, '_pending': True}
+    return sorted(existing + rows, key=lambda row: row['start'])

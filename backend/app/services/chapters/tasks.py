@@ -1,6 +1,7 @@
 """Synchronize submission and retry of chapter-owned one-shot tasks."""
 
 from hashlib import sha256
+from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -9,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TaskStatus
 from app.models.llm import ModelSettings
-from app.models.studio import Chapter
+from app.models.studio import Chapter, Project
 from app.models.task import Task
-from app.schemas.source_explanations import SourceExplanation
+from app.schemas.source_explanations import SourceExplanation, SourceClassification, SourceIdentity
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import validate_repair_input
@@ -131,3 +132,40 @@ async def submit_analysis(db, chapter_id, body):
         raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=basis(chapter), metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True, title='分析原文')
+
+
+class DraftAnalysisRequest(TaskRetryRequest):
+    """本地草稿只提交分析所需的依据。"""
+    project_id: str
+    chapter_id: str | None = None
+    draft_id: UUID
+    raw_text: str
+    source_explanations: list[SourceExplanation] = []
+    source_classifications: list[SourceClassification] = []
+    source_identities: list[SourceIdentity] = []
+
+
+async def submit_draft_analysis(db, body: DraftAnalysisRequest):
+    """仅冻结任务输入，不建立服务端编辑草稿。"""
+    from app.services.chapters.analysis import basis
+    from app.services.one_shot_agents import SOURCE_ANALYSIS
+
+    if not body.raw_text.strip():
+        raise HTTPException(422, '请先填写章节原文')
+    if not await db.get(Project, body.project_id, with_for_update=True):
+        raise HTTPException(404, '项目不存在')
+    chapter = await _lock_task_chapter(db, body.chapter_id) if body.chapter_id is not None else None
+    if chapter and chapter.project_id != body.project_id:
+        raise HTTPException(404, '章节不存在')
+    notes = [row.model_dump() for row in body.source_explanations]
+    validate_explanations(notes, body.raw_text)
+    draft = Chapter(raw_text=body.raw_text, source_explanations=notes,
+                    understanding={'classifications': [row.model_dump() for row in body.source_classifications],
+                                   'identities': [row.model_dump() for row in body.source_identities]},
+                    manual_decisions=chapter.manual_decisions if chapter else [])
+    owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
+    target = sha256(str(owner).encode()).hexdigest()
+    return await submit_one_shot_task(
+        db, operation=SOURCE_ANALYSIS, inputs=basis(draft), request_id=body.request_id,
+        target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
+        metadata=owner, reject_active=True, title='分析原文')

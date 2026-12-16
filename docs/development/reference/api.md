@@ -16,6 +16,8 @@
 
 人物画像、场景、道具和服装分析通过 `POST /api/v1/studio/entities/{entity_type}/{entity_id}/analysis/tasks` 创建任务。路径指定已存在的资产，提交内容可包含编辑器尚未保存的描述。任务结果返回已校验的候选及证据。演员图片生成参数使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`。
 
+正式章节通过 `POST /api/v1/studio/chapters/{chapter_id}/analysis/tasks` 分析原文。新建及未保存的改稿通过 `POST /api/v1/studio/chapters/drafts/analysis/tasks` 提交草稿 UUID、项目、可选的原章节 ID 和分析依据。任务按草稿隔离，完成时只返回成果。创建或保存章节时通过 `draft_analysis` 携带草稿和任务 ID，服务端核对归属、依据和分类后归档。
+
 原文精简通过 `POST /api/v1/text/simplification/tasks` 提交 `script_text` 和 `request_id`。可选的 `chapter_id` 用于关联已保存章节及查询活跃任务。以同一请求标识和原文重发可取回原任务。精简正文、摘要和原文版本 `source_version` 可通过通用任务结果接口读取。
 
 对已终结且保有执行依据的章节精简任务，可调用 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry` 创建关联任务。请求仅携带 `request_id`，重复请求返回同一个子任务。任务状态和结果中的 `retry_of_task_id` 指向原任务。

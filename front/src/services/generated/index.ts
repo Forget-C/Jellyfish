@@ -405,6 +405,8 @@ export type { DivisionTaskRequest } from './models/DivisionTaskRequest';
 export type { DivisionVersionDetail } from './models/DivisionVersionDetail';
 export type { DivisionVersionRef } from './models/DivisionVersionRef';
 export type { DraftAnalysis } from './models/DraftAnalysis';
+export type { DraftAnalysisReceipt } from './models/DraftAnalysisReceipt';
+export type { DraftAnalysisRequest } from './models/DraftAnalysisRequest';
 export type { DraftAssetPromptRenderBody } from './models/DraftAssetPromptRenderBody';
 export type { DraftAssistantApproval } from './models/DraftAssistantApproval';
 export type { DraftAssistantConversation } from './models/DraftAssistantConversation';

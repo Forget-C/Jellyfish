@@ -131,6 +131,7 @@ async def create_chapter(
     )
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
     values = body.model_dump(exclude={"request_id"})
+    await history.adopt_draft_analysis(db, values)
     history.apply_classifications(values)
     history.apply_identities(values)
     obj = await create_and_refresh(db, Chapter(**values))
@@ -539,6 +540,14 @@ async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: 
         body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """原子保存本批正式修改和采用决定。回执丢失时可按原修订和决定重试，后续修订会使回执失效。"""
     return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))
+
+
+@router.post("/drafts/analysis/tasks", operation_id="analyze_chapter_draft", status_code=201)
+async def analyze_chapter_draft(
+    body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """分析未保存的章节内容，成果仅归本次草稿。"""
+    return created_response(await chapter_tasks.submit_draft_analysis(db, body))
 
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
