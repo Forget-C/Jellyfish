@@ -4,9 +4,9 @@ from typing import get_args
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, Reading
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, LocatedMention, Reading
 from app.models.studio import Chapter
-from app.schemas.source_explanations import SourceClassification, SourceUse
+from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.directing.errors import DirectingOutputError
 
@@ -63,6 +63,39 @@ def _excluded_uses(item):
     return []
 
 
+def locate_mentions(item, start, inputs):
+    """重复引文按出现次序定位，不按名称合并。"""
+    cursor = 0
+    for mention in item.mentions:
+        offset = item.excerpt.find(mention.excerpt, cursor)
+        if offset < 0 or item.category == '文档信息':
+            raise ValueError
+        cursor = offset + len(mention.excerpt)
+        if mention.excerpt in PRONOUNS:
+            continue
+        left, right = start + offset, start + cursor
+        if any('故事身份' in row.get('exclude', []) and row['start'] < right and row['end'] > left
+               for row in inputs.classifications):
+            continue
+        # 既有身份只作候选；逐处人工决定优先，不能据同名自动扩展。
+        identity = next((i for i in inputs.identities if i['id'] == mention.target), None)
+        protected = any(ref['start'] == left and ref['end'] == right and
+                        (ref.get('origin', '人工决定') == '人工决定' or mention.target in ref.get('excluded', []))
+                        for owner in inputs.identities for ref in owner.get('references', []))
+        evidence = mention.evidence
+        if identity and not protected and evidence and evidence in inputs.raw_text and evidence != mention.excerpt:
+            key = identity['id']
+            name = identity['name']
+        else:
+            key = f'auto-{left}-{right}'
+            while any(i['id'] == key for i in inputs.identities):
+                key += '-'
+            name = mention.excerpt if mention.target else mention.name
+            evidence = None
+        yield LocatedMention(**mention.model_dump(exclude={'target', 'name', 'evidence'}),
+                             name=name, evidence=evidence, start=left, end=right, identity_id=key)
+
+
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
     inputs = model_input(inputs)
@@ -74,6 +107,9 @@ def analyze(llm, inputs):
               '场数统计属于剧本结构，时长估算、明示拍法、拍摄约束分别标为拍摄要求，逐项单列并填写 marker。'
               '统计和估算不新增镜头。章末场记标为连续性说明，跨集说明和待定事项各自分类，scope 写明适用范围。'
               '说明只供承接、限制或核对，不能把提及的事件直接当作要拍的场次或新增对象。'
+              'mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
+              'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
+              '只有全章证据充分才填 target 为既有身份 id，evidence 逐字引用明确支持本次指向的原文，单凭同名不够。'
               '按行动或变化切分剧情片段并填写 events，同一出处可有多件事。story_time 写故事时间，未知写待定。'
               '分别判断事实性质和叙述层次，计划、假设、否定、回顾不得当成本次实际发生，回忆和梦境只在各自范围成立。'
               'participants 分列每个参与者的故事身份和作用，无制作对象也保留。递交者、接收者、所有者、物品共享一次事件。'
@@ -86,6 +122,7 @@ def analyze(llm, inputs):
         reading = Reading.model_validate_json(response.text)
         rows = []
         events = []
+        mentions = []
         cursor = 0
         for item in reading.classifications:
             start = inputs.raw_text.find(item.excerpt, cursor)
@@ -98,6 +135,7 @@ def analyze(llm, inputs):
             cursor = start + len(item.excerpt)
             if item.category == '文档信息' and item.events:
                 raise ValueError
+            mentions.extend(locate_mentions(item, start, inputs))
             for event in item.events:
                 events.append(LocatedEvent(
                     **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,
@@ -111,7 +149,7 @@ def analyze(llm, inputs):
             raise ValueError
     except ValueError as error:
         raise DirectingOutputError('分析结果未能完整对应原文，请重新分析') from error
-    return AnalysisResult(classifications=rows, events=events)
+    return AnalysisResult(classifications=rows, events=events, mentions=mentions)
 
 
 async def deliver_analysis(db, task, result):
@@ -128,6 +166,10 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
+    if result.get('mentions'):
+        understanding['mentions'] = result['mentions']
+    else:
+        understanding.pop('mentions', None)
     if result.get('events'):
         understanding['events'] = result['events']
     chapter.understanding = {**understanding, 'classifications': merge_classifications(

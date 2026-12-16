@@ -801,7 +801,7 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         assert task_id not in tasks
         tasks.add(task_id)
         await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
-            dict(excerpt=text, category='剧情正文', events=[
+            dict(excerpt=text, category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')], events=[
                 dict(action='走来', nature='实际发生', story_time='现在', layer='现实', audience='林渡走来')])]})
         task = '/api/v1/film/tasks/' + task_id
         result = (await client.get(task + '/result')).json()['data']['result']
@@ -827,6 +827,51 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         assert archived[0]['understanding']['analyzed']
         assert archived[0]['understanding']['classifications'] == result['classifications']
         assert archived[0]['understanding']['events'] == result['events']
+        assert archived[0]['understanding']['mentions'][0]['excerpt'] == '林渡'
+
+
+@pytest.mark.asyncio
+async def test_source_mentions_keep_local_descriptions_and_distinct_people(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='🌙林先生和另一位林先生。', category='剧情正文', mentions=[
+            dict(excerpt='林先生', kind='称谓', name='林渡', conditions='诊室，病人称呼'),
+            dict(excerpt='林先生', kind='称谓', name='林先生（来客）')]),
+        dict(excerpt='他就是刚才说话的人，林渡。', category='剧情正文', mentions=[
+            dict(excerpt='他', kind='描述', name='林渡'),
+            dict(excerpt='刚才说话的人', kind='描述', name='林渡'),
+            dict(excerpt='林渡', kind='姓名', name='林渡')])])
+    assert status == 'succeeded'
+    rows = chapter['understanding']['mentions']
+    assert [(m['start'], m['kind']) for m in rows] == [(1, '称谓'), (8, '称谓'), (15, '描述'), (22, '姓名')]
+    assert rows[0]['conditions'] == '诊室，病人称呼'
+    assert rows[1]['name'] == '林先生（来客）'
+    assert len({m['identity_id'] for m in rows}) == 4
+
+
+@pytest.mark.asyncio
+async def test_source_mention_links_require_evidence_and_respect_exclusions(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    text = '林渡。林先生就是林渡。林先生。林先生。'
+    person = dict(id='a', start=0, end=2, excerpt='林渡', source='manual', name='林渡', mentioned_only=False,
+                  references=[dict(start=11, end=14, excerpt='林先生', targets=[], certainty='未知', excluded=['a'])])
+    initial = await client.patch(path, json=dict(raw_text=text, source_identities=[person]))
+    assert initial.status_code == 200, initial.text
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'mentions'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    title = dict(excerpt='林先生', kind='称谓', name='林渡', target='a')
+    linked = dict(title, evidence='林先生就是林渡')
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt=text, category='剧情正文', mentions=[linked, linked, title])]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['source_identities'] == initial.json()['data']['source_identities']
+    first, excluded, uncertain = chapter['understanding']['mentions']
+    assert (first['identity_id'], first['origin'], first['evidence']) == ('a', '模型推断', '林先生就是林渡')
+    assert excluded['identity_id'] != 'a' and uncertain['identity_id'] != 'a'
+    edited = (await client.patch(path, json={'raw_text': text + '改'})).json()['data']
+    assert edited['understanding']['mentions'][0]['needs_review']
+
 
 
 @pytest.mark.asyncio

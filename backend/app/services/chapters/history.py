@@ -11,7 +11,7 @@ from app.models.task import Task
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
-from app.schemas.source_explanations import SourceExplanation
+from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.explanations import validate_explanations
 
 
@@ -90,10 +90,9 @@ def validate_mention(item, text, previous):
     start, end, excerpt = item['start'], item['end'], item['excerpt']
     if (start, end, excerpt) in previous:
         return
-    pronouns = '我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split()
     if not 0 <= start < end <= len(text) or text[start:end] != excerpt:
         raise HTTPException(422, '提及范围与原文摘录不匹配')
-    if not excerpt.strip() or excerpt.strip() in pronouns:
+    if not excerpt.strip() or excerpt.strip() in PRONOUNS:
         raise HTTPException(422, '请选择姓名、称谓或可辨认的描述')
 
 
@@ -218,6 +217,10 @@ async def adopt_draft_analysis(db, values, chapter=None):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     values['understanding'] = {**(current or {}), 'analyzed': True}
+    if task.result.get('mentions'):
+        values['understanding']['mentions'] = task.result['mentions']
+    else:
+        values['understanding'].pop('mentions', None)
     if task.result.get('events'):
         values['understanding']['events'] = task.result['events']
 
@@ -234,7 +237,7 @@ async def save(db, chapter: Chapter, update: dict):
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if 'source_classifications' in update and not any(
                 row['id'].startswith('auto-') for row in update['source_classifications']):
-            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events')} or None
+            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events', 'mentions')} or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(
@@ -245,10 +248,12 @@ async def save(db, chapter: Chapter, update: dict):
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
     understanding = update.get('understanding', chapter.understanding) or {}
-    if update.get('raw_text', chapter.raw_text) != chapter.raw_text and understanding.get('events'):
+    if update.get('raw_text', chapter.raw_text) != chapter.raw_text:
         # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。
-        update['understanding'] = {**understanding, 'events': [
-            dict(event, needs_review=True) for event in understanding['events']]}
+        for key in ('events', 'mentions'):
+            if understanding.get(key):
+                understanding = {**understanding, key: [dict(row, needs_review=True) for row in understanding[key]]}
+                update['understanding'] = understanding
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
