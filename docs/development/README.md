@@ -95,6 +95,17 @@
 - [智能整理按预演效果修正，按人工决定的实际范围保护（已确认，待实施）](adr/0051-storyboard-organization-preview.md)
 - [保留分镜草案局部修复，补漏确认与续修分别授权（已确认，待实施）](adr/0052-storyboard-draft-repair.md)
 - [章节分镜升级时一次性清理不兼容的开发期数据（已确认，待实施）](adr/0053-storyboard-development-data-retirement.md)
+- [同章共享原文理解，各创作方案独立采用（已确认，待实施）](adr/0054-chapter-source-understanding.md)
+- [按原文具体位置消解指代并保留判断依据（已确认，待实施）](adr/0055-chapter-reference-resolution.md)
+- [章节保留可追溯的上下文特征，身份判断按需取证（已确认，待实施）](adr/0056-chapter-context-evidence.md)
+- [新证据按依赖回溯故事身份，合并前核对整体冲突（已确认，待实施）](adr/0057-chapter-identity-reassessment.md)
+- [原文分析按需发起，制作只核对当前必需的判断（已确认，待实施）](adr/0058-chapter-analysis-adoption.md)
+- [拍摄方案按场复用原稿结构，镜头与制作分段独立（已确认，待实施）](adr/0059-storyboard-source-structure.md)
+- [方案按制作对象分组，画布按制作对象和形象交付（已确认，待实施）](adr/0060-storyboard-production-objects.md)
+- [章节智能操作按需查证，跨任务共用总预算（已确认，待实施）](adr/0061-chapter-agent-evidence-and-budgets.md)
+- [章节保留单一正式原文与只读保存记录，多画布承载独立方案（已确认，待实施）](adr/0062-chapter-save-history.md)
+- [改稿按实际依据继承理解，未交付方案按需同步（已确认，待实施）](adr/0063-chapter-basis-sync.md)
+- [原文理解分层时保留章节与兼容成果，直接移除不兼容的开发期草稿和任务（已确认，待实施）](adr/0064-chapter-understanding-development-data.md)
 
 ## 开发与维护指南
 
