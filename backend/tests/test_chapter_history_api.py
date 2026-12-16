@@ -22,6 +22,7 @@ async def test_creation_archives_saved_content(tmp_path):
         assert record['source_explanations'] == created.json()['data']['source_explanations']
         assert record['understanding'] is None
         assert record['manual_decisions'] == []
+        assert created.json()['data']['manual_decisions'] == []
 
 
 async def test_first_change_preserves_original_and_repeat_saves_do_not_duplicate(tmp_path):
@@ -113,3 +114,39 @@ async def test_manual_identities_reject_pronouns_and_invalid_evidence(tmp_path):
             response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == []
+
+
+async def test_save_rejects_changes_to_title_and_condensed_text_from_other_devices(tmp_path):
+    path = CHAPTERS + '/ch1'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        for change in [{'title': '返乡'}, {'condensed_text': '回家'}]:
+            version = (await api.get(path)).json()['data']['basis_version']
+            assert (await api.patch(path, json=change)).status_code == 200
+            stale = await api.patch(path, json={'raw_text': '改稿', 'expected_basis_version': version})
+            assert stale.status_code == 409, stale.text
+            assert (await api.get(path)).json()['data']['raw_text'] == '兄弟在店中交谈'
+
+
+async def test_retry_returns_original_receipts_after_later_changes(tmp_path):
+    path = CHAPTERS + '/new'
+    create = dict(id='new', project_id='p1', index=2, title='开场', request_id='create')
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        original = (await api.post(CHAPTERS, json=create)).json()['data']
+        update = dict(title='离场', expected_basis_version=original['basis_version'], request_id='save')
+        saved = (await api.patch(path, json=update)).json()['data']
+        assert (await api.patch(path, json={'title': '重逢'})).status_code == 200
+        assert (await api.post(CHAPTERS, json=create)).json()['data'] == original
+        assert (await api.patch(path, json=update)).json()['data'] == saved
+        assert (await api.get(path + '/receipts/save')).json()['data'] == saved
+        assert (await api.post(CHAPTERS, json=dict(create, title='不同'))).status_code == 409
+        assert (await api.patch(path, json=dict(update, title='不同'))).status_code == 409
+        assert [r['title'] for r in (await api.get(path + '/history')).json()['data']] == ['重逢', '离场', '开场']
+
+
+async def test_creation_rechecks_project_position_after_another_device_created_chapter(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        body = dict(id='new', project_id='p1', index=1, title='抢占序号', request_id='create')
+        stale = await api.post(CHAPTERS, json=body)
+        assert stale.status_code == 409, stale.text
+        assert (await api.get(CHAPTERS + '/new/receipts/create')).json()['data'] is None
+        assert (await api.post(CHAPTERS, json=dict(body, index=2, request_id='retry'))).status_code == 201

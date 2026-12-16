@@ -5,9 +5,9 @@ import { Alert, Button, Empty, Input, Space, Table } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { StudioChaptersService } from '../../../../../services/generated'
-import { useChapters, newId } from '../hooks/useProjectData'
-import { ChapterRawTextEditorDrawer, type ChapterDraft } from '../../../chapter/components/ChapterRawTextEditorDrawer'
+import { StudioChaptersService, type ChapterRead } from '../../../../../services/generated'
+import { useChapters } from '../hooks/useProjectData'
+import { ChapterRawTextEditorDrawer } from '../../../chapter/components/ChapterRawTextEditorDrawer'
 import { chapterLocation, readChapterBrowse, saveChapterBrowse } from '../../../directing/chapterNavigation'
 import { WorkspaceDrafts } from '../../../directing/WorkspaceDrafts'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
@@ -106,24 +106,14 @@ function ChaptersContent() {
     else root.current?.querySelector<HTMLInputElement>('input[data-chapter-search]')?.focus({ preventScroll: true })
   }
   /** 分页列表不能推算最后一章序号；沿现有接口按序号倒序读取一条。 */
-  const create = async (draft: ChapterDraft, enter: boolean, canWrite: () => boolean, clear: () => void) => {
-    const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({ projectId, page: 1, pageSize: 1, order: 'index', isDesc: true })
-    if (!last.data) throw new Error(uiText("章节顺序读取失败，请重试"))
-    if (!canWrite()) return false
-    const id = newId('c')
-    await StudioChaptersService.createChapterApiV1StudioChaptersPost({ requestBody: {
-      ...draft, id, project_id: projectId, index: (last.data.items[0]?.index || 0) + 1, summary: '', status: 'draft',
-    } })
-    if (!canWrite()) return false
-    clear()
+  const create = ({ id, raw_text }: ChapterRead, enter: boolean, continued: boolean) => {
     flushSync(() => setCreating(false))
     void refresh()
-    if (enter) {
-      navigate(draft.raw_text?.trim()
+    if (enter || continued) {
+      navigate(!continued && raw_text?.trim()
         ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(id)
         : `${chapterLocation(projectId)}&edit=${id}`)
     }
-    return true
   }
   const changePage = (nextPage: number, nextQuery = query) => {
     saveChapterBrowse(projectId, '', { page: nextPage, query: nextQuery, top: 0 })

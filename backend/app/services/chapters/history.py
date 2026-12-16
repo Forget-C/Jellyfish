@@ -1,11 +1,14 @@
 """章节正式保存与只读历史。"""
 from datetime import datetime
+from hashlib import sha256
+import json
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.models.studio_projects import Chapter, ChapterHistory
+from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
+from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
 from app.schemas.source_explanations import SourceExplanation
 
@@ -117,3 +120,53 @@ async def save(db, chapter: Chapter, update: dict):
     patch_model(chapter, update)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
+
+
+def fingerprint(body) -> str:
+    """区分创建与修改，保留 PATCH 字段是否提供的差别。"""
+    payload = body.model_dump(mode='json', exclude_unset=True)
+    return sha256(json.dumps([type(body).__name__, payload], sort_keys=True).encode()).hexdigest()
+
+
+async def receipt(db, chapter_id: str, request_id: str, body=None) -> ChapterRead | None:
+    """写入方先锁定项目（新建）或章节（修改），再核实原请求。"""
+    row = await db.get(ChapterSaveReceipt, request_id, with_for_update=body is not None)
+    if row is None:
+        return None
+    if row.chapter_id != chapter_id or (body and row.fingerprint != fingerprint(body)):
+        raise HTTPException(409 if body else 404, '保存请求与原提交不符')
+    return ChapterRead.model_validate(row.result)
+
+
+async def prepare_creation(db, body) -> ChapterRead | None:
+    """按项目串行核对回执和序号，避免异端抢先创建后触发唯一键错误。"""
+    await db.get(Project, body.project_id, with_for_update=True)
+    if prior := await receipt(db, body.id, body.request_id, body):
+        return prior
+    existing = await db.scalar(select(Chapter.id).where(
+        Chapter.project_id == body.project_id, Chapter.index == body.index).with_for_update())
+    if existing is not None:
+        raise HTTPException(409, '章节序号已被使用，请重新提交以获取最新序号')
+    return None
+
+
+async def prepare_update(db, chapter_id, body):
+    """先核实原回执，再以行锁保护完整基线核对与保存。"""
+    chapter = await db.get(Chapter, chapter_id, with_for_update=True)
+    if chapter is None:
+        raise HTTPException(404, '章节不存在')
+    if body.request_id and (prior := await receipt(db, chapter_id, body.request_id, body)):
+        return chapter, prior
+    if body.expected_basis_version is not None and ChapterRead.model_validate(chapter).basis_version != body.expected_basis_version:
+        raise HTTPException(409, '正式章节已更新，请核对差异后保存')
+    return chapter, None
+
+
+async def record_result(db, chapter, body) -> ChapterRead:
+    """同值保存也有回执，无需为此创建历史。"""
+    result = ChapterRead.model_validate(chapter)
+    if body.request_id:
+        db.add(ChapterSaveReceipt(request_id=body.request_id, chapter_id=chapter.id,
+                                  fingerprint=fingerprint(body), result=result.model_dump(mode='json')))
+        await db.flush()
+    return result

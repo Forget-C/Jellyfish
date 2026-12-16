@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import SourceClassification, SourceExplanation, SourceIdentity
@@ -84,10 +84,12 @@ class ChapterBase(BaseModel):
 
 
 class ChapterCreate(ChapterBase):
+    request_id: str | None = Field(None, min_length=1, max_length=64)
     id: str = Field(..., description="章节 ID")
 
 
 class ChapterUpdate(BaseModel):
+    request_id: str | None = Field(None, min_length=1, max_length=64)
     expected_basis_version: str | None = None
     project_id: str | None = None
     index: int | None = None
@@ -105,13 +107,21 @@ class ChapterRead(ChapterBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    understanding: dict | None = None
+    manual_decisions: list[dict] = Field(default_factory=list)
+
+    @field_validator("manual_decisions", mode="before")
+    @classmethod
+    def normalize_decisions(cls, value):
+        """未作人工决定时与历史记录统一返回空列表。"""
+        return [] if value is None else value
+
     @computed_field
     @property
     def basis_version(self) -> str:
-        """当前原文、身份、分类与全部解释的编辑基线。"""
+        """正式内容、理解与人工决定的完整编辑基线。"""
         return chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
-                                     [item.model_dump() for item in self.source_classifications or []],
-                                     [item.model_dump() for item in self.source_identities or []])
+                                     self.title, self.condensed_text, self.understanding, self.manual_decisions)
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     canvas_count: int | None = Field(None, description="已交付章节画布数")
