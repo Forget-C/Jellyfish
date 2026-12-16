@@ -141,6 +141,15 @@ class ControlledModel:
             return self._respond(messages, **options)
         # 只保留文本字节数用于估算，模型未报告的用量不能当作实际 Token 消耗。
         sizes = {'input_bytes': sum(len(message.content.encode()) for message in messages)}
+        if control.get('sample_analysis'):
+            args = json.loads(messages[1].content)
+            if 'raw_text' in args:
+                control.setdefault('sample_text', args['raw_text'])
+            source = control['sample_text']
+            sizes.update(full_text=sum(message.content.count(json.dumps(source, ensure_ascii=escaped)[1:-1])
+                                       for message in messages for escaped in (True, False)),
+                         tool_bytes=sum(len(m.content.encode()) for m in messages if m.type == 'tool'),
+                         script_chars=len(args.get('script_text', '')))
         control.setdefault('text_sizes', []).append(sizes)
         response = self._respond(messages, **options)
         sizes['output_bytes'] = len(response.content.encode())
@@ -172,11 +181,13 @@ class ControlledModel:
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
         if '你负责整章原文分析' in messages[0].content:
+            if control.get('sample_analysis'):
+                return AIMessage(content=json.dumps(control['sample_analysis'], ensure_ascii=False))
             control.setdefault('division_readings', []).append(args['raw_text'])
             return AIMessage(content=json.dumps(dict(classifications=[
                 dict(excerpt=args['raw_text'], category='剧情正文')])))
-        if division := control.get('sample_division'):
-            if 'division_baseline' in args or 'selected_notes' in args:
+        if (division := control.get('sample_division')) or control.get('sample_analysis'):
+            if division and ('division_baseline' in args or 'selected_notes' in args):
                 if 'local' in division:
                     if args['script_text'] == '第2场 门口。':
                         return SimpleNamespace(content=json.dumps(division['local']))
@@ -199,6 +210,9 @@ class ControlledModel:
                           'object_ids': [obj['id'] for obj in args['objects'] if obj['name'] != '阿旧'
                                          and aliases.get(obj['name'], obj['name']) in script[a:b]]}
                          for i, (a, b) in enumerate(zip([0, *cuts], [*cuts, len(script)]))]
+                if args.get('original_shots'):
+                    for shot, source in zip(shots, args['original_shots']):
+                        shot['excerpt'] = source
                 if '镜 1-01-01' in script:
                     shots[0]['estimated_seconds'] = 13
                 ending = next((line for line in reversed(script.splitlines()) if line.startswith('△')), None)
@@ -313,7 +327,7 @@ class ControlledModel:
                                     basis='duplicate' if rows[0]['scene'] == item['scene'] else 'action')
                                for item in rows[1:]]))
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
-            if control.get('sample_division'):
+            if control.get('sample_division') or control.get('sample_analysis'):
                 rows = args['organization_members']
                 aliases = {'怪手': '异怪', '屏幕里的手': '异怪', '椅子': '旧椅子', '屏幕': '调试大屏'}
                 groups, decisions = [], []
@@ -1178,7 +1192,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
