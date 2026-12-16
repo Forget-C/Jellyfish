@@ -15,11 +15,23 @@ class AnalysisInput(BaseModel):
     decisions: list[dict]
 
 
+class ContextFeature(BaseModel):
+    """特征按用途筛选，类别开放给剧本特有线索。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    kind: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+    purpose: Literal['辨认', '剧情', '连续性', '制作']
+    duration: Literal['长期', '阶段性', '瞬时', '未知']
+    condition: str | None = Field(default=None, min_length=1)
+    exception: str | None = Field(default=None, min_length=1)
+
+
 class EventParticipant(BaseModel):
     """角色按本次事件记录，无须制作对象。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     role: str = Field(min_length=1)
     name: str = Field(min_length=1)
+    features: list[ContextFeature] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class CharacterBelief(BaseModel):
@@ -70,12 +82,30 @@ class LocatedMention(Mention):
     origin: Literal['模型推断'] = '模型推断'
 
 
+class TextFeature(ContextFeature):
+    """身份未明时由原文提及或指代位置承载特征。"""
+    anchor: Literal['提及', '指代注解']
+    quote: str = Field(min_length=1)
+    story_time: str = Field(min_length=1)
+    layer: Literal['现实', '回忆', '梦境', '转述', '待定']
+
+
+class LocatedFeature(TextFeature):
+    """保留原文上下文及所指词语的绝对坐标。"""
+    model_config = ConfigDict(str_strip_whitespace=False)
+    start: int
+    end: int
+    excerpt: str
+    passage_start: int
+
+
 class Passage(BaseModel):
     """模型按原文顺序分段，不自行计算 Unicode 坐标。"""
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
     mentions: list[Mention] = []
+    features: list[TextFeature] = []
     events: list[StoryEvent] = []
     marker: SourceMarker | None = None
     scope: str | None = Field(default=None, min_length=1, max_length=1000)
@@ -94,3 +124,4 @@ class AnalysisResult(BaseModel):
     classifications: list[SourceClassification]
     mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
+    features: list[LocatedFeature] = []

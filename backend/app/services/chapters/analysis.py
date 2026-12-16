@@ -4,7 +4,7 @@ from typing import get_args
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, LocatedMention, Reading
+from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
@@ -115,7 +115,11 @@ def analyze(llm, inputs):
               'participants 分列每个参与者的故事身份和作用，无制作对象也保留。递交者、接收者、所有者、物品共享一次事件。'
               'beliefs 只写各角色当时所信，误认不改变事实。可借后文识别真名，未知沿用原称。'
               'audience 只写此刻允许观众知道的内容，restriction 写明暂不揭示的内容、称谓和遮挡限制及解除时机。'
-              '文档信息不生成事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
+              '事件角色特征写入对应参与者的 features，沿用该事件出处、故事时间和叙述层次。其余特征写入片段。'
+              'features 只记有明确用途的称呼、身份、职业、外观、能力、行为、关系、动作、时空、状态变化及剧本特有隐蔽线索。'
+              '身份未明也保留。quote 逐字引用本片段内唯一的提及或指代词，重复则拆段。孤立代词归指代注解。'
+              '按故事时间注明持续范围、叙述层次、条件与例外，回忆不延续到现在，未再提及不代表消失。'
+              '文档信息不生成特征或事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
               json.dumps(Reading.model_json_schema(), ensure_ascii=False))
     response = llm.invoke([SystemMessage(content=prompt), HumanMessage(content=inputs.model_dump_json())])
     try:
@@ -123,6 +127,7 @@ def analyze(llm, inputs):
         rows = []
         events = []
         mentions = []
+        features = []
         cursor = 0
         for item in reading.classifications:
             start = inputs.raw_text.find(item.excerpt, cursor)
@@ -133,9 +138,18 @@ def analyze(llm, inputs):
             if len(set(item.keep)) != len(item.keep):
                 raise ValueError
             cursor = start + len(item.excerpt)
-            if item.category == '文档信息' and item.events:
+            if item.category == '文档信息' and (item.events or item.features):
                 raise ValueError
             mentions.extend(locate_mentions(item, start, inputs))
+            for feature in item.features:
+                if feature.anchor == '提及' and feature.quote in PRONOUNS:
+                    raise ValueError
+                offset = item.excerpt.index(feature.quote)
+                if item.excerpt.find(feature.quote, offset + 1) >= 0:
+                    raise ValueError
+                features.append(LocatedFeature(
+                    **feature.model_dump(), start=start + offset, end=start + offset + len(feature.quote),
+                    excerpt=item.excerpt, passage_start=start))
             for event in item.events:
                 events.append(LocatedEvent(
                     **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,
@@ -149,7 +163,7 @@ def analyze(llm, inputs):
             raise ValueError
     except ValueError as error:
         raise DirectingOutputError('分析结果未能完整对应原文，请重新分析') from error
-    return AnalysisResult(classifications=rows, events=events, mentions=mentions)
+    return AnalysisResult(classifications=rows, events=events, mentions=mentions, features=features)
 
 
 async def deliver_analysis(db, task, result):
@@ -166,12 +180,11 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
-    if result.get('mentions'):
-        understanding['mentions'] = result['mentions']
-    else:
-        understanding.pop('mentions', None)
-    if result.get('events'):
-        understanding['events'] = result['events']
+    for key in ('mentions', 'events', 'features'):
+        if result.get(key):
+            understanding[key] = result[key]
+        else:
+            understanding.pop(key, None)
     chapter.understanding = {**understanding, 'classifications': merge_classifications(
         chapter.raw_text, existing, result), 'analyzed': True, '_pending': True}
 

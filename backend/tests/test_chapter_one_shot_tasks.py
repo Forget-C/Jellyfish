@@ -892,3 +892,55 @@ async def test_plan_adopts_only_valid_events(chapter_task_client, monkeypatch):
     assert await create('雨停了。') == chapter['understanding']['events']
     await client.patch(path, json={'raw_text': '雨没停。'})
     assert await create('雨没停。') == []
+
+
+@pytest.mark.asyncio
+async def test_source_feature_without_identity(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='如今无人回应。', category='剧情正文'),
+        dict(excerpt='回忆里，医生戴着面具，他用暗号敲门。', category='剧情正文', features=[
+            dict(anchor='提及', quote='医生', kind='外观', detail='戴面具', purpose='辨认',
+                 layer='回忆', story_time='十年前', duration='阶段性', condition='当值时', exception='午休'),
+            dict(anchor='指代注解', quote='他', kind='暗号', detail='敲门', purpose='剧情',
+                 layer='回忆', story_time='十年前', duration='瞬时')])])
+    assert status == 'succeeded'
+    assert chapter['source_identities'] == []
+    features = chapter['understanding']['features']
+    assert [(f['anchor'], f['quote'], f['start'], f['kind'], f['duration']) for f in features] == [
+        ('提及', '医生', 11, '外观', '阶段性'), ('指代注解', '他', 18, '暗号', '瞬时')]
+    assert all(f['layer'] == '回忆' and f['story_time'] == '十年前' for f in features)
+    assert features[0]['condition'] == '当值时' and features[0]['exception'] == '午休'
+    client, _ = chapter_task_client
+    changed = (await client.patch(client.chapter_path, json={'raw_text': '如今无人回应。'})).json()['data']
+    assert all(f['needs_review'] for f in changed['understanding']['features'])
+
+
+@pytest.mark.asyncio
+async def test_source_feature_follows_event_role_and_time(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='小时候，盲童在桥边接过琴。', category='剧情正文', events=[
+            dict(action='接琴', nature='回顾', story_time='童年', layer='回忆', audience='盲童接琴',
+                 participants=[dict(name='盲童', role='接收者', features=[
+                     dict(kind='能力', detail='失明', purpose='辨认', duration='长期'),
+                     dict(kind='时空', detail='桥边', purpose='连续性', duration='未知')])])]),
+        dict(excerpt='现在他看着琴。', category='剧情正文', events=[
+            dict(action='看琴', nature='实际发生', story_time='现在', layer='现实', audience='看琴',
+                 participants=[dict(name='他', role='观察者')])])])
+    assert status == 'succeeded'
+    past, present = chapter['understanding']['events']
+    assert (past['story_time'], past['layer'], past['excerpt']) == ('童年', '回忆', '小时候，盲童在桥边接过琴。')
+    receiver, = past['participants']
+    assert receiver['role'] == '接收者'
+    assert [(f['detail'], f['duration']) for f in receiver['features']] == [('失明', '长期'), ('桥边', '未知')]
+    assert 'features' not in present['participants'][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('quote', ['他', '医生', '工人'])
+async def test_source_feature_rejects_pronoun_missing_or_ambiguous_mention(chapter_task_client, monkeypatch, quote):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='医生见他，医生走了。', category='剧情正文', features=[
+            dict(anchor='提及', quote=quote, kind='动作', detail='走', purpose='剧情',
+                 layer='现实', story_time='现在', duration='瞬时')])])
+    assert status == 'failed'
+    assert chapter['understanding'] is None
