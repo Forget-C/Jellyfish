@@ -73,7 +73,7 @@ class TaskService:
         if kind not in TASK_KINDS:
             raise ValueError(f"unsupported task kind: {kind}")
         previous = None
-        if target_type in {'chapter_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
+        if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
             if retry_of_task_id:
                 previous = await self.db.get(Task, retry_of_task_id)

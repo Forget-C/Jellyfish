@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ChapterStatus } from './ChapterStatus';
+import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -38,6 +39,7 @@ export type ChapterCreate = {
      * 章节状态
      */
     status?: ChapterStatus;
+    draft_analysis?: (DraftAnalysisReceipt | null);
     request_id?: (string | null);
     /**
      * 章节 ID

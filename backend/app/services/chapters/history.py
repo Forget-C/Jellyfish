@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.models.task import Task
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead
 from app.services.common import flush_and_refresh, patch_model
@@ -76,7 +77,7 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
         start, end = item['start'], item['end']
         if not 0 <= start < end <= len(text) or text[start:end] != item['excerpt'] or not item['excerpt'].strip():
             raise HTTPException(422, '分类范围与原文摘录不匹配')
-    understanding = dict(chapter.understanding or {}) if chapter else {}
+    understanding = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
     if items:
         understanding['classifications'] = items
     else:
@@ -190,6 +191,37 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
     update['understanding'] = understanding or None
 
 
+async def adopt_draft_analysis(db, values, chapter=None):
+    """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
+    from app.services.chapters.analysis import basis
+
+    receipt = values.pop('draft_analysis', None)
+    if not receipt:
+        return
+    task = await db.get(Task, receipt['task_id'])
+    if not task or task.target_type != 'chapter_draft_analysis' or task.status != 'succeeded':
+        raise HTTPException(409, '草稿分析不可用')
+    draft_id = str(receipt['draft_id'])
+    project_id = values.get('project_id', chapter.project_id if chapter else None)
+    if (task.project_id != project_id or task.result['draft_id'] != draft_id
+            or task.result['chapter_id'] != (chapter.id if chapter else None)
+            or (not chapter and values['id'] != draft_id)):
+        raise HTTPException(409, '草稿分析归属不符')
+    inputs = task.input_snapshot['agent_input']
+    candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
+                        source_explanations=values.get('source_explanations', chapter.source_explanations if chapter else []),
+                        manual_decisions=chapter.manual_decisions if chapter else [],
+                        understanding={'classifications': inputs['classifications'],
+                                       'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
+    if (basis(candidate).model_dump(mode='json') != inputs
+            or task.result['classifications'] != values.get('source_classifications')):
+        raise HTTPException(409, '草稿分析与当前章节内容不符')
+    current = values.get('understanding', chapter.understanding if chapter else None)
+    values['understanding'] = {**(current or {}), 'analyzed': True}
+    if task.result.get('events'):
+        values['understanding']['events'] = task.result['events']
+
+
 async def save(db, chapter: Chapter, update: dict):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
     previous = content(chapter)
@@ -212,13 +244,14 @@ async def save(db, chapter: Chapter, update: dict):
         patch_model(chapter, ChapterContent.model_validate(record.content).model_dump())
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
-    apply_classifications(update, chapter)
-    apply_identities(update, chapter)
     understanding = update.get('understanding', chapter.understanding) or {}
     if update.get('raw_text', chapter.raw_text) != chapter.raw_text and understanding.get('events'):
         # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。
         update['understanding'] = {**understanding, 'events': [
             dict(event, needs_review=True) for event in understanding['events']]}
+    await adopt_draft_analysis(db, update, chapter)
+    apply_classifications(update, chapter)
+    apply_identities(update, chapter)
     patch_model(chapter, update)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)

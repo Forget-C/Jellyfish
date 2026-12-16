@@ -782,3 +782,48 @@ async def test_source_event_review_after_change_and_restore(chapter_task_client,
     assert edited['understanding']['events'][0]['needs_review']
     restored = (await client.patch(path, json={'restore_record_id': latest['id']})).json()['data']
     assert restored['understanding']['events'] == chapter['understanding']['events']
+
+
+@pytest.mark.asyncio
+async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    original = (await client.get(path)).json()['data']
+    history = (await client.get(path + '/history')).json()['data']
+    text = '林渡走来。'
+    tasks = set()
+    for chapter in [None, None, 'chapter']:
+        draft_id = str(uuid4())
+        response = await client.post('/api/v1/studio/chapters/drafts/analysis/tasks', json=dict(
+            request_id='first', project_id='project', chapter_id=chapter, draft_id=draft_id, raw_text=text))
+        assert response.status_code == 201, response.text
+        task_id = response.json()['data']['task_id']
+        assert task_id not in tasks
+        tasks.add(task_id)
+        await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+            dict(excerpt=text, category='剧情正文', events=[
+                dict(action='走来', nature='实际发生', story_time='现在', layer='现实', audience='林渡走来')])]})
+        task = '/api/v1/film/tasks/' + task_id
+        result = (await client.get(task + '/result')).json()['data']['result']
+        assert result['draft_id'] == draft_id and result['classifications'][0]['excerpt'] == text
+        assert (await client.get(path)).json()['data'] == original
+        assert (await client.get(path + '/history')).json()['data'] == history
+        if not chapter:
+            assert (await client.get('/api/v1/studio/chapters/' + draft_id)).status_code == 404
+        body = dict(raw_text=text, source_classifications=result['classifications'],
+                    draft_analysis={'task_id': task_id, 'draft_id': draft_id})
+        if chapter:
+            wrong = dict(body, draft_analysis={'task_id': task_id, 'draft_id': str(uuid4())})
+            assert (await client.patch(path, json=wrong)).status_code == 409
+            stale = dict(body, source_explanations=[dict(id='a', text='新解释', policy_version=2,
+                                                         source_version=sha256(text.encode()).hexdigest())])
+            assert (await client.patch(path, json=stale)).status_code == 409
+            saved = await client.patch(path, json=body)
+        else:
+            saved = await client.post('/api/v1/studio/chapters', json=dict(
+                body, project_id='project', title='草稿', index=len(tasks) + 1, id=draft_id))
+        assert saved.is_success, saved.text
+        archived = (await client.get('/api/v1/studio/chapters/' + (chapter or draft_id) + '/history')).json()['data']
+        assert archived[0]['understanding']['analyzed']
+        assert archived[0]['understanding']['classifications'] == result['classifications']
+        assert archived[0]['understanding']['events'] == result['events']

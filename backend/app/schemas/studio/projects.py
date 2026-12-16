@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
@@ -83,12 +84,20 @@ class ChapterBase(BaseModel):
     status: ChapterStatus = Field(ChapterStatus.draft, description="章节状态")
 
 
+class DraftAnalysisReceipt(BaseModel):
+    """明确保存时引用的本地草稿分析。"""
+    task_id: str
+    draft_id: UUID
+
+
 class ChapterCreate(ChapterBase):
+    draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
     id: str = Field(..., description="章节 ID")
 
 
 class ChapterUpdate(BaseModel):
+    draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")
     request_id: str | None = Field(None, min_length=1, max_length=64)
     expected_basis_version: str | None = None

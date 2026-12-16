@@ -31,6 +31,7 @@ import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
+import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
 import type { DuplicateChoice } from '../models/DuplicateChoice';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
@@ -1725,6 +1726,27 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
             },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Analyze Chapter Draft
+     * 分析未保存的章节内容，成果仅归本次草稿。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static analyzeChapterDraft({
+        requestBody,
+    }: {
+        requestBody: DraftAnalysisRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/drafts/analysis/tasks',
             body: requestBody,
             mediaType: 'application/json',
             errors: {
