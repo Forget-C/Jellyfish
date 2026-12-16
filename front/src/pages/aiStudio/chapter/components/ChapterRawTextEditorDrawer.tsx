@@ -1145,6 +1145,12 @@ function ChapterEditor({
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
+  // 恢复后以所选记录核对理解的依据，正式章节仍用于判断是否需要保存。
+  const readingMatches = restore
+    ? analysisSource === JSON.stringify([restore.raw_text, restore.understanding?.classifications ?? [],
+      restore.source_explanations, restore.understanding?.identities ?? []])
+    : !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
+  const reading = receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined
   const identityBasis = {
     restore_record_id: restore?.id,
     ...(restore || identitiesChanged ? { source_identities: identities } : {}),
@@ -1416,9 +1422,9 @@ function ChapterEditor({
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
-              : receipt || (base?.understanding?.analyzed && !rawChanged) ? <Space>
+              : receipt || ((restore ?? base)?.understanding?.analyzed && rawText === (restore?.raw_text ?? savedRawText)) ? <Space>
               <span>{uiText('待核对')} {classifications.filter(row => row.question).length}</span>
-              {(receipt || base?.understanding_unsaved) && <span>{uiText('理解尚未保存')}</span>}
+              {(receipt || (!restore && base?.understanding_unsaved)) && <span>{uiText('理解尚未保存')}</span>}
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
@@ -1552,9 +1558,7 @@ function ChapterEditor({
                 if (!response.data) throw new Error(uiText("预览失败"))
                 return response.data
               },
-            }} reading={identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading :
-              !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-                ? (restore ?? base)?.understanding : undefined)} background={text => {
+            }} reading={identityDraft?.impact.understanding ?? reading} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
