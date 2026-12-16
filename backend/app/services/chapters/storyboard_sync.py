@@ -3,6 +3,7 @@ from hashlib import sha256
 from json import dumps
 from typing import Literal
 
+from pydantic import Field
 from sqlalchemy import select
 from fastapi import HTTPException
 
@@ -19,6 +20,8 @@ class SyncPreview(Contract):
 
     version: str
     same_text: bool
+    latest_text: str
+    unresolved: list[str]
     revision: int
     positions: dict[str, SourceSpan | None]
     references: dict[str, list[SourceSpan | None]]
@@ -97,6 +100,13 @@ def decision_conflicts(draft, scene, mapped, latest):
     return conflicts
 
 
+def explanation_basis(items, span):
+    """只比较本场命中的解释，等距平移不改变采用依据。"""
+    return {(item['start'] - span.start if item.get('start') is not None else None,
+             item['excerpt'], item['text'].strip()) for item in items
+            if item.get('start') is None or item['start'] < span.end and span.start < item['end']}
+
+
 async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
     """读取当前任务和等待授权，仅列出实际受影响的指针。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
@@ -104,10 +114,21 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
     if draft.delivered:
         raise HTTPException(409, '已交付方案保留固定依据')
     chapter = await db.get(Chapter, chapter_id)
-    positions = {s.id: position(s.span, draft.raw_text, chapter.raw_text) for s in draft.scenes}
-    references = {s.id: [position(r, draft.raw_text, chapter.raw_text) for r in s.references]
-                  for s in draft.scenes if s.references}
+    locations = {span_key(span): position(span, draft.raw_text, chapter.raw_text) for span in ranges(draft)}
+    # 同一摘录在旧版出现多次而新版只剩一处，不能把多个原位置合并到一个目标。
+    sources = {}
+    for key, dest in locations.items():
+        if dest:
+            sources.setdefault(span_key(dest), []).append(key)
+    for keys in sources.values():
+        if len(keys) > 1:
+            locations.update(dict.fromkeys(keys))
+    positions = {s.id: locations[span_key(s.span)] for s in draft.scenes}
+    references = {s.id: [locations[span_key(r)] for r in s.references] for s in draft.scenes if s.references}
+    unresolved = [key for key, dest in locations.items() if not dest]
     latest = storyboards.adopted_understanding(chapter)
+    previous_notes = [note.model_dump(mode='json') for note in draft.current_explanations]
+    latest_notes = storyboards.storyboard_explanations(chapter)
     direct = []
     conflicts = {}
     for scene in draft.scenes:
@@ -116,7 +137,9 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
             conflicts[scene.id] = choices
         old = [scene.span, *scene.references]
         new = [mapped, *references.get(scene.id, [])]
-        if choices or any(not dest or local_basis(draft.adopted_understanding or {}, source) != local_basis(latest, dest)
+        changed_notes = (draft.raw_text != chapter.raw_text and mapped and
+                         explanation_basis(previous_notes, scene.span) != explanation_basis(latest_notes, mapped))
+        if choices or changed_notes or any(not dest or local_basis(draft.adopted_understanding or {}, source) != local_basis(latest, dest)
                           for source, dest in zip(old, new, strict=True)):
             direct.append(scene.id)
     affected = set(direct)
@@ -127,9 +150,10 @@ async def preview(db, project_id, chapter_id, draft_id, *, lock=False):
         if lock:
             query = query.with_for_update()
         tasks = {key: (status, str(updated)) for key, status, updated in await db.execute(query)}
-    version = digest([row.id, row.revision, chapter.raw_text, latest, row.contexts, row.story_names,
+    version = digest([row.id, row.revision, chapter.raw_text, latest, chapter.source_explanations, row.contexts, row.story_names,
                       row.appearances, row.candidate_edits, row.task_ids, row.waiting_authorizations, tasks])
-    return SyncPreview(version=version, same_text=draft.raw_text == chapter.raw_text, revision=row.revision,
+    return SyncPreview(latest_text=chapter.raw_text, unresolved=sorted(unresolved),
+                       version=version, same_text=draft.raw_text == chapter.raw_text, revision=row.revision,
                        positions=positions, direct=direct, references=references, conflicts=conflicts,
                        dependent=[key for key in positions if key in affected and key not in direct],
                        results=[key for key in draft.retained_scene_ids if key in affected],
@@ -143,6 +167,8 @@ def digest(value):
 class SyncRequest(Contract):
     request_id: Identity
     version: Identity
+    redivide: bool = False
+    reviewed: dict[str, SourceSpan] = Field(default_factory=dict)
     choices: dict[str, dict[str, Literal['follow', 'adapt']]]
 
 
@@ -161,15 +187,101 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
             raise HTTPException(409, '同步请求已使用，请重新核对')
         return SyncReceipt(revision=int(revision_id))
     impact = await preview(db, project_id, chapter_id, draft_id, lock=True)
-    if impact.version != body.version or not impact.same_text or row.stage not in ('configure', 'division'):
+    if impact.version != body.version or row.stage not in ('configure', 'division'):
         raise HTTPException(409, '同步依据或影响已变化，请重新核对')
+    chapter = await db.get(Chapter, chapter_id)
+    latest = storyboards.adopted_understanding(chapter)
+    draft = storyboards.read_draft(row)
+    if body.redivide:
+        if impact.same_text or body.choices or body.reviewed or not chapter.raw_text.strip():
+            raise HTTPException(422, '请核对重新划分的正文与操作')
+        row.stage = 'division'
+        row.raw_text = chapter.raw_text
+        row.scenes, row.source_notes, row.shooting_notes = [], [], []
+        row.contexts, row.candidate_edits, row.appearances, row.story_names = {}, {}, {}, {}
+        row.organization_state = row.shot_corrections = row.temporary_edits = None
+        row.analysis_revision = None
+    else:
+        apply_increment(row, draft, impact, body, latest)
+    if not impact.same_text:
+        row.source_explanations = storyboards.storyboard_explanations(chapter)
+    row.adopted_understanding = latest
+    invalidate_runs(row, draft.scenes, set(impact.positions if body.redivide else impact.direct))
+    row.revision += 1
+    row.authorization_receipts = {**(row.authorization_receipts or {}), key: f'{fingerprint}:{row.revision}'}
+    row.record_action()
+    await db.flush()
+    return SyncReceipt(revision=row.revision)
+
+
+def span_key(span):
+    return f'{span.start}-{span.end}'
+
+
+def ranges(draft):
+    for scene in draft.scenes:
+        yield scene.span
+        yield from scene.references
+    for note in draft.source_notes:
+        yield note.span
+    for note in draft.shooting_notes:
+        if note.scope:
+            yield note.scope
+        if note.conflict_span:
+            yield note.conflict_span
+
+
+def relocate_draft(row, draft, impact, reviewed, latest):
+    """同一处原文共用一次核对结果，所有范围通过检查后才替换草稿正文。"""
+    raw = impact.latest_text
+
+    def move(span):
+        dest = reviewed.get(span_key(span)) or position(span, draft.raw_text, raw)
+        if not dest or dest.end > len(raw) or not raw[dest.start:dest.end].strip():
+            raise HTTPException(422, '请核对改稿后的原文范围')
+        return dest
+
+    end = 0
+    for scene in draft.scenes:
+        old = scene.span
+        scene.span = move(old)
+        if scene.span.start < end:
+            raise HTTPException(422, '场次重叠或顺序变化，请重新划分')
+        if scene.shooting_strategy == 'original' and not storyboards.original_shots(raw, latest, scene.span.model_dump()):
+            raise HTTPException(422, '原稿镜号已失效，请核对拍摄方式')
+        end = scene.span.end
+        scene.references = [move(ref) for ref in scene.references]
+        if context := draft.contexts.get(scene.id):
+            decisions = {}
+            for key, choice in context.decisions.items():
+                a, b = map(int, key.split('-'))
+                delta = scene.span.start - old.start
+                target = span_key(scene.span) if span_key(old) in reviewed else f'{a + delta}-{b + delta}'
+                if target in decisions:
+                    raise HTTPException(422, '改编位置冲突，请重新核对')
+                decisions[target] = choice
+            context.decisions = decisions
+    for note in draft.source_notes:
+        note.span = move(note.span)
+    for note in draft.shooting_notes:
+        if note.scope:
+            note.scope = note.scope.model_copy(update=move(note.scope).model_dump())
+            note.excerpt = raw[note.scope.start:note.scope.end]
+        if note.conflict_span:
+            note.conflict_span = move(note.conflict_span)
+    row.scenes = [scene.model_dump(mode='json') for scene in draft.scenes]
+    row.source_notes = [note.model_dump(mode='json') for note in draft.source_notes]
+    row.shooting_notes = [note.model_dump(mode='json') for note in draft.shooting_notes]
+    row.analysis_revision = None
+    row.raw_text = raw
+
+
+def apply_increment(row, draft, impact, body, latest):
     if {scene: sorted(items) for scene, items in body.choices.items()} != {
             scene: sorted(items) for scene, items in impact.conflicts.items()}:
         raise HTTPException(422, '请逐项核对人工决定冲突')
-    latest = storyboards.adopted_understanding(await db.get(Chapter, chapter_id))
-    if latest == row.adopted_understanding:
+    if impact.same_text and latest == row.adopted_understanding:
         raise HTTPException(409, '已采用最新理解')
-    draft = storyboards.read_draft(row)
     for scene, choices in body.choices.items():
         decisions = draft.contexts[scene].decisions
         for question, action in choices.items():
@@ -181,12 +293,10 @@ async def synchronize(db, project_id, chapter_id, draft_id, body):
                     old = draft.adopted_understanding['questions'][question]
                     label = '保留留白' if choice.blank else old['options'][choice.target]
                     decisions[question] = PlanDecision(adapted=True, adaptation=label)
-    if body.choices:
-        row.contexts = {**row.contexts, **{scene: draft.contexts[scene].model_dump(mode='json') for scene in body.choices}}
-    row.adopted_understanding = latest
-    invalidate_runs(row, draft.scenes, set(impact.direct))
-    row.revision += 1
-    row.authorization_receipts = {**(row.authorization_receipts or {}), key: f'{fingerprint}:{row.revision}'}
-    row.record_action()
-    await db.flush()
-    return SyncReceipt(revision=row.revision)
+    if set(body.reviewed) != set(impact.unresolved):
+        raise HTTPException(422, '请逐项核对未定位的原文范围')
+    if not impact.same_text:
+        relocate_draft(row, draft, impact, body.reviewed, latest)
+    if body.choices or not impact.same_text:
+        row.contexts = {**(row.contexts or {}), **{key: item.model_dump(mode='json')
+                                                   for key, item in draft.contexts.items()}}

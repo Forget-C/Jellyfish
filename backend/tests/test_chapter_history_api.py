@@ -461,3 +461,85 @@ async def test_sync_preview_maps_formal_changes_and_preserves_draft(tmp_path):
         (await api.patch(path, json={'raw_text': raw})).raise_for_status()
         assert not (await api.get(base + query)).json()['data']['understanding_updated']
         assert not (await api.get(preview)).json()['data']['direct']
+
+
+async def test_incremental_sync_requires_review_and_moves_references_atomically(tmp_path):
+    path = CHAPTERS + '/ch1'
+    base = f'{path}/storyboard-drafts/{uuid4()}'
+    query = '?project_id=p1'
+    body = dict(stage='configure', revision=0, source_version=sha256('兄弟在店中交谈'.encode()).hexdigest(),
+                scenes=[dict(id='one', title='兄弟', span=dict(start=0, end=2)),
+                        dict(id='two', title='交谈', span=dict(start=2, end=7), references=[dict(start=0, end=2)])])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        (await api.put(base + query, json=body)).raise_for_status()
+        (await api.patch(path, json={'raw_text': '三姐妹在店中交谈'})).raise_for_status()
+        before = (await api.get(base + query)).json()['data']
+        preview = (await api.get(base + '/sync-preview' + query)).json()['data']
+        command = dict(request_id=str(uuid4()), version=preview['version'], choices={})
+        sync = base + '/sync' + query
+        assert (await api.post(sync, json=command)).status_code == 422
+        assert (await api.get(base + query)).json()['data'] == before
+        command['reviewed'] = {'0-2': dict(start=0, end=3)}
+        result = await api.post(sync, json=command)
+        assert result.status_code == 200, result.text
+        saved = (await api.get(base + query)).json()['data']
+        assert saved['raw_text'] == '三姐妹在店中交谈'
+        assert saved['scenes'][1]['span'] == dict(start=3, end=8)
+        assert saved['scenes'][1]['references'] == [dict(start=0, end=3)]
+        assert not saved['understanding_updated']
+
+        (await api.patch(path, json={'raw_text': '交谈。交谈。'})).raise_for_status()
+        saved = (await api.get(base + query)).json()['data']
+        reset = dict(request_id=str(uuid4()), version=preview['version'], choices={}, redivide=True)
+        assert (await api.post(sync, json=reset)).status_code == 409
+        assert (await api.get(base + query)).json()['data'] == saved
+        reset['version'] = (await api.get(base + '/sync-preview' + query)).json()['data']['version']
+        response = await api.post(sync, json=reset)
+        assert response.status_code == 200, response.text
+        cleared = (await api.get(base + query)).json()['data']
+        assert cleared['raw_text'] == '交谈。交谈。'
+        assert cleared['stage'] == 'division'
+        assert not cleared['scenes']
+
+
+async def test_incremental_sync_tracks_new_formal_explanation_at_shifted_scene(tmp_path):
+    chapter = CHAPTERS + '/ch1'
+    base = f'{chapter}/storyboard-drafts/{uuid4()}'
+    query = '?project_id=p1'
+    body = dict(stage='configure', revision=0, source_version=sha256('兄弟在店中交谈'.encode()).hexdigest(),
+                scenes=[dict(id='one', title='兄弟', span=dict(start=0, end=2)),
+                        dict(id='two', title='交谈', span=dict(start=2, end=7))])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        (await api.put(base + query, json=body)).raise_for_status()
+        text = '夜。兄弟在店中交谈'
+        note = dict(id='shop', text='店里没有其他人', policy_version=2, excerpt='店中',
+                    source_version=sha256(text.encode()).hexdigest())
+        (await api.patch(chapter, json=dict(raw_text=text, source_explanations=[note]))).raise_for_status()
+        preview = (await api.get(base + '/sync-preview' + query)).json()['data']
+        assert preview['direct'] == ['two']
+        command = dict(request_id=str(uuid4()), version=preview['version'], choices={})
+        (await api.post(base + '/sync' + query, json=command)).raise_for_status()
+        reopened = (await api.get(base + query)).json()['data']
+        assert reopened['current_explanations'][0]['start'] == 5
+        assert reopened['scenes'][0]['span'] == dict(start=2, end=4)
+
+
+async def test_incremental_sync_does_not_merge_two_old_occurrences_into_one(tmp_path):
+    chapter = CHAPTERS + '/ch1'
+    base = f'{chapter}/storyboard-drafts/{uuid4()}'
+    query = '?project_id=p1'
+    raw = '开门。开门。'
+    body = dict(stage='configure', revision=0, source_version=sha256(raw.encode()).hexdigest(),
+                scenes=[dict(id='one', title='先', span=dict(start=0, end=3)),
+                        dict(id='two', title='后', span=dict(start=3, end=6))])
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        (await api.patch(chapter, json=dict(raw_text=raw))).raise_for_status()
+        (await api.put(base + query, json=body)).raise_for_status()
+        (await api.patch(chapter, json=dict(raw_text='开门。关门。'))).raise_for_status()
+        preview = (await api.get(base + '/sync-preview' + query)).json()['data']
+        assert preview['positions'] == {'one': None, 'two': None}
+        assert preview['unresolved'] == ['0-3', '3-6']
+        command = dict(request_id=str(uuid4()), version=preview['version'], choices={},
+                       reviewed={'0-3': dict(start=0, end=3), '3-6': dict(start=2, end=6)})
+        assert (await api.post(base + '/sync' + query, json=command)).status_code == 422
+        assert (await api.get(base + query)).json()['data']['raw_text'] == raw

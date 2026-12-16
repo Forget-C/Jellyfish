@@ -9,6 +9,8 @@ import type { SourceSpan } from './SourceSpan';
 export type SyncPreview = {
     version: string;
     same_text: boolean;
+    latest_text: string;
+    unresolved: Array<string>;
     revision: number;
     positions: Record<string, (SourceSpan | null)>;
     references: Record<string, Array<(SourceSpan | null)>>;

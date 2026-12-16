@@ -39,6 +39,8 @@ type Props = {
 function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
   draft: DraftRead; projectId: string; chapterId: string; disabled: boolean; onUpdate: (value: DraftRead) => void
 }) {
+  const [reviewed, setReviewed] = useState<Record<string, SourceSpan>>({})
+  const [redivide, setRedivide] = useState(false)
   const [choices, setChoices] = useState<SyncRequest['choices']>({})
   const [requestId, setRequestId] = useState('')
   const scope = { projectId, chapterId, draftId: draft.id }
@@ -51,6 +53,8 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
     setError('')
     try {
       const { data } = await StudioChaptersService.storyboardSyncPreview({ projectId, chapterId, draftId: draft.id })
+      setReviewed({})
+      setRedivide(false)
       setChoices({})
       setRequestId(crypto.randomUUID())
       setPreview(data ?? undefined)
@@ -62,13 +66,18 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
   const position = (span: SourceSpan | null) => span ? `${span.start + 1}–${span.end}` : uiText("待核对")
   const close = () => { if (!loading) { setPreview(undefined); setError('') } }
   const conflicts = Object.entries(preview?.conflicts ?? {}).flatMap(([id, keys]) => keys.map(key => ({ id, key })))
-  const ready = !disabled && preview?.revision === draft.revision && conflicts.every(({ id, key }) => choices[id]?.[key])
+  const chars = Array.from(preview?.latest_text ?? '')
+  const ready = !disabled && preview?.revision === draft.revision && (redivide || (
+    conflicts.every(({ id, key }) => choices[id]?.[key]) && preview.unresolved.every(key => {
+      const span = reviewed[key]
+      return span && span.start >= 0 && span.end <= chars.length && chars.slice(span.start, span.end).join('').trim()
+    })))
   const submit = async () => {
     if (!preview || !ready || loading) return
     setLoading(true)
     try {
       await StudioChaptersService.syncStoryboardUnderstanding({ ...scope, xStoryboardWindow,
-        requestBody: { request_id: requestId, version: preview.version, choices } })
+        requestBody: { request_id: requestId, version: preview.version, redivide, choices: redivide ? {} : choices, reviewed: redivide ? {} : reviewed } })
       const { data } = await StudioChaptersService.storyboardDraft(scope)
       if (data) onUpdate(data)
       close()
@@ -83,10 +92,19 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
     <Modal open={!!preview || !!error} title={uiText("章节依据已更新，当前方案仍沿用原理解")} onCancel={close}
       footer={<>
         <Button disabled={loading} onClick={close}>{uiText("暂缓同步")}</Button>
-        {preview?.same_text && <Button type="primary" disabled={!ready} loading={loading} onClick={submit}>{uiText("同步理解")}</Button>}
+        {preview && !preview.same_text && <Button disabled={loading} onClick={() => setRedivide(!redivide)}>
+          {uiText(redivide ? "返回增量同步" : "重新划分")}</Button>}
+        {preview && <Button type="primary" danger={redivide} disabled={!ready} loading={loading} onClick={submit}>
+          {uiText(preview.same_text ? "同步理解" : redivide ? "确认切换并重新划分" : "增量同步")}</Button>}
       </>} styles={{ body: { maxHeight: '60vh', overflowY: 'auto' } }}>
       {error && <Alert type="error" message={error} />}
-      {preview && <>
+      {preview && redivide && <>
+        <Alert type="warning" message={uiText("重新划分将清空本方案的场次、配置、改编和参考，撤下全部成果与等待授权。历史任务保留。")} />
+        <p>{uiText("已有成果")} · {list(draft.retained_scene_ids ?? [])}</p>
+        <p>{uiText("等待授权")} · {list(draft.waiting_scene_ids ?? [])}</p>
+        <p>{preview.latest_text}</p>
+      </>}
+      {preview && !redivide && <>
         <p>{uiText("直接影响")} · {list(preview.direct)}</p>
         <p>{uiText("承接影响")} · {list(preview.dependent)}</p>
         <p>{uiText("已有成果")} · {list(preview.results)}</p>
@@ -95,7 +113,7 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
           const [start, end] = key.split('-').map(Number)
           return title(id) + '「' + Array.from(draft.raw_text).slice(start, end).join('') + '」'
         })).join('、') || uiText("无")}</p>
-        {preview.same_text && <>
+        <>
           <p>{uiText("仅更新本方案的理解，撤下受影响的成果与等待授权，不自动生成。")}</p>
           {preview.revision !== draft.revision && <Alert type="warning" message={uiText("方案已变化，请重新预览")} />}
           {conflicts.map(({ id, key }) => {
@@ -110,6 +128,24 @@ function PlanSyncPreview({ draft, projectId, chapterId, disabled, onUpdate }: {
                   setRequestId(crypto.randomUUID())
                   setChoices({ ...choices, [id]: { ...choices[id], [key]: action } })
                 }}>{choices[id]?.[key] === action && <span aria-hidden>✓ </span>}{uiText(action === 'follow' ? "遵循原意" : "保留为明确改编")}</Button>)}
+            </div>
+          })}
+        </>
+        {!preview.same_text && <>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{preview.latest_text}</p>
+          {preview.unresolved.map(key => {
+            const [a, b] = key.split('-').map(Number)
+            const span = reviewed[key] ?? { start: -1, end: 0 }
+            return <div key={key}>
+              <p>{uiText("待核对")} · {a + 1}–{b}「{Array.from(draft.raw_text).slice(a, b).join('')}」</p>
+              {(['start', 'end'] as const).map(field => {
+                const offset = field === 'start' ? 1 : 0
+                const label = uiText(offset ? "新版起始字" : "新版结束字")
+                return <Input key={field} type="number" min={1} max={chars.length} aria-label={label}
+                  addonBefore={label} value={span[field] + offset || ''} disabled={loading}
+                  onChange={event => setReviewed({ ...reviewed, [key]: { ...span, [field]: Number(event.target.value) - offset } })} />
+              })}
+              {span.start >= 0 && span.end > span.start && <p>→ {chars.slice(span.start, span.end).join('')}</p>}
             </div>
           })}
         </>}
@@ -415,7 +451,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onMouseDownCapture={event => { if (lock) event.stopPropagation() }}
           onClickCapture={event => { if (lock) event.stopPropagation() }}
           onKeyDownCapture={event => { if (lock && event.key !== 'Escape') event.stopPropagation() }}>
-          {step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+          {step === 'division' ? <DivisionEditor key={draft.source_version} actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
