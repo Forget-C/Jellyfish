@@ -684,6 +684,9 @@ async def adopt_objects(db, project_id, draft, edit, context):
         default_group = None
         if identity not in objects:
             item.source_identity_id, default_group = production_group(draft, resolve_scene(draft, edit.scene_id), item)
+        if (edit.object_action == 'adopt' and not assignment and not (identity in staged and staged[identity].story_id)
+                and storyboard_candidates.ambiguous_appearance(draft, default_group)):
+            raise HTTPException(409, '请先匹配已有形象或新建形象')
         if default_group and not (identity in staged and staged[identity].story_id) and not assignment and story_id in (None, identity):
             item.story_id = default_group
         elif edit.scope == 'object' and identity in objects and not story_id:

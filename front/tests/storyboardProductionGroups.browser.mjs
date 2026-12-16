@@ -68,6 +68,51 @@ try {
   assert.equal((await send(path + query)).story_names[first.story_id], '访客造型')
   assert.notEqual((await send(other + query)).story_names[items[0].story_id], '访客造型')
   assert.deepEqual((await send(chapter + query)).source_identities, [source])
+  // 原文可确定是林渡，但另一个场次的同段少年、老年不能替本场决定形象。
+  const mirror = chapter + '/storyboard-drafts/' + randomUUID()
+  await send(mirror + query, { name: '同框方案', revision: 0, stage: 'configure', scenes,
+    source_version: draft.source_version }, 'PUT')
+  const extract = mirror + '/objects' + query + '&scene_id=s4'
+  await send(extract + '&request_id=' + randomUUID(), undefined, 'POST')
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if ((await send(extract)).status === 'succeeded') break
+    await page.waitForTimeout(100)
+  }
+  let state = await send(mirror + query)
+  for (const age of ['少年', '老年']) {
+    state = await send(mirror + '/context' + query, { revision: state.revision, scene_id: 's0', scope: 'object',
+      object_id: 'lin', object_action: 'add', object_name: age + '林渡', object_kind: 'character',
+      object_span: { start: 0, end: 2 }, appearance_name: age, choices: { lin: null } }, 'PUT')
+  }
+  const pair = state.contexts.s0.objects
+  assert.equal(pair.length, 2)
+  assert.equal(pair[0].story_id, pair[1].story_id)
+  assert.notEqual(pair[0].appearance_id, pair[1].appearance_id)
+  const unresolved = (await send(mirror + '/cross-scene-objects' + query)).items.find(item => item.scene_id === 's4')
+  assert.equal(unresolved.story_id, pair[0].story_id)
+  assert.equal(unresolved.reason_code, 'match_required')
+  assert.deepEqual(unresolved.match_ids, pair.map(item => item.id))
+  const bypass = await page.request.put(mirror + '/context' + query, { data: {
+    revision: state.revision, scene_id: 's4', scope: 'object', object_action: 'adopt',
+    object_id: unresolved.candidate.id, object_task: unresolved.task_id, choices: { [unresolved.candidate.id]: null },
+  } })
+  assert.equal(bypass.status(), 409, await bypass.text())
+  assert.match((await bypass.json()).message, /匹配已有形象/)
+  await send(mirror + '/candidate-edits' + query, { revision: state.revision, changes: { s4: {
+    task_id: unresolved.task_id, items: { [unresolved.candidate.id]: {
+      story_id: pair[0].story_id, appearance_id: pair[1].appearance_id,
+    } },
+  } } }, 'PUT')
+  const resolved = (await send(mirror + '/cross-scene-objects' + query)).items.find(item => item.scene_id === 's4')
+  assert.deepEqual(resolved.match_ids, [])
+  assert.equal(resolved.appearance_id, pair[1].appearance_id)
+  const adopted = await send(mirror + '/context' + query, {
+    revision: (await send(mirror + query)).revision, scene_id: 's4', scope: 'object', object_action: 'adopt',
+    object_id: resolved.candidate.id, object_task: resolved.task_id, choices: { [resolved.candidate.id]: null },
+    story_ids: { [resolved.candidate.id]: resolved.story_id },
+  }, 'PUT')
+  assert.equal(adopted.contexts.s4.objects[0].appearance_id, pair[1].appearance_id)
+  assert.equal(adopted.contexts.s4.objects[0].source_identity_id, 'a')
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button('画布').click()
