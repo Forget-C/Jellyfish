@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftShootingNote } from './DraftShootingNote';
+import type { ProductionMapping } from './ProductionMapping';
 import type { SourceSpan } from './SourceSpan';
 /**
  * references 只处理对象参考，note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。
@@ -35,5 +36,6 @@ export type SceneContextEdit = {
      */
     expected_impact?: (Record<string, (string | null)> | null);
     expected_images?: Record<string, string>;
+    production_mapping?: (ProductionMapping | null);
     story_ids?: Record<string, string>;
 };

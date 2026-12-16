@@ -13,8 +13,9 @@ try {
   const raw = '来客到。兄长走。'
   const source = { id: 'a', name: '林渡', start: 0, end: 2, excerpt: '来客', mentioned_only: false,
     source: 'manual', aliases: [{ start: 4, end: 6, excerpt: '兄长' }] }
+  const identities = [source, { id: 'b', name: '路人甲', start: 2, end: 3, excerpt: '到', mentioned_only: true, source: 'manual' }]
   await send(studio + '/chapters', { id: 'visit', project_id: 'canvas-project', index: 0, title: '访客',
-    raw_text: raw, source_identities: [source] })
+    raw_text: raw, source_identities: identities })
   const path = chapter + '/storyboard-drafts/' + randomUUID()
   const query = '?project_id=canvas-project'
   const scenes = [0, 4].map(start => ({ id: 's' + start, title: '场景' + start, selected: true,
@@ -67,7 +68,7 @@ try {
   await send(path + '/story-names/' + first.story_id + query, { revision: draft.revision, name: '访客造型' }, 'PATCH')
   assert.equal((await send(path + query)).story_names[first.story_id], '访客造型')
   assert.notEqual((await send(other + query)).story_names[items[0].story_id], '访客造型')
-  assert.deepEqual((await send(chapter + query)).source_identities, [source])
+  assert.deepEqual((await send(chapter + query)).source_identities, identities)
   // 原文可确定是林渡，但另一个场次的同段少年、老年不能替本场决定形象。
   const mirror = chapter + '/storyboard-drafts/' + randomUUID()
   await send(mirror + query, { name: '同框方案', revision: 0, stage: 'configure', scenes,
@@ -114,12 +115,51 @@ try {
   assert.equal(adopted.contexts.s4.objects[0].story_id, pair[0].story_id)
   assert.equal(adopted.contexts.s4.objects[0].appearance_id, pair[1].appearance_id)
   assert.equal(adopted.contexts.s4.objects[0].source_identity_id, 'a')
+  const projection = { relation: 'projection', identity_ids: ['a'] }
+  const add = { revision: (await send(path + query)).revision, scene_id: 's0', scope: 'object',
+    object_id: 'shadow', object_action: 'add', object_kind: 'character', object_name: '来客投影',
+    object_span: { start: 0, end: 2 }, production_mapping: projection, choices: { shadow: null } }
+  await send(path + '/context' + query, add, 'PUT')
+  const [person, shadow] = (await send(path + query)).contexts.s0.objects
+  assert.deepEqual(shadow.production_mapping, projection)
+  assert.notEqual(shadow.story_id || shadow.id, person.story_id)
+  assert.equal(person.source_identity_id, 'a')
+  const mapMember = async production_mapping => ({ revision: (await send(path + query)).revision,
+    scene_id: 's4', scope: 'object', object_action: 'refresh', object_id: original.id,
+    choices: { [original.id]: null }, production_mapping })
+  const group = { relation: 'group', identity_ids: ['a', 'b'], important_ids: ['a'] }
+  for (const invalid of [group, { ...group, identity_ids: ['a', 'a'] }, { ...projection, identity_ids: ['missing'] }]) {
+    const response = await page.request.put(path + '/context' + query, { data: await mapMember(invalid) })
+    assert.equal(response.status(), 422)
+  }
+  const adapted = { ...group, adaptation: true }
+  for (const mapping of [adapted, { ...group, important_ids: [] }, null]) {
+    await send(path + '/context' + query, await mapMember(mapping), 'PUT')
+    const reopened = (await send(path + query)).contexts.s4.objects.find(obj => obj.id === original.id)
+    assert.deepEqual(reopened.production_mapping ?? null, mapping)
+  }
+  const editSecond = async production_mapping => send(path + '/context' + query, {
+    ...await mapMember(production_mapping), object_id: second.id, choices: { [second.id]: null },
+  }, 'PUT')
+  const detached = await editSecond(projection)
+  assert.notEqual(detached.contexts.s4.objects[0].story_id, first.story_id)
+  await editSecond(null)
+  assert.equal((await send(path + query)).contexts.s4.objects[0].story_id, first.story_id)
+  assert.deepEqual((await send(chapter + query)).source_identities, identities)
+  assert.ok(!(await send(other + query)).contexts.s4.objects[0].production_mapping)
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button('画布').click()
   await page.getByRole('button', { name: /^访客方案/ }).click()
   await button('查看来客详情').click()
   await page.getByText('故事身份 · 林渡', { exact: true }).waitFor()
+  await button('返回对象列表').click()
+  await button('查看来客投影详情').click()
+  assert.equal(await page.getByRole('radio', { name: '投影' }).isChecked(), true)
+  await page.getByRole('radio', { name: '部件' }).check()
+  await button('保存修改').click()
+  await button('查看来客投影详情').click()
+  assert.equal(await page.getByRole('radio', { name: '部件' }).isChecked(), true)
 } finally {
   await cleanup()
 }

@@ -523,6 +523,7 @@ export type { PaginatedData_ProviderRead_ } from './models/PaginatedData_Provide
 export type { Pagination } from './models/Pagination';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
+export type { ProductionMapping } from './models/ProductionMapping';
 export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';
 export type { ProjectAssetLinkCreate } from './models/ProjectAssetLinkCreate';
 export type { ProjectCostumeLinkRead } from './models/ProjectCostumeLinkRead';

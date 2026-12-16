@@ -15,7 +15,7 @@ from app.services.chapters.explanations import (
 )
 from app.services.chapters.storyboard_appearances import AppearanceChoice, set_description
 from app.services.chapters.storyboard_objects import (
-    AdoptedObject, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
+    AdoptedObject, ProductionMapping, adopt_objects, candidate_task_id, last_extraction, object_options, record_adoption, validate_assets,
 )
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -82,6 +82,7 @@ class SceneContextEdit(AppearanceChoice):
     expected_impact: dict[str, str | None] | None = Field(
         default=None, description='核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。')
     expected_images: dict[str, Identity] = Field(default_factory=dict)
+    production_mapping: ProductionMapping | None = None
     story_ids: dict[str, Identity] = Field(default_factory=dict)
 
 
@@ -150,6 +151,9 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     scene = next((item for item in draft.scenes if item.id == edit.scene_id), None)
     if not scene or row.stage != 'configure' or row.revision != edit.revision:
         raise HTTPException(409, '请刷新后核对当前场次')
+    if 'production_mapping' in edit.model_fields_set and (
+            edit.scope != 'object' or edit.object_action not in ('refresh', 'add')):
+        raise HTTPException(422, '请通过本场对象设置制作关系')
     if edit.scope == 'shared_notes':
         if edit.shooting_notes is None:
             raise HTTPException(422, '请提交共享解释')

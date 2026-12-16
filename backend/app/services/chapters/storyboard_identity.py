@@ -219,7 +219,7 @@ async def overview(db, project_id, draft):
             item = CrossSceneItem(scene_id=scene.id, basis_changed=changed, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
                 candidate=old if adopted and old.manual_scene_id else SceneObjectCandidate.model_validate(
-                    candidate.model_dump(exclude={'story_id', 'source_identity_id', 'image_file_id', 'appearance_id'})),
+                    candidate.model_dump(exclude={'story_id', 'source_identity_id', 'production_mapping', 'previous_story_id', 'image_file_id', 'appearance_id'})),
                 appearance_id=old.appearance_id if old else 'default',
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
@@ -575,6 +575,8 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption, *, k
                 value.source_identity_id, _ = production_group(draft, scene, value)
             elif entry.adopted:
                 value.source_identity_id = objects[obj.id].source_identity_id
+                value.production_mapping = objects[obj.id].production_mapping
+                value.previous_story_id = objects[obj.id].previous_story_id
             if choice.name is not None or choice.description is not None:
                 if not entry.adopted and not updating:
                     raise HTTPException(409, '请先暂存候选文字再确认采用')

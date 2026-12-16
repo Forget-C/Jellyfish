@@ -4,9 +4,9 @@ import { CandidateMove } from './CandidateMove'
 import { objectGroups } from './useCrossSceneNavigation'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { confirmCandidates, useCandidateEdits } from '../../../directing/useCandidateEdits'
-import { Alert, Button, Image, Input, Modal, Popover, Radio, Select, Space } from 'antd'
+import { Alert, Button, Checkbox, Image, Input, Modal, Popover, Radio, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene, type SharedAppearanceEdit, type SourceSpan } from '../../../../../services/generated'
+import { StudioChaptersService, type AssetSummary, type ProductionMapping, type DraftRead, type DraftScene, type SharedAppearanceEdit, type SourceSpan } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
@@ -129,6 +129,15 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const reading = draft.adopted_understanding
   const sourceName = sourceId && (reading?.identities?.find((row: { id: string }) => row.id === sourceId)?.name
     ?? reading?.mentions?.find((row: { identity_id: string }) => row.identity_id === sourceId)?.name)
+  const sources = new Map<string, string>()
+  for (const row of reading?.mentions ?? []) sources.set(row.identity_id, row.name)
+  for (const row of reading?.identities ?? []) sources.set(row.id, row.name)
+  const [mapping, setMapping] = useState<ProductionMapping | null>(item.production_mapping ?? null)
+  const mappingChanged = JSON.stringify(mapping) !== JSON.stringify(item.production_mapping ?? null)
+  const group = mapping?.relation === 'group'
+  const incomplete = mapping && (group
+    ? mapping.identity_ids.length < 2 || !mapping.important_ids || (!!mapping.important_ids.length && !mapping.adaptation)
+    : !mapping.identity_ids.length)
   const current = { name: staged?.name ?? previous?.name ?? item.name,
     description: staged?.description ?? previous?.description ?? item.description }
   const [revision] = useState(draft.revision)
@@ -240,7 +249,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const referenceChanged = assetId !== (reference.asset_id ?? null) || (!!localAsset && expectedImage !== reference.image_file_id)
-  const memberChanged = auto ? !!local.unsaved.length : !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
+  const memberChanged = auto ? !!local.unsaved.length : mappingChanged || !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
   const dirty = !!localUpdate || memberChanged || (!shared && profileChanged)
   const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
   useLayoutEffect(() => {
@@ -329,6 +338,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
         requestBody: { revision: draft.revision, expected_impact: draft.object_impact, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_name: name.trim(), object_description: description.trim(), ...choice,
           appearance_description: profileChanged ? profile : undefined,
+          production_mapping: mappingChanged ? mapping : undefined,
           object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
           object_action: adding ? 'add' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
@@ -362,7 +372,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
     setError('')
     setSpan(selected)
   }
-  const disabled = !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!auto && expired && (!previous || referenceChanged)) ||
+  const disabled = !!incomplete || !!local.failed || candidateText?.busy || busy || outdated || !!duplicate || !name.trim() || !assets || (!auto && expired && (!previous || referenceChanged)) ||
     !!previous && !updateEditor && updateIncomplete(previous, item, review?.extracted_appearance_id, localUpdate)
   const autoSaving = !!onAutosaved && (saved || !!(auto && profileChanged)) && !adding && !disabled && dirty && !saving && !error && !retain &&
     !storyboardImpact(draft, affected).requiresReview
@@ -372,7 +382,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
     if (!autoSaving) return
     const timer = window.setTimeout(() => void savePending.current('auto'), 800)
     return () => window.clearTimeout(timer)
-  }, [name, description, profile, identity, choice, assetId, image, autoSaving, draft])
+  }, [name, description, profile, identity, choice, mapping, assetId, image, autoSaving, draft])
   const leave = useWorkspaceDraft({
     name: uiText("对象详情"), dirty: dirty && !retain, busy: autoSaving || saving || (local.busy && !busy), discard: back,
     waitOnExit: autoSaving || saving || local.busy, retry: local.failed ? local.retry : undefined,
@@ -428,6 +438,40 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
       {sourceName && <small>{uiText("故事身份")} · {sourceName}</small>}
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
+    {(saved || adding) && !!sources.size && <Space direction="vertical" size={4}>
+      <Radio.Group disabled={busy} value={mapping?.relation ?? 'ordinary'} onChange={({ target: { value } }) => {
+        const ids = mapping?.identity_ids ?? (sourceId ? [sourceId] : [])
+        setMapping(value === 'ordinary' ? null : { relation: value, identity_ids: ids.slice(0, 1) })
+      }}>
+        <Radio value="ordinary">{uiText("常规制作")}</Radio>
+        <Radio value="projection">{uiText("投影")}</Radio>
+        <Radio value="part">{uiText("部件")}</Radio>
+        <Radio value="group">{uiText("群体")}</Radio>
+      </Radio.Group>
+      {mapping && <>
+        <Select style={{ width: '100%' }} showSearch optionFilterProp="label" disabled={busy}
+          aria-label={uiText("故事身份")} mode={group ? 'multiple' : undefined}
+          placeholder={uiText(group ? "选择至少两个群体成员" : mapping.relation === 'part' ? "选择整体" : "选择原型")}
+          value={group ? mapping.identity_ids : mapping.identity_ids[0]}
+          options={Array.from(sources, ([value, label]) => ({ value, label }))}
+          onChange={value => setMapping({ relation: mapping.relation, identity_ids: Array.isArray(value) ? value : [value] })} />
+        {group && <>
+          <Checkbox disabled={busy} checked={mapping.important_ids?.length === 0}
+            onChange={e => setMapping({ ...mapping, important_ids: e.target.checked ? [] : undefined, adaptation: undefined })}>
+            {uiText("全为背景成员")}
+          </Checkbox>
+          <Select style={{ width: '100%' }} mode="multiple" aria-label={uiText("重要角色")}
+            placeholder={uiText("选择重要角色")} disabled={busy || mapping.important_ids?.length === 0}
+            options={mapping.identity_ids.map(value => ({ value, label: sources.get(value) }))}
+            value={mapping.important_ids ?? []} onChange={ids => setMapping({ ...mapping,
+              important_ids: ids.length ? ids : undefined, adaptation: undefined })} />
+          {!!mapping.important_ids?.length && <Checkbox checked={!!mapping.adaptation} disabled={busy}
+            onChange={e => setMapping({ ...mapping, adaptation: e.target.checked })}>
+            {uiText("确认将重要角色合并表现为群体，作为本方案改编")}
+          </Checkbox>}
+        </>}
+      </>}
+    </Space>}
     {groupHeading?.suggestions}
     {locked && <small>{uiText("正在重新提取，上一批候选暂时只读")}</small>}
     {review?.extracted_candidate && !previous && <>
