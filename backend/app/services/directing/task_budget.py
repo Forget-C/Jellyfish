@@ -129,6 +129,7 @@ class ChapterBudget(ExecutionBudget):
         self.stage = {}
         self.local = None
         self.progress = ''
+        self.analysis = deepcopy(state.get('analysis'))
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
         self.options = {}
         self.output_key = 'max_tokens'
@@ -153,6 +154,7 @@ class ChapterBudget(ExecutionBudget):
         """仅保存校验需要的内容，排除提供方头信息等传输元数据。"""
         self.responses.append(dict(key=self.request_key, response={
             'content': response.content, 'tool_calls': getattr(response, 'tool_calls', []),
+            'response_metadata': {'finish_reason': getattr(response, 'response_metadata', {}).get('finish_reason')},
             'invalid_tool_calls': getattr(response, 'invalid_tool_calls', [])}))
 
     def configure_output(self, params, capability):
@@ -313,6 +315,13 @@ class BudgetedModel:
                 self.budget.usage['tools'] -= 1
                 self.budget.stage['tools'] -= 1
                 raise
+
+    def checkpoint_analysis(self, result):
+        """核验成功才推进范围。恢复时只重放最后一个未验证的请求。"""
+        self.budget.analysis['verified'] = result.model_dump(mode='json')
+        self.budget.analysis['unprocessed'].pop(0)
+        self.budget.responses.clear()
+        asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
     def invoke(self, messages, *, tools=()):
         """保留原始消息，纠错时重新报告实际余量。"""
