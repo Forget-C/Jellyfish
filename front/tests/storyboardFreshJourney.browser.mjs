@@ -1,3 +1,4 @@
+import { reuseJourney } from './storyboardReuseJourney.mjs'
 import { videoReceipts } from './storyboardAppearanceVideo.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -273,6 +274,8 @@ try {
   assert.equal(before.harness_invocations ?? 0, 0)
   writeFileSync(output + '/fresh-usage.json', JSON.stringify(metrics, null, 2))
   console.log('成员、自动归组、故事镜头、制作片段、文本请求', items.length, automaticGroups, shots.length, units.length, metrics.requests)
+  const reused = await reuseJourney({ page, button, send, controls, chapters, query, dashboard, raw,
+    mentions, references, studio, document, output, runUrl, adaptation })
   const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
   const expectedImages = [front, null, front, front, side, side, null, front, null, front, front, front, null, front, null]
   for (const [i, shot] of shots.entries()) {
@@ -310,7 +313,7 @@ try {
   await page.reload()
   await button('查看场次 · ' + draft.scenes[1].title).click()
   await button('生成本场分镜').waitFor()
-  assert.equal((await send(controls)).model_invocations, before.model_invocations + 1)
+  assert.equal((await send(controls)).model_invocations, before.model_invocations + reused + 1)
   await button('生成本场分镜').click()
   await progress.getByRole('button').filter({ hasText: draft.scenes[1].title }).getByText('已完成').waitFor()
   const skipped = (await send(controls)).group_designs.at(-1)
