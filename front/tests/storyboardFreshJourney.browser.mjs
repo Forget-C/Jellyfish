@@ -1,5 +1,6 @@
 import { videoReceipts } from './storyboardAppearanceVideo.mjs'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,6 +24,7 @@ try {
   const chapters = studio + '/chapters'
   const query = '?project_id=canvas-project'
   const { text: raw, spans } = JSON.parse(readFileSync(process.env.CANVAS_TEST_SAMPLE, 'utf8'))
+  assert.equal(createHash('sha256').update(raw).digest('hex'), '80ee6f8e733a957391d74f6297b483598e3c033232d9ee27a962a5cff24a0cfa')
   const parts = spans.map(({ start, end }) => [...raw].slice(start, end).join(''))
   const note = parts.pop()
   const explanation = note.match(/便携终端[^。]+。[^。]+。/)[0]
@@ -46,13 +48,59 @@ try {
   await send(llm, { default_text_model_id: (await send(llm)).default_text_model_id,
     default_video_model_id: 'story-video-model' }, 'PUT')
   await send(chapters, { id: 'planning', project_id: 'canvas-project', title: '测试1', index: 0, raw_text: raw })
-  await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+  console.log(output)
+  // 测试提供方只返回受控的提及与证据，身份、分组、形象均从公开结果验证。
+  const identity = name => ({ 怪手: '异怪', 屏幕里的手: '异怪', 椅子: '旧椅子', 屏幕: '调试大屏' })[name] ?? name
+  const classifications = [{ excerpt: header, category: '文档信息' }]
+  const expected = []
+  for (const part of parts) {
+    const [scene, ...shots] = part.trim().split(/(?=镜 1-0[1-5]-0[1-4])/)
+    classifications.push({ excerpt: scene.trim(), category: '剧本结构', marker: '场号' })
+    for (const shot of shots) {
+      expected.push(shot.trim())
+      const excerpt = shot.split('｜')[0]
+      classifications.push({ excerpt, category: '剧本结构', marker: '镜号' })
+      const body = shot.slice(excerpt.length).trim()
+      const mentions = roster.flat().filter(row => body.includes(row.excerpt))
+        .sort((a, b) => body.indexOf(a.excerpt) - body.indexOf(b.excerpt))
+        .map(({ name, excerpt }) => {
+          name = identity(name)
+          const root = roster.flat().find(row => row.name === name).excerpt
+          return { name, excerpt, kind: '描述', ...(excerpt !== root && { target: root,
+            clues: [{ kind: '直接', condition: '同一工位行动连续', quote: excerpt }] }) }
+        })
+      const references = body.includes('他的脸') ? [{ excerpt: '他的脸', role: '动作主体',
+        targets: [classifications.flatMap(c => c.mentions ?? []).findIndex(m => m.name === '工程师') + 1],
+        certainty: '已确定', evidence: ['工程师在同一画面的前景抬头。'], reason: '椅子下落前受威胁者' }] : []
+      classifications.push({ excerpt: body, category: '剧情正文', mentions, references })
+    }
+  }
+  classifications.push({ excerpt: note.trim(), category: '连续性说明' })
+  await send(controls, { sample_analysis: { classifications } })
+  const started = Date.now()
+  const stages = []
+  const mark = async stage => {
+    const receipt = await send(controls)
+    stages.push({ stage, elapsedMs: Date.now() - started, requests: receipt.model_invocations })
+    console.log(stages.at(-1))
+  }
+  const dashboard = origin + '/projects/canvas-project?tab=chapters'
+  await page.goto(dashboard)
+  await page.getByRole('button', { name: /测试1 · 编辑章节/ }).click()
+  await button('分析原文').click()
+  await page.getByText('理解尚未保存').waitFor()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const saved = await send(chapters + '/planning')
+  assert.equal(saved.source_classifications.filter(c => c.marker === '镜号').length, 15)
+  await mark('章节分析')
+  await page.goto(dashboard)
   await button('画布').click()
   await button('新建画布').click()
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
-  await page.getByLabel('画布名称').fill('同一草稿交付')
-  await page.getByLabel('画布名称').press('Enter')
-  await page.getByText('已保存', { exact: true }).waitFor()
+  await page.getByText('5 场 · 待确认 · 全部覆盖').waitFor()
+  await button('确认划分').click()
+  await button('批量提取对象').waitFor()
   const id = new URL(page.url()).searchParams.get('draft')
   const configure = new URL(page.url())
   configure.searchParams.set('step', 'configure')
@@ -68,7 +116,7 @@ try {
     }
     assert.fail('未等到预期状态')
   }
-  const opening = parts[0].trim().split('镜 1-01-02')[0].trim()
+  const opening = expected[0]
   const cut = opening.indexOf('△对白空一拍')
   assert.ok(cut > 0)
   const boundary = { position: '检测台前', facing: '工程师', held_objects: '无', motion: '说完停顿', sound: '通风声' }
@@ -78,22 +126,31 @@ try {
       { id: 'disconnect', excerpt: opening.slice(cut), seconds: 6, ratio: '16:9', mode: 'subject_reference',
         start_state: boundary, cut_reason: '对白之间停顿' },
     ] }],
-    sample_division: {
-      scenes: parts.map((excerpt, i) => ({ title: '样本' + i, purpose: '叙事场次', excerpt: excerpt.trim(), ...(i && { predecessor_number: i, continuity_reason: '连续行动' }) })),
-      source_notes: [{ category: 'production', excerpt: header }, { category: 'continuity', excerpt: note.trim() }],
-      shooting_notes: [{ text: explanation, source_numbers: [2], scene_numbers: [1], kind: 'explicit' }],
-    },
     organization_sources: Object.fromEntries(parts.map((text, i) => [text.trim(), roster[i]])),
     storyboard_release: 100,
   })
-  await button('智能划分').click()
-  await button('放弃候选').waitFor({ timeout: 9000 })
-  await button('确认划分').click()
-  await button('查看场次 · 样本0').waitFor()
+  await mark('结构确认')
   const draft = await read()
   assert.equal(draft.scenes.length, 5)
   assert.ok(draft.source_notes.some(({ span }) => raw.slice(span.start, span.end) === note.trim()))
-  assert.equal(draft.shooting_notes[0].text, explanation)
+  const { mentions, references } = draft.adopted_understanding
+  assert.equal(mentions.length, 25)
+  for (const name of ['林渡', '工程师', '异怪']) {
+    const chain = mentions.filter(m => m.name === name)
+    assert.equal(new Set(chain.map(m => m.identity_id)).size, 1)
+    for (const m of chain.filter(m => m.target)) assert.equal(raw.slice(m.clues[0].start, m.clues[0].end), m.evidence)
+  }
+  assert.deepEqual(references[0].targets, [mentions.find(m => m.name === '工程师').identity_id])
+  const linked = await send(path + query, {
+    revision: draft.revision, stage: 'configure', source_version: draft.source_version, source_notes: draft.source_notes,
+    scenes: draft.scenes.map((scene, i) => ({ ...scene, shooting_strategy: 'original',
+      predecessor_id: draft.scenes[i - 1]?.id })),
+  }, 'PUT')
+  const adaptation = '本方案改编：以终端指示灯体现本地运行。'
+  await send(path + '/context' + query, {
+    revision: linked.revision, scene_id: draft.scenes[0].id, model_id: 'story-video-model', note: explanation + adaptation,
+  }, 'PUT')
+  await page.reload()
   await button('批量提取对象').click()
   await button('提取所选（5 场）').click()
   await until(async () => (await send(controls)).organization_calls?.length > 0)
@@ -104,6 +161,10 @@ try {
   const { items, report } = await send(cross)
   assert.equal(report.entries.filter(x => x.reason === 'invalid').length, 0)
   assert.equal(items.length, roster.flat().length)
+  assert.ok(items.every(row => row.appearance_id === 'default'))
+  assert.equal(new Set(mentions.map(m => m.identity_id)).size, 9)
+  assert.equal(stages[0].requests, 1)
+  assert.equal(stages[1].requests, 1)
   const groups = [['林渡'], ['工程师'], ['异怪', '怪手', '屏幕里的手'], ['旧椅子', '椅子'], ['调试大屏', '屏幕']]
   const stories = groups.map(names => {
     const rows = items.filter(row => names.includes(row.candidate.name))
@@ -117,6 +178,7 @@ try {
   assert.match(items.find(row => row.candidate.name === '持炮队员').candidate.description, /处置队/)
   const automaticGroups = new Set(items.map(row => row.story_id || row.candidate.id)).size
   assert.equal(automaticGroups, 9)
+  await mark('准备对象')
   const front = ['object-browser-character', 'object-browser-image']
   const side = ['costume-character', 'costume-image']
   await send(cross, { revision: initial.revision, expected_impact: initial.object_impact,
@@ -128,23 +190,26 @@ try {
       }]
     })) })
   await page.goto(configure.href)
-  await button('查看场次 · 样本0').click()
+  await button('查看场次 · ' + draft.scenes[0].title).click()
   await button('生成本场分镜').click()
   const progress = page.getByRole('navigation', { name: '场次进度' })
-  await progress.getByRole('button').filter({ hasText: '样本0' }).getByText('已完成').waitFor()
+  await progress.getByRole('button').filter({ hasText: draft.scenes[0].title }).getByText('已完成').waitFor()
+  await mark('首场设计')
   await button('拍摄准备').click()
   await button('加入生成队列（4 场）').click()
   await button('查看生成明细').click()
-  await button('创建画布').waitFor()
+
+  await button('创建画布').waitFor({ timeout: 45000 })
   const ready = await read()
   const canvasId = ready.canvas_id
   assert.equal(ready.runs.length, 5)
   assert.deepEqual(ready.runs.slice(1).map(run => run.continuity.text),
     parts.slice(0, 4).map(part => part.split('\n').filter(line => line.startsWith('△')).at(-1)))
+  await mark('批量设计')
   const before = await send(controls)
   assert.deepEqual(before.media_calls, [])
   assert.equal(before.group_designs.length, 5)
-  assert.equal(before.group_designs[0].shooting_notes[0].text, explanation)
+  assert.deepEqual(before.group_designs.flatMap(d => d.original_shots), expected)
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + canvasId)
   await page.reload()
@@ -157,7 +222,13 @@ try {
   const { objects, shots, scenes, origins } = document.storyboard
   const card = id => document.cards.find(c => c.id === id)
   assert.equal(scenes.length, 5)
-  assert.equal(scenes[0].shooting_notes[0].text, explanation)
+  assert.equal(before.group_designs[0].shooting_notes[0].text, explanation + adaptation)
+  assert.equal(document.fixed_source.delivery.scenes[0].shooting_notes[0].text, explanation + adaptation)
+  assert.deepEqual(document.fixed_source.delivery.understanding.references, references)
+  assert.deepEqual(document.fixed_source.delivery.understanding.mentions, mentions)
+  for (const c of document.cards.filter(c => c.id !== document.fixed_source.card_id))
+    assert.doesNotMatch([c.text, c.name, c.visible_result?.text].join(''), /第五集|参与屏障求解/)
+  assert.deepEqual(document.fixed_source.delivery.scenes.flatMap(scene => scene.shots.map(shot => shot.original)), expected)
   assert.equal(shots.length, 15)
   assert.deepEqual(scenes.map(row => row.shot_ids.length), [4, 2, 3, 3, 3])
   assert.equal(objects.length, 9)
@@ -174,8 +245,9 @@ try {
   const units = shots.flatMap(shot => shot.segments)
   assert.deepEqual(shots[0].segments.map(segment => segment.seconds), [7, 6])
   assert.equal(units.length, 16)
+  assert.ok(units.every(segment => segment.seconds > 0 && segment.seconds <= 10))
   assert.equal(before.note_prompts.length, units.length)
-  const expected = parts.flatMap(part => part.trim().split(/(?=镜 1-0[1-5]-0[2-4])/).map(text => text.trim()))
+
   for (const [i, shot] of shots.entries()) {
     const prompts = shot.segments.map(segment => card(segment.model_card_id).prompt.segments[0].text)
     assert.equal(prompts.join('').replace(/\s/g, ''), expected[i].replace(/\s/g, ''))
@@ -188,11 +260,17 @@ try {
     assert.equal(raw.slice(visible.start, visible.end), visible.excerpt)
     assert.ok(expected[i].includes(visible.excerpt.trim()))
   }
-  const metrics = { requests: before.model_invocations, designs: before.group_designs.length,
+  await mark('交付重开')
+  const metrics = { stages, identityCount: new Set(mentions.map(m => m.identity_id)).size,
+    citedMentions: mentions.filter(m => m.evidence).length, appearances: [...new Set(items.map(row => row.appearance_id))],
+    manualCorrections: 0, choices: { adoptStructure: 1, continuityLinks: 4, adaptation: 1, keepOriginal: 5, imageSelections: 5, confirmObjects: 1, deliver: 1 }, requests: before.model_invocations, designs: before.group_designs.length,
     prompts: before.note_prompts.length, sizes: before.text_sizes,
     members: items.length, automaticGroups,
     organizationRequests: before.organization_calls.length, repairs: before.repairs?.length || 0 }
   assert.equal(metrics.sizes.length, metrics.requests)
+  assert.equal(metrics.sizes[0].full_text, 1)
+  assert.ok(metrics.sizes.slice(1).every(size => size.full_text === 0))
+  assert.equal(before.harness_invocations ?? 0, 0)
   writeFileSync(output + '/fresh-usage.json', JSON.stringify(metrics, null, 2))
   console.log('成员、自动归组、故事镜头、制作片段、文本请求', items.length, automaticGroups, shots.length, units.length, metrics.requests)
   const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
@@ -203,6 +281,48 @@ try {
     }
   }
   assert.equal(history.size, 16)
+  for (const call of (await send(controls)).media_calls) assert.doesNotMatch(call.body.prompt, /第五集|参与屏障求解/)
+
+  // 另建章节的分析和纯文字分镜单独验证，不混入首次交付计量。
+  await page.goto(dashboard)
+  await page.getByRole('button', { name: /新建章节/ }).click()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('另建草稿')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  await button('分析原文').click()
+  await page.getByText('理解尚未保存').waitFor()
+  const creation = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const chapter = (await (await creation).json()).data
+  assert.ok(chapter.understanding.analyzed)
+  await page.goto(dashboard + '&canvases=' + chapter.id)
+  await button('新建画布').click()
+  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await button('确认划分').click()
+  await button('批量提取对象').waitFor()
+  const extra = chapters + '/' + chapter.id + '/storyboard-drafts/' + new URL(page.url()).searchParams.get('draft')
+  await button('查看场次 · ' + draft.scenes[1].title).click()
+  const current = await send(extra + query)
+  await send(extra + '/context' + query, { revision: current.revision, scene_id: current.scenes[1].id, model_id: null }, 'PUT')
+  await page.reload()
+  await button('查看场次 · ' + draft.scenes[1].title).click()
+  await button('跳过对象参考').click()
+  await page.getByText('已跳过对象参考，可直接生成分镜').waitFor()
+  await page.reload()
+  await button('查看场次 · ' + draft.scenes[1].title).click()
+  await button('生成本场分镜').waitFor()
+  assert.equal((await send(controls)).model_invocations, before.model_invocations + 1)
+  await button('生成本场分镜').click()
+  await progress.getByRole('button').filter({ hasText: draft.scenes[1].title }).getByText('已完成').waitFor()
+  const skipped = (await send(controls)).group_designs.at(-1)
+  assert.deepEqual(skipped.objects, [])
+  assert.ok(!skipped.video_timing)
+  await page.goto(dashboard + '&canvases=' + chapter.id)
+  await button('新建画布').click()
+  await page.getByText('直接创建', { exact: true }).click()
+  await page.waitForURL('**/chapters/' + chapter.id + '/canvases/*')
+  const direct = await send(studio + '/generation-canvases/' + page.url().split('/').pop() + query)
+  assert.equal(direct.document.cards.length, 1)
+  assert.equal(direct.document.cards[0].text, raw)
 } finally {
   await cleanup()
 }
