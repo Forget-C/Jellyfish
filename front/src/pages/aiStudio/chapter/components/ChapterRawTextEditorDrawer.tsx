@@ -1146,6 +1146,13 @@ function ChapterEditor({
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
+  // 恢复后以所选记录核对理解的依据，正式章节仍用于判断是否需要保存。
+  const readingTextChanged = rawText !== (restore?.raw_text ?? savedRawText)
+  const readingMatches = restore
+    ? analysisSource === JSON.stringify([restore.raw_text, restore.understanding?.classifications ?? [],
+      restore.source_explanations, restore.understanding?.identities ?? []])
+    : !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
+  const reading = receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined
   const identityBasis = {
     restore_record_id: restore?.id,
     ...(restore || identitiesChanged ? { source_identities: identities } : {}),
@@ -1154,9 +1161,9 @@ function ChapterEditor({
     ...(restore || rawChanged ? { raw_text: rawText } : {}),
     ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
   }
-  const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && rawChanged && !!(restore ?? base)?.understanding
+  const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
-  const checks = reviewItems({ reading: (receipt ? draftReading?.reading : base?.understanding) ?? {}, identities, classifications })
+  const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
   const hasUnsavedChanges = !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
@@ -1420,10 +1427,10 @@ function ChapterEditor({
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
-              : receipt || (base?.understanding?.analyzed && !rawChanged) ? <Space>
-              <span>{uiText(base?.understanding?.needs_update && !receipt ? '待更新' : '已完成')}</span>
+              : receipt || ((restore ?? base)?.understanding?.analyzed && !readingTextChanged) ? <Space>
+              <span>{uiText((restore ?? base)?.understanding?.needs_update && !receipt ? '待更新' : '已完成')}</span>
               <span>{uiText('待核对')} {checks.stale.length + checks.questions.length}</span>
-              {(receipt || base?.understanding_unsaved) && <span>{uiText('理解尚未保存')}</span>}
+              {(receipt || (!restore && base?.understanding_unsaved)) && <span>{uiText('理解尚未保存')}</span>}
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
@@ -1560,9 +1567,7 @@ function ChapterEditor({
                 if (!response.data) throw new Error(uiText("预览失败"))
                 return response.data
               },
-            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? (receipt ? draftReading?.reading :
-              !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-                ? (restore ?? base)?.understanding : undefined)} background={text => {
+            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? reading} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
