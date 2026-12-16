@@ -53,6 +53,8 @@ def writing_inputs(document, card, args, notes):
     offset = 0 if document.fixed_source and document.fixed_source.whole_chapter else args.get('source_start') or 0
     relevant = []
     for note in args.get('shooting_notes', []):
+        if note.get('target_member_ids') and (not unit or not set(note['target_member_ids']).intersection(unit['object_ids'])):
+            continue
         if note.get('last_shot_only') and (not unit or card.id != document.storyboard.shots[-1].model_card_ids[-1]):
             continue
         if scope := note.get('scope'):

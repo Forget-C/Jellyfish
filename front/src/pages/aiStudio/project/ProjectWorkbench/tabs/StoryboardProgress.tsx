@@ -126,6 +126,7 @@ function EvidenceNotes({ notes, supplement, locate }: { locate?: Locate; notes?:
       <small>{note.scene_ids ? uiText("指定场次") : note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
       {note.scope && note.excerpt && <CanvasTextPreview lines={2} text={note.excerpt} label={uiText("选段")} />}
       <CanvasTextPreview lines={2} text={note.text} label={uiText("拍摄解释")} />
+      {note.implementation && <CanvasTextPreview lines={2} text={note.implementation} label={uiText("方案实现")} />}
     </div>)}
     <small>{uiText("本场补充")}</small>
     <CanvasTextPreview lines={2} label={uiText("本场补充")} text={supplement === undefined ? uiText("历史未记录") : supplement || uiText("未指定")} />
@@ -144,7 +145,7 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
     (item.start < scene.span.end && scene.span.start < item.end!))
   const changedExplanations = basis.source_explanations && explanations &&
     JSON.stringify(basis.source_explanations) !== JSON.stringify(explanations)
-  const changedNotes = (shared && notesChanged(shared, draft.shooting_notes ?? [], scene)) ||
+  const changedNotes = (shared && notesChanged(shared, draft.shooting_notes ?? [], scene, draft)) ||
     (supplement !== undefined && supplement !== (current?.note ?? ''))
   const changedObjects = context && JSON.stringify(context.objects ?? []) !== JSON.stringify(current?.objects ?? [])
   const changedModel = context && (context.model_id ?? null) !== (current?.model_id ?? null)
@@ -183,7 +184,7 @@ export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
         {text !== basis.source_text && <CanvasTextPreview lines={3} label={uiText("场次原文")} text={text} />}
         {changedExplanations && <EvidenceExplanations notes={explanations} />}
         {changedNotes && <h4>{uiText("拍摄解释")}</h4>}
-        {changedNotes && <EvidenceNotes notes={appliedNotes(draft.shooting_notes ?? [], scene)} supplement={current?.note ?? ''} />}
+        {changedNotes && <EvidenceNotes notes={appliedNotes(draft.shooting_notes ?? [], scene, draft)} supplement={current?.note ?? ''} />}
         {changedObjects && <h4>{uiText("对象参考")}</h4>}
         {changedObjects && <EvidenceCards items={current?.objects ?? []} />}
         {changedModel && <h4>{uiText("目标视频模型")}</h4>}

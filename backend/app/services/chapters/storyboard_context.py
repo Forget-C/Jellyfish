@@ -24,15 +24,32 @@ from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 
+class NoteTarget(Contract):
+    """方案制作对象及其可选形象，不使用场号、镜号或可改名的称呼。"""
+
+    story_id: Identity
+    appearance_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def matches(self, obj):
+        return (obj.story_id or obj.id) == self.story_id and (
+            self.appearance_id is None or obj.appearance_id == self.appearance_id)
+
+
 class ScopedNote(ShootingNote):
     """草稿的指定场次范围，受理后仅记录当前命中的场次。"""
 
+    source_note_ids: list[Identity] = Field(default_factory=list, description='本版原文的说明出处，独立于解释适用范围。')
+    explicit: bool = Field(default=False, description='可追溯的原文明示要求。')
+    target: NoteTarget | None = Field(default=None, exclude_if=lambda value: value is None)
+    implementation: str = Field(default='', max_length=2000, exclude_if=lambda value: not value,
+                                description='方案中的具体实现，独立于原文要求和解释。')
     scene_ids: list[Identity] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
 
 
 class SceneShootingNote(ScopedNote):
     """受理时固定的用途标记，不接受草稿直接传入。"""
 
+    target_member_ids: list[Identity] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity_fact: bool = Field(default=False, exclude_if=lambda value: not value)
     last_shot_only: bool = Field(default=False, exclude_if=lambda value: not value)
 
@@ -43,12 +60,10 @@ class DraftShootingNote(ScopedNote):
     removed_scenes: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     removed_exclusions: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     excluded: list[Identity] = Field(default_factory=list)
-    source_note_ids: list[Identity] = Field(default_factory=list, description='本版原文的说明出处，独立于解释适用范围。')
     extracted_text: str | None = Field(default=None, max_length=10000, exclude_if=lambda value: value is None,
                                        description='初次提炼内容，用于识别经人工改写后的同源条目。')
     conflict_span: SourceSpan | None = Field(default=None, exclude_if=lambda value: value is None,
                                              description='与说明冲突的本章正文位置。')
-    explicit: bool = Field(default=False, description='可追溯的原文明示要求。')
 
 
 class DraftAnalysis(Contract):
@@ -298,9 +313,11 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
     await db.flush()
 
 
-def note_basis(notes, scene):
-    """本场仍适用时，范围和出处仅用于追溯。"""
-    return [(note.choice, note.text.strip()) for note in selected_notes(notes, scene)]
+def note_basis(notes, scene, objects=None):
+    """只比较本场实际采用的拍摄要求、镜头范围与实现。"""
+    return [(note.choice, note.text.strip(), note.implementation, note.target.model_dump() if note.target else None,
+             note.scope.model_dump() if note.scope else None, note.source_note_ids, note.explicit)
+            for note in selected_notes(notes, scene, objects)]
 
 
 def update_notes(row, draft, notes, expected_impact=None):
@@ -318,6 +335,9 @@ def _stage_notes(row, draft, notes):
         if note.choice != 'review':
             note.removed_scenes = []
             note.removed_exclusions = []
+        if note.target and not any(note.target.matches(obj) for ctx in draft.contexts.values() for obj in ctx.objects):
+            if not any(old.id == note.id and old.target == note.target for old in draft.shooting_notes):
+                raise HTTPException(422, '请核对解释适用的对象或形象')
         links = set(note.source_note_ids)
         if not links <= source_ids or len(links) != len(note.source_note_ids) or (note.explicit and not links):
             raise HTTPException(422, '请核对解释的说明出处')
@@ -336,7 +356,8 @@ def _stage_notes(row, draft, notes):
         else:
             note.excerpt = draft.raw_text[span.start:span.end] if span else ''
     affected = {scene.id for scene in draft.scenes
-                if note_basis(draft.shooting_notes, scene) != note_basis(notes, scene)}
+                for objects in [draft.contexts.get(scene.id, SceneContext()).objects]
+                if note_basis(draft.shooting_notes, scene, objects) != note_basis(notes, scene, objects)}
     row.shooting_notes = [note.model_dump(mode='json') for note in notes]
     return affected
 
@@ -366,9 +387,10 @@ def execution_notes(draft, scene, context):
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
     categories = {item.id: item.category for item in draft.source_notes}
-    for note in selected_notes(draft.shooting_notes, scene):
+    for note in selected_notes(draft.shooting_notes, scene, context.objects):
         kinds = {categories.get(key) for key in note.source_note_ids}
-        row = SceneShootingNote(**note.model_dump(include=set(ShootingNote.model_fields)),
+        row = SceneShootingNote(**note.model_dump(include=set(ScopedNote.model_fields) - {'scene_ids'}),
+                                target_member_ids=[obj.id for obj in context.objects if note.target and note.target.matches(obj)],
                                 scene_ids=[scene.id] if note.scene_ids else None,
                                 continuity_fact=note.explicit and note.choice == 'adopt' and 'continuity' in kinds,
                                 last_shot_only='cross_episode' in kinds)

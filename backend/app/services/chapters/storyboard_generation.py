@@ -1259,7 +1259,7 @@ def _dependent_basis(draft, scene):
     context = draft.contexts.get(scene.id, SceneContext())
     basis = [draft.source_version, scene.model_dump(exclude={'title', 'selected', 'continuity_source', 'continuity_reason'}),
              context.model_dump(include={'model_id', 'note', 'objects'}, mode='json'),
-             storyboard_context.note_basis(draft.shooting_notes, scene),
+             storyboard_context.note_basis(draft.shooting_notes, scene, context.objects),
              sorted({(note['excerpt'], note['text'].strip()) for note in scene_explanations(draft, scene)})]
     appearances = {item.id: description for item in context.objects
                    if (description := draft.appearances.get(item.story_id or item.id, {}).get(

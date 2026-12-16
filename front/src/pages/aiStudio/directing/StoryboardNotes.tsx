@@ -7,19 +7,22 @@ import { selectionSpan, sourceSlice, textareaSpan } from './sourceSelection'
 import { useModelConfirmation } from './StoryboardToolAdmission'
 import { xStoryboardWindow } from './storyboardWindow'
 
-export function intersects(note: Pick<DraftShootingNote, 'scope' | 'scene_ids'>, scene: DraftScene) {
+export function intersects(note: Pick<DraftShootingNote, 'scope' | 'scene_ids' | 'target'>, scene: DraftScene, draft: DraftRead) {
+  const target = note.target
+  if (target && !draft.contexts?.[scene.id]?.objects?.some(obj => (obj.story_id || obj.id) === target.story_id &&
+    (!target.appearance_id || (obj.appearance_id || 'default') === target.appearance_id))) return false
   if (note.scene_ids) return note.scene_ids.includes(scene.id)
   return !note.scope || (note.scope.start < scene.span.end && scene.span.start < note.scope.end)
 }
 
-export function appliedNotes(notes: DraftShootingNote[], scene: DraftScene) {
-  return notes.filter(note => intersects(note, scene) && !note.excluded?.includes(scene.id) &&
+export function appliedNotes(notes: DraftShootingNote[], scene: DraftScene, draft: DraftRead) {
+  return notes.filter(note => intersects(note, scene, draft) && !note.excluded?.includes(scene.id) &&
     (note.choice === 'adopt' || note.choice === 'delegate'))
 }
 
-export function notesChanged(before: DraftShootingNote[], after: DraftShootingNote[], scene: DraftScene) {
-  const applied = (list: DraftShootingNote[]) => JSON.stringify(appliedNotes(list, scene)
-    .map(entry => [entry.choice, entry.text.trim()]))
+export function notesChanged(before: DraftShootingNote[], after: DraftShootingNote[], scene: DraftScene, draft: DraftRead) {
+  const applied = (list: DraftShootingNote[]) => JSON.stringify(appliedNotes(list, scene, draft)
+    .map(entry => [entry.choice, entry.text.trim(), entry.implementation || '', entry.scope, entry.target, entry.source_note_ids || [], !!entry.explicit]))
   return applied(before) !== applied(after)
 }
 
@@ -138,7 +141,7 @@ export function StoryboardNotes({ analysis, draft, notes, onChange, locate, save
         {basis && <Button type="link" onClick={() => locate(basis)}>{uiText("定位原文")}</Button>}
       </Space>
       <p>{scope === undefined ? uiText("请选择适用范围") : scope === null ? uiText("全章")
-        : <>{uiText("适用场次")} · {draft.scenes.filter(item => intersects({ scope }, item) && !target?.excluded?.includes(item.id)).map(item => item.title).join('、')}</>}</p>
+        : <>{uiText("适用场次")} · {draft.scenes.filter(item => intersects({ scope }, item, draft) && !target?.excluded?.includes(item.id)).map(item => item.title).join('、')}</>}</p>
       {missing && scope && <p>{sourceSlice(draft.raw_text, scope)}</p>}
       {target && <p>{uiText("将更新解释")} · {target.text}</p>}
       {issue.kind === 'conflict' && <strong>{uiText("需要核对")}</strong>}
