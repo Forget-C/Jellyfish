@@ -125,6 +125,10 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const raw = useMemo(() => sourceSlice(draft.raw_text, scene.span), [draft.raw_text, scene.span])
   const previous = !saved ? draft.contexts?.[scene.id]?.objects?.find(obj => obj.id === item.id) : undefined
   const staged = !saved ? draft.candidate_edits?.[scene.id]?.items[item.id] : undefined
+  const sourceId = (previous ?? item).source_identity_id
+  const reading = draft.adopted_understanding
+  const sourceName = sourceId && (reading?.identities?.find((row: { id: string }) => row.id === sourceId)?.name
+    ?? reading?.mentions?.find((row: { identity_id: string }) => row.identity_id === sourceId)?.name)
   const current = { name: staged?.name ?? previous?.name ?? item.name,
     description: staged?.description ?? previous?.description ?? item.description }
   const [revision] = useState(draft.revision)
@@ -421,6 +425,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
       {adding && <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
         onChange={value => { setKind(value); choose(null); setIdentity('') }} />}
+      {sourceName && <small>{uiText("故事身份")} · {sourceName}</small>}
       {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
     {groupHeading?.suggestions}

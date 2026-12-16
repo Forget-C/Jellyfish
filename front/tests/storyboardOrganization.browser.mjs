@@ -126,8 +126,8 @@ try {
   const group = page.getByRole('navigation', { name: '对象分组' })
   await group.getByRole('button', { name: /^林渡 人物 · 3 场/ }).click()
   await button('林渡 · 分组操作').click()
-  await page.getByRole('menuitem', { name: '修改故事身份名称' }).click()
-  const heading = page.getByRole('textbox', { name: '故事身份名称' })
+  await page.getByRole('menuitem', { name: '修改制作对象名称' }).click()
+  const heading = page.getByRole('textbox', { name: '制作对象名称' })
   await heading.fill('林主任')
   await heading.press('Enter')
   const story = people[0].story_id

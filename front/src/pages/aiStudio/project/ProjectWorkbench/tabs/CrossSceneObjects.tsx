@@ -985,7 +985,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       }} />
   }
   const nameInput = naming && (
-        <Input autoFocus aria-label={uiText("故事身份名称")} value={naming.value} maxLength={255} disabled={disabled}
+        <Input autoFocus aria-label={uiText("制作对象名称")} value={naming.value} maxLength={255} disabled={disabled}
           onChange={event => setNaming({ ...naming, value: event.target.value })}
           onBlur={() => void rename(naming.value)} onPressEnter={event => event.currentTarget.blur()}
           onKeyDown={event => {
@@ -1057,7 +1057,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         onClick: () => leave(() => onScene(detail.scene_id, id(detail))) },
       !single && identity && !detail.read_only ? { key: 'references', label: uiText("批量配置参考"), disabled,
         onClick: () => openBatch(undefined, detail) } : null,
-      single && !detail.read_only ? { key: 'rename', label: uiText("修改故事身份名称"),
+      single && !detail.read_only ? { key: 'rename', label: uiText("修改制作对象名称"),
         onClick: () => setNaming({ id: identity ?? story(single), value: current.name }) } : null,
       single && canAdjust && destinations.length && !detail.read_only
         ? { key: 'merge', label: uiText("合并到其他对象"), onClick: () => setMerge({ source: current.key }) } : null,
@@ -1071,7 +1071,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     </StoryboardMenu>}
   </>
   const groupActions = (group: Group, mergeable: boolean) => [
-    { key: 'rename', label: uiText("修改故事身份名称") },
+    { key: 'rename', label: uiText("修改制作对象名称") },
     ...(mergeable ? [{ key: 'merge', label: uiText("合并到其他对象") }] : []),
     ...(group.members.length > 2 ? [{ key: 'split', label: uiText("选择拆分成员") }] : []),
     ...(group.members.length > 1 ? [
@@ -1646,7 +1646,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           </StoryboardMenu>
         </span>
       </> : <>
-        {!browsing && <Button type="text" icon={<EditOutlined />} disabled={disabled} aria-label={uiText("修改故事身份名称")}
+        {!browsing && <Button type="text" icon={<EditOutlined />} disabled={disabled} aria-label={uiText("修改制作对象名称")}
           onClick={() => setNaming({ id: identity, value: current.name })} />}
       </>}
       {canAdjust && !splitting && !!destinations.length && <Button disabled={disabled}

@@ -76,8 +76,8 @@ try {
   assert.equal(await singleDetail.getByRole('checkbox', { name: /选择.*林舟/ }).count(), 0)
   const renameSingle = async value => {
     await button('分组操作').click({ timeout: 3000 })
-    await page.getByText('修改故事身份名称', { exact: true }).click()
-    const input = page.getByRole('textbox', { name: '故事身份名称' })
+    await page.getByText('修改制作对象名称', { exact: true }).click()
+    const input = page.getByRole('textbox', { name: '制作对象名称' })
     await input.fill(value)
     await input.press('Enter')
     await groups.locator('button[aria-current=true]').filter({ hasText: value }).waitFor()

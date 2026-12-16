@@ -20,7 +20,7 @@ from app.services.chapters.storyboard_appearances import (
 )
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
-    organized_items,
+    organized_items, production_group,
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
 )
 from app.services.directing.workspace import WorkspaceService
@@ -209,7 +209,7 @@ async def overview(db, project_id, draft):
             item = CrossSceneItem(scene_id=scene.id, basis_changed=changed, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
                 candidate=old if adopted and old.manual_scene_id else SceneObjectCandidate.model_validate(
-                    candidate.model_dump(exclude={'story_id', 'image_file_id', 'appearance_id'})),
+                    candidate.model_dump(exclude={'story_id', 'source_identity_id', 'image_file_id', 'appearance_id'})),
                 appearance_id=old.appearance_id if old else 'default',
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image)
@@ -220,6 +220,8 @@ async def overview(db, project_id, draft):
                 item.candidate.kind = assigned.get('kind', item.candidate.kind)
                 item.candidate.description = assigned['description']
             if not old and not assigned:
+                _, item.story_id = production_group(draft, scene, candidate)
+            if not old and not assigned and not item.story_id:
                 item.match_ids = storyboard_candidates.match_options(context, candidate)
                 if item.match_ids:
                     item.reason_code = 'match_required'
@@ -557,6 +559,10 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption, *, k
             value = AdoptedObject(**source.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
+            if not entry.adopted and not updating:
+                value.source_identity_id, _ = production_group(draft, scene, value)
+            elif entry.adopted:
+                value.source_identity_id = objects[obj.id].source_identity_id
             if choice.name is not None or choice.description is not None:
                 if not entry.adopted and not updating:
                     raise HTTPException(409, '请先暂存候选文字再确认采用')
