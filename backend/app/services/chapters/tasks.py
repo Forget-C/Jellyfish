@@ -112,3 +112,22 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
                                  consistency=body.consistency),
         relation_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, draft_type="text_optimization",
     )
+
+
+async def submit_analysis(db, chapter_id, body):
+    """首次原文分析由服务端读取正式章节，重复请求沿用原任务。"""
+    from app.services.chapters.analysis import basis
+    from app.services.one_shot_agents import SOURCE_ANALYSIS
+    from app.services.one_shot_tasks import find_one_shot_request
+
+    chapter = await _lock_task_chapter(db, chapter_id)
+    request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
+                   request_id=body.request_id, request_payload=body.model_dump())
+    if prior := await find_one_shot_request(db, **request):
+        return prior
+    if not chapter.raw_text.strip():
+        raise HTTPException(422, '请先填写章节原文')
+    if (chapter.understanding or {}).get('analyzed'):
+        raise HTTPException(409, '本章已有分析结果')
+    return await submit_one_shot_task(db, **request, inputs=basis(chapter), metadata={'chapter_id': chapter.id},
+                                      project_id=chapter.project_id, reject_active=True, title='分析原文')

@@ -109,7 +109,14 @@ class ChapterRead(ChapterBase):
 
     id: str
     understanding: dict | None = None
+    understanding_unsaved: bool = False
     manual_decisions: list[dict] = Field(default_factory=list)
+
+    @field_validator("understanding", mode="before")
+    @classmethod
+    def public_understanding(cls, value):
+        """保存状态独立于内容版本。"""
+        return {k: v for k, v in value.items() if k != '_pending'} if value else value
 
     @field_validator("manual_decisions", mode="before")
     @classmethod

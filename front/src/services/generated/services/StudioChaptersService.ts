@@ -1732,4 +1732,30 @@ export class StudioChaptersService {
             },
         });
     }
+    /**
+     * Analyze Chapter Source
+     * 主动分析已保存的整章原文。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static analyzeChapterSource({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: TaskRetryRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/analysis/tasks',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
 }

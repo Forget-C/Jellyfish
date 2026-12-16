@@ -512,3 +512,100 @@ async def test_registered_one_shot_streams_only_explicit_public_text(chapter_tas
     ]
     result = (await client.get(path + "/result")).json()["data"]
     assert result["status"] == "succeeded" and result["result"]["simplified_script_text"] == "雨停了。"
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_updates_only_current_understanding_until_saved(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    text = '页眉🌙黑衣人是林渡，不能露脸。？'
+    explanation = dict(id='a', policy_version=2, excerpt='', text='项目背景为旧城雨季',
+                       source_version=sha256(text.encode()).hexdigest())
+    initial = await client.patch(path, json=dict(raw_text=text, source_explanations=[explanation]))
+    assert initial.status_code == 200
+    before = (await client.get(path + '/history')).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'first'})
+    assert response.status_code == 201, response.text
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'queued'
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.append(prompts[-1].content)
+            return super()._generate(prompts, **kwargs)
+
+    generated = {'classifications': [
+        dict(excerpt='页眉', category='文档信息'),
+        dict(excerpt='🌙黑衣人是林渡，', category='剧情正文', keep=['故事身份', '对象提取']),
+        dict(excerpt='不能露脸。', category='拍摄要求', keep=['分镜设计']),
+        dict(excerpt='？', category='待定事项', question='是否为标记？'),
+    ]}
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(generated)))
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    assert len(messages) == 1 and text in messages[0] and explanation['text'] in messages[0]
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['raw_text'] == text and chapter['source_explanations'][0]['text'] == explanation['text']
+    rows = chapter['source_classifications']
+    assert [(r['start'], r['end']) for r in rows] == [(0, 2), (2, 10), (10, 15), (15, 16)]
+    assert rows[1]['keep'] == ['故事身份', '对象提取'] and rows[-1]['question'] == '是否为标记？'
+    assert '故事身份' in rows[0]['exclude']
+    assert (await client.get(path + '/history')).json()['data'] == before
+    assert chapter['understanding_unsaved']
+    for _ in range(2):
+        saved = await client.patch(path, json={'expected_basis_version': chapter['basis_version']})
+        assert not saved.json()['data']['understanding_unsaved']
+    records = (await client.get(path + '/history')).json()['data']
+    assert len(records) == len(before) + 1 and records[0]['understanding'] == chapter['understanding']
+    assert len(messages) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('excerpt', ['漏字', '林渡', '林渡出门。'])
+async def test_source_analysis_rejects_wrong_text_or_unexplained_uncertainty(chapter_task_client, monkeypatch, excerpt):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '林渡出门。'})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'bad'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {
+        'classifications': [dict(excerpt=excerpt, category='待定事项', question='不明' if excerpt != '林渡出门。' else ' ')]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'failed'
+    assert (await client.get(path)).json()['data']['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_source_analysis_omits_confirmed_document_text_but_keeps_original_positions(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    header = dict(id='header', start=0, end=4, category='文档信息', excerpt='项目页眉', keep=[], exclude=[])
+    await client.patch(path, json={'raw_text': '项目页眉林渡。', 'source_classifications': [header]})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'classified'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            assert '项目页眉' not in prompts[-1].content
+            return super()._generate(prompts, **kwargs)
+
+    generated = {'classifications': [dict(excerpt='林渡。', category='剧情正文')]}
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(generated)))
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'succeeded'
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['source_classifications'][0] == header
+    assert chapter['source_classifications'][1]['start'] == 4
+
+
+@pytest.mark.asyncio
+async def test_discarding_pending_analysis_by_restoring_latest_creates_no_duplicate(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '林渡。'})
+    records = (await client.get(path + '/history')).json()['data']
+    await client.post(path + '/analysis/tasks', json={'request_id': 'restore'})
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='林渡。', category='剧情正文')]})
+    assert (await client.get(path)).json()['data']['understanding_unsaved']
+    restored = await client.patch(path, json={'restore_record_id': records[0]['id']})
+    assert restored.json()['data']['understanding'] is None
+    assert (await client.get(path + '/history')).json()['data'] == records

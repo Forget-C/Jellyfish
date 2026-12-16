@@ -522,6 +522,56 @@ function ChapterEditor({
     onTaskSettled: applyConsistencyTaskResult,
   })
 
+  const [submittingAnalysis, setSubmittingAnalysis] = useState(false)
+  const analysis = useCancelableRelationTask({
+    enabled: open && !!chapterId, relationType: 'chapter_analysis', relationEntityId: chapterId,
+    onTaskSettled: async (taskId, task) => {
+      if (!chapterId || task?.status === 'cancelled') return
+      await handleTaskResultSafely(taskId, {
+        failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
+        onFailed: reason => { message.error(reason) },
+        onReadError: () => { message.error(uiText('读取原文分析失败')) },
+        onSucceeded: async result => {
+          if (!(result as { applied?: boolean }).applied) {
+            message.warning(uiText('章节依据已变化，分析结果仅供查看'))
+            return
+          }
+          const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+          if (!data || !mounted.current) return
+          if (currentText.current !== input || hasUnsavedChanges || data.raw_text !== rawText) {
+            setConflict(data)
+            return
+          }
+          setBase(data)
+          setClassifications(data.source_classifications ?? [])
+          setSavedClassifications(data.source_classifications ?? [])
+        },
+      })
+    },
+  })
+  const submitAnalysis = async () => {
+    if (!chapterId || !canWrite()) return
+    setSubmittingAnalysis(true)
+    try {
+      const { data } = await StudioChaptersService.analyzeChapterSource({
+        chapterId, requestBody: { request_id: crypto.randomUUID() },
+      })
+      analysis.trackTaskData(data)
+    } catch (error) {
+      message.error(apiErrorMessage(error))
+    } finally {
+      setSubmittingAnalysis(false)
+    }
+  }
+  const cancelAnalysis = async () => {
+    if (!analysis.task) return
+    await executeTaskCancel({
+      taskId: analysis.task.taskId, reason: '取消原文分析', applyCancelData: analysis.applyCancelData,
+      cancelledImmediatelyMessage: uiText('已取消分析'), cancelRequestedMessage: uiText('正在取消分析'),
+      fallbackErrorMessage: uiText('取消原文分析失败'),
+    }).catch(() => undefined)
+  }
+
   const [lastCheckAt, setLastCheckAt] = useState<number>()
   useEffect(() => {
     if (!open || !chapterId) return
@@ -988,7 +1038,7 @@ function ChapterEditor({
   const handleSave = async (confirmed = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (conflict || !base) return false
-    if (!hasUnsavedChanges) return true
+    if (!hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (impact && !confirmed) { setConfirmRaw(rawText); return false }
     setSaving(true); setSaveError('')
@@ -1146,7 +1196,7 @@ function ChapterEditor({
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
           <Button aria-label={uiText("保存")} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={actionsLoading || !!conflict || !hasUnsavedChanges} onClick={() => void handleSave()}>{uiText("保存")}</Button>
+            disabled={actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{uiText("保存")}</Button>
         </Space>}
       >
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -1189,6 +1239,14 @@ function ChapterEditor({
           {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+            {chapterId && (analysis.task ? <Space>
+              <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
+              <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+            </Space> : base?.understanding?.analyzed ? <Space>
+              <span>{uiText('待核对')} {classifications.filter(row => row.question).length}</span>
+              {base.understanding_unsaved && <span>{uiText('理解尚未保存')}</span>}
+            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || hasUnsavedChanges || !rawText.trim()}
+              onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
                 {uiText("上次检查")} <time dateTime={new Date(lastCheckAt * 1000).toISOString()}>{checkTime().format(lastCheckAt * 1000)}</time>
