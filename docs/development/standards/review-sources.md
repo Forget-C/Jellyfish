@@ -1,10 +1,13 @@
 # 代码审查来源索引
 
-所有路径从仓库根目录解析。本页只负责导航，规则由对应文档维护。
+链接相对本页解析，代码路径相对仓库根目录解析。本页只负责导航，规则由对应文档维护。
 
 | 何时读取 | 权威来源 |
 | --- | --- |
-| 每次审查 | [项目指令](../../../AGENTS.md)、[术语表](../../../GLOSSARY.md)、[开发规范](development.md)、[贡献指南](../guides/contributing.md) |
+| 每次审查 | [项目指令](../../../AGENTS.md)和[开发规范](development.md)的适用章节，复用已加载内容 |
+| 领域概念或业务命名 | [术语表](../../../GLOSSARY.md) |
+| 贡献流程、提交或 CI | [贡献指南](../guides/contributing.md) |
+| 确认入口、创建与编辑抽屉 | [全站前端交互规范](frontend-interactions.md) |
 | 提交说明变化或审查提交规范 | [提交规范](commit-convention.md) |
 | 后端实现 | [后端说明](../guides/backend.md) |
 | 前端实现与布局 | [前端说明](../guides/frontend.md)、[前端基础布局](../architecture/frontend-layout.md) |
