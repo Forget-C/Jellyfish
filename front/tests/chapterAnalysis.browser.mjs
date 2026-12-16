@@ -36,7 +36,7 @@ try {
   let cancellations = 0
   let requests = 0
   page.on('request', request => {
-    if (request.url().endsWith('/drafts/analysis/tasks')) requests++
+    if (request.url().endsWith('/analysis/tasks')) requests++
   })
   await page.route('**/film/tasks/*/cancel', async route => {
     cancellations++
@@ -47,6 +47,13 @@ try {
   await button('分析原文').click()
   const task = (await (await submitted).json()).data.task_id
   await button('取消分析').waitFor()
+  // 等隔离 Worker 领取任务再取消，避免排队任务立即结束而跳过停止中的交互。
+  const statusUrl = studio.replace('/studio', '/film/tasks/') + task + '/status'
+  const deadline = Date.now() + 10000
+  while ((await (await page.request.get(statusUrl)).json()).data.status !== 'running') {
+    assert.ok(Date.now() < deadline, '分析任务未进入执行状态')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
   await button('取消分析').dblclick()
   await raw.fill('停止期间继续编辑')
   assert.ok(await button('创建并继续').isDisabled())
@@ -144,6 +151,29 @@ try {
   await page.getByText('待核对 1', { exact: true }).waitFor()
   assert.ok(await button('保存').isDisabled())
   assert.equal((await history()).length, 2)
+  assert.equal(await button('重新分析').count(), 1)
+  const beforePreview = requests
+  await button('重新分析').click()
+  await button('全章重新分析').waitFor()
+  await button('暂不分析').click()
+  assert.equal(requests, beforePreview)
+  await button('重新分析').click()
+  const renewed = page.waitForResponse(r => r.url().endsWith('/analysis/analysis/tasks'))
+  await button('全章重新分析').click()
+  const response = await renewed
+  assert.equal(response.status(), 201)
+  assert.equal(response.request().postDataJSON().scope, 'full')
+  await page.getByText('理解尚未保存', { exact: true }).waitFor()
+  assert.equal(requests, beforePreview + 1)
+  await raw.fill('林渡走来，他坐下。？雨停。')
+  await page.getByText('保存后可选择更新范围', { exact: true }).waitFor()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  await open()
+  await button('更新分析').click()
+  await page.getByRole('checkbox', { name: /雨停。/ }).waitFor()
+  await button('暂不分析').click()
+  assert.equal(requests, beforePreview + 1)
   await open(/改稿 · 编辑章节/)
   await raw.fill('林渡走来，他坐下。？')
   assert.ok(await button('分析原文').isEnabled())

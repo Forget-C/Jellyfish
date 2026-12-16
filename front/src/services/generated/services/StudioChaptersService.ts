@@ -41,6 +41,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
+import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { StoryNameEdit } from '../models/StoryNameEdit';
@@ -1804,7 +1805,7 @@ export class StudioChaptersService {
     }
     /**
      * Analyze Chapter Source
-     * 主动分析已保存的整章原文。
+     * 主动分析已保存的原文，按授权范围更新。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
@@ -1813,7 +1814,7 @@ export class StudioChaptersService {
         requestBody,
     }: {
         chapterId: string,
-        requestBody: TaskRetryRequest,
+        requestBody: SourceAnalysisRequest,
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',

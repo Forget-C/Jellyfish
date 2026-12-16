@@ -581,7 +581,7 @@ async def analyze_chapter_draft(
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
 async def analyze_chapter_source(
-    chapter_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
-    """主动分析已保存的整章原文。"""
+    """主动分析已保存的原文，按授权范围更新。"""
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body))

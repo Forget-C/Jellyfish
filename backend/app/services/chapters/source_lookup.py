@@ -113,7 +113,7 @@ class SourceLookup:
                     self.prior[key].append(row)
         data = summarize(dict(self.prior, identities=inputs.identities), inputs.raw_text)
         self.summaries = (data or {}).get('summaries', {})
-        payload = inputs.model_dump(exclude={'prior'})
+        payload = inputs.model_dump(exclude={'prior', 'authorized'})
         payload['identities'] = [dict(id=ref, name=row['name'], excerpt=row['excerpt'],
                                       aliases=self.summaries[row['id']]['names'],
                                       features=list(self.summaries[row['id']].get('features', {})),

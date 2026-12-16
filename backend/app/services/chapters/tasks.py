@@ -1,6 +1,7 @@
 """Synchronize submission and retry of chapter-owned one-shot tasks."""
 
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -8,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.task import TaskStatus
 from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
@@ -115,23 +117,34 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     )
 
 
-async def submit_analysis(db, chapter_id, body):
-    """首次原文分析由服务端读取正式章节，重复请求沿用原任务。"""
+class SourceAnalysisRequest(TaskRetryRequest):
+    """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
+    scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
+    spans: list[SourceSpan] = []
+    basis_version: str | None = None
+
+
+async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
+    """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis
     from app.services.one_shot_agents import SOURCE_ANALYSIS
+    from app.services.chapters.analysis_scope import authorize
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
-                   request_id=body.request_id, request_payload=body.model_dump())
+                   request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True))
     if prior := await find_one_shot_request(db, **request):
         return prior
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
-    if (chapter.understanding or {}).get('analyzed'):
+    inputs = basis(chapter)
+    inputs.authorized = authorize(chapter, body)
+    if body.scope == 'first' and (chapter.understanding or {}).get('analyzed'):
         raise HTTPException(409, '本章已有分析结果')
-    return await submit_one_shot_task(db, **request, inputs=basis(chapter), metadata={'chapter_id': chapter.id},
-                                      project_id=chapter.project_id, reject_active=True, title='分析原文')
+    return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
+                                      project_id=chapter.project_id, reject_active=True,
+                                      title={'first': '分析原文', 'update': '更新分析'}.get(body.scope, '重新分析'))
 
 
 class DraftAnalysisRequest(TaskRetryRequest):

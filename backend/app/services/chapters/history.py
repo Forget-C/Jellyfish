@@ -77,6 +77,10 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
         old = previous.get(item['id'])
         if item == old or (old and item == dict(old, needs_review=True)):
             continue  # 改稿后保留旧引文供核对，禁止新增错位引文。
+        # 自动分类经人工更改用途或判断后，后续重分析按人工分类保护。单纯改稿平移不改变来源。
+        if old and item['id'].startswith('auto-') and any(
+                old.get(key) != item.get(key) for key in ('category', 'marker', 'scope', 'question', 'keep', 'exclude')):
+            item['id'] = 'manual-' + item['id']
         start, end = item['start'], item['end']
         if not 0 <= start < end <= len(text) or text[start:end] != item['excerpt'] or not item['excerpt'].strip():
             raise HTTPException(422, '分类范围与原文摘录不匹配')

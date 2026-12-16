@@ -1,3 +1,4 @@
+import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
 import type { AutomaticReading } from './ReferenceReader'
@@ -16,7 +17,7 @@ import {
 } from '@ant-design/icons'
 import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
-import type { ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
+import type { SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
@@ -626,14 +627,14 @@ function ChapterEditor({
     },
   })
   const analysisBusy = submittingAnalysis || !!analysis.task || readingAnalysis
-  const submitAnalysis = async () => {
+  const submitAnalysis = async (options?: Pick<SourceAnalysisRequest, "scope" | "spans">) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
       const request_id = crypto.randomUUID()
       const id = creating ? draftKey.slice((prefix + 'new:').length) : draftReading?.id ?? crypto.randomUUID()
       const { data } = chapterId && !hasUnsavedChanges
-        ? await StudioChaptersService.analyzeChapterSource({ chapterId, requestBody: { request_id } })
+        ? await StudioChaptersService.analyzeChapterSource({ chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
         : await StudioChaptersService.analyzeChapterDraft({ requestBody: {
           request_id, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
@@ -1427,10 +1428,14 @@ function ChapterEditor({
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
-              : receipt || ((restore ?? base)?.understanding?.analyzed && !readingTextChanged) ? <Space>
-              <span>{uiText((restore ?? base)?.understanding?.needs_update && !receipt ? '待更新' : '已完成')}</span>
+              : receipt || (restore ?? base)?.understanding?.analyzed ? <Space>
+              <span>{uiText((readingTextChanged || (restore ?? base)?.understanding?.needs_update) && !receipt ? '待更新' : '已完成')}</span>
               <span>{uiText('待核对')} {checks.stale.length + checks.questions.length}</span>
               {(receipt || (!restore && base?.understanding_unsaved)) && <span>{uiText('理解尚未保存')}</span>}
+              {hasUnsavedChanges ? <span>{uiText('保存后可选择更新范围')}</span>
+                : <AnalysisScope raw={rawText} items={classifications} identities={identities}
+                  reading={base?.understanding ?? {}} selected={selectedRaw?.span}
+                  disabled={actionsLoading || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>

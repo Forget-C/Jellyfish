@@ -9,6 +9,7 @@ from app.schemas.source_explanations import SourceClassification, SourceMarker, 
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
     raw_text: str
     explanations: list[dict]
     classifications: list[dict]

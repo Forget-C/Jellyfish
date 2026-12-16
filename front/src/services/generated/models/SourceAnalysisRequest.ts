@@ -1,0 +1,14 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SourceSpan } from './SourceSpan';
+/**
+ * 重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。
+ */
+export type SourceAnalysisRequest = {
+    request_id: string;
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full';
+    spans?: Array<SourceSpan>;
+    basis_version?: (string | null);
+};

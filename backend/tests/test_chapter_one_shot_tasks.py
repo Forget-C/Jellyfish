@@ -1678,3 +1678,101 @@ async def test_reveal_moves_before_restricted_event(chapter_task_client, monkeyp
     assert edited['source_identities'][0]['start'] == 5
     assert edited['understanding']['events'][0]['needs_review']
     assert not edited['source_identities'][0].get('needs_review')
+
+
+@pytest.mark.asyncio
+async def test_selected_reanalysis_limits_provider_and_keeps_other_results(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '旧城下雨。天晴。'})
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.append(prompts[-1].content)
+            return super()._generate(prompts, **kwargs)
+
+    async def analyze(key, rows, **options):
+        response = await client.post(path + '/analysis/tasks', json=dict(request_id=key, **options))
+        assert response.status_code == 201, response.text
+        result = json.dumps(dict(classifications=rows))
+        await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(result))
+        return (await client.get(path)).json()['data']['source_classifications']
+
+    first = await analyze('first', [dict(excerpt='旧城下雨。', category='剧情正文'),
+                                    dict(excerpt='天晴。', category='剧情正文')])
+    second = await analyze('second', [dict(excerpt='天晴。', category='拍摄要求')],
+                           scope='selection', spans=[dict(start=5, end=8)],
+                           basis_version=(await client.get(path)).json()['data']['basis_version'])
+    assert len(messages) == 2 and '旧城' not in messages[-1] and '天晴' in messages[-1]
+    assert second[0] == first[0] and second[1]['category'] == '拍摄要求'
+    assert json.loads(messages[-1])['raw_text'] == '天晴。'
+    failed = await analyze('third', [dict(excerpt='不存在', category='剧情正文')],
+                           scope='selection', spans=[dict(start=5, end=8)],
+                           basis_version=(await client.get(path)).json()['data']['basis_version'])
+    assert failed == second
+
+
+@pytest.mark.asyncio
+async def test_reanalysis_preserves_user_correction_and_updates_only_missing_text(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': '天晴。'})
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.append(prompts[-1].content)
+            return super()._generate(prompts, **kwargs)
+
+    async def analyze(text, **options):
+        response = await client.post(path + '/analysis/tasks', json=dict(request_id=str(len(messages)), **options))
+        assert response.status_code == 201, response.text
+        result = json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文')]))
+        await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(result))
+        return (await client.get(path)).json()['data']
+
+    first = await analyze('天晴。')
+    correction = dict(first['source_classifications'][0], category='拍摄要求')
+    saved = await client.patch(path, json=dict(source_classifications=[correction]))
+    second = await analyze('天晴。', scope='full', basis_version=saved.json()['data']['basis_version'])
+    assert second['source_classifications'][0]['category'] == '拍摄要求'
+    saved = await client.patch(path, json=dict(raw_text='天晴。风停。'))
+    assert len(messages) == 2
+    updated = await analyze('风停。', scope='update', spans=[dict(start=0, end=6)],
+                            basis_version=saved.json()['data']['basis_version'])
+    assert '天晴' not in messages[-1] and '风停' in messages[-1]
+    assert not updated['understanding'].get('needs_update')
+    assert [r['category'] for r in updated['source_classifications']] == ['拍摄要求', '剧情正文']
+    for spans, status in [([], 422), ([dict(start=0, end=7)], 422), ([dict(start=0, end=6)], 409)]:
+        response = await client.post(path + '/analysis/tasks', json=dict(
+            request_id='invalid', scope='update', spans=spans, basis_version=updated['basis_version']))
+        assert response.status_code == status, response.text
+
+
+@pytest.mark.asyncio
+async def test_identity_analysis_uses_authorized_occurrences_and_keeps_manual_identity(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    identity = dict(id='person', name='林渡', start=0, end=2, excerpt='林渡', source='manual', mentioned_only=False,
+                    aliases=[dict(start=7, end=9, excerpt='船长')])
+    saved = await client.patch(path, json=dict(raw_text='林渡。无关场。船长。', source_identities=[identity]))
+    assert saved.status_code == 200, saved.text
+    response = await client.post(path + '/analysis/tasks', json=dict(
+        request_id='identity', scope='identity', basis_version=saved.json()['data']['basis_version'],
+        spans=[dict(start=0, end=2), dict(start=7, end=9)]))
+    assert response.status_code == 201, response.text
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.append(prompts[-1].content)
+            return super()._generate(prompts, **kwargs)
+
+    result = json.dumps(dict(classifications=[dict(excerpt=name, category='剧情正文') for name in ('林渡', '船长')]))
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(result))
+    assert len(messages) == 1 and '无关场' not in messages[0] and '船长' in messages[0] and '林渡' in messages[0]
+    current = (await client.get(path)).json()['data']
+    assert current['source_identities'] == [identity]
+    assert [r['start'] for r in current['source_classifications']] == [0, 7]
+    assert current['understanding']['needs_update']

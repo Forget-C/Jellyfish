@@ -86,10 +86,15 @@ def read_source(llm, inputs, prompt, validate):
     capacity = min(available - 512, min(OUTPUT_LIMIT, budget.output_cap) // 2)
     if budget.analysis:
         capacity = budget.analysis['capacity']
-    spans = list(ranges(inputs.raw_text, capacity))
+    # 局部补查只发送授权首尾之间的内容，引用校验仍使用全章坐标。
+    left, right = (inputs.authorized[0][0], inputs.authorized[-1][1]) if inputs.authorized else (0, len(inputs.raw_text))
+    spans = [(a + left, b + left) for a, b in ranges(inputs.raw_text[left:right], capacity)]
     if len(spans) == 1:
-        response = lookup.run(llm, [system, HumanMessage(content=lookup.prompt)])
-        return validate(response, lookup, inputs, 0, len(inputs.raw_text))
+        payload['raw_text'] = inputs.raw_text[left:right]
+        if left:
+            payload['segment_start'] = left
+        response = lookup.run(llm, [system, HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+        return validate(response, lookup, inputs, left, right)
     # 长章每段一次、全章复核一次，另留两次补查或失败续做，累计输入输出和时长不变。
     budget.requests = len(spans) + 3
     if not budget.analysis:

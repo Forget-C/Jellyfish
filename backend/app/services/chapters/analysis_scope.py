@@ -1,0 +1,80 @@
+"""冻结正式分析的授权区间，局部结果只替换相应自动判断。"""
+from fastapi import HTTPException
+
+from app.schemas.studio.projects import ChapterRead
+
+
+def covered(row, spans):
+    """仅完整包含的引文可以参与本轮判断。"""
+    return any(a <= row['start'] and row['end'] <= b for a, b in spans)
+
+
+def authorize(chapter, body):
+    """校验用户看到的基线，禁止空范围回退为全章。"""
+    if body.scope == 'first' and not body.spans:
+        return []
+    if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
+        raise HTTPException(409, '请重新核对章节与分析范围')
+    if body.scope == 'full' and not body.spans:
+        return [[0, len(chapter.raw_text)]]
+    if body.scope in ('first', 'full') or not body.spans:
+        raise HTTPException(422, '请选择分析范围')
+    spans = []
+    for span in sorted(body.spans, key=lambda s: s.start):
+        if span.end > len(chapter.raw_text) or not chapter.raw_text[span.start:span.end].strip():
+            raise HTTPException(422, '分析范围无效')
+        if spans and spans[-1][1] >= span.start:
+            spans[-1][1] = max(spans[-1][1], span.end)
+        else:
+            spans.append([span.start, span.end])
+    if body.scope == 'update':
+        spans = list(gaps(chapter.raw_text, chapter.source_classifications, spans))
+        if not spans:
+            raise HTTPException(409, '选定范围已完成分析')
+    return spans
+
+
+def gaps(text, rows, spans):
+    """跳过仍有效的已覆盖片段。"""
+    valid = sorted((r['start'], r['end']) for r in rows if not r.get('needs_review'))
+    for start, end in spans:
+        for left, right in [*valid, (end, end)]:
+            if start >= end:
+                break
+            stop = min(left, end)
+            if start < stop and text[start:stop].strip():
+                yield [start, stop]
+            start = max(start, right)
+
+
+def restrict(inputs):
+    """屏蔽范围外正文和附属资料，保留原坐标及全章解释。"""
+    spans = inputs.authorized
+    if spans == [[0, len(inputs.raw_text)]]:
+        return inputs
+    text = [' '] * len(inputs.raw_text)
+    for a, b in spans:
+        text[a:b] = inputs.raw_text[a:b]
+    return inputs.model_copy(update=dict(
+        raw_text=''.join(text), decisions=[], prior={},
+        explanations=[r for r in inputs.explanations if r.get('start') is None or covered(r, spans)],
+        classifications=[r for r in inputs.classifications if covered(r, spans)]))
+
+
+def retain(rows, spans, text):
+    """保留人工分类和区间外自动分类，选区截断处按原文分开。"""
+    for row in rows:
+        if not row['id'].startswith('auto-'):
+            yield row
+            continue
+        start, end = row['start'], row['end']
+        if not any(a < end and start < b for a, b in spans):
+            yield row
+            continue
+        for left, right in [*spans, (end, end)]:
+            if start >= end:
+                break
+            stop = min(left, end)
+            if start < stop and not row.get('needs_review') and text[start:stop].strip():
+                yield dict(row, id=f'auto-{start}-{stop}', start=start, end=stop, excerpt=text[start:stop])
+            start = max(start, right)
