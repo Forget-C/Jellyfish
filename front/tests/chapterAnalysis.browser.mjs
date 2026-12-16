@@ -1,9 +1,10 @@
+import { writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'jellyfish-analysis-', port: 4917, apiPort: 8917,
-  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
+  env: { CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来。', category: '剧情正文', keep: ['故事身份'] },
     { excerpt: '？', category: '待定事项', question: '是否为标记？' },
   ] }) },
@@ -16,10 +17,43 @@ try {
     id: 'analysis', index: 98, project_id: 'canvas-project', title: '夜景', raw_text: '林渡走来。？',
   } })
   assert.ok(created.ok(), await created.text())
-  const open = async () => {
+  const other = await page.request.post(studio + '/chapters', { data: {
+    id: 'writing', index: 99, project_id: 'canvas-project', title: '改稿', raw_text: '林渡走来。？',
+  } })
+  assert.ok(other.ok(), await other.text())
+  const open = async (name = /夜景 · 编辑章节/) => {
     await page.goto(origin + '/projects/canvas-project?tab=chapters')
-    await page.getByRole('button', { name: /夜景 · 编辑章节/ }).click()
+    await page.getByRole('button', { name }).click()
   }
+  await open(/改稿 · 编辑章节/)
+  await button('分析原文').click()
+  await button('取消分析').waitFor()
+  const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
+  await raw.fill('人工改写')
+  await page.getByText(/已暂存到本浏览器/).waitFor()
+  assert.ok(await button('保存').isDisabled())
+  await open(/改稿 · 编辑章节/)
+  await button('取消分析').waitFor()
+  assert.equal(await raw.inputValue(), '人工改写')
+  assert.ok(await button('保存').isDisabled())
+  await raw.focus()
+  const height = (await raw.boundingBox()).height
+  await writeFile(output + '/browser.ready', '')
+  await button('查看旧分析').waitFor()
+  assert.equal(await raw.evaluate(el => el === document.activeElement), true)
+  assert.equal((await raw.boundingBox()).height, height)
+  assert.equal(await raw.inputValue(), '人工改写')
+  assert.ok(await button('保存').isEnabled())
+  await open(/改稿 · 编辑章节/)
+  await button('查看旧分析').click()
+  await page.getByText('是否为标记？', { exact: true }).waitFor()
+  await button('关闭旧分析').click()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const written = (await (await page.request.get(studio + '/chapters/writing')).json()).data
+  assert.equal(written.raw_text, '人工改写')
+  assert.deepEqual(written.source_classifications, [])
+  assert.ok(!written.understanding?.analyzed)
   await open()
   await button('分析原文').click()
   await page.getByText('待核对 1', { exact: true }).waitFor()

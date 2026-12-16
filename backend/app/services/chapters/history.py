@@ -199,6 +199,10 @@ async def save(db, chapter: Chapter, update: dict):
         latest = await db.scalar(select(ChapterHistory.content).where(
             ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
         previous = ChapterContent.model_validate(latest) if latest else None
+        # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
+        if 'source_classifications' in update and not any(
+                row['id'].startswith('auto-') for row in update['source_classifications']):
+            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != 'analyzed'} or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(
