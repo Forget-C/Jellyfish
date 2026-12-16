@@ -703,3 +703,82 @@ async def test_source_analysis_rejects_shot_marker_in_notes(chapter_task_client,
         dict(excerpt='场记：沿用镜03的杯子', category='连续性说明', marker='镜号')]})
     assert (await client.get(task + '/status')).json()['data']['status'] == 'failed'
     assert (await client.get(path)).json()['data']['understanding'] is None
+
+
+async def analyze_events(fixture, monkeypatch, passages):
+    client, sessions = fixture
+    path = client.chapter_path
+    await client.patch(path, json={'raw_text': ''.join(p['excerpt'] for p in passages)})
+    response = await client.post(path + '/analysis/tasks', json={'request_id': 'events'})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': passages})
+    return (await client.get(task + '/status')).json()['data']['status'], (await client.get(path)).json()['data']
+
+
+@pytest.mark.asyncio
+async def test_source_event_time_and_factuality(chapter_task_client, monkeypatch):
+    examples = [
+        ('今天雨停了。', '实际发生', '今天', '现实'),
+        ('他打算出门。', '计划', '明天', '现实'),
+        ('若又下雨呢？', '假设', '明天', '现实'),
+        ('他并未离家。', '否定', '今天', '现实'),
+        ('他想起昨天的雨。', '回顾', '昨天', '回忆'),
+        ('梦中雨停了。', '实际发生', '梦中', '梦境'),
+    ]
+    passages = [dict(excerpt=text, category='剧情正文', events=[
+        dict(action=text, nature=nature, story_time=time, layer=layer, audience=text)])
+        for text, nature, time, layer in examples]
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, passages)
+    assert status == 'succeeded'
+    events = chapter['understanding']['events']
+    assert [(e['excerpt'], e['nature'], e['story_time'], e['layer']) for e in events] == examples
+    assert [e['excerpt'] for e in events if e['is_fact']] == ['今天雨停了。']
+    assert [e['start'] for e in events[:2]] == [0, 6]
+
+
+@pytest.mark.asyncio
+async def test_source_event_shared_handover_and_delayed_reveal(chapter_task_client, monkeypatch):
+    roles = [dict(role=role, name=name) for role, name in [
+        ('递交者', '林渡'), ('接收者', '阿旧'), ('所有者', '工程师'), ('物品', '眼镜')]]
+    passages = [
+        dict(excerpt='黑衣人把工程师的眼镜递给阿旧。阿旧以为他是老陈。', category='剧情正文', events=[
+            dict(action='林渡递眼镜', participants=roles, nature='实际发生', story_time='夜里', layer='现实',
+                 beliefs=[dict(character='阿旧', belief='递交者是老陈')], audience='黑衣人递眼镜',
+                 restriction='摘面具前不能露脸或称林渡')]),
+        dict(excerpt='他摘下面具，原来是林渡。', category='剧情正文', events=[
+            dict(action='摘面具', nature='实际发生', story_time='夜里', layer='现实', audience='黑衣人是林渡')]),
+    ]
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, passages)
+    assert status == 'succeeded'
+    assert chapter['source_identities'] == []
+    before, after = chapter['understanding']['events']
+    assert before['participants'] == roles
+    assert before['excerpt'] == passages[0]['excerpt']
+    assert before['beliefs'] == [dict(character='阿旧', belief='递交者是老陈')]
+    assert before['audience'] == '黑衣人递眼镜'
+    assert before['restriction'] == '摘面具前不能露脸或称林渡'
+    assert after['audience'] == '黑衣人是林渡'
+
+
+@pytest.mark.asyncio
+async def test_source_event_cannot_use_document_metadata(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='文件名：雨停了', category='文档信息', events=[
+            dict(action='雨停', nature='实际发生', story_time='今天', layer='现实', audience='雨停了')])])
+    assert status == 'failed'
+    assert chapter['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_source_event_review_after_change_and_restore(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    _, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='雨停了。', category='剧情正文', events=[
+            dict(action='雨停', nature='实际发生', story_time='现在', layer='现实', audience='雨停了')])])
+    await client.patch(path, json={'source_classifications': chapter['source_classifications']})
+    latest = (await client.get(path + '/history')).json()['data'][0]
+    edited = (await client.patch(path, json={'raw_text': '雨没停。'})).json()['data']
+    assert edited['understanding']['events'][0]['needs_review']
+    restored = (await client.patch(path, json={'restore_record_id': latest['id']})).json()['data']
+    assert restored['understanding']['events'] == chapter['understanding']['events']
