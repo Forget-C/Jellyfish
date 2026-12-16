@@ -6,6 +6,7 @@ import type { CandidateBatch } from './CandidateBatch';
 import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
 import type { ExplanationUpdate } from './ExplanationUpdate';
+import type { ProductionSuggestion } from './ProductionSuggestion';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 import type { SceneTaskEvidence } from './SceneTaskEvidence';
@@ -24,6 +25,7 @@ export type DraftRead = {
     stage: 'division' | 'configure';
     id: string;
     raw_text: string;
+    production_suggestions?: Record<string, Array<ProductionSuggestion>>;
     original_shots?: Record<string, Array<string>>;
     canvas_id?: (string | null);
     delivering?: boolean;

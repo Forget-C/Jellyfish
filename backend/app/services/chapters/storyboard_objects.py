@@ -82,6 +82,7 @@ class ObjectBatch(Contract):
     request_id: UUID = Field(strict=False)
     revision: int = Field(ge=0)
     targets: dict[str, str | None] = Field(min_length=1)
+    suggestion_ids: dict[str, list[str]] = Field(default_factory=dict, description='按场次只准备所选建议。')
     discard_candidate_scenes: list[str] = Field(default_factory=list)
 
 
@@ -184,7 +185,7 @@ async def chapter_clue_task(db, project_id, draft, *, batch=False):
 
 
 async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None,
-                          organization_task=None, clues=None):
+                          organization_task=None, clues=None, suggestions=None):
     """沿用对象提取 Worker，结果仅作为候选提供。"""
     scene = resolve_scene(draft, scene_id)
     key = scene_key(draft, scene)
@@ -204,7 +205,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     context = draft.contexts.get(scene.id)
     clues_for_scene = division_evidence(context, narrative, explanations, scene)
     inputs = SceneObjectExtractionInput(
-        chapter_clues=clues_for_scene,
+        chapter_clues=clues_for_scene, production_suggestions=suggestions or [],
         sequence_id=scene.id, script_text=narrative,
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
         object_notes=object_notes(draft, scene),
@@ -350,7 +351,14 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     payload = body.model_dump(mode='json', exclude_defaults=True)
     organization = None
     clues = None
+    if body.suggestion_ids and body.suggestion_ids.keys() != body.targets.keys():
+        raise HTTPException(422, '请核对建议所属场次')
     for scene_id, previous in body.targets.items():
+        selected = body.suggestion_ids.get(scene_id, [])
+        suggestions = [item.model_dump() for item in draft.production_suggestions.get(scene_id, [])
+                       if item.id in selected]
+        if body.suggestion_ids and (not suggestions or len(suggestions) != len(selected)):
+            raise HTTPException(422, '请选择本场有效的制作对象建议')
         scene = resolve_scene(draft, scene_id)
         if not scene.selected:
             raise HTTPException(409, '请先勾选要提取的场次')
@@ -376,7 +384,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
                     task = await db.get(Task, key)
                     task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,
-                              organization_task=organization.task_id if organization else None)
+                              suggestions=suggestions, organization_task=organization.task_id if organization else None)
 
 
 def _candidate_sources(draft, keys):

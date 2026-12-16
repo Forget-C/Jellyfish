@@ -66,6 +66,7 @@ class SceneObjectExtractionInput(Contract):
     explanation_version: str = Field(description="解释依据版本")
     preparation_revision: int = Field(description="提交时的对象准备修订")
     object_notes: list[str] = Field(default_factory=list, exclude_if=lambda items: not items)
+    production_suggestions: list[dict] = Field(default_factory=list, exclude_if=lambda items: not items)
     prior_members: list[dict] = Field(default_factory=list)
     chapter_clues: list[ChapterClue] = Field(default_factory=list)
     known_appearances: dict[str, dict[str, str]] | None = None

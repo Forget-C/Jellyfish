@@ -1776,3 +1776,31 @@ async def test_identity_analysis_uses_authorized_occurrences_and_keeps_manual_id
     assert current['source_identities'] == [identity]
     assert [r['start'] for r in current['source_classifications']] == [0, 7]
     assert current['understanding']['needs_update']
+
+
+@pytest.mark.asyncio
+async def test_production_suggestions_use_local_event_and_confirmed_reference(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    passages = [
+        dict(excerpt='阿旧回应。', category='剧情正文',
+             mentions=[dict(excerpt='阿旧', kind='姓名', name='阿旧')]),
+        dict(excerpt='他通过终端说话。', category='剧情正文',
+             references=[dict(excerpt='他', role='说话人', certainty='已确定', targets=[1],
+                              reason='承接回应', evidence=['阿旧回应'])],
+             events=[dict(action='说话', nature='实际发生', story_time='现在', layer='现实', audience='听到回答',
+                          participants=[dict(name='阿旧', role='语音角色'), dict(name='终端', role='实际出镜')])])]
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, passages)
+    assert status == 'succeeded'
+    url = f'{client.chapter_path}/storyboard-drafts/{uuid4()}?project_id=project'
+    scenes = [dict(id='a', title='回应', selected=False, span=dict(start=0, end=5)),
+              dict(id='b', title='终端', selected=True, span=dict(start=5, end=13))]
+    response = await client.put(url, json=dict(stage='configure', revision=0, scenes=scenes,
+                                               source_version=sha256(chapter['raw_text'].encode()).hexdigest()))
+    assert response.status_code == 200, response.text
+    draft = response.json()['data']
+    assert draft['object_task_ids'] == {} and draft['contexts'] == {}
+    assert set(draft['production_suggestions']) == {'b'}
+    voice, terminal = draft['production_suggestions']['b']
+    assert (voice['name'], voice['excerpt'], voice['role']) == ('阿旧', '他', '语音角色')
+    assert voice['identity_id'] == chapter['understanding']['mentions'][0]['identity_id']
+    assert (terminal['name'], terminal['role']) == ('终端', '实际出镜')

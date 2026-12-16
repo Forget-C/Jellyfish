@@ -1,4 +1,12 @@
 {
+  "制作对象建议": "Production object suggestions",
+  "准备所选对象": "Prepare selected objects",
+  "仅勾选需要独立制作的对象。参与事件不代表实际出镜。": "Select objects that need separate production. Participants may be off screen.",
+  "准备后将替换本场待确认候选": "Preparing replaces pending candidates in this scene",
+  "仅被谈论": "Mentioned only",
+  "出镜待核对": "Screen presence unverified",
+  "实际出镜": "On screen",
+  "语音角色": "Voice only",
   "对象": "Object",
   "方案实现": "Plan implementation",
   "初次提炼": "Initial extraction",

@@ -19,6 +19,7 @@ from app.services.chapters.analysis import basis, effective_understanding
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, SceneShootingNote, invalidate_runs, note_basis
+from app.services.chapters.production_suggestions import ProductionSuggestion, scene_suggestions
 from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -278,6 +279,7 @@ class DraftRead(DivisionFields):
     id: str
     name: Text = Field(max_length=255)
     raw_text: str
+    production_suggestions: dict[str, list[ProductionSuggestion]] = Field(default_factory=dict)
     original_shots: dict[str, list[str]] = Field(default_factory=dict)
     canvas_id: str | None = None
     delivering: bool = False
@@ -371,7 +373,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
                          delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
-    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+    draft = DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      original_shots={s["id"]: original_shots(row.raw_text, row.adopted_understanding, s["span"])
                                      for s in row.scenes or []},
                      adopted_understanding=row.adopted_understanding, current_explanations=row.source_explanations or [],
@@ -384,6 +386,10 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
                      verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
                      stage='configure' if row.stage in DELIVERY_STAGES else row.stage)
+    if draft.adopted_understanding and draft.stage == 'configure':
+        draft.production_suggestions = {scene.id: scene_suggestions(draft, scene)
+                                        for scene in draft.scenes if scene.selected}
+    return draft
 
 
 async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -460,9 +466,11 @@ def adopted_understanding(chapter):
     refs = [ref for ref in reading.get('references', []) if not ref.get('needs_review')
             and ref['certainty'] == '已确定' and ref['scope'] != '部分成员未知']
     if refs:
-        targets = {key for ref in refs for key in ref['targets']}
-        result.update(references=refs, mentions=[m for m in reading.get('mentions', [])
-                                               if m['identity_id'] in targets and not m.get('needs_review')])
+        result['references'] = refs
+    mentions = [m for m in reading.get('mentions', []) if not m.get('needs_review')
+                and chapter.raw_text[m['start']:m['end']] == m['excerpt']]
+    if mentions or refs:
+        result['mentions'] = mentions
     return result
 
 

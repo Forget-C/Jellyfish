@@ -9,5 +9,9 @@ export type ObjectBatch = {
     request_id: string;
     revision: number;
     targets: Record<string, (string | null)>;
+    /**
+     * 按场次只准备所选建议。
+     */
+    suggestion_ids?: Record<string, Array<string>>;
     discard_candidate_scenes?: Array<string>;
 };

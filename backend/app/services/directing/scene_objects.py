@@ -220,6 +220,21 @@ def storyboard_extraction(result: SceneObjectExtraction, args: dict) -> dict:
     members, assignments, groups, occupied = {}, {}, {}, {}
     links = {}
     for row, candidate in zip(result.objects, _candidates(result, args), strict=True):
+        # 模型即使额外返回同名对象，也仅接纳所选出处的本场成员。
+        suggestions = args.get('production_suggestions')
+        if suggestions:
+            selected = [item for item in suggestions if row.name in (item['name'], item['excerpt'])
+                        and (candidate.span.start <= item['start'] and item['end'] <= candidate.span.end
+                             or not item['identity_id'] and item['start'] <= candidate.span.start
+                             and candidate.span.end <= item['end'])]
+            if len(selected) != 1:
+                continue
+            source = selected[0]
+            if source['identity_id']:
+                candidate.span = SourceSpan(start=source['start'], end=source['end'])
+                candidate.excerpt = source['excerpt']
+            if source['role'] == '语音角色':
+                candidate.suggested_asset_id = None
         candidate.description = _participant_description(row, result.objects)
         group = (row.kind, row.local_group or candidate.id)
         story = row.story_id or groups.setdefault(group, candidate.id)

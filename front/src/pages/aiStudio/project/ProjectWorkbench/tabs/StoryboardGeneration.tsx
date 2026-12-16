@@ -20,7 +20,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
+import { Alert, Button, Checkbox, Dropdown, Input, InputNumber, Modal, Popover, Space, Tooltip } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { FilmService, StudioChaptersService, type DeliveryRequest, type AssetSummary, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer, type StoryboardQuestion, type TemporaryChoice } from '../../../../../services/generated'
@@ -234,9 +234,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       task_id: taskId, revision: draft.revision, action: 'backfill', missed_id: id, backfill_choice: choice,
     } }), choice === 'repair')
   const loss = useCandidateLoss(draft)
-  const extract = (ids: string[]) => update(xStoryboardModel => StudioChaptersService.extractStoryboardObjectBatch({ xStoryboardModel,
+  const [suggestions, setSuggestions] = useState<string[]>()
+  const extract = (ids: string[], suggestionIds?: string[]) => update(xStoryboardModel => StudioChaptersService.extractStoryboardObjectBatch({ xStoryboardModel,
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
       discard_candidate_scenes: loss(ids).ids,
+      suggestion_ids: suggestionIds ? { [ids[0]]: suggestionIds } : undefined,
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
   }))
   useLayoutEffect(() => {
@@ -787,6 +789,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           ? draft.object_review_states?.[scene.id] ? "重新提取中" : "提取中"
           : extraction === 'failed' ? "重试提取" : taskId ? "重新提取" : "提取对象"
         const shared = appliedNotes(draft.shooting_notes ?? [], scene, draft)
+        const options = draft.production_suggestions?.[scene.id] ?? []
+        const linked = Object.values(draft.contexts ?? {}).flatMap(row => row.objects ?? [])
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const warning = issueLabel(scene)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
@@ -930,6 +934,31 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </StoryboardReading>}
             {(progress || !reading) && <section>
+              {!progress && !browsing && !!options.length && <>
+                <Button type="link" disabled={toolsBlocked || busy || extracting || supplement !== undefined}
+                  onClick={() => setSuggestions([])}>{uiText("制作对象建议")}</Button>
+                {suggestions && <Modal open title={uiText("制作对象建议")} cancelText={uiText("取消")}
+                  okText={uiText("准备所选对象")} okButtonProps={{ disabled: !suggestions.length || busy }}
+                  onCancel={() => setSuggestions(undefined)} onOk={() => {
+                    setSuggestions(undefined)
+                    void extract([scene.id], suggestions)
+                  }}>
+                  <p>{uiText("仅勾选需要独立制作的对象。参与事件不代表实际出镜。")}</p>
+                  {draft.object_review_states?.[scene.id] === 'pending' && <Alert type="warning"
+                    message={loss([scene.id], true).message || uiText("准备后将替换本场待确认候选")} />}
+                  <Space direction="vertical" style={{ maxHeight: '50dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+                    {options.map(item => {
+                      const member = item.identity_id && linked.find(row => row.source_identity_id === item.identity_id)
+                      return <Checkbox key={item.id} checked={suggestions.includes(item.id)}
+                        onChange={event => setSuggestions(event.target.checked
+                          ? [...suggestions, item.id] : suggestions.filter(id => id !== item.id))}>
+                        {item.name} · {uiText(item.role)} · 「{item.excerpt}」
+                        {member && <> · {uiText("可复用")} {draft.story_names?.[member.story_id || member.id] || member.name}</>}
+                      </Checkbox>
+                    })}
+                  </Space>
+                </Modal>}
+              </>}
               <StoryboardReferences onReturn={() => setTarget(undefined)} locate={target?.startsWith('view-object-') ? target.slice('view-object-'.length) : undefined}
                 projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} addedCard={addedCard}
                 draft={draft} sceneId={scene.id} browsing={browsing} disabled={busy || supplement !== undefined}

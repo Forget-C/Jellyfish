@@ -188,6 +188,9 @@ def generate_directing_result(kind: str, llm, args: dict):
             "及简短 appearance_name，如少年、老年、制服、便装、正常、受损；不使用场次号或描述长句。"
             "动作、表情、角度、别称和普通光照不区分形象。无明确差异留空使用默认形象。"
         )
+    if args.get('production_suggestions'):
+        instruction += ("只准备 production_suggestions 中明确选中的对象，不补其他遗漏。name 使用建议名或本场称呼，"
+                        "excerpt 必须包含对应建议的原文位置，start/end 为本场字符偏移。仅语音参与不可据此生成实体或资产。")
     if "source_explanations" in args:
         instruction += "\nsource_explanations 是用户确认的原意解释，仅用于理解，不能冒充原文摘录、新增剧情或覆盖正文冲突；只采用适用于当前摘录的解释。解释 start/end 为整章 Unicode 字符半开范围，script_text 从 source_start 开始；不得把其他位置同名词的解释套到当前片段。kind=normal 表示用户确认的正常表述，不反复报为异常。"
     if args.get('shooting_notes'):
