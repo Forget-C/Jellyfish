@@ -160,7 +160,7 @@ try {
       await dialog.getByText('结构纠错', { exact: true }).waitFor()
       assert.match(await dialog.innerText(), /方案累计\s+请求 /)
       assert.match(await dialog.innerText(), /用户追加/)
-      assert.match(await dialog.innerText(), /估算/)
+      assert.match(await dialog.innerText(), /按 UTF-8 字节数估算/)
       await dialog.getByRole('button', { name: /Close|关闭/ }).click()
       await dialog.waitFor({ state: 'hidden' })
     }
@@ -212,9 +212,17 @@ try {
       await details.click()
       await button('追加额度并继续').click()
       await details.waitFor()
-      const next = Object.keys((await send(path + query)).organization_tasks)[0]
+      let next
+      for (let i = 0; i < 100; i++) {
+        const tasks = (await send(path + query)).organization_tasks
+        next = Object.keys(tasks).find(id => id !== task && tasks[id] === 'failed')
+        if (next) break
+        await page.waitForTimeout(150)
+      }
+      assert.ok(next)
       const continued = await send(api + '/api/v1/film/tasks/' + next + '/result')
       assert.equal(continued.usage.stages.additional.requests, 12)
+      assert.equal(continued.result.reused_batches, 1)
       assert.equal((await calls()).model_invocations, 16)
       assert.equal((await calls()).note_objects.length, 2)
     }

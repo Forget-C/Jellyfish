@@ -137,6 +137,7 @@ def _summary(finished, omitted, failed):
                   decisions=decisions, checked_clues=sorted(checked))
     if failed:
         result['failed_batches'] = failed
+        result['completed_batches'] = len(finished)
     return (combine(groups) if len(finished) > 1 else groups), result
 
 

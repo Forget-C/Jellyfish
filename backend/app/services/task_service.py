@@ -162,6 +162,8 @@ class TaskService:
             snapshot.setdefault('organization_root', source.id)
             if failed := (source.result or {}).get('failed_batches'):
                 snapshot['retry_batches'] = failed
+                # 仅重跑失败范围，之前已交付的批次不再产生模型请求。
+                snapshot['reused_batches'] = snapshot.get('reused_batches', 0) + source.result.get('completed_batches', 0)
                 snapshot.setdefault('organization_sources', source.result['sources'])
             else:
                 snapshot.setdefault('organization_sources', source.result)
