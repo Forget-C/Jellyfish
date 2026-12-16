@@ -14,7 +14,7 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.models.task import Task
 from app.services.chapters.storyboard_context import SceneContext
 from app.services.chapters.storyboard_identity import overview
-from app.services.chapters.storyboard_objects import pending_candidates, scene_key
+from app.services.chapters.storyboard_objects import pending_candidates, production_group, scene_key
 from app.services.chapters.storyboards import read_draft
 from app.services.directing.storyboard_scope import source_span
 
@@ -32,14 +32,21 @@ def _match(draft, scene, items, missed):
             names.append(item.extracted_candidate.name)
         if item.candidate.kind == kind and name in names:
             peers.append(item)
+
+    def appearance(item):
+        return draft.appearances.get(item.story_id, {}).get(item.appearance_id, {}).get('name')
+
     local = [item for item in peers if item.scene_id == scene.id]
-    stories = {item.story_id for item in local or peers if item.story_id}
+    for adopted in (True, False):
+        matches = [item for item in local if item.adopted == adopted and (not look or appearance(item) == look)]
+        if matches:
+            return (matches[0].candidate.id if len(matches) == 1 else None), None, None
+
+    # 同名制作对象可以独立存在，先用明确的形象消歧，避免另建一个制作对象。
+    exact = [item for item in peers if look and appearance(item) == look]
+    stories = {item.story_id for item in exact or local or peers if item.story_id}
     story = next(iter(stories)) if len(stories) == 1 else None
-    looks = {item.appearance_id: draft.appearances.get(story, {}).get(item.appearance_id, {}).get('name')
-             for item in peers if story and item.story_id == story}
-    matches = [item for item in local if not look or looks.get(item.appearance_id) == look]
-    if matches:
-        return (matches[0].candidate.id if len(matches) == 1 else None), None, None
+    looks = {item.appearance_id: appearance(item) for item in peers if story and item.story_id == story}
     return None, story, looks
 
 
@@ -75,6 +82,10 @@ async def backfill(db, row, task, result):
             continue
         if name not in text[start:end]:
             continue
+        candidate = SceneObjectCandidate(id=missed['id'], kind=kind, name=name, description='',
+            excerpt=text[start:end], span={'start': start, 'end': end}, backfill_task_id=task.id)
+        if not story:
+            _, story = production_group(draft, scene, candidate)
         appearance = missed.get('appearance') or ''
         story = story or stories.setdefault((kind, name), sha256(f'{key}:{kind}:{name}:{start}:{end}'.encode()).hexdigest())
         matched = [identity for identity, label in looks.items() if not appearance or label == appearance]
@@ -86,8 +97,7 @@ async def backfill(db, row, task, result):
             assignments[identity] = {'story': story, 'appearance': look, 'name': looks.get(look) or appearance,
                                      'match_required': len(matched) > 1}
         decision['member_id'] = identity
-        additions[identity] = SceneObjectCandidate(id=identity, kind=kind, name=name, description='',
-            excerpt=text[start:end], span={'start': start, 'end': end}, backfill_task_id=task.id)
+        additions[identity] = candidate.model_copy(update={'id': identity})
     result['backfill_decisions'] = decisions
     if not additions:
         return

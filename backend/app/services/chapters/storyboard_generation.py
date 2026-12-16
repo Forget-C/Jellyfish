@@ -875,13 +875,17 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                                if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
                 if not (task.result.get('storyboard_structure') or {}).get('draft'):
                     task.result.pop('storyboard_structure', None)
+                state = previous.storyboard_interaction or {}
                 if (task.result.get('repair_details') or {}).get('status') == 'attempted':
                     # 局部动作未核验前保存的是原稿，明确追加后只重开这次未完成的处理。
                     task.result['review'] = task.result.pop('review_repair')['report']
                     task.result.pop('repair_details')
+                    if task.input_snapshot['budget_extension'] and (repair := state.get('repair')):
+                        # 进入局部修正即登记范围。额度耗尽时只释放这次尚未完成的范围。
+                        attempted = [scope for scope in repair.get('attempted_scopes', []) if scope != repair['scope']]
+                        state = {**state, 'repair': {**repair, 'attempted_scopes': attempted}}
                 if document := task.result.get('document'):
                     task.result['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
-                state = previous.storyboard_interaction or {}
                 task.storyboard_interaction = {key: value for key, value in state.items() if key in ('answers', 'resume', 'repair')}
                 if not task.input_snapshot['budget_extension']:
                     # 重试沿用已用额度，阶段回执留在原任务，避免方案统计重复结算。
