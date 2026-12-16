@@ -205,3 +205,47 @@ async def test_reference_keeps_exact_action_and_checks_every_citation(tmp_path):
             response = await api.patch(path, json={'source_identities': [dict(first, references=[invalid])]})
             assert response.status_code == 422, response.text
         assert (await api.get(path)).json()['data']['source_identities'] == [first]
+
+
+async def test_reference_keeps_distinct_decisions_per_occurrence(tmp_path):
+    path = CHAPTERS + '/ch1'
+    text = '甲乙队他们他们他们他们他他他'
+    def identity(key, start):
+        return dict(id=key, name=text[start], mentioned_only=False, source='manual',
+                    start=start, end=start + 1, excerpt=text[start])
+
+    refs = [
+        dict(start=3, end=5, excerpt='他们', targets=['a', 'b'], origin='原文明示'),
+        dict(start=5, end=7, excerpt='他们', targets=['c'], scope='群体本身'),
+        dict(start=7, end=9, excerpt='他们', targets=['b'], scope='部分成员未知'),
+        dict(start=9, end=11, excerpt='他们', targets=['a', 'b'], certainty='多候选', origin='模型推断'),
+        dict(start=11, end=12, excerpt='他', targets=[], certainty='未知', excluded=['a']),
+        dict(start=12, end=13, excerpt='他', targets=[], certainty='有意留白'),
+        dict(start=13, end=14, excerpt='他', targets=['a'], concealed=True),
+    ]
+    items = [dict(identity('a', 0), references=refs), identity('b', 1), identity('c', 2)]
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        response = await api.patch(path, json={'raw_text': text, 'source_identities': items})
+        assert response.status_code == 200, response.text
+        assert (await api.get(path)).json()['data']['source_identities'] == items
+        for invalid in [dict(targets=['missing']), dict(targets=['a', 'a']), dict(excluded=['a']),
+                        dict(certainty='多候选'), dict(certainty='未知', concealed=True),
+                        dict(scope='群体本身', targets=['a', 'b'])]:
+            ref = dict(start=11, end=12, excerpt='他', **invalid)
+            response = await api.patch(path, json={'source_identities': [dict(items[0], references=[ref]), *items[1:]]})
+            assert response.status_code == 422, response.text
+
+
+async def test_reference_uncertainty_flows_through_cited_actions(tmp_path):
+    path = CHAPTERS + '/ch1'
+    actions = [dict(start=i, end=i+1, excerpt='他') for i in range(1, 4)]
+    refs = [dict(actions[2], concealed=True, evidence=[actions[1]]), dict(actions[1], evidence=[actions[0]]),
+            dict(actions[0], targets=[], certainty='有意留白')]
+    item = dict(id='a', name='甲', mentioned_only=False, source='manual',
+                start=0, end=1, excerpt='甲', references=refs)
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        response = await api.patch(path, json={'raw_text': '甲他他他', 'source_identities': [item]})
+        assert response.status_code == 200, response.text
+        actual = (await api.get(path)).json()['data']['source_identities'][0]['references']
+        assert [ref.get('certainty') for ref in actual] == ['有倾向', '有倾向', '有意留白']
+        assert actual[0]['concealed'] is True

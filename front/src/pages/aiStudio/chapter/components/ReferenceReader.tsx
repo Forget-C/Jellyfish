@@ -1,3 +1,4 @@
+import { referenceLabel } from './ReferenceDecision'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, Modal, Space } from 'antd'
 import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../../../services/generated'
@@ -32,10 +33,10 @@ export function ReferenceReader({ raw, identities }: { raw: string; identities: 
     const links = identities.flatMap(identity => (identity.references ?? []).filter(valid)
       .map(reference => ({ identity, reference }))).sort((a, b) => a.reference.end - b.reference.end)
     for (const link of links) {
-      const { identity, reference } = link
+      const { reference } = link
       pieces.push(text.slice(cursor, reference.end).join(''))
       cursor = reference.end
-      const label = '【' + identity.name + '】'
+      const label = '【' + referenceLabel({ ...link, identities }) + '】'
       pieces.push(<button type="button" key={pieces.length} className="chapter-reference-link"
         aria-label={reference.excerpt + label} data-label={label}
         onClick={event => { trigger.current = event.currentTarget; setTarget(link) }} />)
@@ -44,19 +45,24 @@ export function ReferenceReader({ raw, identities }: { raw: string; identities: 
   const closeDetail = () => { setTarget(undefined); setCitation(undefined) }
   return <>
     <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>
-    <Modal open={open} title={target?.identity.name ?? uiText("指代原文")} footer={null}
+    <Modal open={open} title={target ? referenceLabel({ ...target, identities }) : uiText("指代原文")} footer={null}
       onCancel={() => target ? closeDetail() : setOpen(false)}>
       <section aria-label={uiText("指代原文")} className="chapter-reference-reader" hidden={!!target}>
         {pieces}{text.slice(cursor).join('')}
       </section>
       {target && <div style={{ maxHeight: '60dvh', overflowY: 'auto' }}>
         <Button ref={back} onClick={closeDetail}>{uiText("返回注解")}</Button>
-        <blockquote>{target.reference.excerpt}【{target.identity.name}】</blockquote>
+        <blockquote>{target.reference.excerpt}【{referenceLabel({ ...target, identities })}】</blockquote>
+        <Space wrap>
+          <span>{uiText('判断来源')} · {uiText(target.reference.origin ?? '人工决定')}</span>
+          <span>{uiText('确定程度')} · {uiText(target.reference.certainty ?? '已确定')}</span>
+          {identities.filter(row => target.reference.excluded?.includes(row.id)).map(row =>
+            <span key={row.id}>{uiText('排除{{name}}', { name: row.name })}</span>)}
+        </Space>
         <p>{target.reference.reason}</p>
         <Space wrap>
-          <Button disabled={!valid(target.identity)} onClick={() => setCitation(target.identity)}>
-            {target.identity.excerpt}
-          </Button>
+          {identities.filter(row => (target.reference.targets ?? [target.identity.id]).includes(row.id)).map(row =>
+            <Button key={row.id} disabled={!valid(row)} onClick={() => setCitation(row)}>{row.excerpt}</Button>)}
           {target.reference.evidence?.map((row, index) => <Button key={index} disabled={!valid(row)}
             onClick={() => setCitation(row)}>
             {uiText("依据 {{index}} {{excerpt}}", { index: index + 1, excerpt: row.excerpt })}

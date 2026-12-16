@@ -95,7 +95,26 @@ def validate_mention(item, text, previous):
         raise HTTPException(422, '请选择姓名、称谓或可辨认的描述')
 
 
-def validate_references(item, old, text):
+def validate_targets(ref, owner, identities):
+    """指向和排除只能引用本章身份，不能用确定集合表示备选。"""
+    targets = ref.get('targets', [owner])
+    combined = targets + ref.get('excluded', [])
+    if len(set(combined)) != len(combined) or not set(combined) <= identities:
+        raise HTTPException(422, '指向或排除身份重复、冲突或不存在')
+    certainty = ref.get('certainty', '已确定')
+    if (certainty in ('未知', '有意留白')) != (not targets):
+        raise HTTPException(422, '指代目标与确定程度不符')
+    if certainty == '多候选' and len(targets) < 2:
+        raise HTTPException(422, '多候选需至少两个身份')
+    if ref.get('scope') == '群体本身' and len(targets) != 1:
+        raise HTTPException(422, '请选择一个群体身份')
+    if ref.get('scope') == '部分成员未知' and (not targets or certainty == '多候选'):
+        raise HTTPException(422, '请指定已知成员')
+    if ref.get('concealed') and certainty not in ('已确定', '有倾向'):
+        raise HTTPException(422, '暂不揭示需指定身份')
+
+
+def validate_references(item, old, text, identities):
     """旧注解随改稿留存，新注解及新增证据必须逐处匹配。"""
     def key(row):
         return row['start'], row['end'], row['excerpt']
@@ -103,6 +122,7 @@ def validate_references(item, old, text):
     previous = {key(row): row for row in (old or {}).get('references', [])}
     seen = set()
     for ref in item.get('references', []):
+        validate_targets(ref, item["id"], identities)
         anchor = key(ref)
         if anchor in seen:
             raise HTTPException(422, '同一身份的指代注解重复')
@@ -117,13 +137,34 @@ def validate_references(item, old, text):
                 raise HTTPException(422, '指代或依据与原文不匹配')
 
 
+def propagate_uncertainty(items):
+    """引用另一处注解的精确选段时，逐层传递尚未解决的歧义。"""
+    def anchor(ref):
+        return ref['start'], ref['end'], ref['excerpt']
+
+    pending = []
+    dependents = {}
+    for item in items:
+        for ref in item.get('references', []):
+            if ref.get('certainty', '已确定') != '已确定' or ref.get('scope') == '部分成员未知':
+                pending.append(anchor(ref))
+            for citation in ref.get('evidence', []):
+                dependents.setdefault(anchor(citation), []).append(ref)
+    while pending:
+        for ref in dependents.pop(pending.pop(), []):
+            if ref.get('certainty', '已确定') == '已确定':
+                ref['certainty'] = '有倾向'
+                pending.append(anchor(ref))
+
+
 def apply_identities(update: dict, chapter: Chapter | None = None):
     """只改人工身份，沿用本次提交中已经处理的选段分类。"""
     items = update.pop('source_identities', None)
     current = chapter.source_identities if chapter else []
     if items is None or items == current:
         return
-    if len({item['id'] for item in items}) != len(items):
+    identities = {item['id'] for item in items}
+    if len(identities) != len(items):
         raise HTTPException(422, '故事身份编号不能重复')
     text = update.get('raw_text', chapter.raw_text if chapter else '')
     previous = {row['id']: row for row in current}
@@ -131,7 +172,7 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
         if not item['name'].strip() or not item['id'].strip():
             raise HTTPException(422, '故事身份名称和编号不能为空')
         old = previous.get(item['id'])
-        validate_references(item, old, text)
+        validate_references(item, old, text, identities)
         validate_mention(item, text, {(old['start'], old['end'], old['excerpt'])} if old else set())
         previous_mentions = {(row['start'], row['end'], row['excerpt'])
                              for row in old.get('aliases', [])} if old else set()
@@ -139,6 +180,7 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
             validate_mention(alias, text, previous_mentions)
     understanding = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
     if items:
+        propagate_uncertainty(items)
         understanding['identities'] = items
     else:
         understanding.pop('identities', None)
