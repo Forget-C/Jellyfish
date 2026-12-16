@@ -583,7 +583,8 @@ function ChapterEditor({
                 return
               }
               setClassifications(reading.classifications)
-              setDraftReading({ reading: { mentions: reading.mentions, references: reading.references }, id: reading.draft_id, completed: taskId,
+              setDraftReading({ reading: { mentions: reading.mentions, references: reading.references,
+                summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
               return

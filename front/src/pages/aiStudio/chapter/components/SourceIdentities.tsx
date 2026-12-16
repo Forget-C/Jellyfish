@@ -1,3 +1,4 @@
+import { IdentityEvidence, type EvidenceReading } from './IdentityEvidence'
 import { ReferenceDecision, propagateUncertainty, referenceLabel } from './ReferenceDecision'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Space } from 'antd'
@@ -7,7 +8,8 @@ import { sameSpan, sourceSlice } from '../../directing/sourceSelection'
 
 const pronouns = new Set('我 你 您 他 她 它 他们 她们 它们 我们 你们 咱 咱们 自己 我自己 你自己 他自己 她自己 它自己 自身 本人 对方 彼此 大家 谁 人家'.split(' '))
 
-export function SourceIdentities({ identities, raw, span, onChange, locate, disabled, background }: {
+export function SourceIdentities({ reading, identities, raw, span, onChange, locate, disabled, background }: {
+  reading?: EvidenceReading | null
   background: (text: string) => void
   identities: SourceIdentity[]
   raw: string
@@ -44,7 +46,8 @@ export function SourceIdentities({ identities, raw, span, onChange, locate, disa
       onChange={event => setSearch(event.target.value)} />
     <Input allowClear aria-label={uiText("筛选称谓条件")} placeholder={uiText("筛选称谓条件")}
       value={conditions} onChange={event => setConditions(event.target.value)} />
-    {(query || filter) && !visible.length && <p>{uiText("没有匹配的故事身份")}</p>}
+    {reading && !filter && <IdentityEvidence reading={reading} raw={raw} locate={locate} query={query} />}
+    {(query || filter) && !visible.length && (filter || !Object.values(reading?.summaries ?? {}).some(entry => entry.names.some(matches))) && <p>{uiText("没有匹配的故事身份")}</p>}
     {visible.map(item => {
       const patch = (change: Partial<SourceIdentity>) =>
         onChange(propagateUncertainty(identities.map(row => row.id === item.id ? { ...row, ...change } : row)))

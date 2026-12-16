@@ -812,6 +812,7 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         task = '/api/v1/film/tasks/' + task_id
         result = (await client.get(task + '/result')).json()['data']['result']
         assert result['draft_id'] == draft_id and result['classifications'][0]['excerpt'] == text
+        assert result['summaries'][result['mentions'][0]['identity_id']]['names'] == ['林渡']
         assert (await client.get(path)).json()['data'] == original
         assert (await client.get(path + '/history')).json()['data'] == history
         if not chapter:

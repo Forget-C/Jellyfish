@@ -44,7 +44,7 @@ export function SourceClassifications({ reading, items, raw, span, onChange, loc
         category: '待定事项', keep: [], exclude: [] }])
     }}>{uiText("分类所选原文")}</Button>}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}
-    {tab === '故事身份' && <SourceIdentities background={background} identities={identities} onChange={onIdentities}
+    {tab === '故事身份' && <SourceIdentities reading={reading} background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled} />}
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab !== '故事身份' && !visible.length && <p className="chapter-editor-meta">{tab === '内容分类'

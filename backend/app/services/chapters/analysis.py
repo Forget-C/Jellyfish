@@ -290,6 +290,9 @@ async def deliver_analysis(db, task, result):
     if task.target_type == 'chapter_draft_analysis':
         inputs = task.input_snapshot['agent_input']
         result.update(task.input_snapshot['task_public_metadata'])
+        # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
+        indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
+        result['summaries'] = indexed.get('summaries', {})
         result['classifications'] = merge_classifications(inputs['raw_text'], inputs['classifications'], result)
         return
     chapter = await db.get(Chapter, task.target_id, with_for_update=True)
