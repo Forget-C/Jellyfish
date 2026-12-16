@@ -1,15 +1,17 @@
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const usage = []
 const output = process.env.JELLYFISH_BROWSER_OUTPUT
 
 async function verify(certainty, repair = false) {
   // 每种指代判断都会启动新的 Worker 和数据库，不能重复初始化同一份测试库。
   if (output) process.env.JELLYFISH_BROWSER_OUTPUT = join(output, repair ? 'repair' : certainty ?? 'missing')
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1' },
+    prefix: 'jellyfish-org-preview-', port: 5821, apiPort: 9821, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_MEASURE_TEXT: '1' },
   })
   try {
     const page = await device()
@@ -21,8 +23,8 @@ async function verify(certainty, repair = false) {
     const calls = async () => (await page.request.get(api + '/test/runtime-controls')).json()
     const names = Array(5).fill('工程师')
     const sources = Object.fromEntries(names.map((name, index) => {
-      const excerpt = name + '左眉有疤，负责调试设备。'
-      return ['甲组。' + index + excerpt + (index === 2 ? '他撑地的手一滑。' : ''), [{ kind: 'character', name, excerpt, description: '左眉有疤' }]]
+      const excerpt = ['工程师被扣住左腕。', '林渡从背后拉住左腕被扣的工程师。', '异怪举起椅子，前景的工程师抬头，', '椅子落向工程师，身后的林渡没能拉住他。', '工程师仍护着左腕。'][index]
+      return ['甲组。' + index + excerpt + (index === 2 ? '他撑地的手一滑。' : ''), [{ kind: 'character', name, excerpt, description: '车间工作人员' }]]
     }))
     const texts = Object.keys(sources)
     const controls = data => page.request.post(api + '/test/runtime-controls', { data })
@@ -35,7 +37,7 @@ async function verify(certainty, repair = false) {
     })
     if (certainty) {
       const start = raw.indexOf('工程师', raw.indexOf(texts[2]))
-      const pronoun = raw.indexOf('他')
+      const pronoun = raw.indexOf('他撑地')
       const evidence = { start, end: start + 3, excerpt: '工程师' }
       await send(studio + '/chapters/org-preview' + query, { source_identities: [
         { id: 'engineer', name: '工程师', source: 'manual', mentioned_only: false, ...evidence,
@@ -72,9 +74,18 @@ async function verify(certainty, repair = false) {
       assert.equal(report.corrections[0].accepted, repair)
       assert.equal(report.corrections[0].rejected[0].left_quote, '他撑地的手一滑')
     }
+    const receipt = await calls()
+    usage.push({ certainty: certainty ?? 'missing', repair, requests: receipt.model_invocations,
+      sizes: receipt.text_sizes, rejected: report.corrections[0]?.rejected.length ?? 0,
+      effective: report.links.filter(link => link.effective).length,
+      groups: new Set(report.preview.map(entry => entry.story)).size })
     if (repair) {
+      const [feedback] = receipt.repairs
+      assert.deepEqual(feedback.valid_links, report.links.filter((_, index) => index !== 2))
+      assert.equal(feedback.rejected_links[0].reason, 'invalid_evidence')
+      assert.equal(report.links[2].right_quote, '椅子落向工程师')
       assert.deepEqual(report.entries.map(entry => entry.story), Array(5).fill(keys[0]))
-      assert.equal(report.links[2].left_quote, '负责调试设备')
+      assert.equal(report.links[2].left_quote, '异怪举起椅子，前景的工程师抬头')
       assert.equal(report.links.filter(link => link.effective).length, 4)
       await page.reload()
       await button('全场对象管理').click()
@@ -84,7 +95,7 @@ async function verify(certainty, repair = false) {
       const summary = await region.innerText()
       assert.match(summary, /首判.*他撑地的手一滑/)
       assert.match(summary, /业务反馈.*地点2/)
-      assert.match(summary, /修正.*负责调试设备/)
+      assert.match(summary, /修正.*前景的工程师抬头/)
       assert.match(summary, /最终生效/)
       assert.match(summary, /人工处理/)
       return
@@ -103,8 +114,8 @@ async function verify(certainty, repair = false) {
     assert.deepEqual([broken.left, broken.right, broken.left_quote], [keys[2], keys[3], '他撑地的手一滑'])
     assert.deepEqual(broken.missing, [keys[2]])
     assert.equal(broken.reason, 'invalid_evidence')
-    assert.equal(broken.evidence, '同一位工程师调试设备')
-    assert.equal(broken.right_quote, '负责调试设备')
+    assert.equal(broken.evidence, '举椅到落椅，工程师在林渡前方')
+    assert.equal(broken.right_quote, '椅子落向工程师')
     await page.reload()
     await button('全场对象管理').click()
     await button('最近整理报告').click()
@@ -122,3 +133,4 @@ await verify(undefined, true)
 await verify('已确定')
 await verify('有倾向')
 await verify()
+if (output) writeFileSync(join(output, 'engineer.json'), JSON.stringify(usage, null, 2))

@@ -1,0 +1,523 @@
+{
+  "baseline": "90bc35480d5bcdaab4fff534392d941b653168ed",
+  "mode": "controlled",
+  "scope": "受控合成数据。前七章按提及、角色和章内无序对计数，后五章独立核对回溯。额外同句切换和群体样例单列。工程师为五场模拟断点。",
+  "units": "消息正文 UTF-8 字节，未计工具调用结构。未测实际 token、缓存及费用。章节耗时含打开和保存。位置为左闭右开，字母仅在章内表示身份。",
+  "chapterRequests": 12,
+  "deterministicEditRequests": 0,
+  "totals": {
+    "mentions": 26,
+    "omissions": 0,
+    "invented": 0,
+    "references": 17,
+    "wrongTarget": 0,
+    "withheld": 1,
+    "mustJoin": 10,
+    "missedJoin": 0,
+    "mustSeparate": 32,
+    "falseJoin": 0
+  },
+  "chapters": [
+    {
+      "title": "同称谓",
+      "elapsedMs": 6420,
+      "input_bytes": 15017,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1533,
+      "mentions": 4,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 2,
+      "mustSeparate": 4,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 3,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 2,
+      "positions": [
+        [
+          22,
+          24
+        ],
+        [
+          30,
+          32
+        ],
+        [
+          33,
+          34
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          6
+        ],
+        [
+          8,
+          17
+        ],
+        [
+          18,
+          22
+        ],
+        [
+          25,
+          29
+        ]
+      ],
+      "groups": "ABAB",
+      "bindings": [
+        "A",
+        "B",
+        "A"
+      ]
+    },
+    {
+      "title": "转手",
+      "elapsedMs": 3112,
+      "input_bytes": 14987,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1828,
+      "mentions": 5,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 1,
+      "mustSeparate": 9,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 6,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 4,
+      "positions": [
+        [
+          4,
+          6
+        ],
+        [
+          9,
+          11
+        ],
+        [
+          12,
+          14
+        ],
+        [
+          14,
+          16
+        ],
+        [
+          16,
+          17
+        ],
+        [
+          18,
+          20
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          1
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          11
+        ],
+        [
+          16,
+          17
+        ]
+      ],
+      "groups": "APBBC",
+      "bindings": [
+        "B",
+        "P",
+        "B",
+        "P",
+        "C",
+        "ABC"
+      ]
+    },
+    {
+      "title": "留白",
+      "elapsedMs": 3078,
+      "input_bytes": 14978,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 468,
+      "mentions": 2,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 0,
+      "mustSeparate": 1,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 1,
+      "wrongTarget": 0,
+      "withheld": 1,
+      "identityCount": 2,
+      "positions": [
+        [
+          7,
+          8
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "groups": "AB",
+      "bindings": [
+        ""
+      ]
+    },
+    {
+      "title": "误认",
+      "elapsedMs": 2941,
+      "input_bytes": 14993,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1557,
+      "mentions": 6,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 4,
+      "mustSeparate": 11,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 2,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 3,
+      "positions": [
+        [
+          10,
+          11
+        ],
+        [
+          12,
+          13
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          2
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          7,
+          9
+        ],
+        [
+          11,
+          15
+        ],
+        [
+          16,
+          20
+        ],
+        [
+          24,
+          26
+        ]
+      ],
+      "groups": "AVGGVV",
+      "bindings": [
+        "A",
+        "V"
+      ]
+    },
+    {
+      "title": "同句切换",
+      "elapsedMs": 3063,
+      "input_bytes": 14996,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 946,
+      "mentions": 3,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 1,
+      "mustSeparate": 2,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 2,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 2,
+      "positions": [
+        [
+          11,
+          12
+        ],
+        [
+          21,
+          22
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          4
+        ],
+        [
+          6,
+          10
+        ],
+        [
+          16,
+          21
+        ]
+      ],
+      "groups": "ABB",
+      "bindings": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "title": "群体与个体",
+      "elapsedMs": 3076,
+      "input_bytes": 14984,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 663,
+      "mentions": 2,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 0,
+      "mustSeparate": 1,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 2,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 2,
+      "positions": [
+        [
+          13,
+          15
+        ],
+        [
+          18,
+          19
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          3
+        ],
+        [
+          6,
+          10
+        ]
+      ],
+      "groups": "AB",
+      "bindings": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "title": "年龄变化",
+      "elapsedMs": 3046,
+      "input_bytes": 15002,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1124,
+      "mentions": 4,
+      "omissions": 0,
+      "invented": 0,
+      "mustJoin": 2,
+      "mustSeparate": 4,
+      "falseJoin": 0,
+      "missedJoin": 0,
+      "references": 1,
+      "wrongTarget": 0,
+      "withheld": 0,
+      "identityCount": 2,
+      "positions": [
+        [
+          18,
+          20
+        ]
+      ],
+      "mentionPositions": [
+        [
+          0,
+          4
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          14,
+          18
+        ],
+        [
+          20,
+          29
+        ]
+      ],
+      "groups": "ABAB",
+      "bindings": [
+        "A"
+      ]
+    },
+    {
+      "title": "唯一依据",
+      "elapsedMs": 3065,
+      "input_bytes": 15204,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1157,
+      "matched": true,
+      "clues": [
+        "直接"
+      ],
+      "controlMatched": true,
+      "afterWithdrawal": false
+    },
+    {
+      "title": "双依据",
+      "elapsedMs": 3060,
+      "input_bytes": 15267,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1427,
+      "matched": true,
+      "clues": [
+        "直接",
+        "直接"
+      ],
+      "controlMatched": true,
+      "afterWithdrawal": true
+    },
+    {
+      "title": "冲突",
+      "elapsedMs": 3106,
+      "input_bytes": 15273,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1445,
+      "matched": false,
+      "clues": [
+        "明确不同",
+        "直接"
+      ],
+      "controlMatched": true,
+      "retainedConflicts": 1
+    },
+    {
+      "title": "中间误认",
+      "elapsedMs": 3047,
+      "input_bytes": 15288,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1475,
+      "matched": false,
+      "clues": [
+        "误认",
+        "明确不同"
+      ],
+      "controlMatched": true
+    },
+    {
+      "title": "人工排除",
+      "elapsedMs": 3050,
+      "input_bytes": 15204,
+      "full_text": 1,
+      "tool_bytes": 0,
+      "script_chars": 0,
+      "output_bytes": 1157,
+      "matched": true,
+      "clues": [
+        "直接"
+      ],
+      "controlMatched": true,
+      "afterManualExclusion": false
+    }
+  ],
+  "engineers": [
+    {
+      "certainty": "missing",
+      "repair": true,
+      "requests": 9,
+      "rejected": 1,
+      "effective": 4,
+      "groups": 1,
+      "input_bytes": 78860,
+      "output_bytes": 3640,
+      "repairRequests": 2
+    },
+    {
+      "certainty": "已确定",
+      "repair": false,
+      "requests": 7,
+      "rejected": 0,
+      "effective": 4,
+      "groups": 1,
+      "input_bytes": 63074,
+      "output_bytes": 3023,
+      "repairRequests": 0
+    },
+    {
+      "certainty": "有倾向",
+      "repair": false,
+      "requests": 9,
+      "rejected": 1,
+      "effective": 3,
+      "groups": 2,
+      "input_bytes": 79410,
+      "output_bytes": 3598,
+      "repairRequests": 2
+    },
+    {
+      "certainty": "missing",
+      "repair": false,
+      "requests": 9,
+      "rejected": 1,
+      "effective": 3,
+      "groups": 2,
+      "input_bytes": 78860,
+      "output_bytes": 3598,
+      "repairRequests": 2
+    }
+  ]
+}
