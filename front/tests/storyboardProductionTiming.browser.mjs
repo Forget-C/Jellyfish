@@ -66,6 +66,10 @@ try {
   const { document } = await send(studio + '/generation-canvases/' + result.canvas_id + query)
   assert.equal(document.storyboard.shots.length, 1)
   const [shot] = document.storyboard.shots
+  const [delivered] = document.fixed_source.delivery.scenes[0].shots
+  assert.equal(delivered.original, null)
+  assert.equal(delivered.card_id, shot.card_id)
+  assert.deepEqual(delivered.segments, shot.segments)
   assert.deepEqual(shot.segments[0].end_state, state)
   assert.deepEqual(shot.segments[1].start_state, state)
   for (const [index, piece] of shot.segments.entries()) {

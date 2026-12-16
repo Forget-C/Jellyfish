@@ -19,7 +19,7 @@ from app.models.llm import Model
 from app.services.chapters.storyboard_objects import expired_references, load_object_statuses
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
-    CanvasStoryboardScene, TextContentCard,
+    CanvasStoryboardScene, TextContentCard, CanvasFixedSource, DeliveredScene, DeliveredShot, CanvasDelivery,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft, progress
@@ -220,6 +220,32 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], lin
     return document
 
 
+def delivery_source(document, draft, tasks):
+    """原稿任务已逐镜校验顺序。只从受理快照读取原稿，不按当前章节重新划分。"""
+    index = document.storyboard
+    cards = {card.id: card for card in document.cards}
+    shots = {shot.shot_id: shot for shot in index.shots}
+    scenes = []
+    for scene in index.scenes:
+        snapshot = tasks[scene.task_id].input_snapshot if scene.task_id else {}
+        args = snapshot.get('run_args', {})
+        originals = args.get('original_shots') or [None] * len(scene.shot_ids)
+        delivered = []
+        for key, original in zip(scene.shot_ids, originals, strict=True):
+            shot = shots[key]
+            delivered.append(DeliveredShot(**shot.model_dump(), original=original,
+                                           description=cards[shot.card_id].visible_result.text or ''))
+        scenes.append(DeliveredScene(**scene.model_dump(), shots=delivered, model_name=snapshot.get('model_name'),
+                                     chapter_clues=args.get('chapter_clues', []), related_scenes=args.get('related_scenes', [])))
+    reading = draft.adopted_understanding
+    adopted = None if reading is None else {key: reading[key] for key in (
+        'mentions', 'references', 'blanks', 'events', 'decisions') if reading.get(key)}
+    return CanvasFixedSource(**{**document.fixed_source.model_dump(),
+        'source_classifications': (reading or {}).get('classifications', []),
+        'source_identities': (reading or {}).get('identities', []),
+        'delivery': CanvasDelivery(understanding=adopted, scenes=scenes)})
+
+
 def record_failure(row: StoryboardDraft, revision: int, task_ids: list[str]) -> None:
     """结束本次尝试并拒绝原请求迟到写入，保留候选和原画布。"""
     row.stage = 'configure'
@@ -344,6 +370,9 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '目标画布已变化')
     if any(task.result['base_revision'] != canvas.revision for task in tasks.values()):
         raise HTTPException(409, '目标画布版本已变化')
+    document.fixed_source = delivery_source(document, draft, tasks)
+    # 尚未公开的创建目标与交付同事务固定，后续仍由普通保存校验不可改写。
+    canvas.document = {**canvas.document, 'fixed_source': document.fixed_source.model_dump(mode='json')}
     canvas.kind = 'scene'
     await db.flush()
     try:

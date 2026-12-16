@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanvasDelivery } from './CanvasDelivery';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceIdentity } from './SourceIdentity';
 /**
@@ -16,4 +17,5 @@ export type CanvasFixedSource = {
     source_identities?: Array<SourceIdentity>;
     source_classifications?: Array<SourceClassification>;
     shooting_notes?: Array<Record<string, any>>;
+    delivery?: (CanvasDelivery | null);
 };

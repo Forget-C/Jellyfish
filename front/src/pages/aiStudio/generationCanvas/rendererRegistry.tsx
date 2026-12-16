@@ -31,7 +31,7 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'content.text': ({ card, onChange, disabled, document, onLocateDesign }) => <TextContentEditor document={document}
     onLocate={id => onLocateDesign?.(id, '')} card={card as TextContentCard} onChange={onChange} disabled={disabled} />,
   ...Object.fromEntries(DESCRIPTION_CARD_TYPES.map(type => [type, ({ card, onChange, disabled }: CardRendererProps) => <ObjectDescriptionEditor card={card as DescriptionCardData} onChange={onChange} disabled={disabled} />])),
-  'content.basis': ({ card, document, onChange, disabled }) => <TextContentEditor document={document} card={card as CreativeBasisCard}
+  'content.basis': ({ card, document, onChange, disabled, onLocateDesign }) => <TextContentEditor onLocate={id => onLocateDesign?.(id, '')} document={document} card={card as CreativeBasisCard}
     onChange={fixedCanvasSource(document, card.id) ? undefined : onChange} disabled={disabled} />,
   'content.image': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
   'content.video': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,

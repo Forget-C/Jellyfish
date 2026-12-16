@@ -589,19 +589,6 @@ class CheckCard(CardDefinition):
         return self
 
 
-class CanvasFixedSource(BaseModel):
-    """服务端建立的固定原文身份，适用于从任一入口打开的同一画布。"""
-    model_config = ConfigDict(extra='forbid')
-    card_id: str
-    chapter_id: str
-    chapter_version: str
-    whole_chapter: bool = Field(default=False, exclude_if=lambda value: not value)
-    source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
-    source_identities: list[SourceIdentity] = Field(default_factory=list, exclude_if=lambda value: not value)
-    source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
-    shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
-
-
 class CanvasSourceIndex(BaseModel):
     """卡片或字段的来源定位，不参与实际模型输入绑定。"""
     model_config = ConfigDict(extra='forbid')
@@ -724,6 +711,40 @@ class CanvasStoryboardScene(BaseModel):
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     grouping_sources: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity: SceneContinuity | None = None
+
+
+class DeliveredShot(CanvasStoryboardShot):
+    """交付当时的镜头及制作卡对应，重新设计时不猜测原镜号。"""
+    original: str | None
+    description: str
+
+
+class DeliveredScene(CanvasStoryboardScene):
+    """实际交付的任务与原稿对应，独立于后续画布编辑。"""
+    model_name: str | None
+    shots: list[DeliveredShot]
+    chapter_clues: list[dict]
+    related_scenes: list[dict]
+
+
+class CanvasDelivery(BaseModel):
+    """方案采用的判断和逐场依据，不包含未决问题或模型内部分析。"""
+    understanding: dict[str, list[dict]] | None
+    scenes: list[DeliveredScene]
+
+
+class CanvasFixedSource(BaseModel):
+    """服务端建立的固定原文身份，适用于从任一入口打开的同一画布。"""
+    model_config = ConfigDict(extra='forbid')
+    card_id: str
+    chapter_id: str
+    chapter_version: str
+    whole_chapter: bool = Field(default=False, exclude_if=lambda value: not value)
+    source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_identities: list[SourceIdentity] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasStoryboard(BaseModel):

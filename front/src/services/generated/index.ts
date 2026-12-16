@@ -260,6 +260,7 @@ export type { CanvasContentCheckPreview } from './models/CanvasContentCheckPrevi
 export type { CanvasContentOrigin } from './models/CanvasContentOrigin';
 export type { CanvasContinuitySuspension } from './models/CanvasContinuitySuspension';
 export type { CanvasCreate } from './models/CanvasCreate';
+export type { CanvasDelivery } from './models/CanvasDelivery';
 export type { CanvasDesignFieldDefinition } from './models/CanvasDesignFieldDefinition';
 export type { CanvasDetachedResult } from './models/CanvasDetachedResult';
 export type { CanvasDiagnostic } from './models/CanvasDiagnostic';
@@ -371,6 +372,8 @@ export type { CrossSceneOverview } from './models/CrossSceneOverview';
 export type { DeleteCardEdit } from './models/DeleteCardEdit';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';
+export type { DeliveredScene } from './models/DeliveredScene';
+export type { DeliveredShot } from './models/DeliveredShot';
 export type { DeliveryRequest } from './models/DeliveryRequest';
 export type { DescriptionTextPayload } from './models/DescriptionTextPayload';
 export type { DesignField } from './models/DesignField';
