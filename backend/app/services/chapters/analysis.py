@@ -1,4 +1,5 @@
 """正式原文分析只更新当前理解，不写保存记录。"""
+from collections import Counter, defaultdict, deque
 import json
 from typing import get_args
 
@@ -124,8 +125,45 @@ def locate_mentions(item, start, inputs, groups, pending):
             evidence = None
         yield LocatedMention(**mention.model_dump(exclude={'target', 'name', 'evidence', 'clues'}),
                              question='查证容量不足，身份待核对' if unresolved else None,
-                             target=mention.target if identity else None, clues=clues,
+                             target=mention.target, clues=clues,
                              name=name, evidence=evidence, start=left, end=right, identity_id=key)
+
+
+def bridge_mentions(rows, identities):
+    """只有唯一定位且逐段有独立依据的提及可以跨层关联。无根循环保持独立。"""
+    people = {person['id'] for person in identities}
+    counts = Counter(row.excerpt for row in rows)
+    children = defaultdict(list)
+    roots = deque()
+    for row in rows:
+        if row.target not in people and counts[row.target] == 1:
+            children[row.target].append(row)
+        elif not row.target or row.evidence:
+            roots.append(row)
+    protected = {(ref['start'], ref['end']) for person in identities for ref in person.get('references', [])}
+    # 先收集每个候选组的全部称谓，再从根逐层核对。只有已成立的关联可以继续扩展。
+    candidates = defaultdict(set)
+    conflicts = defaultdict(set)
+    pending = deque((root, root.identity_id) for root in roots)
+    while pending:
+        row, key = pending.popleft()
+        candidates[key].update((row.excerpt, row.name, key))
+        if row.identity_id == key:
+            conflicts[key].update(c.against for c in row.clues if c.kind == '明确不同')
+        pending.extend((child, key) for child in children[row.excerpt])
+    while roots:
+        parent = roots.popleft()
+        key = parent.identity_id
+        for row in children[parent.excerpt]:
+            support = next((c.quote for c in row.clues if c.kind in ('直接', '间接')), None)
+            against = {c.against for c in row.clues if c.kind == '明确不同'}
+            if (row.start, row.end) in protected:
+                row.question = f'经{row.target}的关联涉及人工决定，停止自动归属'
+            elif row.excerpt in conflicts[key] or None in against or against & candidates[key]:
+                row.question = f'整组有反证，请核对{row.target}是否混入多人的动作或指代'
+            elif support:
+                row.identity_id, row.name, row.evidence = key, parent.name, support
+                roots.append(row)
 
 
 def quote_offset(text, quote, occurrence):
@@ -192,7 +230,7 @@ def analyze(llm, inputs):
               '说明只供承接、限制或核对，不能把提及的事件直接当作要拍的场次或新增对象。'
               'mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
-              '候选 target 写既有身份 id，在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
+              '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
               '摘要和转述均引用最初的同一完整原句。引用其他对象的推断只在 via 写对应提及，不算独立依据。'
               '明示同一为直接，连续动作等能区分当前候选的线索为间接，同名或共有制服等仅相似为弱相关。'
               '反证也写入 clues，against 填被反驳的身份 id 或组内另一提及，区分明确不同和误认、镜像、时空差异、分身。'
@@ -278,6 +316,7 @@ def analyze(llm, inputs):
                 marker=item.marker, scope=item.scope, question=item.question))
         if inputs.raw_text[cursor:].strip():
             raise ValueError
+        bridge_mentions([m for m in mentions if m], inputs.identities)
         references = locate_references(passages, mentions, inputs)
     except ValueError as error:
         raise DirectingOutputError('分析结果未能完整对应原文，请重新分析') from error

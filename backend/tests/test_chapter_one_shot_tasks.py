@@ -1380,3 +1380,115 @@ async def test_source_summary_does_not_leak_document_alias(chapter_task_client, 
     output = dict(classifications=[dict(excerpt='林渡', category='剧情正文')])
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(output)))
     assert len(prompts) == 2 and '页眉' not in ''.join(prompts)
+
+
+@pytest.mark.asyncio
+async def test_source_bridge_joins_only_independently_supported_mentions(chapter_task_client, monkeypatch):
+    first, middle, other = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='窗边人', clues=[
+            dict(kind='直接', quote='窗边人是制服男。', condition='后文点明')]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[
+            dict(kind='直接', quote='窗边人正是林渡。', condition='明示身份')]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='窗边人', clues=[
+            dict(kind='弱相关', quote='林渡和阿明都穿制服。', condition='同制服')])])
+    assert first['identity_id'] == middle['identity_id'] == 'a'
+    assert first['target'] == other['target'] == '窗边人'
+    assert other['identity_id'] != 'a'
+
+
+@pytest.mark.asyncio
+async def test_source_bridge_stops_at_counterevidence(chapter_task_client, monkeypatch):
+    first, middle, other = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='窗边人', clues=[
+            dict(kind='直接', quote='窗边人是制服男。', condition='后文点明')]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[
+            dict(kind='直接', quote='窗边人正是林渡。', condition='明示身份')]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='窗边人', clues=[
+            dict(kind='直接', quote='镜中人正是林渡。', condition='明示身份'),
+            dict(kind='明确不同', quote='镜中人另有其人。', condition='另有其人', against='制服男')])])
+    assert first['identity_id'] == middle['identity_id'] == 'a'
+    assert other['identity_id'] != 'a'
+    assert '窗边人' in other['question']
+
+
+@pytest.mark.asyncio
+async def test_source_bridge_rechecks_only_changed_support(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    _, _, independent = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='窗边人', clues=[
+            dict(kind='直接', quote='窗边人是制服男。', condition='后文点明')]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[
+            dict(kind='直接', quote='窗边人正是林渡。', condition='明示身份'),
+            dict(kind='间接', quote='只有林渡左手撑地。', condition='左手撑地')]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', clues=[
+            dict(kind='直接', quote='镜中人正是林渡。', condition='明示身份')])])
+    path = client.chapter_path
+    chapter = (await client.get(path)).json()['data']
+    text = chapter['raw_text'].replace('窗边人正是林渡。', '窗边人走进大厅。')
+    edited = (await client.patch(path, json={'raw_text': text})).json()['data']['understanding']
+    first, middle, other = edited['mentions']
+    assert first['identity_id'] == middle['identity_id'] == 'a'
+    assert middle['evidence'] == '只有林渡左手撑地。'
+    assert independent == other
+    text = text.replace('只有林渡左手撑地。', '只有林渡走进房间。')
+    updated = (await client.patch(path, json={'raw_text': text})).json()['data']['understanding']
+    first, middle, other = updated['mentions']
+    assert first['identity_id'] != 'a' and middle['identity_id'] != 'a'
+    assert '待定' in first['question'] and '待定' in middle['question']
+    assert other == independent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision,reason', [
+    (dict(targets=[], certainty='未知', excluded=['a']), '人工排除'),
+    (dict(targets=['b'], certainty='已确定'), '人工指向'),
+])
+async def test_source_bridge_manual_decision_breaks_only_dependents(chapter_task_client, monkeypatch, decision, reason):
+    client, _ = chapter_task_client
+    _, middle, independent = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='窗边人', clues=[
+            dict(kind='直接', quote='窗边人是制服男。', condition='后文点明')]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[
+            dict(kind='直接', quote='窗边人正是林渡。', condition='明示身份')]),
+        dict(excerpt='镜中人', kind='描述', name='镜中人', target='a', clues=[
+            dict(kind='直接', quote='镜中人正是林渡。', condition='明示身份')])])
+    path = client.chapter_path
+    people = (await client.get(path)).json()['data']['source_identities']
+    people[0]['references'] = [dict(start=middle['start'], end=middle['end'], excerpt='窗边人', **decision)]
+    updated = (await client.patch(path, json={'source_identities': people})).json()['data']['understanding']
+    first, blocked, other = updated['mentions']
+    assert first['identity_id'] != 'a' and blocked['identity_id'] != 'a'
+    assert reason in blocked['question'] and '待定' in first['question']
+    assert other == independent
+
+
+@pytest.mark.asyncio
+async def test_source_bridge_checks_reverse_counterevidence(chapter_task_client, monkeypatch):
+    first, middle = await analyze_clues(chapter_task_client, monkeypatch, [
+        dict(excerpt='制服男', kind='描述', name='制服男', target='窗边人', clues=[
+            dict(kind='直接', quote='窗边人是制服男。', condition='后文点明')]),
+        dict(excerpt='窗边人', kind='描述', name='窗边人', target='a', clues=[
+            dict(kind='直接', quote='窗边人正是林渡。', condition='明示身份'),
+            dict(kind='明确不同', quote='镜中人另有其人。', condition='前文的制服男另有其人', against='制服男')])])
+    assert middle['identity_id'] == 'a'
+    assert first['identity_id'] != 'a'
+    assert '反证' in first['question']
+
+
+@pytest.mark.asyncio
+async def test_unrelated_event_and_feature_survive_local_edit(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='医生戴面具。', category='剧情正文', features=[
+            dict(anchor='提及', quote='医生', kind='外观', detail='戴面具', purpose='辨认',
+                 layer='现实', story_time='今天', duration='阶段性')], events=[
+            dict(action='戴面具', story_time='今天', layer='现实', nature='实际发生', audience='医生戴面具',
+                 participants=[dict(name='医生', role='动作主体')])]),
+        dict(excerpt='雨停了。', category='剧情正文', events=[
+            dict(action='雨停', story_time='今天', layer='现实', nature='实际发生', audience='雨停', participants=[])])])
+    assert status == 'succeeded'
+    client, _ = chapter_task_client
+    response = await client.patch(client.chapter_path, json={'raw_text': '医生戴面具。雨没停。'})
+    edited = response.json()['data']['understanding']
+    assert edited['events'][1]['needs_review']
+    assert edited['events'][0] == chapter['understanding']['events'][0]
+    assert edited['features'] == chapter['understanding']['features']

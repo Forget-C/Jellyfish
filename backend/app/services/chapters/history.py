@@ -249,13 +249,78 @@ def review_references(chapter, update, understanding):
     before, after = positions(old), positions(current)
     affected = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     remaining = [ref for ref in understanding['references'] if (ref['start'], ref['end']) not in after]
+    return review_passages(remaining, update.get('raw_text', chapter.raw_text), affected)
+
+
+def review_passages(rows, text, affected=None):
+    """按原段落核对事件、特征和逐层引用。任何失效原句只影响引用它的判断。"""
+    def stale(row):
+        start = row.get('passage_start', row['start'])
+        return row.get('needs_review') or not text.startswith(row['excerpt'], start)
+
+    affected = set(affected or ())
+    affected.update((row['start'], row['end']) for row in rows
+                    if stale(row) or any(stale(citation) for citation in row.get('evidence', [])))
     while True:
-        dependent = {(r['start'], r['end']) for r in remaining
-                     if any((e['start'], e['end']) in affected for e in r.get('evidence', []))}
+        dependent = {(row['start'], row['end']) for row in rows
+                     if any((c['start'], c['end']) in affected for c in row.get('evidence', []))}
         if dependent <= affected:
             break
         affected.update(dependent)
-    return [dict(r, needs_review=True) if (r['start'], r['end']) in affected else r for r in remaining]
+    return [dict(row, needs_review=True) if (row['start'], row['end']) in affected else row for row in rows]
+
+
+def recheck_mentions(rows, text, identities, previous):
+    """失去一条依据先找原位的独立支持。只有归属改变才沿唯一提及继续回溯。"""
+    protected = {(ref['start'], ref['end']): (ref, person['id'])
+                 for person in identities for ref in person.get('references', [])}
+    people = {person['id']: person for person in identities}
+    removed = {person['id'] for person in previous} - people.keys()
+    changed = []
+    result = []
+    dependents = {}
+    for original in rows:
+        row = dict(original)
+        result.append(row)
+        if row.get('needs_review'):
+            continue
+        start, end = row['start'], row['end']
+        if text[start:end] != row['excerpt']:
+            row['needs_review'] = True
+            changed.append(row['excerpt'])
+            continue
+        if not row.get('evidence'):
+            continue
+        if row.get('target') not in people:
+            dependents.setdefault(row.get('target'), []).append(row)
+        clues = row.get('clues', [])
+        support = row['evidence'] if row['evidence'] in text else None
+        if clues:
+            valid = [c for c in clues if text[c['start']:c['end']] == c['quote']]
+            support = next((c['quote'] for c in valid if c['kind'] in ('直接', '间接')), None)
+            row['clues'] = valid
+        person = people.get(row['identity_id'])
+        ref, owner = protected.get((start, end), ({}, None))
+        redirected = owner and row['identity_id'] not in ref.get('targets', [owner])
+        excluded = row['identity_id'] in ref.get('excluded', [])
+        stale = person and (person.get('needs_review') or text[person['start']:person['end']] != person['excerpt'])
+        if redirected or excluded or row['identity_id'] in removed or stale:
+            support = None
+        if support != row['evidence']:
+            if support:
+                row.update(evidence=support, question='原依据失效，其他独立依据仍成立，停止回溯')
+            else:
+                reason = '人工指向改变，停止自动关联' if redirected else '原依据失效，身份待定'
+                row.update(identity_id=f'auto-{start}-{end}', name=row['excerpt'], evidence=None,
+                           question='人工排除原归属，停止关联' if excluded else reason)
+                changed.append(row['excerpt'])
+    while changed:
+        for row in dependents.pop(changed.pop(), []):
+            if row.get('evidence'):
+                row.update(identity_id=f"auto-{row['start']}-{row['end']}", name=row['excerpt'],
+                           evidence=None, question=f"所依赖的{row['target']}归属失效，身份待定")
+                changed.append(row['excerpt'])
+    return result
 
 
 async def save(db, chapter: Chapter, update: dict, *, preview=False):
@@ -287,11 +352,21 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
         # 身份、解释或用途变更后，既有指代可能失去依据。新草稿分析在下方另行核验采用。
         understanding = {**understanding, 'references': review_references(chapter, update, understanding)}
         update['understanding'] = understanding
-    if update.get('raw_text', chapter.raw_text) != chapter.raw_text:
-        # 后文变化也可能影响前文身份与揭示限制，旧判断保留出处供复核。
-        for key in ('events', 'mentions', 'features', 'references'):
+    text = update.get('raw_text', chapter.raw_text)
+    if understanding.get('mentions') and (text != chapter.raw_text or 'source_identities' in update):
+        rows = understanding['mentions']
+        if text != chapter.raw_text and text.startswith(chapter.raw_text):
+            # 新增后文尚未取证，不能推断它和既有判断无关。
+            rows = [dict(row, needs_review=True) for row in rows]
+        else:
+            rows = recheck_mentions(rows, text, update.get('source_identities', chapter.source_identities) or [],
+                                    chapter.source_identities)
+        understanding = {**understanding, 'mentions': rows}
+        update['understanding'] = understanding
+    if text != chapter.raw_text:
+        for key in ('events', 'features', 'references'):
             if understanding.get(key):
-                understanding = {**understanding, key: [dict(row, needs_review=True) for row in understanding[key]]}
+                understanding = {**understanding, key: review_passages(understanding[key], text)}
                 update['understanding'] = understanding
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
