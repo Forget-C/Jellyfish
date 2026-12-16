@@ -95,6 +95,28 @@ def validate_mention(item, text, previous):
         raise HTTPException(422, '请选择姓名、称谓或可辨认的描述')
 
 
+def validate_references(item, old, text):
+    """旧注解随改稿留存，新注解及新增证据必须逐处匹配。"""
+    def key(row):
+        return row['start'], row['end'], row['excerpt']
+
+    previous = {key(row): row for row in (old or {}).get('references', [])}
+    seen = set()
+    for ref in item.get('references', []):
+        anchor = key(ref)
+        if anchor in seen:
+            raise HTTPException(422, '同一身份的指代注解重复')
+        seen.add(anchor)
+        saved = previous.get(anchor, {})
+        known = {key(row) for row in saved.get('evidence', [])}
+        for row in ([ref] if not saved else []) + ref.get('evidence', []):
+            start, end, excerpt = key(row)
+            if row is not ref and key(row) in known:
+                continue
+            if end > len(text) or not excerpt.strip() or text[start:end] != excerpt:
+                raise HTTPException(422, '指代或依据与原文不匹配')
+
+
 def apply_identities(update: dict, chapter: Chapter | None = None):
     """只改人工身份，沿用本次提交中已经处理的选段分类。"""
     items = update.pop('source_identities', None)
@@ -109,6 +131,7 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
         if not item['name'].strip() or not item['id'].strip():
             raise HTTPException(422, '故事身份名称和编号不能为空')
         old = previous.get(item['id'])
+        validate_references(item, old, text)
         validate_mention(item, text, {(old['start'], old['end'], old['excerpt'])} if old else set())
         previous_mentions = {(row['start'], row['end'], row['excerpt'])
                              for row in old.get('aliases', [])} if old else set()

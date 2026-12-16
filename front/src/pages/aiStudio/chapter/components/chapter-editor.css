@@ -325,3 +325,25 @@
   color: transparent;
   background: var(--app-selected, #e4edfb);
 }
+
+.chapter-reference-reader {
+  user-select: text;
+  max-height: 60dvh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 2;
+}
+
+.chapter-reference-link {
+  color: var(--ant-color-primary, #1677ff);
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+}
+
+.chapter-reference-link::after {
+  content: attr(data-label);
+}
