@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models import Chapter, FileItem, FileUsage, Project, Task
+from app.models import Chapter, FileItem, FileUsage, Project, Prop, Task
 from app.models.generation_canvas import GenerationCanvas
 from app.models.directing import StoryboardDraft
 from tests.services.test_task_mysql import isolated_database_url
@@ -127,6 +127,13 @@ async def test_shared_files_and_delivery_receipts_are_protected(copy_url):
         assert not {experiment, official} & set(report['candidates']['drafts'])
         assert experiment in inspect_copy(copy_url, '--remove-drafts', experiment)['blocked']
         assert experiment in inspect_copy(copy_url, '--remove-experiments', experiment)['blocked']
+        # 正式画布文档损坏时也不能把解析失败当作实验归属证明。
+        async with async_sessionmaker(engine).begin() as db:
+            row = await db.get(GenerationCanvas, official)
+            row.document = {**row.document, 'cards': 'invalid'}
+        rejected = inspect_copy(copy_url, '--remove-drafts', official, '--remove-experiments', official)
+        assert official in rejected['blocked']
+        assert official in inspect_copy(copy_url)['canvases']
         options = ('--remove-drafts', experiment, '--remove-experiments', experiment)
         async with async_sessionmaker(engine).begin() as db:
             db.add(Task(id=uuid4().hex, kind='other', status='succeeded', input_snapshot={'canvas_id': experiment}))
@@ -147,10 +154,19 @@ async def test_retired_tasks_cannot_restart_replay_or_publish(copy_url):
     old, queued, active, unknown, current, other, sent = (uuid4().hex for _ in range(7))
     try:
         async with sessions.begin() as db:
+            project, chapter, owner = (uuid4().hex for _ in range(3))
+            db.add(Project(id=project, name='合成副本', style='other'))
+            await db.flush()
+            db.add(Chapter(id=chapter, project_id=project, index=1, title='测试'))
+            await db.flush()
+            db.add(StoryboardDraft(id=owner, chapter_id=chapter, revision=1, name='旧任务', stage='division',
+                                   raw_text='正文', scenes=[]))
             db.add(Task(id=old, kind='directing_storyboard', target_type='storyboard_draft', status='running',
+                        target_id=owner, project_id=project,
                         worker_instance_id='old', stage='awaiting_storyboard_answer',
                         storyboard_interaction={'pending': {'id': 'question'}, 'resume': {'step': 1}}))
-            db.add(Task(id=queued, kind='directing_object_extract', target_type='storyboard_objects'))
+            db.add(Task(id=queued, kind='directing_storyboard', target_type='storyboard_draft',
+                        target_id=owner, project_id=project))
             db.add(Task(id=active, kind='directing_chapter_clues', target_type='storyboard_clues', status='running'))
             db.add(Task(id=unknown, kind='directing_note_extract', target_type='storyboard_note_extraction',
                         status='failed', storyboard_interaction={'request_state': 'pending'}))
@@ -197,7 +213,7 @@ async def test_retire_only_legacy_waits_and_scene_task_links(copy_url):
                                    stage='configure', scenes=[], task_ids={'a': task, 'b': live},
                                    waiting_authorizations={'c': {**current, 'planning': {}}, 'd': current}))
             db.add(Task(id=task, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
-                        status='failed', storyboard_interaction={'repair': {'scope': 'a'}}))
+                        status='failed', project_id=project, storyboard_interaction={'repair': {'scope': 'a'}}))
             db.add(Task(id=live, kind='directing_storyboard', target_type='storyboard_draft', target_id=draft,
                         status='succeeded', project_id=project, input_snapshot={
                             'model_execution_basis': basis, 'scene_id': 'b', 'run_args': {
@@ -237,7 +253,9 @@ async def test_remove_only_confirmed_incompatible_drafts(copy_url):
     project, chapter, old, keep, unknown, creating, file_id = (uuid4().hex for _ in range(7))
     try:
         async with async_sessionmaker(engine).begin() as db:
-            db.add(Project(id=project, name='清理演练', style='other'))
+            prop = uuid4().hex
+            db.add(Prop(id=prop, name=prop))
+            db.add(Project(id=project, name='清理演练', style='真人都市'))
             db.add(FileItem(id=file_id, name='照片', type='image', storage_key=file_id))
             await db.flush()
             db.add(Chapter(id=chapter, project_id=project, index=1, title='手表', raw_text='手表'))
@@ -263,6 +281,8 @@ async def test_remove_only_confirmed_incompatible_drafts(copy_url):
         after = inspect_copy(copy_url)
         assert old not in after['drafts'] and creating not in after['canvases']
         assert after['protected_files'][file_id] == dict(usages=['asset_image'], drafts=[], tasks=[], canvases=[])
+        assert prop in after['protected']['props']
+        assert after['protected'] == before['protected']
         assert after['drafts'][keep] == before['drafts'][keep]
         assert not inspect_copy(copy_url, '--remove-drafts', old)['removed_drafts']
         assert inspect_copy(copy_url) == after
@@ -270,6 +290,15 @@ async def test_remove_only_confirmed_incompatible_drafts(copy_url):
         app.dependency_overrides[get_db] = database
         try:
             async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+                opened = (await client.get(f'projects/{project}')).raise_for_status().json()['data']
+                assert opened['name'] == '清理演练'
+                source = (await client.get(f'chapters/{chapter}')).raise_for_status().json()['data']
+                assert source['title'] == source['raw_text'] == '手表'
+                asset = (await client.get(f'entities/prop/{prop}')).raise_for_status().json()['data']
+                assert asset['name'] == prop
+                media = (await client.get(f'files/{file_id}')).raise_for_status().json()['data']
+                assert media['name'] == '照片' and not media['deleted']
+                assert [(u['project_id'], u['usage_kind']) for u in media['usages']] == [(project, 'asset_image')]
                 path = f'chapters/{chapter}/storyboard-drafts/{keep}'
                 params = {'project_id': project}
                 saved = (await client.get(path, params=params)).raise_for_status().json()['data']
@@ -372,5 +401,8 @@ async def test_preflight_distinguishes_missing_authority_unknown_owner_and_share
         assert not {shared, orphan} & set(report['candidates']['tasks'])
         assert chapter in report['protected']['chapters']
         assert project in report['protected']['projects']
+        result = inspect_copy(copy_url, '--retire-tasks', legacy, orphan)
+        assert result['blocked'] == {orphan: 'ownership_unknown'}
+        assert inspect_copy(copy_url) == report
     finally:
         await engine.dispose()

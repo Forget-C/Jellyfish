@@ -191,7 +191,10 @@ async def canvas_inventory(db, drafts, files, tasks):
             compatible = CanvasDocument.model_validate(row.document).id == row.id
         except ValueError:
             compatible = False
-        canvases[row.id] = dict(kind=row.kind, compatible=compatible, blockers=[])
+        # 仅列出明确的旧版实验格式，现行或未知版本解析失败时仍保护交付成果。
+        version = records(row.document).get('schema_version')
+        experiment = row.kind == 'scene' and isinstance(version, int) and version is not True and version == 1
+        canvases[row.id] = dict(kind=row.kind, compatible=compatible, experiment=experiment, blockers=[])
     for item in drafts.values():
         key = item['canvas_id']
         if not key:
@@ -274,7 +277,7 @@ async def preflight(db):
     protected['generation_canvases'] = sorted(set(protected['generation_canvases']) - set(candidates['creating_canvases']))
     return dict(protected=protected, drafts=drafts, tasks=tasks, candidates=candidates, canvases=canvases,
                 experimental_canvases=[key for key, item in canvases.items()
-                                       if not item['compatible'] and item['kind'] != 'creating'],
+                                       if not item['compatible'] and item['experiment']],
                 protected_files={key: item for key, item in files.items() if any(item.values())},
                 counts={name: len(keys) for name, keys in candidates.items()})
 
@@ -312,6 +315,8 @@ async def retire(db, task_ids, draft_ids):
         item = report['tasks'].get(key)
         if not item or item['compatible']:
             blocked[key] = 'not_legacy'
+        elif item.get('ownership_unknown') or 'ownership_unknown' in item['blockers']:
+            blocked[key] = 'ownership_unknown'
         elif 'request_unknown' in item['blockers']:
             blocked[key] = 'request_unknown'
         elif item['status'] == 'running' and item['stage'] != AWAITING_STORYBOARD_ANSWER:
