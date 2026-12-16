@@ -1,3 +1,4 @@
+import type { IdentityDraft } from './IdentityChanges'
 import type { AutomaticReading } from './ReferenceReader'
 import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
@@ -40,6 +41,7 @@ import './chapter-editor.css'
 type PendingSave = { requestId: string; input: string; index?: number }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
+  identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
   restore?: ChapterRecord
@@ -158,6 +160,7 @@ function ChapterEditor({
   const saveFeedback = useRef<HTMLDivElement>(null)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const [loading, setLoading] = useState(!!chapterId || !!local?.analysisId)
+  const [identityDraft, setIdentityDraft] = useState(local?.identityDraft)
   const [pending, setPending] = useState(local?.pending)
   const [saving, setSaving] = useState(false)
   const [extracting, setExtracting] = useState(false)
@@ -798,12 +801,17 @@ function ChapterEditor({
           setAnalysisId(running.taskId)
           analysis.setTrackedTask(running)
         }
+        let restoredIdentities = local?.identities
         let original = local?.base
         if (local?.pending) {
           const receipt = await StudioChaptersService.chapterSaveReceipt({ chapterId, requestId: local.pending.requestId })
           if (!active) return
           if (receipt.data) {
             original = receipt.data
+            if (local.identityDraft) {
+              setIdentityDraft(undefined)
+              restoredIdentities = receipt.data.source_identities ?? []
+            }
             setRestore(undefined)
             setPending(undefined)
           }
@@ -812,7 +820,7 @@ function ChapterEditor({
           setBase(original)
           if (!tracked || !data.understanding_unsaved || !sameAnalysisSource(original, data)) setConflict(data)
         } else setBase(data)
-        setIdentities(local?.identities ?? data.source_identities ?? [])
+        setIdentities(restoredIdentities ?? data.source_identities ?? [])
         setClassifications(local?.classifications ?? data.source_classifications ?? [])
         setSavedIdentities(data.source_identities ?? [])
         setSavedClassifications(data.source_classifications ?? [])
@@ -1094,6 +1102,7 @@ function ChapterEditor({
           title: chapterTitle.trim(), raw_text: rawText, condensed_text: condensedText,
           source_explanations: explanations,
           ...(identities.length ? { source_identities: identities } : {}),
+          identity_changes: identityDraft && [identityDraft.change],
           draft_analysis: receipt,
           ...(receipt || classifications.length ? { source_classifications: classifications } : {}),
           id, project_id: projectId, index: request.index!, request_id: request.requestId, summary: '', status: 'draft',
@@ -1123,24 +1132,32 @@ function ChapterEditor({
   }
 
   const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities])
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change])
   useLayoutEffect(() => { currentText.current = input }, [input])
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = JSON.stringify(classifications) !== JSON.stringify(savedClassifications)
-  const hasUnsavedChanges = !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const identityBasis = {
+    restore_record_id: restore?.id,
+    ...(restore || identitiesChanged ? { source_identities: identities } : {}),
+    draft_analysis: receipt,
+    ...(receipt || restore || classificationsChanged ? { source_classifications: classifications } : {}),
+    ...(restore || rawChanged ? { raw_text: rawText } : {}),
+    ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
+  }
+  const hasUnsavedChanges = !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [chapterId, draftKey, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1165,6 +1182,10 @@ function ChapterEditor({
           setPending(undefined)
           setRestore(undefined)
           setBase(data)
+          if (identityDraft) {
+            setIdentityDraft(undefined)
+            setIdentities(data.source_identities ?? [])
+          }
           setSavedTitle(data.title)
           setSavedRawText(data.raw_text ?? '')
           setSavedCondensedText(data.condensed_text ?? '')
@@ -1180,16 +1201,13 @@ function ChapterEditor({
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
         expected_basis_version: base.basis_version,
-        restore_record_id: restore?.id,
+        ...identityBasis,
+        identity_changes: identityDraft && [identityDraft.change],
         ...(restore || chapterTitle.trim() !== savedTitle ? { title: chapterTitle.trim() } : {}),
-        ...(restore || identitiesChanged ? { source_identities: identities } : {}),
-        draft_analysis: receipt,
-        ...(receipt || restore || classificationsChanged ? { source_classifications: classifications } : {}),
-        ...(restore || rawChanged ? { raw_text: rawText } : {}),
-        ...(restore || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) ? { source_explanations: explanations } : {}),
         ...(restore || condensedText !== savedCondensedText ? { condensed_text: condensedText } : {}),
       } })
       if (!canWrite()) return false
+      const continued = currentText.current !== input
       flushSync(() => {
         setChapterTitle(value => value === chapterTitle ? value.trim() : value)
         setSavedTitle(chapterTitle.trim())
@@ -1201,13 +1219,17 @@ function ChapterEditor({
         setOldAnalysis(undefined)
         setRestore(undefined)
         setPending(undefined)
-        setSavedIdentities(identities)
+        if (identityDraft) {
+          setIdentities(saved.data?.source_identities ?? [])
+          setIdentityDraft(undefined)
+        }
+        setSavedIdentities(saved.data?.source_identities ?? identities)
         setSavedClassifications(classifications)
         setSavedExplanations(explanations)
         setConfirmRaw(undefined); setSaving(false)
         if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
-      if (currentText.current !== input) return false
+      if (continued) return false
       onSaved?.({ title: chapterTitle.trim(), rawText: historyOpen ? undefined : rawText, condensedText: condensedText })
       message.success(uiText("章节已保存"))
       return true
@@ -1229,6 +1251,7 @@ function ChapterEditor({
     if (!canWrite()) return
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
+      setIdentityDraft(undefined)
       setRestore(undefined)
       setDraftReading(undefined)
       setAnalysisId(undefined)
@@ -1274,6 +1297,7 @@ function ChapterEditor({
         setRestore(undefined)
         setDraftReading(undefined)
         setAnalysisId(undefined)
+        setIdentityDraft(undefined)
         setIdentities(savedIdentities)
         setClassifications(savedClassifications)
         setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
@@ -1295,6 +1319,7 @@ function ChapterEditor({
     setRepairPreview(undefined)
     // 同文历史记录也属于新的人工选择，只保留在途任务身份供查回执和取消。
     setDraftReading(draftReading && analysisId ? { id: draftReading.id } : undefined)
+    setIdentityDraft(undefined)
     setRestore(record)
     setChapterTitle(record.title)
     setRawText(record.raw_text)
@@ -1381,7 +1406,7 @@ function ChapterEditor({
               : receipt || (base?.understanding?.analyzed && !rawChanged) ? <Space>
               <span>{uiText('待核对')} {classifications.filter(row => row.question).length}</span>
               {(receipt || base?.understanding_unsaved) && <span>{uiText('理解尚未保存')}</span>}
-            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!conflict || !rawText.trim()}
+            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
@@ -1482,13 +1507,29 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications reading={receipt ? draftReading?.reading :
+            {understanding && <SourceClassifications identityActions={{
+              draft: identityDraft,
+              stage: setIdentityDraft,
+              disabled: actionsLoading || analysisBusy || !!conflict,
+              preview: async change => {
+                const response = chapterId
+                  ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, identity_changes: [change] } })
+                  : await StudioChaptersService.newChapterIdentityPreview({ requestBody: {
+                    id: draftKey.slice((prefix + 'new:').length), project_id: projectId, index: 1,
+                    title: chapterTitle, raw_text: rawText, source_explanations: explanations,
+                    source_classifications: classifications, source_identities: identities,
+                    draft_analysis: receipt, identity_changes: [change],
+                  } })
+                if (!response.data) throw new Error(uiText("预览失败"))
+                return response.data
+              },
+            }} reading={identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading :
               !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-                ? (restore ?? base)?.understanding : undefined} background={text => {
+                ? (restore ?? base)?.understanding : undefined)} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
-            }} identities={identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
+            }} identities={identityDraft?.impact.understanding.identities ?? identities} onIdentities={setIdentities} items={classifications} raw={rawText} span={selectedRaw?.span}
               disabled={actionsLoading} onChange={setClassifications} locate={selectInRaw} />}
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}

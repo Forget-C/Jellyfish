@@ -1,0 +1,116 @@
+import { useState } from 'react'
+import { Alert, Button, Checkbox, Input, Modal, Select, Space } from 'antd'
+import type { IdentityChange, IdentityImpact, ReferenceEvidence, SourceIdentity } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../uiText'
+import type { AutomaticReading } from './ReferenceReader'
+
+export type IdentityDraft = { change: IdentityChange; impact: IdentityImpact }
+export type IdentityActions = {
+  draft?: IdentityDraft
+  preview: (change: IdentityChange) => Promise<IdentityImpact>
+  stage: (draft?: IdentityDraft) => void
+  disabled: boolean
+}
+
+/** 预览保留原稿。只有确认后才把本次调整放入待保存的章节草稿。 */
+export function IdentityChanges({ identities, reading, actions }: {
+  identities: SourceIdentity[]
+  reading?: AutomaticReading | null
+  actions: IdentityActions
+}) {
+  const uiText = useUiText()
+  const [mode, setMode] = useState<'merge' | 'split'>()
+  const [source, setSource] = useState('')
+  const [target, setTarget] = useState('')
+  const [reason, setReason] = useState('')
+  const [selected, setSelected] = useState<ReferenceEvidence[]>([])
+  const [result, setResult] = useState<IdentityDraft>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const people = new Map(identities.map(item => [item.id, { ...item, origins: [...(item.aliases ?? [])] }]))
+  for (const row of reading?.mentions ?? []) {
+    if (row.needs_review) continue
+    const item = people.get(row.identity_id)
+    if (!item) people.set(row.identity_id, { ...row, id: row.identity_id, source: 'manual', mentioned_only: true, origins: [] })
+    else item.origins.push(row)
+  }
+  const candidates = [...people.values()].filter(item => !item.needs_review).map(item => ({
+    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
+    origins: item.origins.filter((origin, index, all) => !origin.needs_review
+      && (origin.start !== item.start || origin.end !== item.end)
+      && all.findIndex(other => origin.start === other.start && origin.end === other.end) === index),
+  }))
+  const split = candidates.filter(item => item.origins.length)
+  const merging = mode === 'merge'
+  function choose(id: string) {
+    setSource(id)
+    setSelected([])
+    setTarget(candidates.find(item => item.value !== id)?.value ?? '')
+  }
+  function open(next: 'merge' | 'split') {
+    setMode(next)
+    choose((next === 'merge' ? candidates : split)[0].value)
+    setReason('')
+    setResult(undefined)
+    setError('')
+  }
+  async function preview() {
+    const change = { source, target: merging ? target : crypto.randomUUID(), reason: reason.trim(),
+      move: merging ? undefined : selected.map(({ start, end, excerpt }) => ({ start, end, excerpt })) }
+    setBusy(true)
+    setError('')
+    try { setResult({ change, impact: await actions.preview(change) }) }
+    catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const impact = result?.impact
+  const after: SourceIdentity[] = impact?.understanding.identities ?? []
+  if (actions.draft) return <Space wrap>
+    {uiText("身份调整待保存")} · {actions.draft.change.reason}
+    <Button disabled={actions.disabled} onClick={() => actions.stage()}>{uiText("撤销调整")}</Button>
+  </Space>
+  if (candidates.length < 2 && !split.length) return null
+  return <>
+    <Space wrap>
+      {candidates.length > 1 && <Button disabled={actions.disabled} onClick={() => open('merge')}>{uiText("合并身份")}</Button>}
+      {!!split.length && <Button disabled={actions.disabled} onClick={() => open('split')}>{uiText("拆分身份")}</Button>}
+    </Space>
+    <Modal open={!!mode} title={merging ? uiText("合并身份") : uiText("拆分身份")} onCancel={() => setMode(undefined)}
+      closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<Space wrap>
+        <Button disabled={busy} onClick={() => setMode(undefined)}>{uiText("取消预览")}</Button>
+        {result ? <Button type="primary" disabled={actions.disabled || !impact?.confirmation}
+          onClick={() => { actions.stage({ ...result, change: { ...result.change, confirmation: result.impact.confirmation } }); setMode(undefined) }}>
+          {uiText("确认到草稿")}</Button> :
+          <Button type="primary" loading={busy} disabled={actions.disabled || !reason.trim() || (!merging && !selected.length)}
+            onClick={() => void preview()}>{uiText("预览影响")}</Button>}
+      </Space>}>
+      {error && <Alert type="error" message={error} />}
+      {impact ? <>
+        <p>{impact.reason}</p>
+        {impact.conflicts.map((row, index) => <Alert key={index} type="error" message={row.reason} description={row.reference?.excerpt} />)}
+        <strong>{uiText("原文依据")}</strong>
+        {impact.evidence.map((row, index) => <p key={index}>{row.name} · {row.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: row.start + 1, end: row.end })}</p>)}
+        <strong>{uiText("调整后")}</strong>
+        {after.filter(item => item.id === source || item.id === result?.change.target).map(item =>
+          <p key={item.id}>{item.name} · {[item.excerpt, ...item.aliases?.map(a => a.excerpt) ?? []].join(' / ')}
+            {item.references?.map(ref => ' · ' + ref.excerpt)}</p>)}
+        {impact.understanding.references?.filter((ref: { needs_review?: boolean }) => ref.needs_review)
+          .map((ref: ReferenceEvidence) => <p key={ref.start}>{uiText("待核对")} · {ref.excerpt}</p>)}
+        <p>{uiText("保存章节后生效，已有方案保持不变。")}</p>
+      </> : <Space direction="vertical" style={{ width: '100%' }}>
+        {uiText("故事身份")}
+        <Select style={{ width: '100%' }} disabled={busy} value={source} options={merging ? candidates : split} onChange={choose} />
+        {merging ? <>
+          {uiText("选择保留身份")}
+          <Select style={{ width: '100%' }} disabled={busy} value={target} options={candidates.filter(item => item.value !== source)} onChange={setTarget} />
+        </> : split.find(item => item.value === source)?.origins.map(row =>
+          <Checkbox key={row.start + '-' + row.end} disabled={busy} checked={selected.includes(row)}
+            onChange={event => setSelected(event.target.checked ? [...selected, row] : selected.filter(item => item !== row))}>
+            {row.excerpt} · {uiText("第 {{start}}–{{end}} 字", { start: row.start + 1, end: row.end })}</Checkbox>)}
+        <Input disabled={busy} maxLength={1000} aria-label={uiText("调整理由")} placeholder={uiText("调整理由")}
+          value={reason} onChange={event => setReason(event.target.value)} />
+      </Space>}
+    </Modal>
+  </>
+}
