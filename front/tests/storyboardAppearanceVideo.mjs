@@ -7,7 +7,7 @@ export function videoReceipts({ send, controls, runUrl, output, front, side, off
   const images = { [front[1]]: image('asset'), [side[1]]: image('costume') }
   assert.notEqual(images[front[1]], images[side[1]])
   const history = new Map()
-  const submit = async (model, expected) => {
+  const precheck = async (model, expected) => {
     const index = offset + history.size
     const checked = await send(runUrl('/precheck'), { card_id: model.id })
     assert.ok(checked.can_run, JSON.stringify(checked.diagnostics))
@@ -15,6 +15,12 @@ export function videoReceipts({ send, controls, runUrl, output, front, side, off
     assert.ok(!frames.first && !frames.last && !frames.keys.length && !reference_images?.length)
     assert.equal((await send(controls)).media_calls.length, index)
     assert.deepEqual(subjects.flatMap(group => group.media.map(item => item.file_id)), expected)
+    return checked
+  }
+  const submit = async (model, expected) => {
+    const index = offset + history.size
+    const checked = await precheck(model, expected)
+    const { subjects } = checked.input.video_media
     const result = await send(runUrl('/runs'), { preview_token: checked.preview_token, request_id: crypto.randomUUID() })
     for (let i = 0; i < 100; i++) {
       const run = (await send(runUrl('/runtime'))).runs.find(row => row.id === result.run_id)
@@ -37,7 +43,7 @@ export function videoReceipts({ send, controls, runUrl, output, front, side, off
       name, images: media.map(item => images[item.file_id]),
     })))
   }
-  return { submit, history }
+  return { precheck, submit, history }
 }
 
 export async function verifyAppearanceVideo({ page, send, controls, studio, canvasId, query, output, front, side, offset = 0 }) {

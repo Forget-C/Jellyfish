@@ -82,6 +82,7 @@ try {
   const stages = []
   const mark = async stage => {
     const receipt = await send(controls)
+    assert.equal(receipt.media_calls.length, 0, stage)
     stages.push({ stage, elapsedMs: Date.now() - started, requests: receipt.model_invocations })
     console.log(stages.at(-1))
   }
@@ -276,16 +277,6 @@ try {
   console.log('成员、自动归组、故事镜头、制作片段、文本请求', items.length, automaticGroups, shots.length, units.length, metrics.requests)
   const reused = await reuseJourney({ page, button, send, controls, chapters, query, dashboard, raw,
     mentions, references, studio, document, output, runUrl, adaptation })
-  const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
-  const expectedImages = [front, null, front, front, side, side, null, front, null, front, front, front, null, front, null]
-  for (const [i, shot] of shots.entries()) {
-    for (const segment of shot.segments) {
-      await submit(card(segment.model_card_id), expectedImages[i] ? [expectedImages[i][1]] : [])
-    }
-  }
-  assert.equal(history.size, 16)
-  for (const call of (await send(controls)).media_calls) assert.doesNotMatch(call.body.prompt, /第五集|参与屏障求解/)
-
   // 另建章节的分析和纯文字分镜单独验证，不混入首次交付计量。
   await page.goto(dashboard)
   await page.getByRole('button', { name: /新建章节/ }).click()
@@ -326,6 +317,18 @@ try {
   const direct = await send(studio + '/generation-canvases/' + page.url().split('/').pop() + query)
   assert.equal(direct.document.cards.length, 1)
   assert.equal(direct.document.cards[0].text, raw)
+  assert.equal((await send(controls)).media_calls.length, 0)
+  if (process.env.CANVAS_TEST_RUN_VIDEO === '1') {
+    const { submit, history } = videoReceipts({ send, controls, runUrl, output, front, side })
+    const expectedImages = [front, null, front, front, side, side, null, front, null, front, front, front, null, front, null]
+    for (const [i, shot] of shots.entries()) {
+      for (const segment of shot.segments) {
+        await submit(card(segment.model_card_id), expectedImages[i] ? [expectedImages[i][1]] : [])
+      }
+    }
+    assert.equal(history.size, 16)
+    for (const call of (await send(controls)).media_calls) assert.doesNotMatch(call.body.prompt, /第五集|参与屏障求解/)
+  }
 } finally {
   await cleanup()
 }
