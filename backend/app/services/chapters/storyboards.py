@@ -431,7 +431,15 @@ def _restore_notes(row, retained, notes):
 
 def adopted_understanding(chapter):
     """保留当前正式原文可复用的判断，不带分析暂存标记。"""
-    return effective_understanding(basis(chapter), (chapter.understanding or {}).get('events', []))
+    reading = chapter.understanding or {}
+    result = effective_understanding(basis(chapter), reading.get('events', []))
+    refs = [ref for ref in reading.get('references', []) if not ref.get('needs_review')
+            and ref['certainty'] == '已确定' and ref['scope'] != '部分成员未知']
+    if refs:
+        targets = {key for ref in refs for key in ref['targets']}
+        result.update(references=refs, mentions=[m for m in reading.get('mentions', [])
+                                               if m['identity_id'] in targets and not m.get('needs_review')])
+    return result
 
 
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,

@@ -1008,3 +1008,105 @@ async def test_source_state_changes_keep_evidence_and_silence(chapter_task_clien
                               ('大屏黑屏。', '黑屏', '变化'), ('大屏破碎。', '破碎', '变化')]
     assert timeline['小林'] == [('小林戴眼镜。', '戴眼镜', '成立'), ('小林并未摘下眼镜。', '摘下眼镜', '否定'),
                               ('小林摘下眼镜。', '戴眼镜', '结束')]
+
+
+@pytest.mark.asyncio
+async def test_auto_reference_dialogue_and_action(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='甲对乙说：“他说‘我去’。”', category='剧情正文',
+             mentions=[dict(excerpt=n, kind='姓名', name=n) for n in '甲乙'],
+             references=[dict(excerpt='他', targets=[], certainty='未知', role='被谈及者',
+                              reason='未交代第三人'),
+                         dict(excerpt='我', targets=[1], certainty='已确定', role='内层说话人',
+                              evidence=[dict(excerpt='他', occurrence=1)], reason='转述中的自称')]),
+        dict(excerpt='甲招手，他看见他，转身。', category='剧情正文', references=[
+            dict(excerpt='他', targets=[2], certainty='已确定', role='动作主体', reason='乙回应',
+                 evidence=['甲对乙说', '甲招手']),
+            dict(excerpt='他', targets=[1], certainty='已确定', role='被看见者', reason='招手者', evidence=['甲招手']),
+            dict(excerpt='转身', targets=[2], certainty='已确定', role='省略主语', reason='动作延续',
+                 evidence=['他看见他'])])])
+    assert status == 'succeeded'
+    result = chapter['understanding']
+    a, b = [m['identity_id'] for m in result['mentions']]
+    unknown, inner, actor, seen, omitted = result['references']
+    assert unknown['certainty'] == '未知' and inner['certainty'] == '有倾向'
+    assert actor['targets'] == omitted['targets'] == [b] and seen['targets'] == [a]
+    assert seen['start'] == actor['start'] + 3
+    assert actor['origin'] == '模型推断' and actor['certainty'] == '已确定'
+    assert [e['excerpt'] for e in actor['evidence']] == ['甲对乙说', '甲招手']
+
+
+@pytest.mark.asyncio
+async def test_auto_reference_plan_requires_supported_targets(chapter_task_client, monkeypatch):
+    client, _ = chapter_task_client
+    text = '甲乙带队进洞。他们举灯，那一队停下。它在那里，他走了。'
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt=text, category='剧情正文',
+             mentions=[dict(excerpt=n, kind='描述', name=n) for n in '甲乙队洞灯'],
+             references=[
+                 dict(excerpt='他们', role='动作主体', certainty='已确定', targets=[1, 2],
+                      reason='两人同行', evidence=['甲乙带队']),
+                 dict(excerpt='那一队', role='动作主体', certainty='已确定', scope='群体本身', targets=[3],
+                      reason='同队', evidence=['甲乙带队']),
+                 dict(excerpt='它', role='道具', certainty='已确定', targets=[5], reason='接续举灯', evidence=['举灯']),
+                 dict(excerpt='那里', role='地点', certainty='已确定', targets=[4], reason='承接地点'),
+                 dict(excerpt='他', role='动作主体', certainty='多候选', targets=[1, 2], reason='未说明谁走了')])])
+    assert status == 'succeeded'
+    refs = chapter['understanding']['references']
+    assert refs[3]['certainty'] == '有倾向'
+    assert refs[4]['certainty'] == '多候选'
+    path = client.chapter_path
+    url = f'{path}/storyboard-drafts/{uuid4()}?project_id=project'
+    result = await client.put(url, json=dict(stage='division', revision=0, scenes=[],
+                                             source_version=sha256(text.encode()).hexdigest()))
+    adopted = result.json()['data']['adopted_understanding']
+    assert [r['excerpt'] for r in adopted['references']] == ['他们', '那一队', '它']
+    assert adopted['mentions'][0]['name'] == '甲'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('targets,certainty', [([], '已确定'), ([1], '多候选'), ([1, 1], '已确定'), ([2], '有倾向')])
+async def test_auto_reference_invalid_targets(chapter_task_client, monkeypatch, targets, certainty):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='甲说我。', category='剧情正文', mentions=[dict(excerpt='甲', kind='姓名', name='甲')],
+             references=[dict(excerpt='我', targets=targets, certainty=certainty, role='说话人',
+                              reason='自称', evidence=['甲说'])])])
+    assert status == 'failed'
+    assert chapter['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_auto_reference_memory_and_manual_override(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    text = '甲对乙说：“我记得你。”旁白：那时他们还在队里。'
+    a = dict(id='a', start=0, end=1, excerpt='甲', source='manual', name='甲', mentioned_only=False)
+    b = dict(a, id='b', start=2, end=3, excerpt='乙', name='乙',
+             references=[dict(start=9, end=10, excerpt='你')])
+    response = await client.patch(path, json=dict(raw_text=text, source_identities=[a, b]))
+    assert response.status_code == 200
+    await client.post(path + '/analysis/tasks', json={'request_id': 'memory'})
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt=text, category='剧情正文', references=[
+            dict(excerpt='我', targets=['a'], certainty='已确定', role='回忆者', origin='原文明示',
+                 reason='甲说', evidence=['甲对乙说']),
+            dict(excerpt='你', targets=['a'], certainty='已确定', role='听者',
+                 reason='推测', evidence=['甲对乙说']),
+            dict(excerpt='他们', targets=['a', 'b'], scope='部分成员未知', certainty='已确定',
+                 role='旁白谈及', reason='可能另有队员', evidence=['甲对乙说'])])]})
+    data = (await client.get(path)).json()['data']
+    speaker, group = data['understanding']['references']
+    assert speaker['origin'] == '原文明示' and group['scope'] == '部分成员未知'
+    edited = (await client.patch(path, json=dict(source_identities=[b]))).json()['data']
+    assert all(r['needs_review'] for r in edited['understanding']['references'])
+
+
+@pytest.mark.asyncio
+async def test_auto_reference_skips_irrelevant_first_occurrence(chapter_task_client, monkeypatch):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='“他”字旁，甲说他。', category='剧情正文', mentions=[dict(excerpt='甲', kind='姓名', name='甲')],
+             references=[dict(excerpt='他', occurrence=2, targets=[1], certainty='已确定', role='被谈及者',
+                              reason='只重复了代词', evidence=[dict(excerpt='他', occurrence=2)])])])
+    assert status == 'succeeded'
+    ref, = chapter['understanding']['references']
+    assert ref['start'] == 8 and ref['certainty'] == '有倾向'
