@@ -66,6 +66,7 @@ class DraftScene(Contract):
     id: Identity
     title: Text = Field(max_length=255)
     span: SourceSpan
+    references: list[SourceSpan] = Field(default_factory=list, description="仅作引用的原文范围，不计入主要拍摄覆盖。")
     selected: bool = True
     predecessor_id: Identity | None = None
     continuity_source: Literal['smart', 'manual'] | None = None
@@ -74,11 +75,11 @@ class DraftScene(Contract):
 
 
 class SourceNote(Contract):
-    """本版原文中的非叙事说明，不参与场次编号和承接。"""
+    """本版原文中的说明或主动排除的剧情，不参与场次编号和承接。"""
 
     id: Identity
     span: SourceSpan
-    category: SourceNoteCategory = 'other'
+    category: Literal[SourceNoteCategory, 'excluded'] = 'other'
     manual: bool = True
     needs_review: bool = False
 
@@ -501,6 +502,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         span = item.span
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
+        if any(ref.end > len(raw) or not raw[ref.start:ref.end].strip() for ref in item.references):
+            raise HTTPException(422, '引用范围越界或缺少正文')
         end = span.end
     # 同版同范围重新划分时沿用原身份，确保任务、引用和后场承接仍指向同一场。
     by_span = {(item['span']['start'], item['span']['end']): item['id'] for item in row.scenes or []}
