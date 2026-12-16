@@ -264,3 +264,13 @@ class ChapterHistory(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), index=True)
     content: Mapped[dict] = mapped_column(JSON)
+
+
+class ChapterSaveReceipt(Base, TimestampMixin):
+    """与正式保存及归档一起提交的原始响应。"""
+    __tablename__ = 'chapter_save_receipts'
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey('chapters.id', ondelete='CASCADE'))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)

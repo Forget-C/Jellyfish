@@ -49,10 +49,7 @@ class SourceIdentity(BaseModel):
     excerpt: str = Field(min_length=1)
 
 
-def chapter_basis_version(text: str, items: list[dict] | None, classifications: list[dict] | None = None,
-                          identities: list[dict] | None = None) -> str:
+def chapter_basis_version(text: str, items: list[dict] | None, title: str, condensed: str,
+                          understanding: dict | None, decisions: list[dict] | None) -> str:
     """包含待复核条目的编辑基线，用于避免并发覆盖。"""
-    basis = [text, items or [], classifications or []]
-    if identities:
-        basis.append(identities)
-    return sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return sha256(json.dumps([text, items or [], title, condensed, understanding, decisions or []], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

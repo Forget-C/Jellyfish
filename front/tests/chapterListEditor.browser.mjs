@@ -97,6 +97,7 @@ try {
       return respond({ task_id: taskPath[1], status: 'succeeded', progress: 100, started_at_ts: newCheckStartedAt, result: taskResults[key] })
     }
     if (path.endsWith('/projects/p1')) return respond({ id: 'p1', name: '章节管理测试', stats: {} })
+    if (path.includes('/receipts/')) return respond(null)
     if (path.endsWith('/chapters')) {
       if (req.method() === 'POST') {
         if (failCreate) return route.fulfill({ status: 503, json: { detail: '章节创建失败' } })
@@ -116,7 +117,9 @@ try {
       const chapter = chapterRead[1] === 'foreign' ? { ...chapters[0], id: 'foreign', project_id: 'p2' } : chapters.find(ch => ch.id === chapterRead[1])
       if (!chapter || failRead) return route.fulfill({ status: 503, json: { detail: '章节读取失败' } })
       if (req.method() === 'PATCH') {
-        const body = req.postDataJSON(); writes.push(body)
+        const { request_id, ...body } = req.postDataJSON()
+        assert.ok(request_id)
+        writes.push(body)
         if (holdSave) await new Promise(resolve => { releaseSave = resolve })
         if (failSave) return route.fulfill({ status: 409, json: { detail: '章节保存冲突' } })
         Object.assign(chapter, body)
@@ -272,10 +275,11 @@ try {
   await editor.getByRole('button', { name: '确认保存原文', exact: true }).click()
   await editor.getByText('章节保存冲突', { exact: false }).waitFor()
   assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '她推开门？')
+  await editor.getByRole('button', { name: '保留本地修改' }).click()
   failSave = false; holdSave = true
   await editor.getByRole('button', { name: '确认保存原文', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.chapter-editor-drawer .ant-btn-loading'))
-  assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).isDisabled(), true)
+  assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).isEditable(), true)
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
   while (!releaseSave) await new Promise(resolve => setTimeout(resolve, 10))
   holdSave = false; releaseSave()

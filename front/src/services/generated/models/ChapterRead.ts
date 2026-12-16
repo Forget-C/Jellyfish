@@ -39,6 +39,8 @@ export type ChapterRead = {
      */
     status?: ChapterStatus;
     id: string;
+    understanding?: (Record<string, any> | null);
+    manual_decisions?: Array<Record<string, any>>;
     /**
      * 当前预计的下一个画布名称
      */
@@ -52,7 +54,7 @@ export type ChapterRead = {
      */
     sequence_count?: number;
     /**
-     * 当前原文、身份、分类与全部解释的编辑基线。
+     * 正式内容、理解与人工决定的完整编辑基线。
      */
     readonly basis_version: string;
 };

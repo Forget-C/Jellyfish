@@ -7,6 +7,7 @@ import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
 export type ChapterUpdate = {
+    request_id?: (string | null);
     expected_basis_version?: (string | null);
     project_id?: (string | null);
     index?: (number | null);

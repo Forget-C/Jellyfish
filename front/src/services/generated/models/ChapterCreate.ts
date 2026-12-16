@@ -38,6 +38,7 @@ export type ChapterCreate = {
      * 章节状态
      */
     status?: ChapterStatus;
+    request_id?: (string | null);
     /**
      * 章节 ID
      */

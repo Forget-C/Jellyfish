@@ -15,7 +15,7 @@ from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters import history, storyboard_duplicates, storyboard_undo
-from app.services.chapters.explanations import validate_explanations, lock_explanation_update
+from app.services.chapters.explanations import validate_explanations
 from app.services.common import (
     create_and_refresh,
     delete_if_exists,
@@ -114,6 +114,8 @@ async def create_chapter(
     body: ChapterCreate,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[ChapterRead]:
+    if body.request_id and (prior := await history.prepare_creation(db, body)):
+        return created_response(prior)
     await ensure_not_exists(
         db,
         Chapter,
@@ -128,12 +130,19 @@ async def create_chapter(
         status_code=400,
     )
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
-    values = body.model_dump()
+    values = body.model_dump(exclude={"request_id"})
     history.apply_classifications(values)
     history.apply_identities(values)
     obj = await create_and_refresh(db, Chapter(**values))
     await history.archive(db, obj)
-    return created_response(ChapterRead.model_validate(obj))
+    return created_response(await history.record_result(db, obj, body))
+
+
+@router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")
+async def chapter_save_receipt(chapter_id: str, request_id: str,
+                               db: AsyncSession = Depends(get_db)) -> ApiResponse[ChapterRead | None]:
+    """查询原提交结果，未提交时返回空值。"""
+    return success_response(await history.receipt(db, chapter_id, request_id))
 
 
 @router.get(
@@ -172,13 +181,10 @@ async def update_chapter(
     body: ChapterUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[ChapterRead]:
-    if body.expected_basis_version is not None:
-        obj = await lock_explanation_update(db, chapter_id, body.expected_basis_version)
-    else:
-        obj = await db.get(Chapter, chapter_id, with_for_update=True)
-        if obj is None:
-            raise HTTPException(404, entity_not_found("Chapter"))
-    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version"})
+    obj, prior = await history.prepare_update(db, chapter_id, body)
+    if prior:
+        return success_response(prior)
+    update = body.model_dump(exclude_unset=True, exclude={"expected_basis_version", "request_id"})
     if body.source_classifications is not None:
         update["source_classifications"] = [item.model_dump() for item in body.source_classifications]
     if body.source_explanations is not None:
@@ -194,7 +200,7 @@ async def update_chapter(
     validate_explanations((update.get("source_explanations") if "source_explanations" in update else obj.source_explanations) or [],
                           update.get("raw_text", obj.raw_text))
     await history.save(db, obj, update)
-    return success_response(ChapterRead.model_validate(obj))
+    return success_response(await history.record_result(db, obj, body))
 
 
 @router.delete(

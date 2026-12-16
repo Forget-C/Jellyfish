@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
-from app.schemas.source_explanations import chapter_basis_version, SOURCE_POLICY_VERSION
+from app.schemas.source_explanations import SOURCE_POLICY_VERSION
 
 
 def source_version(text: str) -> str:
@@ -60,19 +60,6 @@ def scene_explanations(draft, scene) -> list[dict]:
     """只发送全章解释和与本场实际相交的解释，不能依靠同名词匹配。"""
     return [item.model_dump(mode='json') for item in draft.current_explanations
             if item.start is None or (item.start < scene.span.end and scene.span.start < item.end)]
-
-
-async def lock_explanation_update(db, chapter_id: str, expected: str):
-    """保存解释前锁定章节并核对读取基线。"""
-    from sqlalchemy import select
-    from app.models.studio import Chapter
-    chapter = await db.scalar(select(Chapter).where(Chapter.id == chapter_id).with_for_update().execution_options(populate_existing=True))
-    if chapter is None:
-        raise HTTPException(404, '章节不存在')
-    if chapter_basis_version(chapter.raw_text, chapter.source_explanations, chapter.source_classifications,
-                             chapter.source_identities) != expected:
-        raise HTTPException(409, '章节原文或解释已更新，请重新读取后保存')
-    return chapter
 
 
 def selected_notes(notes, scene):

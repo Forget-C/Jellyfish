@@ -20,6 +20,7 @@ import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiRespo
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
+import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -140,6 +141,31 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters',
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Save Receipt
+     * 查询原提交结果，未提交时返回空值。
+     * @returns ApiResponse_Union_ChapterRead__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterSaveReceipt({
+        chapterId,
+        requestId,
+    }: {
+        chapterId: string,
+        requestId: string,
+    }): CancelablePromise<ApiResponse_Union_ChapterRead__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/receipts/{request_id}',
+            path: {
+                'chapter_id': chapterId,
+                'request_id': requestId,
+            },
             errors: {
                 422: `Validation Error`,
             },
