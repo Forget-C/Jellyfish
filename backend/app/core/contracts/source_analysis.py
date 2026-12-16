@@ -51,11 +51,31 @@ class LocatedEvent(StoryEvent):
     is_fact: bool
 
 
+class Mention(BaseModel):
+    """按片段内顺序提取，重复称谓逐处列出。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    excerpt: str = Field(min_length=1)
+    kind: Literal['姓名', '称谓', '描述']
+    name: str = Field(min_length=1)
+    conditions: str = ''
+    target: str | None = None
+    evidence: str | None = None
+
+
+class LocatedMention(Mention):
+    """自动指向与人工身份记录独立保存。"""
+    start: int
+    end: int
+    identity_id: str
+    origin: Literal['模型推断'] = '模型推断'
+
+
 class Passage(BaseModel):
     """模型按原文顺序分段，不自行计算 Unicode 坐标。"""
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
+    mentions: list[Mention] = []
     events: list[StoryEvent] = []
     marker: SourceMarker | None = None
     scope: str | None = Field(default=None, min_length=1, max_length=1000)
@@ -72,4 +92,5 @@ class Reading(BaseModel):
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
     classifications: list[SourceClassification]
+    mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
