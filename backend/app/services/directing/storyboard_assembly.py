@@ -97,7 +97,7 @@ def storyboard_design_inputs(args: dict) -> dict:
         if item.get('story_id') in args.get('unrevealed_names', {}):
             item.pop('appearance_name', None)
             item.pop('appearance_description', None)
-    for key in ('related_scenes', 'chapter_clues'):
+    for key in ('related_scenes', 'chapter_clues', 'original_shots'):
         if args.get(key):
             inputs[key] = args[key]
     if args.get('continuity'):
@@ -149,6 +149,16 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     shot_ids, occurrence_ids, last = set(), set(), 0
     if not complete and any(value not in source for value in result.conditions.values()):
         raise ValueError('忠实提取的条件须逐字来自原文')
+    if originals := args.get('original_shots'):
+        if [shot.excerpt for shot in result.shots] != originals:
+            raise ValueError('沿用原稿必须逐镜保留原镜号、镜数、顺序和完整摘录')
+        # 只采用明确标注的镜头时长，动作中的停顿和切点不等于整镜时长。
+        for shot in result.shots:
+            timing = re.search(r'(?:时长\s*[:：]?\s*|^镜(?:头)?\s*[\d-]+[A-Za-z]?[\s｜|（(：:]+)(\d{1,3})\s*(?:秒|[sS]\b)',
+                               shot.excerpt)
+            if timing and 0 < int(timing[1]) <= 600:
+                shot.estimated_seconds = int(timing[1])
+                shot.estimated_duration = StoryboardField(state='fact', text=timing[0], excerpt=timing[0])
     spans = shot_spans(result.shots, args, report=report)
     ordered = list(enumerate(result.shots))
     if args.get('allow_shot_reorder'):

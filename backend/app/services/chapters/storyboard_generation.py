@@ -466,6 +466,26 @@ def _task_evidence(task_id, snapshot):
                 prepared_reference_ids=snapshot.get('prepared_reference_ids'))
 
 
+def _shot_changes(task, candidate):
+    """按本次候选逐镜核对补充与已采用的手写描述，未提交的临时输入不计入。"""
+    if not candidate or not task.input_snapshot['run_args'].get('original_shots'):
+        return {}
+    manual = task.input_snapshot.get('chapter_descriptions', {})
+    edits = {}
+    extras = []
+    for index, shot in enumerate(candidate['review_draft']['shots']):
+        values = [shot.get(key) for key in ('beat', 'estimated_duration', 'narrative_role')]
+        visible = shot.get('visible_result')
+        if visible and visible.get('text') and manual.get(shot['id']) == visible['text']:
+            edits[str(index)] = visible['text']
+        else:
+            values.append(visible)
+        for design in shot.get('designs', []):
+            values.extend(design.get('fields', {}).values())
+        extras.append([v['text'] for v in values if v and v['state'] == 'proposal' and v.get('text')])
+    return {'shot_supplements': extras, 'manual_descriptions': edits}
+
+
 def _shot_participation(task, overrides):
     """组装器按审查稿顺序生成镜头，逐个模型卡读取实际参考，不从摘录反推。"""
     candidate = task.result
@@ -544,6 +564,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],
+            **_shot_changes(task, candidate),
             shot_participation=_shot_participation(task, (row.shot_corrections or {}).get(task.id)) if candidate else [],
             shot_timings=[storyboards.StoryboardShotTiming(
                 estimated_seconds=item.get('estimated_seconds'), segment_seconds=production.get(item['id'], []),
@@ -670,6 +691,10 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': explanations,
         'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
+    if scene.shooting_strategy == 'original':
+        args['original_shots'] = draft.original_shots[scene.id]
+        if not args['original_shots']:
+            raise HTTPException(422, '原稿镜号已变化，请重新选择拍摄策略')
     if authorization:
         args['shooting_notes'] = authorization['shooting_notes']
         args['source_explanations'] = authorization['source_explanations']
@@ -1171,6 +1196,8 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
             raise HTTPException(422, '整场重做不能附带镜头修订')
         return {'chapter_revision_from': task.id}
     args = task.input_snapshot['run_args']
+    if args.get('original_shots') and body.action in ('split', 'merge', 'reorder'):
+        raise HTTPException(422, '改变原稿镜头结构前，请将本场切换为重新设计')
     prior = SceneStoryboard.model_validate(task.result['review_draft'])
     index = body.number - 1
     if index >= len(prior.shots):

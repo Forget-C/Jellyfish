@@ -10,7 +10,8 @@ import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ projectId, chapterId, draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
+export function StoryboardRange({ saveScenes, projectId, chapterId, draft, current, busy, continuity, choose, select, extract, changeModel, warning, summary, cross, children }: {
+  saveScenes: (scenes: DraftScene[]) => Promise<boolean>
   changeModel: (scene: DraftScene) => void
   continuity: ReturnType<typeof useSceneContinuity>
   warning: (scene: DraftScene) => ReactNode
@@ -27,6 +28,8 @@ export function StoryboardRange({ projectId, chapterId, draft, current, busy, co
   const [expanded, setExpanded] = useState(() => {
     try { return localStorage.getItem(key) === 'open' } catch { return false }
   })
+  const [strategy, setStrategy] = useState<{ id: string; value: DraftScene['shooting_strategy'] }>()
+  const target = draft.scenes.find(scene => scene.id === strategy?.id)
   const currentRow = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     currentRow.current?.scrollIntoView({ block: 'nearest' })
@@ -92,7 +95,10 @@ export function StoryboardRange({ projectId, chapterId, draft, current, busy, co
           <Button className="storyboard-model-choice" type="link" disabled={busy} onClick={() => changeModel(scene)}
             data-individual={!!context?.individual_model} icon={<VideoCameraOutlined />}
             aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model} />
-          <Dropdown trigger={['click']} menu={{ items: [continuity.menu(scene)] }}>
+          <Dropdown trigger={['click']} menu={{ items: [continuity.menu(scene), {
+            key: 'strategy', label: uiText("拍摄策略"), disabled: busy,
+            onClick: () => setStrategy({ id: scene.id, value: scene.shooting_strategy ?? 'redesign' }),
+          }] }}>
             <Button id={'continuity-menu-' + scene.id} type="text" aria-label={uiText("场次 {{n}} 操作", { n: index + 1 })} icon={<MoreOutlined />} />
           </Dropdown>
         </div>
@@ -101,6 +107,22 @@ export function StoryboardRange({ projectId, chapterId, draft, current, busy, co
       </div>})}
     </div>
     {continuity.panel}
+    {target && strategy && <Modal open title={uiText("拍摄策略") + ' · ' + target.title}
+      okText={uiText("保存策略")} cancelText={uiText("取消")} confirmLoading={busy}
+      onCancel={() => setStrategy(undefined)} onOk={async () => {
+        if (await saveScenes(scenes.map(scene => scene.id === target.id
+          ? { ...scene, shooting_strategy: strategy.value } : scene))) setStrategy(undefined)
+      }}>
+      <Radio.Group value={strategy.value} onChange={event => setStrategy({ ...strategy, value: event.target.value })}>
+        <Radio value="redesign">{uiText("重新设计")}</Radio>
+        <Radio value="original" disabled={!draft.original_shots?.[target.id]?.length}>{uiText("沿用原稿")}</Radio>
+      </Radio.Group>
+      {strategy.value === 'original' ? <>
+        <p>{uiText("按原镜号与顺序保留动作、对白、拍法、时长及衔接，仅补缺项。")}</p>
+        <ol>{draft.original_shots?.[target.id]?.map((shot, index) =>
+          <li key={index} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shot}</li>)}</ol>
+      </> : <p>{uiText("按本场叙事重新安排镜数和切点。")}</p>}
+    </Modal>}
   </nav>
 }
 

@@ -106,6 +106,9 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
+    if inputs.get('original_shots'):
+        instruction += ('沿用原稿。严格按 original_shots 的数量和顺序逐条复制完整内容到 excerpt，保留镜号与切点。'
+                        '保留明示动作、对白、拍法、时长和衔接。只在缺项使用 proposal 补充，不覆盖原稿。')
     if any('appearance_id' in item for item in inputs['objects']):
         instruction += ('同一 story_id 可有多个 appearance_id，appearance_name 是形象名，'
                         'appearance_description 是该形象的跨场共享外观，结合本场 description 设计。'

@@ -362,6 +362,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const saveScenes = async (scenes: DraftRead['scenes']) => {
     const toggled = new Set(scenes.filter((scene, i) => scene.selected !== draft.scenes[i].selected).map(scene => scene.id))
     const changed = scenes.filter((scene, i) => scene.predecessor_id !== draft.scenes[i].predecessor_id ||
+      scene.shooting_strategy !== draft.scenes[i].shooting_strategy ||
       scene.continuity_text !== draft.scenes[i].continuity_text ||
       (scene.predecessor_id && scene.continuity_text && toggled.has(scene.predecessor_id)))
     if (!await confirmImpact(changed.map(item => item.id), toggled, undefined, scenes)) return false
@@ -724,7 +725,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {progress ? <><Space wrap>{summary}
         {!!blockedScenes.length && blockers(uiText("受阻") + ' ' + blockedScenes.length)}
       </Space>{navigation}</> :
-        <StoryboardRange projectId={projectId} chapterId={chapterId} cross={() => transition(() => {
+        <StoryboardRange saveScenes={saveScenes} projectId={projectId} chapterId={chapterId} cross={() => transition(() => {
           lastCard.current = undefined
           setObject(undefined)
           setObjectChanged(false)
@@ -1152,8 +1153,15 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
     const description = run.descriptions?.[i] ?? shot
     const value = edited[i] ?? description
     const timing = timings[i]
+    const supplements = run.shot_supplements?.[i]
     return <details key={i}>
       <summary><span>{uiText("镜头")} {i + 1} · {shot}</span> · {duration(timing?.estimated_seconds)}</summary>
+      {supplements && <>
+        <p>{uiText("原稿")} · {shot}</p>
+        <p>{uiText("模型补充")} · {supplements.join(' · ') || uiText("无")}</p>
+        <p>{uiText("人工修改")} · {run.manual_descriptions?.[i] ?? uiText("无")}</p>
+        <p>{uiText("实际采用")} · {description}</p>
+      </>}
       {timing?.segment_seconds.map((seconds, index) => <p key={index}>
         {uiText("第 {{number}} 段", { number: index + 1 })} · {typeof seconds !== 'number' ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
       </p>)}
@@ -1166,7 +1174,7 @@ function CandidateShots({ draft, run, title, busy, inputDisabled, onRevise, edit
         <p>{uiText("末态变化时须重新核对")} · {downstream.join('、')}</p>}
       {value !== description && <Button disabled={toolsBlocked || busy || !value.trim()}
         onClick={() => onRevise({ action: 'describe', number: i + 1, description: value.trim() })}>{uiText("保存镜头描述")}</Button>}
-      {!operation && <Space wrap>
+      {!operation && !supplements && <Space wrap>
         {chars.length > 1 && <Button aria-label={uiText("拆镜")} disabled={toolsBlocked || busy} onClick={() => { setCut(2); setOperation({ index: i, action: 'split' }) }}>
           {uiText("拆镜")}
         </Button>}

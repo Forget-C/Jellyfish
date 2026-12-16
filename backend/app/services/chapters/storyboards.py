@@ -1,4 +1,5 @@
 """独立分镜草稿。用户确认前的划分不写入章节的历史场次。"""
+import re
 from hashlib import sha256
 from json import dumps
 from typing import Annotated, Literal
@@ -68,10 +69,27 @@ class DraftScene(Contract):
     span: SourceSpan
     references: list[SourceSpan] = Field(default_factory=list, description="仅作引用的原文范围，不计入主要拍摄覆盖。")
     selected: bool = True
+    shooting_strategy: Literal["redesign", "original"] = "redesign"
     predecessor_id: Identity | None = None
     continuity_source: Literal['smart', 'manual'] | None = None
     continuity_reason: Text | None = Field(default=None, max_length=255)
     continuity_text: Text | None = Field(default=None, max_length=2000)
+
+
+def original_shots(raw, understanding, span):
+    """按采用的原稿标记定位切点。没有分类时仅识别明确分隔的编号。"""
+    start, end = span['start'], span['end']
+    labels = (understanding or {}).get('classifications', [])
+    if labels:
+        cuts = sorted({item['start'] for item in labels if item.get('marker') == '镜号'
+                       and not item.get('needs_review') and '场次划分' not in (item.get('exclude') or [])
+                       and start <= item['start'] < item['end'] <= end
+                       and raw[item['start']:item['end']] == item['excerpt']})
+    else:
+        cuts = [start + match.start(1) for match in re.finditer(
+            r'(?:^|[\s。！？，｜|：:])((?:镜(?:头)?[ \t]*\d+(?:-\d+)*[A-Za-z]?|第\d+镜))(?=[\s｜|：:、.。]|$)',
+            raw[start:end])]
+    return [raw[a:b].strip() for a, b in zip(cuts, [*cuts[1:], end])]
 
 
 class SourceNote(Contract):
@@ -205,6 +223,8 @@ class SceneRun(SceneTaskEvidence):
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
     shot_participation: list[StoryboardShotParticipation] = Field(default_factory=list)
+    shot_supplements: list[list[str]] = Field(default_factory=list)
+    manual_descriptions: dict[str, str] = Field(default_factory=dict)
     shot_timings: list[StoryboardShotTiming] = Field(default_factory=list)
     previous_shots: list[str] = Field(default_factory=list)
     descriptions: list[str] = Field(default_factory=list)
@@ -258,6 +278,7 @@ class DraftRead(DivisionFields):
     id: str
     name: Text = Field(max_length=255)
     raw_text: str
+    original_shots: dict[str, list[str]] = Field(default_factory=dict)
     canvas_id: str | None = None
     delivering: bool = False
     verifying_delivery: bool = False
@@ -351,6 +372,8 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+                     original_shots={s["id"]: original_shots(row.raw_text, row.adopted_understanding, s["span"])
+                                     for s in row.scenes or []},
                      adopted_understanding=row.adopted_understanding, current_explanations=row.source_explanations or [],
                      source_notes=row.source_notes or [],
                      appearances={key: dict(values) for key, values in (row.appearances or {}).items()},
@@ -502,6 +525,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         span = item.span
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
+        if item.shooting_strategy == "original" and not original_shots(raw, row.adopted_understanding, span.model_dump()):
+            raise HTTPException(422, "本场没有可沿用的原稿镜号")
         if any(ref.end > len(raw) or not raw[ref.start:ref.end].strip() for ref in item.references):
             raise HTTPException(422, '引用范围越界或缺少正文')
         end = span.end
@@ -572,6 +597,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}
         affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
+                    or item.shooting_strategy != old[item.id].shooting_strategy
                     or item.predecessor_id != old[item.id].predecessor_id
                     or (item.predecessor_id and item.continuity_text and
                         old[item.predecessor_id].selected != (item.predecessor_id in chosen))}

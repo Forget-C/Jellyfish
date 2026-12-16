@@ -24,6 +24,7 @@ export type DraftRead = {
     stage: 'division' | 'configure';
     id: string;
     raw_text: string;
+    original_shots?: Record<string, Array<string>>;
     canvas_id?: (string | null);
     delivering?: boolean;
     verifying_delivery?: boolean;

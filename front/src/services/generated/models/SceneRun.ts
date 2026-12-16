@@ -44,6 +44,8 @@ export type SceneRun = {
     issues?: Array<StoryboardReviewIssue>;
     shots?: Array<string>;
     shot_participation?: Array<StoryboardShotParticipation>;
+    shot_supplements?: Array<Array<string>>;
+    manual_descriptions?: Record<string, string>;
     shot_timings?: Array<StoryboardShotTiming>;
     previous_shots?: Array<string>;
     descriptions?: Array<string>;

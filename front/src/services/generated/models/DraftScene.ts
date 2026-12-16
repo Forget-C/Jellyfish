@@ -15,6 +15,7 @@ export type DraftScene = {
      */
     references?: Array<SourceSpan>;
     selected?: boolean;
+    shooting_strategy?: 'redesign' | 'original';
     predecessor_id?: (string | null);
     continuity_source?: ('smart' | 'manual' | null);
     continuity_reason?: (string | null);
