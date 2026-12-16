@@ -1,7 +1,8 @@
 """整章原文分析只接受逐字引文，由服务端还原位置。"""
+from collections import Counter
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
@@ -22,6 +23,7 @@ class ContextFeature(BaseModel):
     detail: str = Field(min_length=1)
     purpose: Literal['辨认', '剧情', '连续性', '制作']
     duration: Literal['长期', '阶段性', '瞬时', '未知']
+    change: Literal['成立', '变化', '否定', '结束'] | None = Field(default=None, exclude_if=lambda value: value is None)
     condition: str | None = Field(default=None, min_length=1)
     exception: str | None = Field(default=None, min_length=1)
 
@@ -41,6 +43,15 @@ class CharacterBelief(BaseModel):
     belief: str = Field(min_length=1)
 
 
+class ObjectRelation(BaseModel):
+    """有方向的事件内联系，结束与原文明示否定分开记录。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    subject: str = Field(min_length=1)
+    kind: Literal['持有', '所属', '使用', '位于', '成员归属', '部件归属', '影响', '亲属', '其他']
+    target: str = Field(min_length=1)
+    status: Literal['成立', '结束', '否定']
+
+
 class StoryEvent(BaseModel):
     """事件发生范围与原文位置独立，梦境中的动作仅在梦中成立。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -49,9 +60,19 @@ class StoryEvent(BaseModel):
     story_time: str = Field(min_length=1)
     layer: Literal['现实', '回忆', '梦境', '转述', '待定']
     participants: list[EventParticipant] = []
+    relations: list[ObjectRelation] = Field(default_factory=list, exclude_if=lambda value: not value)
     beliefs: list[CharacterBelief] = []
     restriction: str | None = Field(default=None, min_length=1)
     audience: str = Field(min_length=1)
+
+    @model_validator(mode='after')
+    def check_relations(self):
+        """两端必须分别对应事件中的一位参与者。"""
+        counts = Counter(person.name for person in self.participants)
+        for link in self.relations:
+            if link.subject == link.target or counts[link.subject] != 1 or counts[link.target] != 1:
+                raise ValueError('对象关系须指向两名可区分的参与者')
+        return self
 
 
 class LocatedEvent(StoryEvent):

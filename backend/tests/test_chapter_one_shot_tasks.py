@@ -944,3 +944,67 @@ async def test_source_feature_rejects_pronoun_missing_or_ambiguous_mention(chapt
                  layer='现实', story_time='现在', duration='瞬时')])])
     assert status == 'failed'
     assert chapter['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_source_relation_handover_preserves_distinct_roles(chapter_task_client, monkeypatch):
+    text = '老陈把工程师的手机交给二队的阿明。阿明在桥边用手机，电池发热导致手机关机。'
+    roles = [('老陈', '递交者'), ('阿明', '接收者'), ('工程师', '所有者'), ('手机', '物品'),
+             ('桥边', '地点'), ('二队', '群体'), ('电池', '部件')]
+    links = [('老陈', '持有', '手机', '结束'), ('阿明', '持有', '手机', '成立'),
+             ('手机', '所属', '工程师', '成立'), ('阿明', '使用', '手机', '成立'),
+             ('手机', '位于', '桥边', '成立'), ('阿明', '成员归属', '二队', '成立'),
+             ('电池', '部件归属', '手机', '成立'), ('电池', '影响', '手机', '成立')]
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt=text, category='剧情正文', events=[
+            dict(action='交接并使用手机', nature='实际发生', story_time='夜里', layer='现实', audience=text,
+                 participants=[dict(name=name, role=role) for name, role in roles],
+                 relations=[dict(subject=a, kind=k, target=b, status=s) for a, k, b, s in links])])])
+    assert status == 'succeeded'
+    event, = chapter['understanding']['events']
+    assert event['excerpt'] == text
+    assert [(r['subject'], r['kind'], r['target'], r['status']) for r in event['relations']] == links
+    assert chapter['source_identities'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('target', ['甲', '丙', '乙'])
+async def test_source_relation_rejects_self_missing_and_ambiguous_target(chapter_task_client, monkeypatch, target):
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, [
+        dict(excerpt='甲遇到两个叫乙的人。', category='剧情正文', events=[
+            dict(action='相遇', nature='实际发生', story_time='夜里', layer='现实', audience='相遇',
+                 participants=[dict(name=n, role='路人') for n in ['甲', '乙', '乙']],
+                 relations=[dict(subject='甲', kind='亲属', target=target, status='成立')])])])
+    assert status == 'failed'
+    assert chapter['understanding'] is None
+
+
+@pytest.mark.asyncio
+async def test_source_state_changes_keep_evidence_and_silence(chapter_task_client, monkeypatch):
+    examples = [
+        ('大屏正常显示。', '大屏', '正常显示', '成立'),
+        ('小林戴眼镜。', '小林', '戴眼镜', '成立'),
+        ('大屏花屏。', '大屏', '花屏', '变化'),
+        ('小林转身。', '小林', None, None),
+        ('大屏黑屏。', '大屏', '黑屏', '变化'),
+        ('小林并未摘下眼镜。', '小林', '摘下眼镜', '否定'),
+        ('大屏破碎。', '大屏', '破碎', '变化'),
+        ('小林摘下眼镜。', '小林', '戴眼镜', '结束'),
+    ]
+    passages = []
+    for text, name, detail, change in examples:
+        features = [dict(kind='状态', detail=detail, change=change, purpose='连续性', duration='阶段性')] if detail else []
+        passages.append(dict(excerpt=text, category='剧情正文', events=[
+            dict(action=text, nature='否定' if change == '否定' else '实际发生', story_time='夜里',
+                 layer='现实', audience=text, participants=[dict(name=name, role='主体', features=features)])]))
+    status, chapter = await analyze_events(chapter_task_client, monkeypatch, passages)
+    assert status == 'succeeded'
+    timeline = {}
+    for event in chapter['understanding']['events']:
+        person, = event['participants']
+        for feature in person.get('features', []):
+            timeline.setdefault(person['name'], []).append((event['excerpt'], feature['detail'], feature['change']))
+    assert timeline['大屏'] == [('大屏正常显示。', '正常显示', '成立'), ('大屏花屏。', '花屏', '变化'),
+                              ('大屏黑屏。', '黑屏', '变化'), ('大屏破碎。', '破碎', '变化')]
+    assert timeline['小林'] == [('小林戴眼镜。', '戴眼镜', '成立'), ('小林并未摘下眼镜。', '摘下眼镜', '否定'),
+                              ('小林摘下眼镜。', '戴眼镜', '结束')]
