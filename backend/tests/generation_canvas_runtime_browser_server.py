@@ -246,6 +246,20 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'objects': objects}))
         if 'organization_repair' in args:
             data = args['organization_repair']
+            if control.get('report_mode') in ('bridge', 'bridge-fix'):
+                link = data['rejected_links'][0]
+                if messages[-1].type != 'tool':
+                    control.setdefault('repairs', []).append(data)
+                    scene = next(item['scene'] for item in data['members'] if item['id'] == link['missing'][0])
+                    return AIMessage(content='', tool_calls=[dict(id='bridge', name='read_organization_scene',
+                                                                  args={'scene': scene})])
+                lookup = json.loads(messages[-1].content)
+                control.setdefault('organization_evidence', []).append(lookup)
+                quote = '负责调试设备' if control['report_mode'] == 'bridge-fix' else '他撑地的手一滑。'
+                return AIMessage(content=json.dumps({'groups': [dict(
+                    members=[link['left'], link['right']], evidence='同一位工程师调试设备',
+                    links=[dict(left=link['left'], right=link['right'], basis='action',
+                                left_quote=quote, right_quote=link['right_quote'])])]}))
             if control.get('report_mode') == 'fail-repair':
                 raise RuntimeError('controlled repair failure')
             if messages[-1].type == 'tool':
@@ -390,7 +404,7 @@ class ControlledModel:
                         continue
                     groups.append({'members': keys, 'evidence': text})
                 return SimpleNamespace(content=json.dumps({'groups': groups}))
-            if control.get('report_mode') == 'bridge':
+            if control.get('report_mode') in ('bridge', 'bridge-fix'):
                 rows = sorted(args['organization_members'], key=lambda item: item['scene'])
                 return SimpleNamespace(content=json.dumps({'groups': [dict(
                     members=[item['id'] for item in rows], evidence='同一位工程师调试设备',

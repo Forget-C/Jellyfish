@@ -32,6 +32,7 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
   const unchecked = Object.entries(report.unchecked_clues ?? {})
   const unfinished = count('unfinished') + count('failed') + count('capacity')
   const links = report.links ?? []
+  const manual = report.entries.filter(item => draft.contexts?.[item.scene]?.manual_memberships?.includes(item.id))
   const members = new Map(report.entries.map(item => [item.id, item]))
   const endpoint = (id: string) => {
     const member = members.get(id)
@@ -55,12 +56,25 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
     {unchecked.map(([scene, clues]) => <p key={scene}>{scenes.get(scene)} · {uiText("未核对线索")} · {clues.join('、')}</p>)}
     <p>{new Date(report.finished).toLocaleString()} · {uiText(report.scope === 'cancelled' ? "任务已取消" : report.scope === 'failed' ? "模型异常" : report.scope === 'filtered' ? "当前筛选" : report.scope === 'custom' ? "自选对象" : report.scope === 'all' ? "全场对象" : "批量提取")}</p>
     <p>{[...new Set(report.entries.map(item => scenes.get(item.scene)))].join('、')}</p>
-    <p>{uiText("参与对象")} {report.entries.length} · {uiText("{{before}} 组 → {{after}} 组", { before: report.before, after: report.after })}</p>
+    <p>{uiText("参与对象")} {report.entries.length}</p>
     <p>{uiText("跨场复用")} {report.reused} · {uiText("独立保留")} {report.independent} · {labels.changed} {count('changed')}
       {' · '}{labels.suggestion} {count('suggestion')} · {labels.ambiguous} {count('ambiguous')}</p>
     {!!report.entries.length && !count('changed') && !count('merged') && <p>{uiText("本次无新增归组")} · {
       [...new Set(report.entries.map(item => item.reason))].map(key => labels[key] + ' ' + count(key)).join(' · ')
     }</p>}
+    {report.corrections?.map((round, index) => <article key={index} style={{ marginBlock: 12 }}>
+      <strong>{index ? uiText("再次核对") : uiText("首判与业务反馈")}</strong>
+      {round.rejected.map((link, i) => <div key={i}>
+        <div>{index ? uiText("待核对") : uiText("首判")} · {endpoint(link.left)}「{link.left_quote}」
+          ↔ {endpoint(link.right)}「{link.right_quote}」 · {link.evidence}</div>
+        <div>{uiText("业务反馈")} · {uiText("引文或指代缺少依据")} · {link.missing.map(endpoint).join('、')}</div>
+      </div>)}
+      {round.issues.map(issue => <div key={issue.id}>{uiText("业务反馈")} · {endpoint(issue.id)} · {
+        issue.reason === 'invalid_evidence' ? labels.invalid : labels.unfinished}</div>)}
+      {round.checked.map((link, i) => <div key={i}>{uiText("修正")} · {endpoint(link.left)}「{link.left_quote}」
+        ↔ {endpoint(link.right)}「{link.right_quote}」 · {link.effective ? uiText("可生效") : uiText("未生效")}</div>)}
+      <div>{round.accepted ? uiText("已采纳修正") : uiText("未采纳修正，保留原有结果")}</div>
+    </article>)}
     {!!links.length && <section aria-label={uiText("跨场关联预演")}>
       <strong>{uiText("跨场关联预演")}</strong>
       {links.map((link, index) => <article key={index} style={{ marginBlock: 12 }}>
@@ -72,6 +86,8 @@ export function OrganizationSummary({ report, draft, close, inspect, apply, reso
           : labels[link.reason]}</div>}
       </article>)}
     </section>}
+    <p><strong>{uiText("最终生效")}</strong> · {uiText("{{before}} 组 → {{after}} 组", { before: report.before, after: report.after })}</p>
+    <p>{uiText("人工处理")} · {manual.length ? manual.map(item => endpoint(item.id)).join('、') : uiText("暂无人工归属决定")}</p>
     {!!count('failed') && <p role="status">{labels.failed} {count('failed')}</p>}
     {!!count('capacity') && <p role="status">{labels.capacity} {count('capacity')}</p>}
     <Space wrap>{options.map(([key, label]) => <Button key={key} size="small" aria-pressed={filter === key}

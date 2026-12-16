@@ -501,6 +501,7 @@ export type { ObjectBatch } from './models/ObjectBatch';
 export type { ObjectExtractionRequest } from './models/ObjectExtractionRequest';
 export type { ObjectOptions } from './models/ObjectOptions';
 export type { ObjectReferencePayload } from './models/ObjectReferencePayload';
+export type { OrganizationCorrection } from './models/OrganizationCorrection';
 export type { OrganizationEntry } from './models/OrganizationEntry';
 export type { OrganizationLink } from './models/OrganizationLink';
 export type { OrganizationPreview } from './models/OrganizationPreview';
