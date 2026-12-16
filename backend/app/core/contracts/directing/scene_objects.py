@@ -2,12 +2,40 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.core.contracts.task import TaskStatus
 from app.schemas.source_explanations import SourceExplanation
+
+
+class ProductionMapping(Contract):
+    """本场成员在方案中的表现方式，原型和整体由故事身份标识。"""
+
+    relation: Literal['projection', 'part', 'group']
+    identity_ids: list[str] = Field(min_length=1)
+    important_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None,
+                                            description='群体必须明确指定重要角色，空列表表示全为背景成员。')
+    adaptation: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode='after')
+    def validate_mapping(self):
+        """重要程度由导演决定，合并重要角色须另行确认改编。"""
+        identities = set(self.identity_ids)
+        if len(identities) != len(self.identity_ids):
+            raise ValueError('请选择不同的故事身份')
+        if self.relation == 'group':
+            if len(identities) < 2 or self.important_ids is None:
+                raise ValueError('请选择至少两个身份并核对重要角色')
+            important = set(self.important_ids)
+            if not important <= identities or len(important) != len(self.important_ids):
+                raise ValueError('请核对群体中的重要角色')
+            if bool(important) != self.adaptation:
+                raise ValueError('合并重要角色须明确确认改编')
+        elif len(identities) != 1 or self.important_ids is not None or self.adaptation:
+            raise ValueError('请只选择一个原型或整体')
+        return self
 
 
 class ObjectExtractionRequest(Contract):

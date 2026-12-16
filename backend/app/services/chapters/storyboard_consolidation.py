@@ -1,6 +1,7 @@
-"""按有效任务的故事身份与具体形象整合，沿用草稿中最新的显示名称。"""
+"""按有效任务的制作分组与具体形象整合，沿用草稿中最新的显示名称。"""
 from uuid import uuid4
 
+from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasStoryboardApplicability, CanvasStoryboardOrigin, TextContentCard,
 )
@@ -108,6 +109,10 @@ def consolidate(document: CanvasDocument, tasks, draft):
         # 单场组装为避免重名添加的序号不属于创作者填写的本场称呼。
         description.name = member['name']
         shared.scene_names[scene.scene_id] = description.name
+        if identity := member.get('source_identity_id'):
+            shared.scene_source_identities[scene.scene_id] = identity
+        if mapping := member.get('production_mapping'):
+            shared.scene_production_mappings[scene.scene_id] = ProductionMapping.model_validate(mapping)
         descriptions.setdefault(shared.description_card_id, []).append((scene, description))
         purpose = (shared.object_id, reference.type, reference.angle, file.file_id if file else None)
         target = references.setdefault(purpose, reference)
