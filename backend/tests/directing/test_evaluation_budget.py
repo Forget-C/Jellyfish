@@ -229,3 +229,26 @@ def test_stream_error_event_never_settles(tmp_path):
     with pytest.raises(RuntimeError, match='回执'):
         dispatch(path, '80-1', provider, stream=True, stream_options={'include_usage': True})
     assert EvaluationBudget(path).snapshot()['pending'] == 1
+
+
+def test_meter_final_body_and_guard_remaining_margin(tmp_path):
+    budget = EvaluationBudget(tmp_path / 'round.sqlite')
+    posted = []
+    body = dict(model='deepseek-flash', messages=[{'role': 'tool', 'content': '历史'}],
+                tools=[{'type': 'function'}], max_tokens=32768, temperature=0.2,
+                thinking={'type': 'disabled'})
+
+    def provider(request):
+        posted.append(budget.snapshot()['total'][:3])
+        return httpx.Response(200, json={'usage': dict(prompt_tokens=600, completion_tokens=1,
+            total_tokens=601, prompt_cache_hit_tokens=10, prompt_cache_miss_tokens=590)})
+
+    with httpx.Client(transport=budget.meter('80-1', provider)) as client:
+        url = 'https://story.test/v1/chat/completions'
+        reply = client.post(url, json=body)
+        assert posted == [(1, len(reply.request.content) + 4608, 32768)]
+        assert budget.snapshot()['total'] == (1, 600, 1, 1208)
+        body['messages'][0]['content'] = 'x' * 213000
+        with pytest.raises(RuntimeError, match='额度'):
+            client.post(url, json=body)
+        assert len(posted) == 1 and budget.snapshot()['stopped']

@@ -1,4 +1,4 @@
-"""仅供隔离测试的 HTTPX 合成提供方入口，永不转发到网络。"""
+"""隔离评估账本。实际发送由调用者提供，测试不携带凭据。"""
 
 from contextlib import closing, contextmanager
 import fcntl
@@ -74,7 +74,7 @@ class EvaluationBudget:
             raise
         return lease
 
-    def _reserve(self, stage, inputs, outputs):
+    def _reserve(self, stage, inputs, outputs, guarded=False):
         with self._transaction() as db:
             if db.execute('SELECT 1 FROM stop').fetchone():
                 raise RuntimeError('已停发')
@@ -90,7 +90,7 @@ class EvaluationBudget:
             for scope, limits in ((stage, LIMITS[stage]), (None, TOTAL)):
                 remaining = [b - a for a, b in zip(_usage(db, scope), limits)]
                 at_limit |= 0 in remaining
-                if min(remaining) < 0:
+                if min(remaining) < 0 or guarded and (remaining[1] < 2048 or remaining[2] < 512):
                     db.execute('DELETE FROM calls WHERE rowid=?', (row,))
                     db.execute("INSERT INTO stop VALUES ('额度不足')")
                     break
@@ -109,6 +109,13 @@ class EvaluationBudget:
 
         其他端点没有该上界，拒绝发送。MockTransport 不做重试。
         """
+        return self._transport(stage, provider, False)
+
+    def meter(self, stage, provider):
+        """最终序列化请求经本地测试端点交给独立评估进程提供的发送函数。"""
+        return self._transport(stage, provider, True)
+
+    def _transport(self, stage, provider, guarded):
         def intercept(request):
             try:
                 body = json.loads(request.content)
@@ -121,11 +128,18 @@ class EvaluationBudget:
                         or type(body.get('stream', False)) is not bool
                         or (body.get('stream') and body.get('stream_options', {}).get('include_usage') is not True)):
                     raise ValueError
+                inputs = len(request.content)
+                if guarded:
+                    if (body.get('model') != 'deepseek-flash' or body.get('temperature') != 0.2
+                            or body.get('thinking') != {'type': 'disabled'} or 'max_tokens' not in body
+                            or not isinstance(body.get('messages'), list) or not body['messages']):
+                        raise ValueError
+                    inputs += 4096 + 512 * len(body['messages'])
                 outputs = fields[0]
             except (TypeError, ValueError, AttributeError) as error:
                 self.stop('请求上界未知')
                 raise RuntimeError('请求上界未知') from error
-            reservation = self._reserve(stage, len(request.content), outputs)
+            reservation = self._reserve(stage, inputs, outputs, guarded)
             if reservation is None:
                 raise RuntimeError('遗留在途请求，已停发')
             row, lease = reservation
@@ -137,12 +151,12 @@ class EvaluationBudget:
                     usage = _receipt(response, body.get('stream'))
                     used_in, used_out = usage['prompt_tokens'], usage['completion_tokens']
                     total = used_in + used_out
-                    if body.get('stream') or 'prompt_cache_hit_tokens' in usage or 'prompt_cache_miss_tokens' in usage:
+                    if guarded or body.get('stream') or 'prompt_cache_hit_tokens' in usage or 'prompt_cache_miss_tokens' in usage:
                         hit, miss = usage['prompt_cache_hit_tokens'], usage['prompt_cache_miss_tokens']
                         if (type(hit) is not int or type(miss) is not int or min(hit, miss) < 0
                                 or hit + miss != used_in or usage['total_tokens'] != total):
                             raise ValueError
-                    if (type(used_in) is not int or not 0 < used_in <= len(request.content)
+                    if (type(used_in) is not int or not 0 < used_in <= inputs
                             or type(used_out) is not int or not 0 <= used_out <= outputs
                             or usage.get('total_tokens', total) != total):
                         raise ValueError
