@@ -1,0 +1,73 @@
+"""在原任务内由实际缺端回执驱动一次局部修正。"""
+import json
+
+from app.core.contracts.source_analysis import LocatedEvent
+
+from .controlled import analyze
+from .handover import candidate, inputs
+from .test_handover import assert_handover
+
+
+def call(name, **args):
+    return [dict(type='function', id=name, function=dict(name=name, arguments=json.dumps(args, ensure_ascii=False)))]
+
+
+def feedback(request, name):
+    row = request['messages'][-1]
+    if row.get('role') == 'tool' and row.get('tool_call_id') == name:
+        return json.loads(row['content'])
+    return {}
+
+
+def repair(request):
+    receipt = feedback(request, 'submit_events')
+    print('实收问题', receipt.get('issues'))
+    for issue in receipt.get('issues', []):
+        if (issue['position'] == [1, 0, 2] and issue['source'] == [8, 22]
+                and issue['reasons'] == {'target': '本事件缺少参与者'}
+                and issue['link']['target'] == '工程师' and issue['link']['subject'] == '眼镜'
+                and issue['link']['kind'] == '所属'
+                and json.loads(request['messages'][1]['content'])['raw_text'][8:22] == '林渡把工程师的眼镜递给阿旧。'):
+            for ref, path in receipt['refs'].items():
+                if path == [1, 0, 'event']:
+                    return call('edit_event', request='owner', ref=ref, add='participants',
+                                value=dict(role='所有者', name='工程师'))
+    return []
+
+
+def finish(request):
+    receipt = feedback(request, 'edit_event')
+    changed = [receipt['refs'][ref] for ref in receipt.get('changed', [])]
+    if (receipt.get('complete') and not receipt['pending']
+            and changed == [[1, 0, 'participants', 3], [1, 0, 'relations', 2]]):
+        return json.dumps(dict(done=True))
+    return '{}'
+
+
+def test_repair():
+    basis = inputs(True)
+    body = candidate()
+    body['classifications'][1]['events'][0]['participants'].pop()
+    received = []
+
+    def respond(request):
+        received.append(request)
+        return repair(request)
+
+    rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (respond, 'tool_calls')]
+    with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish) as run:
+        result = run.result['result']
+        assert result['applied'] and result['events'] == run.after['understanding']['events']
+        assert_handover(basis, [LocatedEvent.model_validate(event) for event in result['events']])
+        budget = result['budget']
+        for scope in ('task', 'operation'):
+            used = budget[scope]['used']
+            assert (used['requests'], used['tools'], used['corrections']) == (3, 2, 1)
+        assert budget['stages']['semantic']['corrections'] == 1
+
+    # 以提供方同一实收输入为对照，只移除反馈或改变诊断对象。
+    messages = received[0]['messages']
+    assert not repair(dict(messages=messages[:-1]))
+    wrong = json.loads(messages[-1]['content'])
+    wrong['issues'][0]['link']['target'] = '林渡'
+    assert not repair(dict(messages=[*messages[:-1], dict(messages[-1], content=json.dumps(wrong))]))
