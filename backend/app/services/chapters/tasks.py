@@ -156,7 +156,16 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
     inputs = basis(chapter)
     inputs.authorized = authorize(chapter, body)
     if body.scope == 'first' and (chapter.understanding or {}).get('analyzed'):
-        raise HTTPException(409, '本章已有分析结果')
+        from app.schemas.studio.projects import ChapterRead
+        from app.core.contracts.source_analysis import AnalysisInput
+
+        parent = await db.get(Task, body.followup.task_id) if body.followup and body.followup.intent == 'retry' else None
+        version = ChapterRead.model_validate(chapter).basis_version
+        if (not parent or parent.target_id != chapter.id or parent.target_type != 'chapter_analysis'
+                or (parent.storyboard_interaction or {}).get('partial_basis_version') != version):
+            raise HTTPException(409, '本章已有分析结果')
+        inputs = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
+        request['snapshot_metadata'] = dict(partial_basis_version=version)
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
                                       title={'first': '分析原文', 'update': '更新分析'}.get(body.scope, '重新分析'))

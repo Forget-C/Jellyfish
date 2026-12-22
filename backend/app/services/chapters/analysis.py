@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
+from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.history import propagate_uncertainty, validate_targets
@@ -365,6 +366,9 @@ def _retain_events(previous, result, spans, text):
 
 def matches_analysis_basis(chapter, task):
     """授权区间来自任务，正文及人工决定必须与受理时一致。"""
+    if version := task.input_snapshot.get('partial_basis_version'):
+        return (chapter is not None and chapter.project_id == task.project_id
+                and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
     return (chapter is not None and chapter.project_id == task.project_id
@@ -454,6 +458,10 @@ async def deliver_analysis(db, task, result):
     pending = understanding.get('_pending', {'original': chapter.understanding})
     chapter.understanding = summarize({**understanding, 'classifications': rows,
                                        'analyzed': True, '_pending': pending}, chapter.raw_text)
+    if scoped and result.get('correction_stop') and not result['goal']['complete']:
+        # 仅本次局部采用产生的变化可与原始输入配对，后续编辑须重新授权。
+        task.storyboard_interaction = {**(task.storyboard_interaction or {}),
+                                       'partial_basis_version': ChapterRead.model_validate(chapter).basis_version}
 
 
 def merge_classifications(raw_text, existing, result):

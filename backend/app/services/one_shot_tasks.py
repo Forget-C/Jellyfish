@@ -134,7 +134,7 @@ async def create_one_shot_task(
                     raise HTTPException(409, '请核对变更后的分析依据')
                 snapshot['source_revision_from'] = previous.id
             elif followup['intent'] == 'retry':
-                if previous.status != TaskStatus.failed or not same_basis:
+                if not task_service.retryable_analysis(previous, snapshot) or not same_basis:
                     raise HTTPException(409, '原任务状态或分析依据不适用，请重新确认')
                 retry_of_task_id = previous.id
         elif (previous and previous.status == TaskStatus.failed

@@ -101,7 +101,7 @@ def test_evidence_then_extend(mode):
             assert result['budget']['task']['limits']['requests'] == 3
 
 
-@pytest.mark.parametrize('mode', ['resume', 'partial', 'stale', 'ordinary', 'reject', 'stop', 'cancel', 'revoke'])
+@pytest.mark.parametrize('mode', ['direct', 'edited_retry', 'terminal_retry', 'resume', 'partial', 'stale', 'ordinary', 'reject', 'stop', 'cancel', 'revoke'])
 def test_repair_after_evidence(mode):
     from app.core.contracts.source_analysis import LocatedEvent
     from .test_handover import assert_handover
@@ -135,11 +135,46 @@ def test_repair_after_evidence(mode):
         save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         client.patch(CHAPTER, json=save).raise_for_status()
         worker = launch()
-        request = dict(request_id=str(uuid4()), interactive=True)
+        request = dict(request_id=str(uuid4()), interactive=mode not in ("direct", "edited_retry", "terminal_retry"))
         key = client.post(endpoint, json=request).raise_for_status().json()['data']['task_id']
         path = '/api/v1/film/tasks/' + key
         wait_for(worker, lambda: get(path + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
         result = get(path + '/result')['result']
+        if mode in ('direct', 'terminal_retry', 'edited_retry', 'resume'):
+            assert result['budget']['search_results'] == ['完整', '完整']
+            assert missing_owner_ref(receipts[2]['request'])
+        if not request['interactive']:
+            from .test_admission import execute
+
+            assert result['applied'] and result['events'] == get(CHAPTER)['understanding']['events']
+            assert result['pending_relations'] and not result['goal']['complete']
+            assert result['correction_stop'] == '任务模型请求次数已达上限'
+            assert len(receipts) == 3 and result['budget']['task']['remaining']['requests'] == 0
+            if mode == 'direct':
+                return
+            retry = dict(request, request_id=str(uuid4()), followup=dict(task_id=key, intent='retry'))
+            before = get(CHAPTER)
+            history = get(CHAPTER + '/history')
+            if mode == 'edited_retry':
+                client.patch(CHAPTER, json=dict(raw_text='原文已变更。', source_identities=[], source_explanations=[],
+                                               expected_basis_version=before['basis_version'])).raise_for_status()
+                assert client.post(endpoint, json=retry).status_code == 409
+                assert len(receipts) == 3
+                return
+            child = execute(client, worker, client.post(endpoint, json=retry))
+            assert child['task_id'] != key and get(path + '/result')['result'] == result
+            assert client.post(endpoint, json=retry).json()['data']['task_id'] == child['task_id']
+            assert len(receipts) == 3 and get(CHAPTER + '/history') == history
+            assert get(CHAPTER)['understanding'] == before['understanding']
+            outcome = child['result']
+            assert outcome['pending_relations'] == [[1, 0, 2]] and not outcome['goal']['complete']
+            assert outcome['correction_stop'] == '剩余额度不足以复核'
+            for scope in ('task', 'operation'):
+                budget = outcome['budget'][scope]
+                assert budget['limits'] == result['budget'][scope]['limits']
+                for resource in ('requests', 'tools', 'corrections', 'input', 'output'):
+                    assert budget['used'][resource] == result['budget'][scope]['used'][resource]
+            return
         assert 'pending' in result, result['budget']['stop_reason']
         pending = result['pending']
         if ordinary:
