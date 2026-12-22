@@ -23,14 +23,7 @@ def test_complete():
 
 def check(excerpts, shared=False):
     basis = AnalysisInput(raw_text=SOURCE, identities=[], classifications=[], explanations=[], decisions=[])
-    rows = [dict(excerpt=s, category='剧本结构' if s.startswith('镜') else
-                 '剧情正文' if s.endswith('。') else '拍摄要求') for s in excerpts]
-    if shared:
-        rows[0]['features'] = [
-            dict(kind=kind, detail=quote, purpose='制作', duration='瞬时', anchor='提及',
-                 quote=quote, story_time='现在', layer='现实')
-            for kind, quote in [('拍法', '近景'), ('时长', '3秒')]]
-    text = json.dumps(dict(classifications=rows), ensure_ascii=False)
+    text = json.dumps(coverage_answer(excerpts, shared), ensure_ascii=False)
     print('无模型，无预置身份、成果或决定，未运行任务。原文', repr(SOURCE), '候选', text)
     Reading.model_validate_json(text)
     print('结构通过。人工完整覆盖', FULL, '同名标题分属第 1、3 行。')
@@ -67,3 +60,14 @@ def test_conflict(excerpts, expected, conflict, reason):
           '后续无法核验', excerpts[mismatch + 1:])
     assert mismatch == conflict
     print('人工首处冲突', reason)
+
+
+def coverage_answer(excerpts, shared=False):
+    rows = [dict(excerpt=s, category='剧本结构' if s.startswith('镜') else
+                 '剧情正文' if s.endswith('。') else '拍摄要求') for s in excerpts]
+    if shared:
+        rows[0]['features'] = [
+            dict(kind=kind, detail=quote, purpose='制作', duration='瞬时', anchor='提及',
+                 quote=quote, story_time='现在', layer='现实')
+            for kind, quote in [('拍法', '近景'), ('时长', '3秒')]]
+    return dict(classifications=rows)
