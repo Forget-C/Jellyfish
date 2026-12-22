@@ -500,6 +500,21 @@ class TaskService:
                           verified=budget.verified_events, questions=budget.questions)
         self._publish_status(row)
 
+    async def invalidate_source(self, chapter: Chapter):
+        """保存已持有章节锁。待答任务没有 Worker 重验依据，须在这里解除失效占用。"""
+        from app.services.chapters.analysis import matches_analysis_basis
+
+        rows = await self.db.scalars(select(Task).where(
+            Task.target_type == 'chapter_analysis', Task.target_id == chapter.id,
+            Task.status == TaskStatus.running, Task.stage == AWAITING_SOURCE,
+        ).with_for_update().execution_options(populate_existing=True))
+        for row in rows:
+            if not matches_analysis_basis(chapter, row):
+                result = dict(row.result)
+                result.pop('pending', None)
+                await self.finish(row.id, result=result, error_code='source_invalidated',
+                                  error='原文分析依据已变更，请按最新依据重新核对')
+
     async def answer_source(self, chapter: Chapter, command: SourceDecision) -> TaskCreatedRead:
         """章节锁与任务锁内重验依据和事项，拒绝后不可再接续。"""
         from app.services.chapters.analysis import matches_analysis_basis

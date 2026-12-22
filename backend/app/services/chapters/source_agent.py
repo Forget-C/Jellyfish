@@ -142,6 +142,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 progress = events.book.eligible(events.owner)
                 item['events'] = [event['index'] for event in progress.pending_events
                                   if any(r.startswith(excerpt + '：') for r in event['reasons'])]
+                if not item['events']:
+                    resolved = events.book.resolved_participant(events.owner, excerpt)
+                    if resolved:
+                        llm.tool()
+                        return resolved
             for decision in llm.budget.decisions:
                 if decision['item'] == item:
                     meaning = {'answer': '明确答复', 'deny': '否定', 'unknown': '无法确认',

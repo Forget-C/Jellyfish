@@ -12,7 +12,7 @@ from .handover import candidate, inputs
 
 
 @pytest.mark.parametrize('action', ['exhausted', 'background', 'answer', 'deny', 'unknown', 'defer',
-                                    'refuse', 'stop', 'extend', 'reject', 'optional', 'stale', 'cancel'])
+                                    'refuse', 'stop', 'extend', 'reject', 'optional', 'stale', 'cancel', 'resolved', 'conflict'])
 def test_answer(action):
     exercise(action)
 
@@ -35,6 +35,8 @@ def exercise(action, *, race=None):
         submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate())))
         rounds.insert(0, ([dict(type='function', id='submit', function=submission)], 'tool_calls'))
         rounds[-1] = ('{"done":true}', 'stop')
+    if action in ('resolved', 'conflict'):
+        rounds = rounds[:2] + rounds
     count = 2 if needs_answer else 1
     with workload(iter(rounds), worker_env=options, provider_handler=provider, mysql=race is not None) as (client, _, receipts, launch):
         def get(path):
@@ -100,11 +102,34 @@ def exercise(action, *, race=None):
             assert submit(decision=dict(decision, action='answer')).status_code == 409
             assert len(receipts) == count
             return
+        elif action in ('resolved', 'conflict'):
+            identities = [dict(row, source='manual', mentioned_only=False) for row in inputs(True).identities]
+            identities[0].update(start=11, end=14)
+            if action == 'conflict':
+                identities.append(dict(identities[1], id='another'))
+            client.patch(CHAPTER, json=dict(source_identities=identities,
+                                          expected_basis_version=before['basis_version'])).raise_for_status()
+            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            revised = submit(interactive=True, followup=dict(task_id=task_id, intent='reanalyze_with_new_budget'))
+            new = '/api/v1/film/tasks/' + revised.raise_for_status().json()['data']['task_id']
+            wait_for(worker, lambda: get(new + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
+            result = get(new + '/result')['result']
+            assert 'resource' not in result.get('pending', {}), result.get('pending')
+            if action == 'conflict':
+                assert result['pending']['id'] != pending['id'] and len(receipts) == 4
+            else:
+                assert len(result['events']) == 4 and len(receipts) == 5
+                reply = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+                assert reply['resolved'] == 'person-8' and reply['events'] == [1]
+            assert get(CHAPTER)['source_identities'] == identities
+            return
         elif action == 'stale':
             client.patch(CHAPTER, json=dict(raw_text='修改后', source_identities=[], source_explanations=[],
                                           expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
             assert submit(decision=dict(decision, action='answer')).status_code == 409
             assert len(receipts) == count
+            assert get(task + '/status')['status'] == 'failed'
+            assert submit(interactive=True, followup=dict(task_id=task_id, intent='revise')).status_code == 201
             return
         assert submit(decision=dict(decision, question_id='expired')).status_code == 409
         if race:

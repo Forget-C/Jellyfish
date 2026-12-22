@@ -97,3 +97,16 @@ def test_normalized_endpoint():
     removed = book.edit(owner, 'withdraw', refs[1, 0, 'participants', 3])
     assert not removed.report.complete
     assert refs[1, 0, 'relations', 2] in removed.changed
+
+
+def test_manual_participant():
+    basis = inputs(True)
+    basis.identities[0].update(start=11, end=14)
+    basis.identities[1]['source'] = 'manual'
+    owner = Ownership('p', 'chapter', 'c', 'task', basis)
+    book = CandidateBook(owner)
+    book.submit(owner, 'one', candidate())
+    assert book.resolved_participant(owner, '林渡') == dict(resolved='person-8', events=[1])
+    assert book.resolved_participant(owner, '工程师') is None
+    with pytest.raises(PermissionError):
+        book.resolved_participant(replace(owner, target='other'), '林渡')
