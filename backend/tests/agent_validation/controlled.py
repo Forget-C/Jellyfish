@@ -73,7 +73,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=()):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -90,7 +90,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             return content
         return '{}'
 
-    answers = [*rounds, (after_method if rounds else content, delivery)]
+    answers = [*rounds, (final_reply or (after_method if rounds else content), delivery)]
     if prior_answer is not None:
         assert delivery != "cancel"
         answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
@@ -141,6 +141,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             request.update(project_id='project', chapter_id='chapter', draft_id=draft_id,
                            raw_text=basis.raw_text, source_explanations=[note],
                            source_identities=before['source_identities'])
+        elif basis.authorized:
+            request.update(scope='selection', basis_version=before['basis_version'],
+                           spans=[dict(start=a, end=b) for a, b in basis.authorized])
         elif prior_answer is not None:
             request.update(scope='full', basis_version=before['basis_version'])
         accepted = client.post(endpoint, json=request)
@@ -170,8 +173,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             followup = receipts[-1]['request']['messages']
             assert followup[-1]['role'] == 'tool'
             assert followup[-1]['tool_call_id'] == rounds[-1][0][-1]['id']
-            assert '分别摘录支持和反驳' in followup[-1]['content']
-            assert '工具 1/' in followup[0]['content']
+            if not final_reply:
+                assert '分别摘录支持和反驳' in followup[-1]['content']
+            assert f'工具 {sum(len(calls) for calls, _ in rounds)}/' in followup[0]['content']
             assert '模型请求 1/' in followup[0]['content']
         receipt = receipts[0]
         payload = json.loads(receipt['request']['messages'][-1]['content'])
@@ -183,8 +187,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert 'lookup_source' not in system
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
-            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method'}
-        assert payload['raw_text'] == basis.raw_text
+            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source'}
+        if not basis.authorized:
+            assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
         assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'
         if delivery == 'error':
