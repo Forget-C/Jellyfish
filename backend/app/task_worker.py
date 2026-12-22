@@ -1855,8 +1855,11 @@ class TaskWorker:
                 if not ready:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
-        future = asyncio.wrap_future(self.text_pool.submit(execute, llm, args) if execute else
-                                     self.text_pool.submit(generate_script_result, task.kind, llm, args))
+        work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
+        if self.tracing and task.kind == "script_simplify":
+            from app.worker_tracing import execute_thread
+            work = (execute_thread, self.tracing, *work)
+        future = asyncio.wrap_future(self.text_pool.submit(*work))
         self.text_threads[task.id] = future
 
         def done(completed):

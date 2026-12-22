@@ -64,6 +64,22 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             self._enqueue(span, span.name, self._identifiers(attributes))
             return
+        if span.instrumentation_scope.name == "app.worker_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
+                "llm.token_count.total", "llm.token_count.prompt_details.cache_read",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
+            return
+        if span.kind == trace.SpanKind.CLIENT and method == "POST":
+            from app.worker_tracing import in_model_call
+            if in_model_call():
+                safe = {"http.request.method": method}
+                code = attributes.get("http.response.status_code", attributes.get("http.status_code"))
+                if isinstance(code, int):
+                    safe["http.response.status_code"] = code
+                self._enqueue(span, method, safe)
+            return
         if not route.endswith((ROUTE, RETRY_ROUTE)) or method != "POST":
             return
         safe = {"http.route": route, "http.request.method": method}
@@ -125,10 +141,19 @@ def _exporter(endpoint):
     return OTLPSpanExporter(endpoint=endpoint, session=session, timeout=2)
 
 
+def instrument_worker(exporter):
+    """Configure the development SDK in the dedicated Worker process."""
+    from app.worker_tracing import install_hooks
+
+    provider = _provider("jellyfish-worker", exporter)
+    install_hooks(provider)
+    return provider
+
+
 def start_worker(worker, endpoint):
     """Attach tracing only to the CLI execution instance."""
     if worker.tracing is None:
-        worker.tracing = _provider("jellyfish-worker", _exporter(endpoint))
+        worker.tracing = instrument_worker(_exporter(endpoint))
 
 
 def start_api(app, endpoint):

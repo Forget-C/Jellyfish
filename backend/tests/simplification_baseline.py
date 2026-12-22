@@ -30,6 +30,14 @@ RESULT = {"simplified_script_text": "雨停了。", "simplification_summary": "�
 USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
 
 
+RECEIPTS = {
+    "success": USAGE,
+    "zero": {"prompt_tokens": 0, "input_token_details": {"cache_read": 0}},
+    "missing": None,
+    "invalid": {"total_tokens": "invalid"},
+}
+
+
 async def seed(url, port):
     from app.models import Base
     from app.models.studio import Project, Chapter
@@ -74,9 +82,11 @@ def handler(requests, case):
                 "object": "chat.completion",
                 "model": "gpt-4o",
                 "created": 1700000000,
-                "usage": USAGE,
+                "usage": RECEIPTS.get(outcome),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             }
+            if outcome == "missing":
+                del response["usage"]
             if outcome == "failure":
                 response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
             self.send_response(400 if outcome == "failure" else 200)
@@ -194,7 +204,7 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
             same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],
             http=[first.status_code, replay.status_code, conflict.status_code],
             task_status=final["status"],
-            provider_usage=USAGE if case == "success" else None,
+            provider_usage=RECEIPTS.get(case),
             requests=[sha256(json.dumps(item, sort_keys=True).encode()).hexdigest() for item in requests],
         )
         print(json.dumps(evidence, ensure_ascii=False))

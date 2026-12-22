@@ -56,6 +56,8 @@ dev = [
     "opentelemetry-sdk>=1.39",
     "opentelemetry-exporter-otlp-proto-http>=1.39",
     "opentelemetry-instrumentation-fastapi>=0.60b0",
+    "opentelemetry-instrumentation-httpx>=0.60b0",
+    "opentelemetry-instrumentation-threading>=0.60b0",
 ]
 
 [tool.pytest.ini_options]
