@@ -61,6 +61,14 @@ def utcnow() -> datetime:
 trace_receipt: Callable[[Task, bool], None] | None = None
 
 
+def retryable_analysis(task, snapshot):
+    """正式局部采用也会成功结束，但业务目标尚未完成。"""
+    return task.status == TaskStatus.failed or (
+        task.status == TaskStatus.succeeded and snapshot.get('partial_basis_version')
+        and snapshot['partial_basis_version'] == (task.storyboard_interaction or {}).get('partial_basis_version')
+    )
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -152,7 +160,7 @@ class TaskService:
                 if (previous.project_id, previous.target_type, previous.target_id, prior['agent_input'],
                         prior['model_execution_basis']) != (
                         project_id, target_type, target_id, snapshot['agent_input'], snapshot['model_execution_basis']
-                ) or previous.status != TaskStatus.failed or previous.error_code in ('source_rejected', 'source_invalidated'):
+                ) or not retryable_analysis(previous, snapshot) or previous.error_code in ('source_rejected', 'source_invalidated'):
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
