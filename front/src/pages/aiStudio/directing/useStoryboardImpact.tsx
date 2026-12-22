@@ -30,7 +30,7 @@ export function storyboardImpact(draft: DraftRead, changed: string[], toggled = 
 export function useStoryboardImpact(draft: DraftRead) {
   const uiText = useUiText()
   return (changed: string[], toggled = new Set<string>(), loss = '', proposed?: DraftRead['scenes'],
-    labels?: { title: string; okText: string; details?: React.ReactNode }) => {
+    labels?: { title?: string; okText?: string; details?: React.ReactNode }) => {
     const cleared = draft.scenes.filter(scene => scene.continuity_text && proposed &&
       !proposed.some(item => item.id === scene.id && item.predecessor_id === scene.predecessor_id))
     const { direct, dependent, retained, revoked, running, requiresReview } = storyboardImpact(draft, changed, toggled)

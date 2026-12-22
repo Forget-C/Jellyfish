@@ -672,7 +672,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           (value.appearance_id && value.appearance_id !== old.appearance_id) ||
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
-      if (!await confirmImpact([...sharedScenes, ...[...changed, ...adjusted.filter(inUse)].map(item => item.scene_id)])) return false
+      const affected = [...new Set([...changed, ...adjusted.filter(inUse)])]
+      if (!await confirmImpact([...sharedScenes, ...affected.map(item => item.scene_id)], undefined, undefined, undefined, {
+        details: affected.map(row => <p key={id(row)}>{uiText("成员")} · {title(row)} · {previous(row)?.name ?? row.candidate.name}</p>),
+      })) return false
       if (adoptedChanges) setFormalSave('saving')
       const submit = () => StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: { revision: review.revision, expected_impact: draft.object_impact, safe_only: safe, decisions, group_changes, group_names, shared_descriptions: shared },

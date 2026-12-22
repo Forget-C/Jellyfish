@@ -168,7 +168,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const auto = review && !previous && !groupHeading && onStaged ? local.editor(review) : undefined
   const candidateText = sharedText ?? auto
   const outdated = !!review && !updateEditor && ((!candidateText && draft.revision !== revision) || replaced)
-  const confirmImpact = useStoryboardImpact(draft)
+  const reviewImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [inputName, setName] = useState(candidateText?.initial?.name ?? current.name)
   const [custom, setCustom] = useState(candidateText?.initial?.description ?? current.description)
@@ -265,6 +265,9 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const referenceChanged = assetId !== (reference.asset_id ?? null) || (!!localAsset && expectedImage !== reference.image_file_id)
   const memberChanged = auto ? !!local.unsaved.length : mappingChanged || !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
+  const confirmImpact = (scenes: string[]) => reviewImpact(scenes, undefined, undefined, undefined, {
+    details: <p>{uiText("成员")} · {scene.title} · {previous?.name ?? current.name}</p>,
+  })
   const dirty = !!localUpdate || memberChanged || (!shared && profileChanged)
   const affected = [...(profileChanged ? profileScenes : []), ...(!auto && memberChanged ? [scene.id] : [])]
   useLayoutEffect(() => {
