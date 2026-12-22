@@ -20,3 +20,20 @@ def test_formal(preset):
         assert run.after['understanding']['analyzed']
         assert_handover(basis, [LocatedEvent.model_validate(event)
                                 for event in run.after['understanding']['events']])
+
+
+def test_shared_first_pass():
+    basis = inputs(True)
+    with analyze(basis, candidate(), merge_owner=True, shared=True) as run:
+        assert run.payload['decisions']
+        assert run.result['status'] == 'succeeded'
+        assert run.result['result']['applied']
+        events = run.after['understanding']['events']
+        assert events == run.result['result']['events']
+        assert_handover(basis, [LocatedEvent.model_validate(event) for event in events])
+
+
+def test_optional_method():
+    call = dict(type='function', id='compare', function=dict(name='load_source_method', arguments='{}'))
+    with analyze(inputs(True), candidate(), merge_owner=True, shared=True, rounds=[([call], 'tool_calls')]) as run:
+        assert run.result['result']['applied']
