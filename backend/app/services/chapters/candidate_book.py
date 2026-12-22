@@ -29,6 +29,16 @@ class Receipt:
     changed: tuple[str, ...]
     stage: dict
 
+    def can_finish(self, final: bool | None) -> bool:
+        """明确阶段提交保留后续判断。无声明时仅接受每段剧情已有事件判断的封闭目标。"""
+        if (final is False or not self.stage['complete'] or self.stage['remaining']
+                or self.stage.get('lost_relations')):
+            return False
+        events = {(row.start, row.end) for row in self.report.verified.events}
+        return final is True or all(
+            row.category != '剧情正文' or (row.start, row.end) in events
+            for row in self.report.verified.classifications)
+
 
 class CandidateBook:
     """由任务执行循环串行使用，不持有正式写入能力。"""
