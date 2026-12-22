@@ -9,6 +9,7 @@ from hashlib import sha256
 from threading import RLock
 from time import monotonic
 
+from httpx import HTTPStatusError
 from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -481,7 +482,14 @@ class BudgetedModel:
                     raise
             self.budget.check()
             model = self.model.bind_tools(tools) if tools else self.model
-            response = model.invoke(request, **options)
+            try:
+                response = model.invoke(request, **options)
+            except HTTPStatusError as error:
+                status = error.response.status_code
+                # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
+                if self.budget.source_agent and 400 <= status < 500 and status != 408:
+                    asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
+                raise
         self.budget.finish_request(response, estimate)
         self.budget.remember(response)
         if self.budget.persist:
