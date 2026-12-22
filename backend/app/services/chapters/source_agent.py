@@ -3,6 +3,7 @@ import json
 from math import ceil
 from pathlib import Path
 
+from httpx import HTTPStatusError
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
@@ -325,6 +326,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 if response.tool_calls:
                     raise DirectingOutputError('确认阶段不可调用工具')
             if response.response_metadata.get('finish_reason') != 'stop':
+                if receipt:
+                    raise StopCorrection('后续响应截断，请复核未决范围后重试')
                 raise DirectingOutputError(f'原文分析输出被截断，未完成核对范围 {evidence.spans}')
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if response.response_metadata.get('finish_reason') != expected:
@@ -378,11 +381,24 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         final = agent.invoke({'messages': history})['messages'][-1]
     except GoalReached:
         return events.book.eligible(events.owner)
-    except StopCorrection as stop:
+    except (StopCorrection, BudgetExceeded, HTTPStatusError) as stop:
+        if isinstance(stop, HTTPStatusError):
+            # 含末次确认在内，只处理明确拒绝。超时和服务端故障继续走提交未知保护。
+            status = stop.response.status_code
+            if not 400 <= status < 500 or status == 408 or not events.book.read(events.owner):
+                raise
+            reason = '提供方拒绝后续请求，请核对模型配置后重试'
+        else:
+            reason = str(stop)
+        if isinstance(stop, BudgetExceeded):
+            # 交互任务沿用等待路径。仅在明确触限且已有独立提交时结束后台分析。
+            if (llm.budget.interactive or not stop.resource or not events.book.read(events.owner)
+                    or llm.budget.usage.get('pending_output')):
+                raise
         result = events.book.eligible(events.owner)
         if direct:
             result.stages[-1]['complete'] = False
-        result.correction_stop = str(stop)
+        result.correction_stop = reason
         return result
     return events.finish(final)
 
