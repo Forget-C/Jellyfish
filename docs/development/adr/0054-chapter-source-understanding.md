@@ -5,6 +5,8 @@ status: accepted
 
 # 同章共享原文理解，各创作方案独立采用
 
+> 剧情事实的后续决定见 [ADR 0101](0101-story-facts-and-participation.md)。章节保留人物认知和原文明示的呈现限制，观众揭示安排归拍摄层。
+
 > 后续决策见 [ADR 0081](0081-story-script-production-boundaries.md)。章节在原文上维护故事理解。正式拍摄使用已采用剧本和它引用的适用资料。关于下游直接读取原文和同步依据的旧表述以新决策为准。
 
 > [ADR 0072](0072-project-story-identities-and-outlines.md) 调整下文的默认查证范围，允许按需查阅本项目已确认的身份、关系及相关章节大纲。跨章身份不自动合并，其他章节全文不自动扫描。

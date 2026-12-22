@@ -5,6 +5,8 @@ status: accepted
 
 # Agent 按独立成果校验和修正，正式采用保持严格
 
+> 剧情事实的后续决定见 [ADR 0104](0104-fact-validation-and-adoption.md)。按独立事实核对，相关候选可因新反证重开，正式采用仍受授权保护。
+
 本决策已确认，待实施。[第 80 票首轮分析](../../../.scratch/chapter-canvas-source-understanding-shooting-plan/evidence/csu80-real.md)正常结束，整份响应却在原文定位前被拒。每次重做整章会重复消耗已完成部分的预算。无条件忽略额外字段又可能悄悄丢掉区分两个同名人物的限制。
 
 ## 保留独立成果，按依赖隔离问题

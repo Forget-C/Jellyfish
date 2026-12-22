@@ -5,6 +5,8 @@ status: accepted
 
 # 原任务按有效进展恢复，关联重试继承消耗并重新核对权限
 
+> 剧情事实的后续决定见 [ADR 0104](0104-fact-validation-and-adoption.md)。恢复后的事实提交与首次提交适用相同的校验和授权。
+
 **已确认，待实施和验证。** 在 [ADR 0028](0028-one-shot-agent-task-protocol.md) 和 [ADR 0088](0088-assistant-workflow-execution.md) 的任务协议上，明确中断、触限和人工干预之后的执行边界。保留 [ADR 0058](0058-chapter-analysis-adoption.md) 的正式章节、草稿及写入权限区分。
 
 ## 执行进展不能自动成为正式事实

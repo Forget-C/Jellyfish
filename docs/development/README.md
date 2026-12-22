@@ -19,7 +19,8 @@
 ## 设计
 
 - [章节创作、拍摄制作与 Agent 执行的需求共识（本轮已确认，待实施）](design/chapter-agent-workflow.md#本轮共识与首期范围)
-- [Agent 执行预算、进展判定与结束机制（S02c 已确认，待实施和验证）](design/agent-execution-budgets.md)
+- [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
+- [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
 - [Agent 开发观测范围与插桩边界（已确认，待实施）](design/agent-development-observability.md)
 - [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [章节画布创建方案](design/chapter-canvas-creation.md)
@@ -147,6 +148,11 @@
 - [影视化表达保留剧情事实，剧本调整不改写故事依据（已确认，待实施）](adr/0098-screen-adaptation-and-story-facts.md)
 - [业务判断完成条件，Agent 按有效进展在授权预算内继续（已确认，待实施）](adr/0099-agent-progress-and-completion.md)
 - [原任务按有效进展恢复，关联重试继承消耗并重新核对权限（已确认，待实施）](adr/0100-agent-resume-and-retry.md)
+- [按剧情事实的含义区分事件作用、对象关系与人物认知（已确认，待实施）](adr/0101-story-facts-and-participation.md)
+- [章节和项目共用关系语义，按各自范围维护事实（已确认，待实施）](adr/0102-shared-story-relation-semantics.md)
+- [章节正式保存同步维护依据，项目资料按明确选择更新（已确认，待实施）](adr/0103-story-evidence-and-publication.md)
+- [按独立事实核验风险和采用范围，模型请求可以合并（已确认，待实施）](adr/0104-fact-validation-and-adoption.md)
+- [剧本固定必要剧情事实，手动改稿核对关联差异（已确认，待实施）](adr/0105-script-facts-and-edits.md)
 
 ## 开发与维护指南
 
