@@ -162,7 +162,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         result = get(task + '/result')
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
-        print('请求数', len(receipts), '用量未知，未修正')
+        print('请求数', len(receipts), '提供方用量未知')
         for turn, (calls, reason) in zip(receipts, rounds):
             choice, = turn['response']['choices']
             assert turn['http'] == 200 and choice['finish_reason'] == reason
