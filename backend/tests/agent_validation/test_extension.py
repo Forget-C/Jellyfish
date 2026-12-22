@@ -91,18 +91,16 @@ def test_evidence_then_extend(mode):
             assert result['budget']['task']['limits']['requests'] == 3
 
 
-@pytest.mark.parametrize('ordinary', [False, True])
-def test_repair_after_evidence(ordinary):
-    from .test_full_path import submit, expand
-    from .test_owner_correction import repair, finish, feedback
+@pytest.mark.parametrize('mode', ['resume', 'partial', 'stale', 'ordinary'])
+def test_repair_after_evidence(mode):
+    from app.core.contracts.source_analysis import LocatedEvent
+    from .test_handover import assert_handover
+    from .test_full_path import submit, expand, verified_edit
+    from .test_owner_correction import repair, finish, missing_owner_ref
 
-    def edit(request):
-        matches = feedback(request, 'owner')['matches']
-        assert [row['start'] for row in matches] == [0, 11]
-        return repair(dict(messages=request['messages'][:-2]))
-
+    ordinary = mode == "ordinary"
     rounds = [([call('first', query='工程师', offset=40)], 'tool_calls'), (submit, 'tool_calls'),
-              (expand, 'tool_calls'), (edit, 'tool_calls'), (finish, 'stop')]
+              (expand, 'tool_calls'), (verified_edit, 'tool_calls'), (finish, 'stop')]
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
     if ordinary:
         env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"tools":2,"corrections":0}}'
@@ -142,12 +140,53 @@ def test_repair_after_evidence(ordinary):
             assert pending['increments'] == [dict(scope='task', resource='requests', amount=2)]
             assert pending['unresolved'] == [[8, 22]] and len(receipts) == 3
             decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=2)
-        client.post(endpoint, json=dict(request_id=str(uuid4()), decision=decision)).raise_for_status()
+            worker.terminate()
+            worker.wait(timeout=10)
+            worker = launch()
+            assert get(path + '/result')['result']['pending'] == pending
+            used = result['budget']['task']['used']
+            assert (used['requests'], used['tools'], used['corrections']) == (3, 3, 1)
+
+        def respond(payload):
+            return client.post(endpoint, json=dict(request_id=str(uuid4()), decision=payload))
+
+        if not ordinary:
+            assert respond(dict(decision, amount=0)).status_code == 422
+            assert respond(dict(decision, action='answer', amount=None, answer='继续')).status_code == 422
+            if mode == 'stale':
+                client.patch(CHAPTER, json=dict(raw_text='原文已变更。', source_identities=[], source_explanations=[],
+                                               expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+                assert respond(decision).status_code == 409
+                assert len(receipts) == 3 and not (get(CHAPTER)['understanding'] or {}).get('events')
+                return
+        if mode == 'partial':
+            respond(dict(decision, amount=1)).raise_for_status()
+            partial = get(path + '/result')['result']
+            assert partial['pending']['increments'] == [dict(scope='task', resource='requests', amount=1)]
+            assert partial['budget']['task']['remaining']['requests'] == 1 and len(receipts) == 3
+            decision.update(question_id=partial['pending']['id'], amount=1)
+        accepted = respond(decision).raise_for_status().json()['data']
+        assert accepted['task_id'] == key
         wait_for(worker, lambda: get(path + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
         result = get(path + '/result')['result']
         assert len(receipts) == (4 if ordinary else 5), result['budget']['stop_reason']
         assert result['events'] == get(CHAPTER)['understanding']['events']
         assert result['budget']['task']['used']['corrections'] == 1
+        if not ordinary:
+            original = missing_owner_ref(receipts[2]['request'])
+            resumed = receipts[3]['request']['messages']
+            assert original and missing_owner_ref(dict(messages=resumed[:-2])) == original
+            history = get(CHAPTER + '/history')
+            assert respond(decision).raise_for_status().json()['data'] == accepted
+            assert get(CHAPTER + '/history') == history and len(receipts) == 5
+            assert result['applied'] and result['goal']['complete']
+            assert result['goal']['adopted_events'] == [[0, 8], [8, 22], [22, 34], [34, 46]]
+            assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
+            task = result['budget']['task']
+            assert task['limits']['requests'] == 5 and task['remaining']['requests'] == 0
+            for scope in ('task', 'operation'):
+                used = result['budget'][scope]['used']
+                assert (used['requests'], used['tools'], used['corrections']) == (5, 4, 1)
 
 
 def test_extension_constraints():
