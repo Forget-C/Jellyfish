@@ -687,6 +687,10 @@ class TaskService:
         row = await self._lock(task_id)
         if row is None or row.status in TERMINAL_TASK_STATUSES:
             return row
+        # 失权后，旧执行者的异常和成功响应都不能终结已重新排队或被接管的任务。
+        budget = task_budget.active_budget.get()
+        if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
+            return row
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
             if error_code != TASK_TRACKING_INTERRUPTED:
@@ -723,7 +727,6 @@ class TaskService:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
             elif status != TaskStatus.failed:
                 row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'analysis'}
-        budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.source_agent:
             result = {**(result or {}), 'budget': budget.report(error)}
             if budget.questions:

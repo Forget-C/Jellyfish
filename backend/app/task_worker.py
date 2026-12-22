@@ -359,6 +359,7 @@ class TaskWorker:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
 
+                        budget.worker_id = self.worker_id
                         budget.verify = verify
                         budget.persist = persist
                         token = active_budget.set(budget)

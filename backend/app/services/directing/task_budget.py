@@ -172,6 +172,7 @@ class ChapterBudget(ExecutionBudget):
         super().__init__(min(worker_seconds, seconds), used_seconds=state.get('used_seconds', 0))
         self.kind = kind
         self.by_issue = kind == 'directing_storyboard'
+        self.worker_id = None
         self.task_id = self.provider = self.model = ''
         self.previous_task_seconds = state.get('previous_task_seconds', 0)
         self.source_agent = False
