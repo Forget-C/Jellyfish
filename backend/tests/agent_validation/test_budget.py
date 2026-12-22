@@ -101,5 +101,6 @@ def test_unverified_usage():
     with analyze(inputs(), candidate(), shared=True, delivery='error') as run:
         report = run.result['result']['budget']
         assert report['stages']['initial']['unavailable'] == 1
-        assert report['pending_output'] > 0
+        assert run.result['error_code'] == 'submission_failed'
+        assert report['pending_output'] == 0
         assert report['task']['used']['output'] == report['operation']['used']['output'] == report['pending_output']
