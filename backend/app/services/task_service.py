@@ -36,6 +36,7 @@ from app.services.chat.tool_calls import close_unconfirmed_calls
 WAITING_EXTRACTIONS = 'waiting_extractions'
 WAITING_CLUES = 'waiting_chapter_clues'
 WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES)
+AWAITING_SOURCE = 'awaiting_source_answer'
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
@@ -467,6 +468,60 @@ class TaskService:
         await self.db.flush()
         return True
 
+    async def pause_source(self, task_id, worker_id, item):
+        """冻结同一任务的已结算响应，解除 Worker 租约，暂停执行计时。"""
+        row = await self._lock(task_id)
+        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+            return
+        if row.cancel_requested_at:
+            await self.finish(task_id, cancelled=True)
+            return
+        budget = task_budget.active_budget.get()
+        save_usage(row, budget)
+        await self._settle_operation_time(row)
+        pending = dict(id=uuid4().hex, **item)
+        row.stage = AWAITING_SOURCE
+        row.worker_instance_id = row.deadline_at = None
+        row.storyboard_interaction = dict(row.storyboard_interaction or {}, source_pending=pending,
+                                          used_seconds=budget.used_seconds, claim_start_used_seconds=None)
+        row.result = dict(pending=pending, budget=budget.report(item['question']), decisions=budget.decisions,
+                          verified=budget.verified_events, questions=budget.questions)
+        self._publish_status(row)
+
+    async def answer_source(self, chapter, command):
+        """章节锁与任务锁内重验依据和事项，拒绝后不可再接续。"""
+        from app.services.chapters.analysis import matches_analysis_basis
+
+        row = await self._operation_root(command.task_id)
+        if (not row or row.target_id != chapter.id or row.stage != AWAITING_SOURCE
+                or row.status != TaskStatus.running or row.cancel_requested_at
+                or not matches_analysis_basis(chapter, row)):
+            raise HTTPException(409, '事项已失效')
+        state = row.storyboard_interaction
+        item = dict(state['source_pending'])
+        if item.pop('id') != command.question_id:
+            raise HTTPException(409, '事项已失效')
+        expected = 'extend' if 'resource' in item else 'answer'
+        if (command.action not in ('reject', expected)
+                or (command.action == 'answer') != bool(command.answer)
+                or (command.action == 'extend') != bool(command.amount)
+                or command.amount and command.amount > task_budget.source_limits('{}')[item['scope']][item['resource']]):
+            raise HTTPException(422, '请明确答复')
+        record = dict(item=item, **command.model_dump(exclude={'task_id'}))
+        decisions = [*state.get('source_decisions', []), record]
+        row.storyboard_interaction = dict(state, source_pending=None, source_decisions=decisions)
+        row.result = {**row.result, 'decisions': decisions}
+        row.result.pop('pending')
+        if command.action == 'reject':
+            await self.finish(row.id, error_code='source_rejected', error='已拒绝', result=row.result)
+        else:
+            row.status, row.stage = TaskStatus.queued, 'queued'
+            row.started_at = None
+            row.deadline_at = utcnow() + timedelta(days=1)
+            self._publish_status(row)
+        await self.db.flush()
+        return row
+
     async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> tuple[int, bool]:
         """返回消息游标和本次是否首次受理，重放不能消费后续问题的暂存输入。"""
         row = await self._lock(task_id)
@@ -589,7 +644,7 @@ class TaskService:
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
             row.cancel_reason = (reason or "")[:255] or None
-        if row.status == TaskStatus.queued or row.stage in (SUBMISSION_UNKNOWN, AWAITING_STORYBOARD_ANSWER):
+        if row.status == TaskStatus.queued or row.stage in (SUBMISSION_UNKNOWN, AWAITING_STORYBOARD_ANSWER, AWAITING_SOURCE):
             return await self.finish(task_id, cancelled=True)
         await self.db.flush()
         await self._sync_target(row)
@@ -671,6 +726,10 @@ class TaskService:
         budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.source_agent:
             result = {**(result or {}), 'budget': budget.report(error)}
+            if budget.questions:
+                result['questions'] = budget.questions
+            if budget.decisions:
+                result['decisions'] = budget.decisions
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -706,7 +765,17 @@ class TaskService:
         budget.operation_used = dict(state.get('operation_usage', {}))
         budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(task.id, 0)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if task.id in seconds:
+        if budget.source_agent and budget.interactive:
+            # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
+            limit = min(budget.limit_seconds, budget.operation_limits['seconds']
+                        - budget.operation_used['seconds'] + budget.previous_task_seconds)
+            seconds[task.id] = max(0, limit - budget.previous_task_seconds)
+            root.storyboard_interaction = {**state, 'operation_seconds': seconds}
+            if limit <= budget.previously_used:
+                scope = 'operation' if limit < budget.limit_seconds else 'task'
+                reason = '操作总预算：执行时间已达上限' if scope == 'operation' else budget.time_error
+                raise task_budget.BudgetExceeded(reason, scope, 'seconds')
+        elif task.id in seconds:
             limit = seconds[task.id] + (task.storyboard_interaction or {}).get('previous_task_seconds', 0)
         else:
             # 同批提取并发时给其他场次留出执行时间。
@@ -718,7 +787,7 @@ class TaskService:
         if limit < budget.limit_seconds:
             budget.time_error = '操作总预算：执行时间已达上限'
             if limit <= budget.used_seconds:
-                raise task_budget.BudgetExceeded(budget.time_error)
+                raise task_budget.BudgetExceeded(budget.time_error, 'operation', 'seconds')
             budget.limit_seconds = limit
 
     async def _settle_operation_time(self, row):
@@ -766,7 +835,7 @@ class TaskService:
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         rows = list(await self.db.scalars(select(Task).where(
-            Task.status == TaskStatus.running, Task.stage != AWAITING_STORYBOARD_ANSWER,
+            Task.status == TaskStatus.running, Task.stage.not_in((AWAITING_STORYBOARD_ANSWER, AWAITING_SOURCE)),
             or_(Task.worker_instance_id.is_(None), Task.worker_instance_id != worker_id),
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))

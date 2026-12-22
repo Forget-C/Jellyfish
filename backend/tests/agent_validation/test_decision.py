@@ -1,0 +1,140 @@
+"""通过正式章节入口答复，核对Worker 重启前后 的回环请求。"""
+import json
+from time import monotonic, sleep
+from uuid import uuid4
+
+import pytest
+
+from tests.simplification_baseline import BACKEND, wait_for, workload
+
+from .controlled import CHAPTER, provider
+from .handover import candidate, inputs
+
+
+@pytest.mark.parametrize('action', ['answer', 'extend', 'reject', 'optional', 'stale', 'cancel'])
+def test_answer(action):
+    exercise(action)
+
+
+def exercise(action):
+    assert not (BACKEND / '.env').exists()
+    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
+    call = dict(type='function', id='ask', function=dict(name='ask_creator', arguments=json.dumps(args)))
+    if action == 'extend':
+        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': 1}})
+        call['function'] = dict(name='load_source_method', arguments='{}')
+    if action == 'optional':
+        call['function']['arguments'] = json.dumps(dict(args, dependency='optional'))
+    rounds = [([call], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
+    needs_answer = action not in ('optional', 'extend')
+    if needs_answer:
+        submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate())))
+        rounds.insert(0, ([dict(type='function', id='submit', function=submission)], 'tool_calls'))
+        rounds[-1] = ('{"done":true}', 'stop')
+    count = 2 if needs_answer else 1
+    with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
+        def get(path):
+            return client.get(path).raise_for_status().json()['data']
+
+        def submit(**body):
+            return client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), **body))
+
+        client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
+                                      expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+        worker = launch()
+        task_id = submit(interactive=True).raise_for_status().json()['data']['task_id']
+        task = '/api/v1/film/tasks/' + task_id
+        wait_for(worker, lambda: get(task + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
+        waiting = get(task + '/result')['result']
+        if action == 'optional':
+            assert waiting['applied'] and len(receipts) == 2
+            assert waiting['questions'][0]['excerpt'] == '林渡'
+            assert 'pending' in str(receipts[-1]['request']['messages'][-1])
+            return
+        assert len(receipts) == count
+        pending = waiting['pending']
+        if action != 'extend':
+            assert pending['question'] == args['question']
+        assert waiting['budget']['task']['used']['requests'] == count
+        if needs_answer:
+            assert [event['action'] for event in waiting['verified']] == [
+                '工程师在车间外', '阿旧误认所有者', '林渡澄清眼镜属于工程师']
+            started = monotonic()
+            worker.terminate()
+            worker.wait(timeout=10)
+            worker = launch()
+            if action == 'answer':
+                sleep(2)
+            assert get(task + '/result')['result'] == waiting
+            delay = monotonic() - started
+        decision = dict(task_id=task_id, question_id=pending['id'], action=action, answer='林渡本人')
+        if action == 'extend':
+            decision.pop('answer')
+            assert pending['scope'] == 'operation' and pending['resource'] == 'requests'
+            assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 422
+            assert submit(decision=dict(decision, amount=0)).status_code == 422
+            decision['amount'] = 1
+        elif action == 'reject':
+            decision.pop('answer')
+        elif action == 'cancel':
+            client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
+            assert get(task + '/status')['status'] == 'cancelled'
+            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            assert len(receipts) == count
+            return
+        elif action == 'stale':
+            client.patch(CHAPTER, json=dict(raw_text='修改后', source_identities=[], source_explanations=[],
+                                          expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            assert len(receipts) == count
+            return
+        assert submit(decision=dict(decision, question_id='expired')).status_code == 409
+        assert submit(decision=decision).raise_for_status().json()['data']['task_id'] == task_id
+        assert submit(decision=decision).status_code == 409
+        wait_for(worker, lambda: get(task + '/status')['stage'] == 'finished')
+        final = get(task + '/result')
+        if action == 'reject':
+            assert final['status'] == 'failed' and len(receipts) == count
+            assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409
+            return
+        assert final['status'] == 'succeeded', final
+        assert len(receipts) == count + 1
+        if action == 'extend':
+            budget = final['result']['budget']
+            assert budget['operation']['limits'] == dict(waiting['budget']['operation']['limits'], requests=2)
+            assert budget['operation']['used']['requests'] == 2
+            assert budget['stages']['additional']['requests'] == 1
+        else:
+            assert final['result']['events'] == waiting['verified']
+            assert final['result']['decisions'][0]['answer'] == '林渡本人'
+            assert final['result']['budget']['task']['used']['seconds'] - waiting['budget']['task']['used']['seconds'] < delay
+            assert '林渡本人' in str(receipts[-1]['request']['messages'])
+        assert final['result']['budget']['task']['remaining']['requests'] == 2 - count
+
+
+@pytest.mark.parametrize('scope', ['task', 'operation'])
+def test_extend_time(scope):
+    assert not (BACKEND / '.env').exists()
+    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({scope: {'seconds': 0}})}
+    rounds = [(json.dumps(candidate(), ensure_ascii=False), 'stop')]
+    with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
+        def get(path):
+            return client.get(path).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
+                                      expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+        worker = launch()
+        endpoint = CHAPTER + '/analysis/tasks'
+        accepted = client.post(endpoint, json=dict(request_id=str(uuid4()), interactive=True))
+        task_id = accepted.raise_for_status().json()['data']['task_id']
+        task = '/api/v1/film/tasks/' + task_id
+        wait_for(worker, lambda: get(task + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
+        pending = get(task + '/result')['result']['pending']
+        assert pending['scope'] == scope and pending['resource'] == 'seconds' and not receipts
+        decision = dict(task_id=task_id, question_id=pending['id'], action='extend', amount=20)
+        client.post(endpoint, json=dict(request_id=str(uuid4()), decision=decision)).raise_for_status()
+        wait_for(worker, lambda: get(task + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
+        result = get(task + '/result')
+        assert result['status'] == 'succeeded' and len(receipts) == 1
+        assert result['result']['budget'][scope]['limits']['seconds'] == 20

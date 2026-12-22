@@ -45,7 +45,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, active_budget
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -427,10 +427,20 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except SourceQuestion as error:
+            async with self.sessions.begin() as db:
+                await TaskService(db).pause_source(task_id, self.worker_id, error.args[0])
         except ChapterModelChanged as error:
             await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
-            await self._stop_chapter_budget(task_id, str(error))
+            budget = active_budget.get()
+            if (error.resource and budget and budget.source_agent and budget.interactive
+                    and not budget.usage.get('pending_output')):
+                item = dict(question=str(error), scope=error.scope, resource=error.resource)
+                async with self.sessions.begin() as db:
+                    await TaskService(db).pause_source(task_id, self.worker_id, item)
+            else:
+                await self._stop_chapter_budget(task_id, str(error))
         except TimeoutError:
             if token and not active_budget.get().remaining_seconds:
                 await self._stop_chapter_budget(task_id, active_budget.get().time_error)
@@ -463,6 +473,12 @@ class TaskWorker:
         async with self.sessions.begin() as db:
             task = await db.get(Task, task_id, with_for_update=True)
             budget = active_budget.get()
+            if (budget.source_agent and budget.interactive and reason == budget.time_error
+                    and (task.storyboard_interaction or {}).get('request_state') != 'pending'):
+                scope = 'operation' if reason.startswith('操作总预算') else 'task'
+                await TaskService(db).pause_source(task_id, self.worker_id,
+                    dict(question=reason, scope=scope, resource='seconds'))
+                return
             result = dict(task.result or {})
             if task.target_type == 'storyboard_draft':
                 result.update(stop_reason=reason, request_limit=budget.requests, seconds_limit=budget.limit_seconds,
