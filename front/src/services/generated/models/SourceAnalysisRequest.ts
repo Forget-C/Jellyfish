@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AnalysisFollowup } from './AnalysisFollowup';
 import type { SourceDecision } from './SourceDecision';
 import type { SourceSpan } from './SourceSpan';
 /**
@@ -9,6 +10,7 @@ import type { SourceSpan } from './SourceSpan';
  */
 export type SourceAnalysisRequest = {
     request_id: string;
+    followup?: (AnalysisFollowup | null);
     interactive?: boolean;
     decision?: (SourceDecision | null);
     scope?: 'first' | 'update' | 'selection' | 'identity' | 'full';

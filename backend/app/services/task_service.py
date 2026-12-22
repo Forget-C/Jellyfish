@@ -82,8 +82,8 @@ class TaskService:
         previous = None
         if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
-            if retry_of_task_id:
-                previous = await self.db.get(Task, retry_of_task_id)
+            if parent := retry_of_task_id or snapshot.get('source_revision_from'):
+                previous = await self.db.get(Task, parent)
                 if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
                                  or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
                                      != snapshot['model_execution_basis'])):
@@ -147,7 +147,7 @@ class TaskService:
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.storyboard_interaction = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
-            if state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
+            if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
                 row.storyboard_interaction['analysis'] = deepcopy(state['analysis'])
         self.db.add(row)
         await self.db.flush()

@@ -118,8 +118,15 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     )
 
 
+class AnalysisFollowup(BaseModel, extra='forbid'):
+    """针对最近一次分析选择关联重试、更新依据或独立分析（会新增消耗，费用未知）。"""
+    task_id: str
+    intent: Literal['retry', 'revise', 'reanalyze_with_new_budget']
+
+
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
+    followup: AnalysisFollowup | None = None
     interactive: bool = False
     decision: SourceDecision | None = None
     scope: Literal['first', 'update', 'selection', 'identity', 'full'] = 'first'
@@ -136,7 +143,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
 
     chapter = await _lock_task_chapter(db, chapter_id)
     if body.decision:
-        if body.scope != 'first' or body.spans or body.basis_version or body.interactive:
+        if body.scope != 'first' or body.spans or body.basis_version or body.interactive or body.followup:
             raise HTTPException(422, '答复不能改变授权范围')
         return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
@@ -156,6 +163,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
 
 class DraftAnalysisRequest(TaskRetryRequest):
     """本地草稿只提交分析所需的依据。"""
+    followup: AnalysisFollowup | None = None
     project_id: str
     chapter_id: str | None = None
     draft_id: UUID
@@ -188,4 +196,5 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=basis(draft, chapter), request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
+        request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup else None,
         metadata=owner, reject_active=True, title='分析原文')
