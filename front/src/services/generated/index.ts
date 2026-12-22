@@ -633,6 +633,7 @@ export type { SourceClassification } from './models/SourceClassification';
 export type { SourceDecision } from './models/SourceDecision';
 export type { SourceExplanation } from './models/SourceExplanation';
 export type { SourceIdentity } from './models/SourceIdentity';
+export type { SourceIncrement } from './models/SourceIncrement';
 export type { SourceNote } from './models/SourceNote';
 export type { SourceReference } from './models/SourceReference';
 export type { SourceSpan } from './models/SourceSpan';

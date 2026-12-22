@@ -8,4 +8,5 @@
 export type AnalysisFollowup = {
     task_id: string;
     intent: 'retry' | 'revise' | 'reanalyze_with_new_budget';
+    accept_duplicate_charge?: boolean;
 };
