@@ -136,10 +136,10 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         selection = dict(worker_env or {})
         if variant:
             selection.pop('JELLYFISH_SOURCE_LIMITS', None)
-        if (mysql or reload_api or (BACKEND / ".env").exists()
+        if ((mysql and (variant != "C" or candidate_requests != 3)) or reload_api or (BACKEND / ".env").exists()
                 or type(candidate_requests) is not int or candidate_requests not in ((3, 4, 5, 6, 8, 12) if variant == "C" else (3, 8, 12))
                 or selection != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
-            raise ValueError("需要隔离 SQLite、共享原文分析和固定候选额度")
+            raise ValueError("需要隔离测试库、共享原文分析和固定候选额度")
         api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
         if variant:
             api_module.extend(["--variant", variant])

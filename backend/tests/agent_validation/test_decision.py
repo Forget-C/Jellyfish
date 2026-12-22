@@ -85,6 +85,14 @@ def exercise(action, *, race=None):
             assert get(task + '/result')['result'] == waiting
             delay = monotonic() - started
         decision = dict(task_id=task_id, question_id=pending['id'], action=action, answer='林渡本人')
+        def reject_old_answer():
+            old = dict(decision, action='answer')
+            if race:
+                body = dict(request_id=str(uuid4()), decision=old)
+                assert [r.status_code for r in race(client, body)] == [409, 409]
+            else:
+                assert submit(decision=old).status_code == 409
+
         if action == 'extend':
             decision.pop('answer')
             assert pending['scope'] == 'operation' and pending['resource'] == 'requests'
@@ -96,10 +104,12 @@ def exercise(action, *, race=None):
             decision.pop('answer')
             assert submit(decision=dict(decision, amount=1)).status_code == 422
         elif action == 'cancel':
-            client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
+            cancelled = client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
+            assert cancelled.json()['data']['effective_immediately']
+            wait_for(worker, lambda: get(task + '/status')['status'] == 'cancelled')
             assert get(task + '/status')['status'] == 'cancelled'
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
-            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            reject_old_answer()
             assert len(receipts) == count
             return
         elif action in ('resolved', 'conflict'):
@@ -109,7 +119,7 @@ def exercise(action, *, race=None):
                 identities.append(dict(identities[1], id='another'))
             client.patch(CHAPTER, json=dict(source_identities=identities,
                                           expected_basis_version=before['basis_version'])).raise_for_status()
-            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            reject_old_answer()
             revised = submit(interactive=True, followup=dict(task_id=task_id, intent='reanalyze_with_new_budget'))
             new = '/api/v1/film/tasks/' + revised.raise_for_status().json()['data']['task_id']
             wait_for(worker, lambda: get(new + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
@@ -126,7 +136,7 @@ def exercise(action, *, race=None):
         elif action == 'stale':
             client.patch(CHAPTER, json=dict(raw_text='修改后', source_identities=[], source_explanations=[],
                                           expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
-            assert submit(decision=dict(decision, action='answer')).status_code == 409
+            reject_old_answer()
             assert len(receipts) == count
             assert get(task + '/status')['status'] == 'failed'
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='revise')).status_code == 201

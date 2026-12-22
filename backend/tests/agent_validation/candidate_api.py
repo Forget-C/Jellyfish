@@ -17,7 +17,14 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.requests in (4, 5, 6) and args.variant != "C":
         parser.error("临界值仅供 C 组验证")
-    validate_worker_environment(dict(os.environ), sqlite_root=Path.home())
+    if os.environ.get("DATABASE_URL", "").startswith("mysql+aiomysql:"):
+        from tests.isolated_mysql import isolated_mysql_url
+
+        target = isolated_mysql_url(os.environ["DATABASE_URL"])
+        if target.host != "127.0.0.1" or args.variant != "C" or args.requests != 3:
+            parser.error("仅支持本地隔离 MySQL 的 C 组并发验证")
+    else:
+        validate_worker_environment(dict(os.environ), sqlite_root=Path.home())
     if (BACKEND / '.env').exists():
         parser.error('需要无 .env 的隔离工作树')
 
