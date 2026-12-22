@@ -116,18 +116,71 @@ try {
   await button('查看林渡详情').click()
   await choose('使用新描述')
   await choose('使用新形象')
-  const priorCalls = (await send(controls)).model_names
+  const reviewed = await read()
   await button('确认更新').click()
   const modal = page.getByRole('dialog', { name: '核对改稿影响' })
   await modal.waitFor()
   assert.match(await modal.innerText(), /成员 · 场景0 · 林渡.*直接影响 · 场景0.*依赖后场 · 场景2.*撤销等待授权 · 场景2.*保留成果 · 场景1/s)
   await page.screenshot({ path: output + '/impact.png' })
+  const other = await device()
+  let owner
+  other.on('request', req => { owner = req.headers()['x-storyboard-window'] || owner })
+  await other.goto(page.url())
+  await other.getByRole('button', { name: '接管编辑' }).click()
+  await button('接管编辑').waitFor({ timeout: 15000 })
+  await modal.waitFor({ state: 'hidden' })
+  const first = editor
+  assert.ok(owner && owner !== first)
+  const stale = async windowId => {
+    const result = await page.request.post(path + '/cross-scene-objects' + query, {
+      headers: { 'X-Storyboard-Window': windowId },
+      data: { revision: reviewed.revision, expected_impact: reviewed.object_impact, decisions: {
+        [current.id]: { task_id: reviewed.object_task_ids.s0, story_id: old.id, review_update: true,
+          asset_id: current.asset_id, image_file_id: current.image_file_id,
+          name: '林渡', description: '回头', appearance_id: old.appearance_id },
+      } },
+    })
+    assert.equal(result.status(), 409, await result.text())
+    return result.text()
+  }
+  await stale(first)
+  editor = owner
+  const stopped = await send(path + '/stop' + query, { revision: reviewed.revision, task_id: null })
+  assert.deepEqual(stopped.waiting_scene_ids, [])
+  assert.equal(stopped.revision, reviewed.revision)
+  assert.match(await stale(owner), /重新核对修改影响/)
+  await extract()
+  assert.notEqual((await read()).object_task_ids.s0, reviewed.object_task_ids.s0)
+  const priorCalls = (await send(controls)).model_names
+  await stale(owner)
+  assert.deepEqual((await read()).contexts, reviewed.contexts)
+  assert.deepEqual((await read()).object_impact, stopped.object_impact)
+  await button('接管编辑').click()
+  await button('接管编辑').waitFor({ state: 'hidden' })
+  await other.reload()
+  await other.getByRole('button', { name: '接管编辑' }).waitFor()
+  await page.reload()
+  await page.getByRole('tab', { name: /有更新/ }).click()
+  await button('查看林渡详情').click()
+  assert.match(await preview.innerText(), /形象 · 待决定/)
+  await choose('使用新描述')
+  await choose('使用新形象')
+  await button('确认更新').click()
+  assert.doesNotMatch(await modal.innerText(), /撤销等待授权/)
   await modal.getByRole('button', { name: /取.*消/ }).click()
   await modal.waitFor({ state: 'hidden' })
   const cancelled = await read()
   assert.deepEqual(cancelled.contexts, kept.contexts)
-  assert.deepEqual(cancelled.object_impact, before.object_impact)
+  assert.deepEqual(cancelled.object_impact, stopped.object_impact)
+  await send(path + '/generate' + query, { revision: cancelled.revision, scene_ids: ['s2'], request_id: crypto.randomUUID() })
+  assert.deepEqual((await read()).waiting_scene_ids, ['s2'])
+  await page.reload()
+  await page.getByRole('tab', { name: /有更新/ }).click()
+  await button('查看林渡详情').click()
+  await choose('使用新描述')
+  await choose('使用新形象')
   await button('确认更新').click()
+  assert.match(await modal.innerText(), /撤销等待授权 · 场景2/)
   await modal.getByRole('button', { name: '确认改稿' }).click()
   await page.getByRole('region', { name: '对象参考' }).getByText('回头', { exact: true }).first().waitFor()
   await page.reload()
@@ -141,6 +194,11 @@ try {
   assert.deepEqual(after.runs.map(r => r.task_id), before.runs.filter(r => r.scene_id === 's1').map(r => r.task_id))
   assert.deepEqual((await send(controls)).model_names, priorCalls)
   assert.deepEqual(after.appearances, before.appearances)
+  await other.reload()
+  await other.getByRole('button', { name: '接管编辑' }).waitFor()
+  const remote = await other.request.get(path + query)
+  assert.deepEqual((await remote.json()).data.contexts, after.contexts)
+  await other.close()
 } catch (error) {
   console.error(await page.locator('body').innerText())
   throw error

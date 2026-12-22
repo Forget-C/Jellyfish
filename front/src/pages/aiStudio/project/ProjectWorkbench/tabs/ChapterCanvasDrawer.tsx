@@ -1,4 +1,4 @@
-import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
+import { StoryboardReadOnly, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { rememberCanvas } from '../recentCanvas'
@@ -449,6 +449,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           {uiText("查看待答复问题")}
         </Button>}
 
+        <StoryboardReadOnly.Provider value={editor.readOnly}>
         <fieldset disabled={lock} className="storyboard-editor-fields"
           onMouseDownCapture={event => { if (lock) event.stopPropagation() }}
           onClickCapture={event => { if (lock) event.stopPropagation() }}
@@ -488,6 +489,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 }
               }} />}
         </fieldset>
+        </StoryboardReadOnly.Provider>
       </StoryboardToolAdmission>}
     </ResourceEditorFrame>
   }
