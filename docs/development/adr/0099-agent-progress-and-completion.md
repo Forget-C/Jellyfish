@@ -5,6 +5,8 @@ status: accepted
 
 # 业务判断完成条件，Agent 按有效进展在授权预算内继续
 
+> 剧情事实的后续决定见 [ADR 0104](0104-fact-validation-and-adoption.md)。共享层判断执行条件，事实是否完整及可采用由所属业务核验。
+
 **已确认，待实施和验证。** 延续 [ADR 0061](0061-chapter-agent-evidence-and-budgets.md) 的任务与智能操作两层预算，以及 [ADR 0066](0066-chapter-agent-workflow.md) 对请求效率目标的调整。先在章节原文分析验证。保留 [ADR 0024](0024-shared-harness-execution-budgets.md) 的模型可见预算和画布轮次规则，画布预演的限额只适用于其业务。
 
 ## 请求数不能单独决定何时结束

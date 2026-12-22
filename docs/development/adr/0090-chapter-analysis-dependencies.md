@@ -5,6 +5,8 @@ status: accepted
 
 # 身份分析单向提供判断，依赖工作等必要依据明确后开展
 
+> 剧情事实的后续决定见 [ADR 0104](0104-fact-validation-and-adoption.md)。同请求可交多类成果，各自满足必要前提，后续专项不重开身份裁定。
+
 本决策已确认，待实施。它收窄 [ADR 0057](0057-chapter-identity-reassessment.md)、[ADR 0066](0066-chapter-agent-workflow.md) 和 [ADR 0068](0068-chapter-story-identity-analysis.md) 中自动回溯的范围。若每个专项都能要求上游重判身份，修正次数即使有限，每次改动仍可能使指代、事件、关系和剧本同时返工。
 
 ## 全文身份分析结束后只向下游提供判断

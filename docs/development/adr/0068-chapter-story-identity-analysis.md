@@ -5,6 +5,8 @@ status: accepted
 
 # 章节统一裁定故事身份，整章更新时重读原文
 
+> 剧情事实的后续决定见 [ADR 0101](0101-story-facts-and-participation.md)。身份阶段不裁定全部关系。所有权统一称拥有，认知与真相分别保留。
+
 > 后续决策见 [ADR 0081](0081-story-script-production-boundaries.md)。原文身份分析和必要指代消解前置，剧本调整不改变本章的故事身份判断。
 
 本决策已确认，待实施。它细化 [ADR 0066](0066-chapter-agent-workflow.md) 的全文初判与专项判断分工，调整 [ADR 0063](0063-chapter-basis-sync.md) 的改稿处理范围。

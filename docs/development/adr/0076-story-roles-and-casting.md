@@ -5,6 +5,8 @@ status: accepted
 
 # 原文确定故事角色，拍摄方案决定制作角色与选角
 
+> 剧情事实的后续决定见 [ADR 0105](0105-script-facts-and-edits.md)。同一身份的多个参与者分别承接动作与状态，共用图片不改变指向。
+
 > 后续决策见 [ADR 0081](0081-story-script-production-boundaries.md)。本章故事角色从原文辨认。剧本新增对象可以参与制作，无需写入项目故事资料。
 
 本决策已确认，待实施。它调整 [ADR 0072](0072-project-story-identities-and-outlines.md) 的项目角色主关联和 [ADR 0070](0070-project-character-look-photos.md) 的人物分工。两个方案可以对同一段原文作出不同选角，也可以让青年与老年的林渡同镜出现。只在造型中记载年龄阶段会使故事判断随方案变化。给每个阶段固定分配一个项目角色又会限制创作者共用演员与造型资料。

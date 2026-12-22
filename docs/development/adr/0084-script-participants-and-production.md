@@ -5,6 +5,8 @@ status: accepted
 
 # 正式剧本中的明确对象直接列入，镜头分别保留参与者
 
+> 剧情事实的后续决定见 [ADR 0105](0105-script-facts-and-edits.md)。仅有事件关联不推定在场。共用形象仍分别保留实际动作和引用。
+
 本决策已确认，待实施。按 [ADR 0081](0081-story-script-production-boundaries.md)，制作以正式剧本为剧情依据。沿用 [ADR 0043](0043-storyboard-object-confirmation.md) 和 [ADR 0060](0060-storyboard-production-objects.md) 的候选核对机制时，若仍逐场重提并要求逐一确认所有成员，会让创作者再次辨认已经确定的参与者，也可能产生互相冲突的归属。
 
 程序按剧本直接列举参与和制作方式均明确的对象，区分直接列入和创作者的明确决定。模型补充、归属冲突及是否需要独立制作等问题仍待核对。制作者可改变本方案的表现方式，保留原有剧本参与者和剧情要求。见[剧本参与者与制作对象](../design/chapter-agent-workflow.md#剧本参与者与制作对象)。
