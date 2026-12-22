@@ -164,7 +164,8 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             request.update(scope='selection', basis_version=before['basis_version'],
                            spans=[dict(start=a, end=b) for a, b in basis.authorized])
         elif prior_answer is not None:
-            request.update(scope='full', basis_version=before['basis_version'])
+            request.update(scope='full', basis_version=before['basis_version'],
+                           followup=dict(task_id=initial['task_id'], intent='reanalyze_with_new_budget'))
         accepted = client.post(endpoint, json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
@@ -265,9 +266,10 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
         assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'
         if delivery == 'error':
+            receipt = receipts[-1]
             assert receipt['http'] == 400 and receipt['response']['error']['message'] == 'synthetic unavailable'
             assert get(CHAPTER + '/history') == history
-            print('提供方 HTTP 400，无候选，结构与定位未进入')
+            print('末次请求提供方 HTTP 400')
             yield Run(before, after, status, result, payload, None)
             return
         choice, = receipts[-1]['response']['choices']
