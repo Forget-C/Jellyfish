@@ -34,6 +34,7 @@ import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { sourceSlice, textareaSpan } from '../../directing/sourceSelection'
 import { useCanvasEditOwnership, type CanvasEditOwnership } from '../../generationCanvas/useCanvasEditOwnership'
+import { useModelConfirmation, useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 
 import { ResourceEditorFrame } from '../../assets/components/ResourceEditorFrame'
@@ -643,19 +644,22 @@ function ChapterEditor({
     },
   })
   const analysisBusy = submittingAnalysis || !!analysis.task || readingAnalysis
+  const admission = useToolAdmission()
+  const confirmAnalysisModel = useModelConfirmation()
   const submitAnalysis = async (options?: Pick<SourceAnalysisRequest, "scope" | "spans">) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
       const request_id = crypto.randomUUID()
       const id = creating ? draftKey.slice((prefix + 'new:').length) : draftReading?.id ?? crypto.randomUUID()
-      const { data } = chapterId && !hasUnsavedChanges
-        ? await StudioChaptersService.analyzeChapterSource({ chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
-        : await StudioChaptersService.analyzeChapterDraft({ requestBody: {
+      const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
+        : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           request_id, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
-        } })
-      if (!canWrite()) return
+        } }))
+      if (!accepted || !canWrite()) return
+      const { data } = accepted
       setDraftReading(hasUnsavedChanges || creating ? { id, source: analysisSource } : undefined)
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
@@ -1436,6 +1440,10 @@ function ChapterEditor({
           {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+            {!analysis.task && admission.reason && <Space>
+              <span role="status">{uiText(admission.reason)}</span>
+              <Button onClick={admission.retry}>{uiText("重试")}</Button>
+            </Space>}
             {(analysis.task ? <Space>
               <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
@@ -1447,8 +1455,8 @@ function ChapterEditor({
               {hasUnsavedChanges ? <span>{uiText('保存后可选择更新范围')}</span>
                 : <AnalysisScope raw={rawText} items={classifications} identities={identities}
                   reading={base?.understanding ?? {}} selected={selectedRaw?.span}
-                  disabled={actionsLoading || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
-            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
+                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
+            </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">

@@ -80,7 +80,9 @@ class TaskService:
                             'storyboard_organization', 'storyboard_draft'}:
             if retry_of_task_id:
                 previous = await self.db.get(Task, retry_of_task_id)
-                if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')):
+                if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
+                                 or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
+                                     != snapshot['model_execution_basis'])):
                     basis = await chapter_retry_basis(self.db, previous)
                     provider_id = basis['provider_id']
                     snapshot = {**snapshot, 'model_execution_basis': basis}
