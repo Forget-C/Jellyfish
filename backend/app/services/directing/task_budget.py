@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from hashlib import sha256
-from threading import Lock
+from threading import RLock
 from time import monotonic
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
@@ -179,8 +179,10 @@ class ChapterBudget(ExecutionBudget):
         self.input_cap = INPUT_LIMIT
         # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
         self.request_key = None
+        self.current_response = None
         self.responses = list(state.get('unvalidated_responses', []))
         self.recovering = iter(self.responses.copy())
+        self.replay_searches = []
 
     def recover(self, messages):
         """按顺序消费同一阶段的回包，输入变化时停止，避免误用或再次付费。"""
@@ -190,6 +192,8 @@ class ChapterBudget(ExecutionBudget):
             return None
         if saved['key'] != self.request_key:
             raise BudgetExceeded('待校验结果的输入已变化，请核对后再继续')
+        self.current_response = saved
+        self.replay_searches = list(saved.get('searches', ()))
         return AIMessage.model_validate(saved['response'])
 
     def remember(self, response):
@@ -198,6 +202,8 @@ class ChapterBudget(ExecutionBudget):
             'content': response.content, 'tool_calls': getattr(response, 'tool_calls', []),
             'response_metadata': {'finish_reason': getattr(response, 'response_metadata', {}).get('finish_reason')},
             'invalid_tool_calls': getattr(response, 'invalid_tool_calls', [])}))
+        self.current_response = self.responses[-1]
+        self.replay_searches = []
 
     def configure_output(self, params, capability):
         """保留提供方和模型的更小输出限制，不同时发送多个同义参数。"""
@@ -228,6 +234,8 @@ class ChapterBudget(ExecutionBudget):
         pending = self.usage.get('pending_output', 0)
         task_usage = dict(self.usage, output=self.usage['output'] + pending)
         progress = {}
+        if self.source_agent:
+            progress['search_results'] = list(self.usage.get('search_results', ()))
         if reason and self.source_spans:
             progress['unprocessed'] = self.source_spans
             if self.verified_until is not None:
@@ -388,7 +396,7 @@ class BudgetedModel:
         self.model = model
         self.budget = budget
         self.loop = asyncio.get_running_loop()
-        self.tool_lock = Lock()
+        self.tool_lock = RLock()
 
     def tool(self):
         """同轮并行工具逐次申请额度，避免在前一次落库前改变共享计数。"""
@@ -401,6 +409,26 @@ class BudgetedModel:
                     self.budget.usage['tools'] -= 1
                     self.budget.stage['tools'] -= 1
                     raise
+
+    def search(self, evidence, query, reference, offset):
+        """已核对原请求输入后，每个已完成的同参查证只回放一次，重建本轮引用。"""
+        with self.tool_lock:
+            response = self.budget.current_response
+            searches = response.setdefault('searches', [])
+            args = [query, reference, offset]
+            for entry in self.budget.replay_searches:
+                if entry['args'] == args:
+                    self.budget.replay_searches.remove(entry)
+                    result = json.loads(entry['result'])
+                    evidence.restore(result)
+                    return result
+            self.tool()
+            result = evidence.query(query, reference, offset)
+            # MySQL JSON 会重排对象键。保存原次序，确保下一轮工具消息与已核实输入一致。
+            searches.append(dict(args=args, result=json.dumps(result, ensure_ascii=False)))
+            self.budget.usage.setdefault('search_results', []).append(result['status'])
+            asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            return result
 
     def checkpoint_division(self, understanding):
         """先保存已核验的原文理解，再发起划分，接管时复用。"""
