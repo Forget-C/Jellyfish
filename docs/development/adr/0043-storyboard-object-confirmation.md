@@ -5,6 +5,8 @@ status: accepted
 
 # 对象确认后直接作为本场分镜设计依据
 
+> [ADR 0084](0084-script-participants-and-production.md) 调整正式剧本中明确成员的列入方式。对仍需取舍的候选，人工确认后直接生效的规则继续适用。
+
 > 后续决策（已确认，待实施）见 [ADR 0051](0051-storyboard-organization-preview.md) 和 [ADR 0052](0052-storyboard-draft-repair.md)。前者调整人工保护及删除后重提的范围，后者区分确认补漏对象与授权继续修复。
 
 本决策已确认，待实施。它调整 [ADR 0042](0042-storyboard-identity-ownership.md) 中先核对归属、再统一采用的交互，保留故事身份独立于各场成员及其确认顺序的原则。
