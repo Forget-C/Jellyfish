@@ -629,6 +629,7 @@ export type { Source } from './models/Source';
 export type { SourceAlias } from './models/SourceAlias';
 export type { SourceAnalysisRequest } from './models/SourceAnalysisRequest';
 export type { SourceClassification } from './models/SourceClassification';
+export type { SourceDecision } from './models/SourceDecision';
 export type { SourceExplanation } from './models/SourceExplanation';
 export type { SourceIdentity } from './models/SourceIdentity';
 export type { SourceNote } from './models/SourceNote';

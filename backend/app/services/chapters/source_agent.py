@@ -12,6 +12,7 @@ from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
+from app.services.directing.task_budget import SourceQuestion
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
@@ -99,6 +100,30 @@ def run_source_agent(llm, messages, inputs, left, right):
     search_source.handle_validation_error = denied
 
     tools = [load_source_method, search_source, *events.tools()]
+    if llm.budget.interactive:
+        @tool
+        def ask_creator(excerpt: str, question: str, dependency: str) -> dict:
+            """仅无法确定必要参与者时单独提问，dependency 为 participant，普通疑问填 optional。"""
+            llm.tool()
+            item = dict(excerpt=excerpt, question=question.strip(), dependency=dependency)
+            if not excerpt.strip() or not item['question'] or len(question) > 500 or not any(
+                    excerpt in inputs.raw_text[a:b] for a, b in evidence.spans):
+                return {'blocked': '缺少有效原文出处或问题'}
+            if events.book.read(events.owner):
+                progress = events.book.eligible(events.owner)
+                if dependency == 'participant' and any(
+                        reason.startswith(excerpt + '：') for event in progress.pending_events
+                        for reason in event['reasons']):
+                    item['events'] = [event['index'] for event in progress.pending_events
+                                      if any(r.startswith(excerpt + '：') for r in event['reasons'])]
+            for decision in llm.budget.decisions:
+                if decision['item'] == item:
+                    return {'answer': decision['answer']}
+            if not item.get('events'):
+                return {'pending': item, 'continue': True}
+            raise SourceQuestion(item)
+
+        tools.append(ask_creator)
     schemas = [convert_to_openai_tool(t) for t in tools]
     system = SystemMessage(content=messages[0].content + '\n' + skills['event-reading'].instructions())
 
@@ -129,6 +154,9 @@ def run_source_agent(llm, messages, inputs, left, right):
             receipt = events.book.read(events.owner)
             if receipt and receipt.report.issues:
                 semantic = True
+        if llm.budget.interactive and events.book.read(events.owner):
+            progress = events.book.eligible(events.owner)
+            llm.budget.verified_events = [event.model_dump(mode='json') for event in progress.events]
         response = llm.invoke(messages, tools=schemas, semantic=semantic)
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
@@ -147,7 +175,7 @@ def run_source_agent(llm, messages, inputs, left, right):
         if response.response_metadata.get('finish_reason') != expected:
             raise DirectingOutputError('原文分析输出完整性不明')
         parallel_write = len(response.tool_calls) > 1 and any(
-            call['name'] in ('submit_events', 'edit_event') for call in response.tool_calls)
+            call['name'] in ('submit_events', 'edit_event', 'ask_creator') for call in response.tool_calls)
         if (parallel_write or response.invalid_tool_calls
                 or any(call['name'] not in allowed for call in response.tool_calls)):
             raise DirectingOutputError('原文分析工具不可用')
