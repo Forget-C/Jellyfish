@@ -10,6 +10,7 @@ from .test_owner_correction import call, feedback, repair
 @pytest.mark.parametrize('change,reason', [
     ('repeat', '无进展'),
     ('repeat_c', '无进展'),
+    ('reverse_b', '判断往返'),
     ('reverse_c', '判断往返'),
     ('args', '工具参数错误：extra'),
     ('owner', '所属变更缺少复核依据'),
@@ -22,7 +23,8 @@ from .test_owner_correction import call, feedback, repair
 ])
 def test_stop(change, reason):
     enhanced = change.endswith('_c')
-    change = change.removesuffix('_c')
+    expanded = change.endswith(('_b', '_c'))
+    change = change.removesuffix('_c').removesuffix('_b')
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
 
@@ -62,7 +64,7 @@ def test_stop(change, reason):
     if change == 'reverse':
         rounds.append((attempt, 'tool_calls'))
     with analyze(inputs(True), {}, merge_owner=True, shared=True, rounds=rounds,
-                 **({'variant': 'C', 'candidate_requests': 8} if enhanced else {}),
+                 **({'variant': 'C' if enhanced else '', 'candidate_requests': 8} if expanded else {}),
                  final_reply=reverse if change == 'reverse' else attempt, delivery='tool_calls') as run:
         result = run.result['result']
         assert result['correction_stop'] == reason
