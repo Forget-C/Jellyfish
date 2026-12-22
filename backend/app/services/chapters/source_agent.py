@@ -1,4 +1,5 @@
 """受控事件专项。仅使用原文业务能力，沿用 Worker 的同步计量模型。"""
+import json
 from pathlib import Path
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
@@ -7,6 +8,7 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
 
+from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
@@ -20,6 +22,55 @@ class SearchArgs(BaseModel):
     query: str = ''
     reference: str = ''
     offset: int = 0
+
+
+def _fit(budget, system, history, schemas):
+    """原文、授权、人工决定和身份始终完整发送。仅压缩原文中能定位的副本。"""
+    view = budget.report()
+    limit = min(view[scope]['remaining']['input'] for scope in ('task', 'operation'))
+    limit = min(limit, budget.input_cap, (budget.context_window or budget.input_cap + 1) - 1)
+
+    def fits():
+        request = [budget.model_system_message(system), *rows]
+        return sum(len(str(m).encode()) for m in request) + len(str(schemas).encode()) <= limit
+
+    rows = list(history)
+    if not fits():
+        for i, message in enumerate(rows):
+            if isinstance(message, ToolMessage) and message.name == 'search_source':
+                result = json.loads(message.content)
+                for row in result.get('matches', []):
+                    row.pop('context', None)
+                    row.pop('excerpt', None)
+                rows[i] = message.model_copy(update={'content': json.dumps(result, ensure_ascii=False)})
+    if not fits():
+        # 上一轮及更早的完整工具对可以通过查证与进度工具回读。
+        last = max((i for i, m in enumerate(rows) if getattr(m, 'tool_calls', None)), default=1)
+        rows = [rows[0], *rows[last:]]
+    return [system, *rows]
+
+
+def _split_output(llm, system, message, inputs, left, right):
+    """首次响应截断时只沿句界拆一次。两份分别核实，最终仍须通过全范围校验。"""
+    view = llm.budget.report()
+    text = inputs.raw_text
+    cuts = [i for i in range(left + 1, right) if text[i - 1] in '。！？!?\n']
+    if not cuts or any(view[k]['remaining']['requests'] < 2 for k in ('task', 'operation')):
+        raise DirectingOutputError('原文分析输出被截断，无法继续分批核对')
+    middle = min(cuts, key=lambda i: abs(2 * i - left - right))
+    rows = []
+    for start, end in ((left, middle), (middle, right)):
+        part = system.model_copy(update={'content': system.content +
+            f'\n前次输出截断。本轮只提交 [{start},{end}) 的完整分类 JSON，坐标从全章起点算，其他原文只作依据。'})
+        response = llm.invoke([part, message])
+        finish = response.response_metadata.get('finish_reason')
+        if (response.tool_calls or response.invalid_tool_calls
+                or not EventReview.from_response(inputs, response.text, finish, window=(start, end)).complete):
+            raise DirectingOutputError(f'分批核对未通过 [{start},{end})')
+        rows.extend(json.loads(response.text)['classifications'])
+        # 两份到齐后回到全范围核验，局部核验不授予采用权。
+        llm.budget.verified_until = middle if end == middle else None
+    return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 
 def run_source_agent(llm, messages, inputs, left, right):
@@ -66,9 +117,20 @@ def run_source_agent(llm, messages, inputs, left, right):
     @wrap_model_call
     def decide(request, _handler):
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
-        response = llm.invoke([system, *request.messages], tools=schemas)
+        response = llm.invoke(_fit(llm.budget, system, request.messages, schemas), tools=schemas)
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
-            raise DirectingOutputError('原文分析输出被截断，未能完成核对')
+            receipt = events.book.read(events.owner)
+            if not receipt and len(request.messages) == 1:
+                response = _split_output(llm, system, request.messages[0], inputs, left, right)
+            elif receipt and receipt.report.complete:
+                # 只需确认已核验的提交，丢弃截断回包并关闭所有写入能力。
+                confirm = system.model_copy(update={'content': system.content +
+                    '\n前次输出截断。已验证提交完整，仅确认是否结束，确认时只返回 {"done":true}。'})
+                response = llm.invoke(_fit(llm.budget, confirm, request.messages, ()))
+                if response.tool_calls:
+                    raise DirectingOutputError('确认阶段不可调用工具')
+            if response.response_metadata.get('finish_reason') != 'stop':
+                raise DirectingOutputError(f'原文分析输出被截断，未完成核对范围 {evidence.spans}')
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if response.response_metadata.get('finish_reason') != expected:
             raise DirectingOutputError('原文分析输出完整性不明')

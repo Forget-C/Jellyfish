@@ -166,9 +166,15 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         )
         wait_for(api, lambda: client.get("/health").is_success)
 
-        def launch():
+        def launch(*, interrupt=None):
             options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_") or k == "JELLYFISH_SOURCE_AGENT"}
-            worker = start_test_worker({**env, **options}, sqlite_root=root, stderr=diagnostics)
+            if interrupt:
+                isolated = {**env, **options}
+                validate_worker_environment(isolated, sqlite_root=root)
+                worker = subprocess.Popen([sys.executable, '-m', 'tests.agent_validation.interrupt', interrupt],
+                                          cwd=BACKEND, env=isolated, stderr=diagnostics)
+            else:
+                worker = start_test_worker({**env, **options}, sqlite_root=root, stderr=diagnostics)
             stack.callback(stop, worker)
             return worker
 

@@ -75,7 +75,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -92,11 +92,13 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             return content
         return '{}'
 
-    answers = [*rounds, (final_reply or (after_method if rounds else content), delivery)]
+    answers = [*rounds, (final_reply or (after_method if rounds and rounds[-1][1] == 'tool_calls' else content), delivery)]
     if prior_answer is not None:
         assert delivery != "cancel"
         answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
+    if limits:
+        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
     with workload(iter(answers), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
@@ -163,7 +165,13 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         print('请求数', len(receipts), '用量未知，未修正')
         for turn, (calls, reason) in zip(receipts, rounds):
             choice, = turn['response']['choices']
-            assert turn['http'] == 200 and choice['finish_reason'] == reason == 'tool_calls'
+            assert turn['http'] == 200 and choice['finish_reason'] == reason
+            if reason == 'stop':
+                assert choice['message']['content'] == calls(turn['request'])
+                continue
+            if reason == 'length':
+                assert choice['message']['content'] == calls
+                continue
             if not callable(calls):
                 assert choice['message']['tool_calls'] == calls
         require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts[len(rounds):], content, delivery)
@@ -172,14 +180,14 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             print('启动 Worker 前取消，已证实未发送，结构与定位未进入')
             yield Run(before, after, status, result, {}, None)
             return
-        if rounds:
+        if rounds and rounds[-1][1] == 'tool_calls':
             followup = receipts[-1]['request']['messages']
             assert followup[-1]['role'] == 'tool'
             last_calls = receipts[-2]['response']['choices'][0]['message']['tool_calls']
             assert followup[-1]['tool_call_id'] == last_calls[-1]['id']
             if not final_reply:
                 assert '分别摘录支持和反驳' in followup[-1]['content']
-            count = sum(len(r['response']['choices'][0]['message']['tool_calls']) for r in receipts[:-1])
+            count = sum(len(r['response']['choices'][0]['message'].get('tool_calls', [])) for r in receipts[:-1])
             assert f'工具 {count}/' in followup[0]['content']
             assert f'模型请求 {len(rounds)}/' in followup[0]['content']
         receipt = receipts[0]

@@ -744,6 +744,12 @@ class TaskService:
         row.storyboard_interaction = {**row.storyboard_interaction, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
+        if budget.source_agent:
+            # 进程被杀时接管者没有原 Worker 的计量上下文，保留发送事务的两层占用。
+            if pending:
+                row.storyboard_interaction['dispatch_budget'] = budget.report()
+            else:
+                row.storyboard_interaction.pop('dispatch_budget', None)
         if organization is not None:
             budget.responses.clear()
             row.storyboard_interaction.update(organization=organization, request_state='ready')
@@ -776,8 +782,10 @@ class TaskService:
             return False
         request_state = (row.storyboard_interaction or {}).get('request_state')
         if request_state == 'pending':
-            await self.finish(task_id, error_code='chapter_request_unknown',
-                              error='模型请求结果未核实，重试可能重复计费，请确认后再重试')
+            reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
+            reserved = row.storyboard_interaction.get('dispatch_budget')
+            result = dict(budget=dict(reserved, stop_reason=reason)) if reserved else None
+            await self.finish(task_id, error_code='chapter_request_unknown', error=reason, result=result)
             return True
         interactive_checkpoint = (not ChapterBudget.applies(row) and row.kind == 'directing_storyboard'
                                   and 'interactive_initial_revision' in row.input_snapshot

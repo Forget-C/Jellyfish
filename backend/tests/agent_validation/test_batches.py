@@ -112,3 +112,50 @@ def test_uncertain_completion():
     with analyze(inputs(True), candidate(), shared=True, delivery='content_filter') as run:
         assert run.result['status'] == 'failed'
         assert run.after['understanding'] == run.before['understanding']
+
+
+def test_truncated_after_verified():
+    def finish(request):
+        messages = request['messages']
+        if ('仅确认' in messages[0]['content'] and '残片' not in str(messages)
+                and '模型请求 2/3' in messages[0]['content']
+                and '工程师在车间外' in str(messages) and '阿旧误以为' in str(messages)):
+            return '{"done": true}'
+        return '{}'
+
+    rounds = [(call('submit_events', 'initial', request='one', body=candidate()), 'tool_calls'),
+              ('{"残片":', 'length')]
+    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish) as run:
+        assert run.result['result']['applied']
+        assert len(run.after['understanding']['events']) == 4
+
+
+@pytest.mark.parametrize('second_truncated', [False, True])
+def test_truncated_first(second_truncated):
+    rows = candidate()['classifications']
+
+    def part(left, right, index):
+        def reply(request):
+            messages = request['messages']
+            if (f'只提交 [{left},{right})' in messages[0]['content']
+                    and inputs().raw_text in str(messages) and '残片' not in str(messages)
+                    and not request.get('tools')):
+                return json.dumps(dict(classifications=rows[index:index+2]), ensure_ascii=False)
+            return '{}'
+        return reply
+
+    rounds = [('{"残片":', 'length'), (part(0, 22, 0), 'stop')]
+    with analyze(inputs(True), dict(classifications=rows[2:]), shared=True, merge_owner=True, rounds=rounds,
+                 delivery='length' if second_truncated else 'stop',
+                 final_reply=None if second_truncated else part(22, 46, 2)) as run:
+        if second_truncated:
+            assert run.result['status'] == 'failed'
+            report = run.result['result']['budget']
+            assert report['unprocessed'] == [[22, 46]]
+            assert report['verified_ranges'] == [[0, 22]]
+            assert report['task']['remaining']['requests'] == 0
+            assert run.after['understanding'] == run.before['understanding']
+            return
+        assert run.result['result']['applied']
+        assert len(run.after['understanding']['events']) == 4
+        assert run.result['result']['budget']['operation']['used']['requests'] == 3

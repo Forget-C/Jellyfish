@@ -36,6 +36,7 @@ def test_failed_refresh():
 
     for delivery in ('length', 'error'):
         with analyze(inputs(True), candidate(), delivery=delivery, shared=True, merge_owner=True,
+                     rounds=[('{"残片":', 'length')] if delivery == 'length' else (),
                      prior_answer=candidate()) as run:
             assert run.result['status'] == 'failed'
             assert run.after == run.before
