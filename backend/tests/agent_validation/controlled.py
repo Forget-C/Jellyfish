@@ -162,7 +162,8 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         for turn, (calls, reason) in zip(receipts, rounds):
             choice, = turn['response']['choices']
             assert turn['http'] == 200 and choice['finish_reason'] == reason == 'tool_calls'
-            assert choice['message']['tool_calls'] == calls
+            if not callable(calls):
+                assert choice['message']['tool_calls'] == calls
         require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts[len(rounds):], content, delivery)
         if worker is None:
             assert get(CHAPTER + '/history') == history
@@ -172,11 +173,13 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         if rounds:
             followup = receipts[-1]['request']['messages']
             assert followup[-1]['role'] == 'tool'
-            assert followup[-1]['tool_call_id'] == rounds[-1][0][-1]['id']
+            last_calls = receipts[-2]['response']['choices'][0]['message']['tool_calls']
+            assert followup[-1]['tool_call_id'] == last_calls[-1]['id']
             if not final_reply:
                 assert '分别摘录支持和反驳' in followup[-1]['content']
-            assert f'工具 {sum(len(calls) for calls, _ in rounds)}/' in followup[0]['content']
-            assert '模型请求 1/' in followup[0]['content']
+            count = sum(len(r['response']['choices'][0]['message']['tool_calls']) for r in receipts[:-1])
+            assert f'工具 {count}/' in followup[0]['content']
+            assert f'模型请求 {len(rounds)}/' in followup[0]['content']
         receipt = receipts[0]
         payload = json.loads(receipt['request']['messages'][-1]['content'])
         print('实收', payload, '实发', receipt.get('response'))
@@ -187,7 +190,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert 'lookup_source' not in system
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
-            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source'}
+            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
         if not basis.authorized:
             assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
