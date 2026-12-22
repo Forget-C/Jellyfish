@@ -8,6 +8,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 import logging
+import os
 import signal
 from threading import Event
 from time import monotonic
@@ -148,6 +149,7 @@ class TaskWorker:
 
     def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None):
         """注入数据库和 HTTP 客户端，便于使用真实事务与模拟供应商验证。"""
+        self.tracing = None
         self.sessions = sessions
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
@@ -274,7 +276,12 @@ class TaskWorker:
                     if claimed:
                         if task.execution_mode == "remote":
                             remote_count += 1
-                        self._start(task.id, phase, self._execute(task.id))
+                        if self.tracing and task.kind == "script_simplify":
+                            from app.observability import execute_task
+                            operation = execute_task(self.tracing, task, self._execute)
+                        else:
+                            operation = self._execute(task.id)
+                        self._start(task.id, phase, operation)
             available = self.limits.poll - list(self.phases.values()).count("poll")
             due = list(await db.scalars(select(Task.id).where(
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
@@ -1901,9 +1908,17 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(sig, worker.stopping.set)
     try:
         with process_identity('worker', worker_id=worker.worker_id):
+            if endpoint := os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+                try:
+                    from app.observability import start_worker
+                    start_worker(worker, endpoint)
+                except Exception:
+                    logger.warning("Optional Worker tracing unavailable.")
             await worker.run()
     finally:
         await close_db()
+        if worker.tracing:
+            worker.tracing.shutdown()
 
 
 if __name__ == "__main__":

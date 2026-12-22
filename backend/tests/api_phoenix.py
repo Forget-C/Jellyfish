@@ -13,6 +13,47 @@ ENDPOINT = {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": HOST + "/v1/traces"}
 
 
 class Reception(unittest.TestCase):
+    def test_handoff(self):
+        trace = uuid4().hex
+        request_id = str(uuid4())
+        expected = baseline.run_case("success", request_id=request_id)
+        actual = baseline.run_case("success", api_env=ENDPOINT, worker_env=ENDPOINT, request_id=request_id, headers={
+            "traceparent": f"00-{trace}-1234567890abcdef-01",
+        })
+        self.assertEqual(expected, actual)
+        with httpx.Client(base_url=HOST, trust_env=False) as client:
+            for _ in range(12):
+                records = client.get("/v1/projects/jellyfish/spans").raise_for_status().json()["data"]
+                received = [s for s in records if s["context"]["trace_id"] == trace]
+                if len(received) >= 2:
+                    break
+                time.sleep(.3)
+        api, worker = sorted(received, key=lambda span: span["start_time"])
+        self.assertEqual(api["context"]["span_id"], worker["parent_id"])
+        self.assertLessEqual(api["end_time"], worker["start_time"])
+        self.assertEqual(worker["attributes"]["request.id"], request_id)
+        self.assertEqual(worker["name"], "task.execute")
+        self.assertEqual(api["attributes"]["task.id"], worker["attributes"]["task.id"])
+
+    def test_legacy_handoff(self):
+        expected = baseline.run_case("success")
+        for corrupt in (False, True):
+            request_id = str(uuid4())
+            actual = baseline.run_case(
+                "success", request_id=request_id, worker_env=ENDPOINT, corrupt_context=corrupt,
+            )
+            self.assertEqual(expected, actual)
+            with httpx.Client(base_url=HOST, trust_env=False) as client:
+                for _ in range(12):
+                    records = client.get("/v1/projects/jellyfish/spans").raise_for_status().json()["data"]
+                    jobs = [s for s in records if s["name"] == "task.execute"
+                            and s["attributes"].get("request.id") == request_id]
+                    if jobs:
+                        break
+                    time.sleep(.3)
+            self.assertEqual(len(jobs), 1)
+            self.assertIsNone(jobs[0].get("parent_id"))
+
     def test_acceptance(self):
         with httpx.Client(base_url=HOST, trust_env=False) as client:
             for case in ("success", "failure"):
