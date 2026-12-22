@@ -11,7 +11,7 @@ import { StudioChaptersService, type AssetSummary, type ProductionMapping, type 
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { buildFileDownloadUrl } from '../../../assets/utils'
-import { xStoryboardWindow } from '../../../directing/storyboardWindow'
+import { storyboardWriteRejected, xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { storyboardImpact, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
 import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
@@ -168,7 +168,8 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const replaced = !!review && extraction === 'succeeded' && review.task_id !== draft.object_task_ids?.[scene.id]
   // 刷新归组期间仍禁用提交，但文本框只读以保留焦点和光标。
   const lockedInput = submitting || locked || replaced
-  const busy = lockedInput || !!refreshing
+  const [verifyUpdate, setVerifyUpdate] = useState<() => Promise<boolean>>()
+  const busy = lockedInput || !!refreshing || !!verifyUpdate
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft)
   const local = useCandidateText(candidates.save, data => { setError(''); onStaged?.(data) }, busy, setError)
@@ -311,7 +312,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
         const changed = name.trim() !== previous.name || description.trim() !== previous.description ||
           appearanceId !== previous.appearance_id || referenceChanged
         if (changed && !await confirmImpact([scene.id])) return false
-        const { data } = await StudioChaptersService.adoptCrossSceneObjects({
+        const submit = () => StudioChaptersService.adoptCrossSceneObjects({
           projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestBody: {
             revision: draft.revision, expected_impact: draft.object_impact, decisions: {
               [item.id]: { task_id: review.task_id, story_id: currentStory, review_update: true,
@@ -320,6 +321,39 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
             },
           },
         })
+        let data: DraftRead | null | undefined
+        try {
+          data = (await submit()).data
+        } catch (cause) {
+          if (storyboardWriteRejected(cause)) throw cause
+          // 只在下一修订用原请求匹配后端回执。读不到修订时禁止重写。
+          const verify = async (): Promise<boolean> => {
+            setSaving(true)
+            try {
+              const { data: latest } = await StudioChaptersService.storyboardCrossSceneObjects({
+                projectId, chapterId, draftId: draft.id,
+              })
+              if (latest?.revision === draft.revision) {
+                setVerifyUpdate(undefined)
+                setError(uiText("未查到保存回执，请重新保存。"))
+                return false
+              }
+              if (latest?.revision === draft.revision + 1) {
+                const receipt = await submit()
+                if (receipt.data) {
+                  setVerifyUpdate(undefined)
+                  onSaved(receipt.data)
+                  return true
+                }
+              }
+            } catch { /* 回读中断，保留原请求供作者继续核实。 */ }
+            finally { setSaving(false) }
+            setVerifyUpdate(() => verify)
+            setError(uiText("保存结果未知"))
+            return false
+          }
+          return await verify()
+        }
         if (!data) throw new Error(uiText("草稿保存失败"))
         onSaved(data)
         return true
@@ -449,8 +483,9 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
       {!!local.failed && !busy && <Button onClick={() => void local.retry()}>{uiText("重试暂存")}</Button>}
       {review && !auto && !previous && <Button disabled={disabled || !dirty}
         onClick={() => void save('stage')}>{uiText("暂存修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
-        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认对象")}</Button>
+      {verifyUpdate ? <Button aria-label={uiText("核实保存结果")} type="primary" loading={saving} onClick={() => void verifyUpdate()}>{uiText("核实保存结果")}</Button>
+        : <Button type="primary" loading={saving} disabled={disabled || (saved && !dirty)}
+        onClick={() => void save()}>{uiText(adding ? "添加并确认" : saved || profileChanged ? "保存修改" : previous ? "确认更新" : "确认对象")}</Button>}
       </>}
     </header>
     <div className="storyboard-member-fields">
