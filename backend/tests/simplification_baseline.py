@@ -113,14 +113,14 @@ def wait_for(process, check):
         try:
             if check():
                 return
-        except httpx.ConnectError:
+        except (httpx.ConnectError, httpx.ConnectTimeout):
             pass
         time.sleep(0.1)
     raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False):
     """Keep the API and disposable database alive across Worker launches."""
     requests = []
     with ExitStack() as stack:
@@ -150,10 +150,12 @@ def workload(case, api_env=None, worker_env=None):
                 str(sock.fileno()),
                 "--log-level",
                 "warning",
+                *(["--reload", "--reload-dir", str(root)] if reload_api else []),
             ],
             cwd=BACKEND,
             env={**env, **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
             pass_fds=(sock.fileno(),),
+            stderr=diagnostics,
         )
         stack.callback(stop, api)
         client = stack.enter_context(
@@ -163,7 +165,7 @@ def workload(case, api_env=None, worker_env=None):
 
         def launch():
             options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
-            worker = start_test_worker({**env, **options}, sqlite_root=root)
+            worker = start_test_worker({**env, **options}, sqlite_root=root, stderr=diagnostics)
             stack.callback(stop, worker)
             return worker
 
