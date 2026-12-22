@@ -13,6 +13,7 @@ from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
 ROUTE = "/text/simplification/tasks"
+RETRY_ROUTE = "/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry"
 
 
 def _identity(context):
@@ -24,7 +25,7 @@ def _identity(context):
 def _identifiers(task):
     attributes = {"task.id": task.id, "operation.name": task.kind}
     # Only expose the editor's UUID form, never arbitrary caller-provided text.
-    request_id = task.input_snapshot.get("agent_request_id")
+    request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
     if isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
         attributes["request.id"] = request_id
     return attributes
@@ -63,7 +64,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             self._enqueue(span, span.name, self._identifiers(attributes))
             return
-        if not route.endswith(ROUTE) or method != "POST":
+        if not route.endswith((ROUTE, RETRY_ROUTE)) or method != "POST":
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
