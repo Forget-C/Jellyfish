@@ -101,7 +101,7 @@ def test_evidence_then_extend(mode):
             assert result['budget']['task']['limits']['requests'] == 3
 
 
-@pytest.mark.parametrize('mode', ['resume', 'partial', 'stale', 'ordinary'])
+@pytest.mark.parametrize('mode', ['resume', 'partial', 'stale', 'ordinary', 'reject', 'stop', 'cancel', 'revoke'])
 def test_repair_after_evidence(mode):
     from app.core.contracts.source_analysis import LocatedEvent
     from .test_handover import assert_handover
@@ -159,6 +159,37 @@ def test_repair_after_evidence(mode):
 
         def respond(payload):
             return client.post(endpoint, json=dict(request_id=str(uuid4()), decision=payload))
+
+        if mode in ('reject', 'stop', 'cancel', 'revoke'):
+            before = get(CHAPTER)
+            history = get(CHAPTER + '/history')
+            decision = dict(task_id=key, question_id=pending['id'], action=mode)
+
+            def resolve():
+                if mode == 'cancel':
+                    return client.post(path + '/cancel', json={}).raise_for_status().json()['data']
+                return respond(decision).raise_for_status().json()['data']
+
+            receipt = resolve()
+            assert resolve() == receipt
+            late = dict(decision, action='extend', amount=2)
+            assert respond(late).status_code == 409
+            retry = dict(request, request_id=str(uuid4()), followup=dict(task_id=key, intent='retry'))
+            assert client.post(endpoint, json=retry).status_code == 409
+            result = get(path + '/result')['result']
+            assert 'pending' not in result
+            reason = dict(reject='拒绝', stop='保留', revoke='撤销', cancel='取消')[mode]
+            assert reason in result['budget']['stop_reason']
+            after = get(CHAPTER)
+            if mode in ('stop', 'reject'):
+                assert result['applied'] and result['events'] == after['understanding']['events']
+                assert result['pending_relations'] and not result['goal']['complete']
+                assert after['manual_decisions'] == before['manual_decisions']
+                client.post(path + '/cancel', json={}).raise_for_status()
+            else:
+                assert after == before
+            assert get(CHAPTER) == after and get(CHAPTER + '/history') == history and len(receipts) == 3
+            return
 
         if not ordinary:
             assert respond(dict(decision, amount=0)).status_code == 422

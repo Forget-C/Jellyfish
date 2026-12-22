@@ -254,6 +254,7 @@ class ChapterBudget(ExecutionBudget):
         self.previous_task_seconds = state.get('previous_task_seconds', 0)
         self.project_id = None
         self.verified_events = []
+        self.source_delivery = None
         self.questions = []
         self.decisions = []
         self.interactive = self.is_draft = False
