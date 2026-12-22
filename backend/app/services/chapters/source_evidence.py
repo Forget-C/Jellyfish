@@ -13,6 +13,14 @@ class Evidence:
         self.positions = {}
         self.lock = Lock()
 
+    def restore(self, result):
+        """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""
+        with self.lock:
+            for row in result.get('matches', []):
+                key = row['reference']
+                self.references[key] = row
+                self.positions[row['start'], row['end']] = key
+
     def query(self, query='', reference='', offset=0):
         """按字面查找，或回读本次执行已经发出的短引用。"""
         with self.lock:

@@ -8,7 +8,16 @@ from app.services.directing.task_budget import BudgetedModel
 from app.task_worker import main
 
 
+contenders = threading.Barrier(2, timeout=10)
+
+
 def interrupt(frame, event, value):
+    if sys.argv[1] == 'race' and event == 'call' and frame.f_code is BudgetedModel.search.__code__:
+        contenders.wait()
+    if frame.f_code is BudgetedModel.invoke.__code__ and (sys.argv[1], event) in {
+            ('followup', 'call'), ('settled', 'return')}:
+        if frame.f_locals['self'].budget.usage['tools']:
+            os._exit(81)
     if frame.f_code is BudgetedModel.invoke.__code__ and event == sys.argv[1]:
         if event == 'call' or value is not None:
             os._exit(81)
