@@ -244,6 +244,10 @@ def assess(code, source, target, *, category=None, qualifiers=None, independent=
         raise ValueError("category mismatch")
     if not source or not target:
         raise ValueError("missing endpoint")
+    for endpoint in (source, target):
+        for identifier in (endpoint.project, endpoint.identity):
+            if identifier is not None and (not isinstance(identifier, str) or not identifier.strip()):
+                raise ValueError("invalid identifier")
     definition.normalize(source.participant, target.participant)
     if source.project and target.project and source.project != target.project:
         raise ValueError("cross-project endpoints")

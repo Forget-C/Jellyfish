@@ -81,3 +81,10 @@ def test_distinct_meanings_and_project_requirements():
     with pytest.raises(ValueError, match="endpoint"):
         assess("member", PERSON, None)
     assert assess("mentor", ITEM, PERSON, qualifiers={"note": "神剑收徒"}, **KNOWN).scope == "project"
+
+
+@pytest.mark.parametrize("project,identity", [(" ", "2"), ("project", "\t"), ("project", "")])
+def test_reject_blank_identifiers(project, identity):
+    with pytest.raises(ValueError, match="identifier"):
+        assess("owns", Endpoint("a", "person", project, "1"),
+               Endpoint("b", "object", project, identity), **KNOWN)
