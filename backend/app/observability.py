@@ -33,19 +33,28 @@ def _identifiers(task):
     return attributes
 
 
-def inject_task(task):
-    """Persist only W3C traceparent, including an unsampled parent's decision."""
-    if task.kind != "script_simplify" and task.target_type != "chapter_draft_analysis":
+def _traced_task(task):
+    return task.kind == "script_simplify" or task.target_type == "chapter_draft_analysis"
+
+
+def trace_receipt(task, reused):
+    """Annotate replay requests without replacing the original execution parent."""
+    if not _traced_task(task):
+        return
+    trace.get_current_span().set_attributes(_identifiers(task))
+    if reused:
         return
     carrier = {}
     TraceContextTextMapPropagator().inject(carrier)
     if "traceparent" in carrier:
         task.input_snapshot["_traceparent"] = carrier["traceparent"]
-        trace.get_current_span().set_attributes(_identifiers(task))
 
 
 async def execute_task(provider, task, execute):
     """Scope the consumer to this job, never the scheduler or another job."""
+    if not _traced_task(task):
+        await execute(task.id)
+        return
     value = task.input_snapshot.get("_traceparent")
     carrier = {"traceparent": value} if isinstance(value, str) and len(value) == 55 else {}
     parent = TraceContextTextMapPropagator().extract(carrier, context=Context())
@@ -77,24 +86,26 @@ class RequestBatch(BatchSpanProcessor):
             from app.worker_tracing import in_model_call
             if in_model_call():
                 safe = {"http.request.method": method}
-                code = attributes.get("http.response.status_code", attributes.get("http.status_code"))
-                if isinstance(code, int):
-                    safe["http.response.status_code"] = code
+                self._http_status(attributes, safe)
                 self._enqueue(span, method, safe)
             return
         if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE)) or method != "POST":
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
-        code = attributes.get("http.response.status_code", attributes.get("http.status_code"))
-        if isinstance(code, int):
-            safe["http.response.status_code"] = code
+        self._http_status(attributes, safe)
         for event in span.events:
             if event.name == "exception":
                 error = event.attributes.get("exception.type")
                 safe["error.type"] = error if error in ("RuntimeError", "ValueError", "TypeError") else "Exception"
                 break
         self._enqueue(span, f"POST {route}", safe)
+
+    @staticmethod
+    def _http_status(attributes, safe):
+        code = attributes.get("http.response.status_code", attributes.get("http.status_code"))
+        if isinstance(code, int):
+            safe["http.response.status_code"] = code
 
     @staticmethod
     def _identifiers(attributes):
@@ -175,6 +186,6 @@ def start_api(app, endpoint):
     if getattr(app.state, "tracing", None):
         return
     app.state.tracing = instrument_api(app, _exporter(endpoint))
-    task_service.inject_trace = inject_task
+    task_service.trace_receipt = trace_receipt
     # Starlette has already built the stack to dispatch the lifespan event.
     app.middleware_stack = app.build_middleware_stack()

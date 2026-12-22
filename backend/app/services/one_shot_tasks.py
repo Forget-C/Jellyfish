@@ -14,7 +14,7 @@ from app.schemas.task import TaskCreatedRead
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.one_shot_agents import OneShotAgent
-from app.services.task_service import TaskService
+from app.services import task_service
 
 
 async def find_one_shot_request(
@@ -35,6 +35,8 @@ def one_shot_replay_receipt(existing: Task, request_payload: dict) -> TaskCreate
     """同一任务身份只能重放原始业务请求。"""
     if existing.input_snapshot.get("agent_request", existing.input_snapshot["agent_input"]) != request_payload:
         raise HTTPException(409, detail="task_request_conflict")
+    if task_service.trace_receipt:
+        task_service.trace_receipt(existing, True)
     return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
 
 
@@ -116,7 +118,7 @@ async def create_one_shot_task(
         operation="chat",
     ).features.native_streaming:
         public_text_field = operation.public_text_field
-    task = await TaskService(db).submit(
+    task = await task_service.TaskService(db).submit(
         kind=operation.key, title=title or operation.key, target_type=target_type, target_id=target_id,
         project_id=project_id, provider_id=provider.id, snapshot=snapshot, public_text_field=public_text_field,
         retry_of_task_id=retry_of_task_id,
