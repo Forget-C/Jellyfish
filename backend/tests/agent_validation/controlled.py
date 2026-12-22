@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
+from threading import Event
 from time import monotonic
 from uuid import uuid4
 
@@ -75,7 +76,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -92,6 +93,14 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             return content
         return '{}'
 
+    release = Event()
+
+    def hold(_request):
+        assert release.wait(30)
+        return content
+
+    if during:
+        final_reply = hold
     answers = [*rounds, (final_reply or (after_method if rounds and rounds[-1][1] == 'tool_calls' else content), delivery)]
     if prior_answer is not None:
         assert delivery != "cancel"
@@ -153,6 +162,22 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         accepted = client.post(endpoint, json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
+        if during:
+            try:
+                wait_for(worker, lambda: bool(receipts))
+                assert get(task + '/status')['status'] == 'running'
+                during(client, task, before)
+                protected = get(CHAPTER)
+                protected_history = get(CHAPTER + '/history')
+            finally:
+                release.set()
+            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
+            assert len(receipts) == 1 and basis.raw_text in str(receipts[0]['request'])
+            assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
+            assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
+            yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content)
+            assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
+            return
         if interrupt:
             assert worker.wait(timeout=40) == 81
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
