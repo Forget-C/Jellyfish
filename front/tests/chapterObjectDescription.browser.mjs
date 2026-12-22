@@ -353,6 +353,7 @@ try {
   await send(control, { group_members: ['小张'], group_description: '新雨衣' })
   await extract(['a', 'b'])
   await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
+  if (process.argv.includes("--layouts")) await (await import("./differenceLayouts.mjs")).objectLayouts(page, output, read, origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
   await button('全场对象管理').click()
   await button('收起成员').or(button('展开成员')).waitFor()
   if (await button('展开成员').isVisible()) await button('展开成员').click()

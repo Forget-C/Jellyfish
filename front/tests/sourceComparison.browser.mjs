@@ -26,6 +26,7 @@ async function check() {
   const { send } = storyboardRequests(page, controls)
   await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
   await page.goto(origin + '/projects/canvas-project?tab=chapters&edit=review')
+  if (process.argv.includes("--layouts")) return (await import("./differenceLayouts.mjs")).sourceLayouts(page, output, source, repaired)
   const button = (name) => page.getByRole('button', { name, exact: true }).last()
   await button('原文一致性检查').click()
   await button('检查结果').click()
