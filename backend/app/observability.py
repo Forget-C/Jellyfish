@@ -14,6 +14,7 @@ from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
 ROUTE = "/text/simplification/tasks"
+ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
 RETRY_ROUTE = "/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry"
 
 
@@ -34,7 +35,7 @@ def _identifiers(task):
 
 def inject_task(task):
     """Persist only W3C traceparent, including an unsampled parent's decision."""
-    if task.kind != "script_simplify":
+    if task.kind != "script_simplify" and task.target_type != "chapter_draft_analysis":
         return
     carrier = {}
     TraceContextTextMapPropagator().inject(carrier)
@@ -81,7 +82,7 @@ class RequestBatch(BatchSpanProcessor):
                     safe["http.response.status_code"] = code
                 self._enqueue(span, method, safe)
             return
-        if not route.endswith((ROUTE, RETRY_ROUTE)) or method != "POST":
+        if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE)) or method != "POST":
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))

@@ -276,7 +276,7 @@ class TaskWorker:
                     if claimed:
                         if task.execution_mode == "remote":
                             remote_count += 1
-                        if self.tracing and task.kind == "script_simplify":
+                        if self.tracing and (task.kind == "script_simplify" or task.target_type == "chapter_draft_analysis"):
                             from app.observability import execute_task
                             operation = execute_task(self.tracing, task, self._execute)
                         else:

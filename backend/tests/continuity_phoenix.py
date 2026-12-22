@@ -1,6 +1,8 @@
 """Explicit local acceptance for receipt replay and execution isolation."""
 
 import json
+import sqlite3
+from contextlib import closing
 import unittest
 from threading import Barrier, Event
 from uuid import uuid4
@@ -42,6 +44,35 @@ class Continuity(unittest.TestCase):
                             and s["attributes"].get("task.id") == task and "http.route" in s["attributes"]
                             for s in spans))
         return job
+
+    def test_resume_budget(self):
+        path = "/api/v1/studio/chapters/drafts/analysis/tasks"
+        with workload("failure", ENDPOINT, ENDPOINT) as (client, database, requests, launch):
+            jobs = []
+            for used in (2, 3):
+                trace = uuid4().hex
+                body = dict(request_id=str(uuid4()), project_id="project", draft_id=str(uuid4()), raw_text=TEXT)
+                task = submit(client, path, body, trace)["task_id"]
+                jobs.append((trace, task, body["request_id"]))
+                # Simulate a committed, safe checkpoint from a previous Worker in this disposable DB.
+                state = dict(request_state="ready", budget_usage={"requests": used}, used_seconds=10)
+                with closing(sqlite3.connect(database)) as db, db:
+                    updated = db.execute(
+                        "UPDATE tasks SET status='running', stage='submitting', worker_instance_id='previous', "
+                        "storyboard_interaction=? WHERE id=? AND status='queued'",
+                        (json.dumps(state), task),
+                    )
+                    self.assertEqual(updated.rowcount, 1)
+            worker = launch()
+            for (_, task, _), code in zip(jobs, ("submission_failed", "chapter_budget_exhausted"), strict=True):
+                output = result(client, worker, task)
+                self.assertEqual(output["task_id"], task)
+                self.assertEqual(output["error_code"], code)
+            self.assertEqual(len(requests), 1)
+            self.assertIn("模型请求 2/3", json.dumps(requests, ensure_ascii=False))
+        spans = received()
+        for job in jobs:
+            self.check_execution(spans, *job)
 
     def test_interleaved(self):
         barrier = Barrier(2, timeout=10)
