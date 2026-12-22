@@ -1,0 +1,30 @@
+30 0 combined_setup_ms build_ms peak_build_bytes 83.56 0.95 21089
+A 20-call tasks/sec, rows, mysql counters (incl status) 269.37 411 {'Bytes_received': 46040, 'Bytes_sent': 37661, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 2050.2 411 {'Bytes_received': 1859, 'Bytes_sent': 30167, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 55.36 411 {'Bytes_received': 119, 'Bytes_sent': 267, 'Questions': 1}
+client rss peak 83296256
+30 1 combined_setup_ms build_ms peak_build_bytes 23.18 0.63 10761
+A 20-call tasks/sec, rows, mysql counters (incl status) 319.3 546 {'Bytes_received': 46040, 'Bytes_sent': 39305, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 1979.63 546 {'Bytes_received': 1859, 'Bytes_sent': 29909, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 135.12 546 {'Bytes_received': 119, 'Bytes_sent': 269, 'Questions': 1}
+client rss peak 83525632
+100 0 combined_setup_ms build_ms peak_build_bytes 39.63 1.5 70082
+A 20-call tasks/sec, rows, mysql counters (incl status) 210.52 548 {'Bytes_received': 46131, 'Bytes_sent': 39358, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 896.0 548 {'Bytes_received': 1859, 'Bytes_sent': 118170, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 146.57 548 {'Bytes_received': 119, 'Bytes_sent': 270, 'Questions': 1}
+client rss peak 83771392
+100 1 combined_setup_ms build_ms peak_build_bytes 33.33 1.29 32234
+A 20-call tasks/sec, rows, mysql counters (incl status) 230.17 607 {'Bytes_received': 46131, 'Bytes_sent': 42223, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 1026.57 607 {'Bytes_received': 1859, 'Bytes_sent': 115890, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 125.94 607 {'Bytes_received': 119, 'Bytes_sent': 270, 'Questions': 1}
+client rss peak 83886080
+300 0 combined_setup_ms build_ms peak_build_bytes 60.66 3.09 206106
+A 20-call tasks/sec, rows, mysql counters (incl status) 269.75 580 {'Bytes_received': 46131, 'Bytes_sent': 40037, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 373.09 580 {'Bytes_received': 1859, 'Bytes_sent': 410430, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 133.92 580 {'Bytes_received': 119, 'Bytes_sent': 270, 'Questions': 1}
+client rss peak 84590592
+300 1 combined_setup_ms build_ms peak_build_bytes 75.37 3.79 119790
+A 20-call tasks/sec, rows, mysql counters (incl status) 276.99 715 {'Bytes_received': 46131, 'Bytes_sent': 45121, 'Questions': 401}
+B 20-call tasks/sec, rows, mysql counters (incl status) 371.29 715 {'Bytes_received': 1859, 'Bytes_sent': 396671, 'Questions': 41}
+C 20-call tasks/sec, rows, mysql counters (incl status) 126.8 715 {'Bytes_received': 119, 'Bytes_sent': 271, 'Questions': 1}
+client rss peak 84688896

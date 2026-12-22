@@ -1,0 +1,6 @@
+references, receipt, transfer, outline and plan isolation OK
+60 interleavings OK
+jfgraph79n
+jfgraph79n
+recovery seconds 15.413722584024072
+rebuild seconds 0.3928318750113249

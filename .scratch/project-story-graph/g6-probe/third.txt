@@ -1,0 +1,49 @@
+156.0.8078.4 [ '/index.html', '/assets/index-Df6oAmO4.js' ]
+[
+  '/index.html',
+  '/assets/index-Df6oAmO4.js',
+  '/assets/graph-DIlfeK0F.js'
+]
+edge hits [ 'r12 关系12', 'r1 合伙人', 'r0 哥哥', 'r2 导师', 'r3 关系3' ]
+1280 0 0 [ 37.10000002384186, true, 1.563265549525911 ] p0 林渡 r1 合伙人 [ 0, 0, 17.799999952316284, 13, 21 ]
+1280 0 1 [ 30.100000023841858, true, 1.563265549525911 ] p0 林渡 r1 合伙人 [ 0, 0, 27.200000047683716, 13, 21 ]
+1280 1 0 [ 30.399999976158142, true, 1.563265549525911 ] p0 Lin Du r1 Business partners [ 0, 0, 26.799999952316284, 13, 21 ]
+1280 1 1 [ 30.800000071525574, true, 1.563265549525911 ] p0 Lin Du r1 Business partners [ 0, 0, 27.700000047683716, 13, 21 ]
+edge hits [ 'p0 林渡', 'r12 关系12', 'r1 合伙人', 'r0 哥哥', 'r2 导师', 'r3 关系3' ]
+390 0 0 [ 30.600000023841858, true, 0.94 ] p0 林渡 r1 合伙人 [ 0, 0, 26.899999976158142, 13, 21 ]
+390 0 1 [ 30.399999976158142, true, 0.94 ] p0 林渡 r1 合伙人 [ 0, 0, 28.899999976158142, 13, 21 ]
+390 1 0 [ 31, true, 0.94 ] p0 Lin Du r1 Business partners [ 0, 0, 27, 13, 21 ]
+390 1 1 [ 32.299999952316284, true, 0.94 ] p0 Lin Du r1 Business partners [ 0, 0, 27.59999990463257, 13, 21 ]
+bench 12 0 [ 29.699999928474426, true, 1.563265549525911 ] [ 7.971420217005103, -0.26116048265024916, 31.899999976158142, 13, 21 ]
+bench 12 1 [ 32.59999990463257, true, 1.563265549525911 ] [ 0, 0, 32.5, 13, 21 ]
+bench 12 2 [ 31.299999952316284, true, 1.563265549525911 ] [ 0, 0, 32.299999952316284, 13, 21 ]
+bench 30 0 [ 51.10000002384186, true, 1.6425839014534145 ] [ 61.61890250346883, -0.47535824441167596, 26.299999952316284, 31, 61 ]
+bench 30 1 [ 32.200000047683716, true, 1.6425839014534145 ] [ 0, 0, 32.39999997615814, 31, 61 ]
+bench 30 2 [ 31.100000023841858, true, 1.6425839014534145 ] [ 0, 0, 31.899999976158142, 31, 61 ]
+bench 100 0 [ 107.39999997615814, true, 0.8351172477507494 ] [
+  53.36320114149049,
+  -0.3316024896928109,
+  53.699999928474426,
+  101,
+  301
+]
+bench 100 1 [ 98.29999995231628, true, 0.8351172477507494 ] [ 0, 0, 25.299999952316284, 101, 301 ]
+bench 100 2 [ 97.39999997615814, true, 0.8351172477507494 ] [ 0, 0, 27.199999928474426, 101, 301 ]
+bench 300 0 [ 502.3000000715256, true, 0.3967658141434144 ] [
+  39.48925048605771,
+  -0.1629009486122162,
+  287.2000000476837,
+  301,
+  1001
+]
+bench 300 1 [ 580.9000000953674, true, 0.3967658141434144 ] [ 0, 0, 41.200000047683716, 301, 1001 ]
+bench 300 2 [ 506, true, 0.3967658141434144 ] [ 0, 0, 35.799999952316284, 301, 1001 ]
+heap 0 [ 7931544, { documents: 1, nodes: 12, jsEventListeners: 159 }, 0 ]
+window {"mousemove":1,"pointerdown":1,"pointerup":1,"touchstart":1,"touchend":1,"touchcancel":1,"mousedown":1,"mouseup":1,"click":1,"auxclick":1,"dblclick":1,"contextmenu":1,"__playwright_global_listeners_check__":1}
+document {"selectionchange":1}
+heap 1 [ 7967240, { documents: 1, nodes: 12, jsEventListeners: 159 }, 0 ]
+window {"mousemove":1,"pointerdown":1,"pointerup":1,"touchstart":1,"touchend":1,"touchcancel":1,"mousedown":1,"mouseup":1,"click":1,"auxclick":1,"dblclick":1,"contextmenu":1,"__playwright_global_listeners_check__":1}
+document {"selectionchange":1}
+heap 2 [ 8000240, { documents: 1, nodes: 12, jsEventListeners: 159 }, 0 ]
+window {"mousemove":1,"pointerdown":1,"pointerup":1,"touchstart":1,"touchend":1,"touchcancel":1,"mousedown":1,"mouseup":1,"click":1,"auxclick":1,"dblclick":1,"contextmenu":1,"__playwright_global_listeners_check__":1}
+document {"selectionchange":1}

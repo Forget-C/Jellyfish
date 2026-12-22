@@ -1,0 +1,5 @@
+pymysql.err.ProgrammingError: (1064, "You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'manual int)' at line 1")
+AssertionError: ((3, 5, 5, 2), 'C')
+    assert not sync(0,seq+1)
+           ^^^^^^^^^^^^^^^^^
+AssertionError

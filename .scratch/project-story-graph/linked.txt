@@ -1,0 +1,24 @@
+references, receipt, transfer, outline and plan isolation OK
+three paths: joined evidence, merge, split, self-loop, retraction, restore, plan PASS
+[(1, 'SIMPLE', 'edges', None, 'ref', 'PRIMARY,p', 'p', '8', 'const,const', 114, 100.0, None)]
+Cypher 5
+
+Planner COST
+
+Runtime SLOTTED
+
+Runtime version 5.26.35
+
++----------------------+----+------------------------------------------------------------+----------------+
+| Operator             | Id | Details                                                    | Estimated Rows |
++----------------------+----+------------------------------------------------------------+----------------+
+| +ProduceResults      |  0 | `r.k`                                                      |              2 |
+| |                    +----+------------------------------------------------------------+----------------+
+| +Projection          |  1 | r.k AS `r.k`                                               |              2 |
+| |                    +----+------------------------------------------------------------+----------------+
+| +Expand(All)         |  2 | (a)-[r:R]-(anon_0)                                         |              2 |
+| |                    +----+------------------------------------------------------------+----------------+
+| +NodeUniqueIndexSeek |  3 | UNIQUE a:N(p, id) WHERE p = $autoint_0 AND id = $autoint_1 |              0 |
++----------------------+----+------------------------------------------------------------+----------------+
+
+Total database accesses: ?
