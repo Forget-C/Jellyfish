@@ -27,7 +27,7 @@ try {
     await report.getByRole('combobox', { name: '问题1性质' }).click()
     await page.locator('.ant-select-dropdown:visible').getByText('原文异常，需要修复', { exact: true }).click()
     await button('生成修复建议').click()
-    assert.equal(await report.getByLabel('修改后').inputValue(), repaired)
+    assert.equal(await report.getByLabel('修改后').textContent(), repaired)
   }
   const apply = async () => {
     await button('应用修复稿').click()

@@ -46,7 +46,7 @@ try {
     assert.equal(await raw.inputValue(), source)
     assert.ok(await button('检查结果').evaluate(el => el === document.activeElement))
     await button('检查结果').click()
-    assert.equal(await report.getByLabel('修改后').inputValue(), repaired)
+    assert.equal(await report.getByLabel('修改后').textContent(), repaired)
   }
   await send(studio + '/chapters', { id: 'adopt', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
   const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source))).toString('hex')

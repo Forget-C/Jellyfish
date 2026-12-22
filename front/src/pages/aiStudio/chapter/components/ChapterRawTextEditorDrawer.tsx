@@ -1692,7 +1692,7 @@ function ChapterEditor({
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
           {repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
-            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison navigate title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
             state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
         </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">

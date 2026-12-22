@@ -96,7 +96,7 @@ try {
   await report.getByText('原文异常修复预览', { exact: true }).waitFor()
   const before = report.getByRole('textbox', { name: '修改前', exact: true })
   const after = report.getByRole('textbox', { name: '修改后', exact: true })
-  assert.equal(await after.inputValue(), repaired)
+  assert.equal(await after.textContent(), repaired)
   for (const width of [1440, 375]) {
     await page.setViewportSize({ width, height: 812 })
     const [left, right] = await Promise.all([before.boundingBox(), after.boundingBox()])
@@ -110,7 +110,7 @@ try {
   await page.getByText('新报告将替换本次处理意见和未应用的修复稿', { exact: true }).waitFor()
   await page.getByRole('button', { name: '重新检查', exact: true }).last().click()
   await report.getByText('一致性检查失败', { exact: true }).waitFor()
-  assert.equal(await after.inputValue(), repaired)
+  assert.equal(await after.textContent(), repaired)
   await report.getByRole('button', { name: '返回报告', exact: true }).click()
   assert.equal(await report.getByRole('textbox', { name: '问题1处理意见' }).count(), 1)
   assert.equal(await originalText.isDisabled(), false)

@@ -1,20 +1,26 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const source = '李哥好。\n\n灯已坏却发光。他走到另一侧。\n别走。\n别走。\n她沉默。'
-const repaired = source.replace('却发光', '不再发光').replace('另一侧', '车尾')
-const issues = ['灯已坏却发光。', '他走到另一侧。', '李哥好。', '她沉默。'].map((excerpt, i) => ({
+const outside = process.argv.includes('--outside')
+const long = '雨落在窗上。'.repeat(300)
+const first = '旧站。灯已坏却发光。\n弃用车票。\n别走。\n' + long + '天亮了。'
+const last = '他走到另一侧。'
+const source = ['李哥好。', '', first, '站台。', '别走。', last, '她沉默。'].join('\n')
+const repaired = source.replace('旧站', '新站').replace('却', '不再').replace('弃用车票。\n', '')
+  .replace('天亮了。', '天亮。\n汽笛响。').replace(last, '他走到车尾。')
+  .replace('她沉默。', outside ? '她开口。' : '她沉默。')
+const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) => ({
   excerpt, issue_type: 'fact', classification: ['contradiction', 'ambiguity', 'optional', 'optional'][i],
   description: '核实' + excerpt, suggestion: '核实原意',
 }))
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'source-review-', port: 4911, apiPort: 8911,
+  prefix: 'source-review-', port: 4933, apiPort: 8933,
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues }, repair: { optimized_script_text: repaired, change_summary: '修正两处' },
   }) },
 })
 console.log(output)
-try {
+async function check() {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -33,12 +39,36 @@ try {
   await report.getByLabel('问题3处理意见').fill('沿用称呼')
   await button('生成修复建议').click()
   const preview = report.getByRole('region', { name: '灯下 · 原文异常修复预览' })
-  await preview.waitFor({ timeout: 8000 })
+  if (outside) {
+    await page.getByText(/任务处理失败：ValueError/).first().waitFor({ timeout: 15000 })
+    assert.equal(await preview.count(), 0)
+    assert.equal((await send(controls)).source_calls.length, 2)
+    assert.equal((await send(studio + '/chapters/review?project_id=canvas-project')).raw_text, source)
+    return
+  }
+  await preview.waitFor({ timeout: 15000 })
   const verify = async () => {
-    assert.equal(await preview.getByLabel('修改前').inputValue(), source)
-    assert.equal(await preview.getByLabel('修改后').inputValue(), repaired)
+    assert.equal(await preview.getByLabel('修改前').textContent(), source)
+    assert.equal(await preview.getByLabel('修改后').textContent(), repaired)
     assert.equal(await page.getByLabel('章节原文', { exact: true }).inputValue(), source)
   }
+  const next = preview.getByRole('button', { name: '下一处' })
+  await next.waitFor({ timeout: 3000 })
+  const left = preview.getByLabel("修改前")
+  const right = preview.getByLabel("修改后")
+  const stops = await left.locator("mark").count()
+  assert.ok(stops >= 6)
+  assert.ok((await left.locator("mark").allTextContents()).includes("弃用车票。\n"))
+  assert.ok((await right.locator("mark").allTextContents()).includes("汽笛响。\n"))
+  for (let i = 1; i < stops; i++) await next.press("Enter")
+  assert.ok(await next.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"))
+  for (const [pane, word] of [[left, "另一侧"], [right, "车尾"]]) {
+    const mark = pane.locator("mark[aria-current=true]")
+    assert.equal(await mark.textContent(), word)
+    assert.ok(await mark.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom))
+    await pane.press("PageUp")
+  }
+  await preview.getByRole("button", { name: "上一处" }).press("Enter")
   await verify()
   await button('返回报告').press('Enter')
   assert.equal(await intent.inputValue(), '指车尾')
@@ -52,7 +82,7 @@ try {
   assert.equal(calls.length, 2)
   assert.ok(calls.every(text => text.includes(source)))
   const received = JSON.parse(calls[1].split('## 一致性检查结果\n')[1].split('\n\n## 原文剧本')[0])
-  assert.deepEqual(received.issues.map(i => [i.excerpt, i.instruction]), [['灯已坏却发光。', ''], ['他走到另一侧。', '指车尾']])
+  assert.deepEqual(received.issues.map(i => [i.excerpt, i.instruction]), [[first, ''], [last, '指车尾']])
   for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 812 })
     const left = await preview.getByLabel('修改前').boundingBox()
@@ -68,7 +98,12 @@ try {
   assert.equal(await draft.isEditable(), false)
   await draft.press('Control+End')
   assert.equal(await draft.inputValue(), '甲\n\n丙')
-  assert.equal(await page.getByRole('button').count(), 0)
-} finally {
+  assert.deepEqual(await page.getByRole("button").allTextContents(), ["上一处", "下一处"])
+  assert.equal(await page.getByLabel("返回稿").textContent(), "李哥好。\n她开口。")
+  assert.equal(await page.getByLabel("返回稿").locator("mark").textContent(), "开口")
+  assert.equal(await page.getByLabel("旧篇").textContent(), "甲".repeat(600))
+  assert.equal(await page.getByLabel("新篇").textContent(), "乙".repeat(600))
+}
+try { await check() } finally {
   await cleanup()
 }

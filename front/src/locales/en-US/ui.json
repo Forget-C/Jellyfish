@@ -1,5 +1,12 @@
 {
   "两侧内容相同": "Both texts are identical",
+  "上一处": "Previous change",
+  "下一处": "Next change",
+  "新增文字": "Insertion",
+  "删去文字": "Deletion",
+  "替换文字": "Replacement",
+  "段落": "Paragraph",
+  "变化较多，请对照两侧全文": "Many changes. Compare the full texts.",
   "生成核对": "Generation review",
   "查看生成核对": "Review generation",
   "生成时依据": "Source at generation",
