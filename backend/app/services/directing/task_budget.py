@@ -187,19 +187,29 @@ class ChapterBudget(ExecutionBudget):
 
     def recover(self, messages):
         """按顺序消费同一阶段的回包，输入变化时停止，避免误用或再次付费。"""
+        if self.event_progress:
+            # 最近一次已处理提交之前的对话不再参与恢复，只核对原输入、当前回执和后续查证。
+            for index in range(len(messages) - 1, 1, -1):
+                row = messages[index]
+                if isinstance(row, ToolMessage) and row.tool_call_id == self.event_progress['call']['id']:
+                    messages = [*messages[:2], *messages[index:]]
+                    break
         self.request_key = sha256(repr([message.content for message in messages]).encode()).hexdigest()
         saved = next(self.recovering, None)
         if not saved:
             return None
         if saved['key'] != self.request_key:
             raise BudgetExceeded('待校验结果的输入已变化，请核对后再继续')
+        if stage := saved.get('stage'):
+            self.stage = self.usage['stages'][stage]
         self.current_response = saved
         self.replay_searches = list(saved.get('searches', ()))
         return AIMessage.model_validate(saved['response'])
 
     def remember(self, response):
         """仅保存校验需要的内容，排除提供方头信息等传输元数据。"""
-        self.responses.append(dict(key=self.request_key, response={
+        stage = next((key for key, value in self.usage['stages'].items() if value is self.stage), None)
+        self.responses.append(dict(key=self.request_key, stage=stage, response={
             'content': response.content, 'tool_calls': getattr(response, 'tool_calls', []),
             'response_metadata': {'finish_reason': getattr(response, 'response_metadata', {}).get('finish_reason')},
             'invalid_tool_calls': getattr(response, 'invalid_tool_calls', [])}))
@@ -448,13 +458,15 @@ class BudgetedModel:
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
-    def invoke(self, messages, *, tools=()):
+    def invoke(self, messages, *, tools=(), semantic=False):
         """保留原始消息，纠错时重新报告实际余量。"""
         if self.budget.verify:
             asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         if saved := self.budget.recover(messages):
             return saved
-        if not tools and any(isinstance(message, AIMessage) for message in messages):
+        if semantic:
+            self.budget.correct('semantic')
+        elif not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]

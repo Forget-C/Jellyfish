@@ -75,7 +75,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -155,9 +155,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
         if interrupt:
             assert worker.wait(timeout=40) == 81
-            assert len(receipts) == int(interrupt[-1]) - 1
+            assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'
             assert get(CHAPTER)['understanding'] == before['understanding']
+            if change_source:
+                client.patch(CHAPTER, json=dict(raw_text='已修改正文。',
+                                                expected_basis_version=before['basis_version'])).raise_for_status()
             worker = launch()
         if worker is None:
             cancellation = client.post(task + '/cancel', json={}).raise_for_status().json()['data']
@@ -169,6 +172,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
         print('请求数', len(receipts), '提供方用量未知')
+        if change_source:
+            assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
+            assert result['task_id'] == accepted.json()['data']['task_id']
+            assert after['raw_text'] == '已修改正文。'
+            yield Run(before, after, status, result, {}, None)
+            return
         for turn, (calls, reason) in zip(receipts, rounds):
             choice, = turn['response']['choices']
             assert turn['http'] == 200 and choice['finish_reason'] == reason

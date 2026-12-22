@@ -44,7 +44,7 @@ def finish(request):
     return '{}'
 
 
-def run_repair(interrupt=None):
+def run_repair(interrupt=None, change_source=False):
     basis = inputs(True)
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
@@ -55,10 +55,16 @@ def run_repair(interrupt=None):
         return repair(request)
 
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (respond, 'tool_calls')]
-    with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish, interrupt=interrupt) as run:
+    with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish, interrupt=interrupt,
+                 change_source=change_source) as run:
+        if change_source:
+            assert run.result['status'] == 'failed' and '依据' in run.result['error']
+            assert not (run.after['understanding'] or {}).get('analyzed')
+            return
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(event) for event in result['events']])
+        assert not any(result.get(k) for k in ('pending_events', 'pending_relations', 'deferred_ranges'))
         budget = result['budget']
         for scope in ('task', 'operation'):
             used = budget[scope]['used']
@@ -77,4 +83,11 @@ def run_repair(interrupt=None):
 
 def test_repair():
     expected = run_repair()
-    assert run_repair('before-2') == expected
+    assert run_repair('call-2') == expected
+    assert run_repair('return-2') == expected
+    assert run_repair('call-3') == expected
+    assert run_repair('return-3') == expected
+
+
+def test_changed_basis_after_edit():
+    run_repair('call-3', change_source=True)

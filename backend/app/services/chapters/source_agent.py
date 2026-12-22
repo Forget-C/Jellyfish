@@ -114,7 +114,8 @@ def run_source_agent(llm, messages, inputs, left, right):
         result = handler(request)
         if call['name'] in ('submit_events', 'edit_event'):
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=call, feedback=result.content))
+            llm.tool(event_progress=dict(progress, call=call, feedback=result.content,
+                                         evidence=list(evidence.references.values())))
         return result
 
     @wrap_model_call
@@ -122,12 +123,13 @@ def run_source_agent(llm, messages, inputs, left, right):
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
         messages = _fit(llm.budget, system, request.messages, schemas)
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
+        semantic = False
         last = request.messages[-1]
         if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and receipt.report.issues:
-                llm.budget.correct('semantic')
-        response = llm.invoke(messages, tools=schemas)
+                semantic = True
+        response = llm.invoke(messages, tools=schemas, semantic=semantic)
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
             if not receipt and len(request.messages) == 1:
@@ -154,6 +156,7 @@ def run_source_agent(llm, messages, inputs, left, right):
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide, authorize], system_prompt=system.content)
     history = messages[1:]
     if saved := llm.budget.event_progress:
+        evidence.restore(dict(matches=saved['evidence']))
         call = saved['call']
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
