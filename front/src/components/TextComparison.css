@@ -1,0 +1,16 @@
+.text-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+  margin-block-start: 12px;
+}
+.text-comparison textarea.ant-input {
+  margin-block-start: 6px;
+  line-height: 1.7;
+  height: clamp(100px, 46dvh, 520px);
+  resize: none;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .text-comparison textarea.ant-input { height: clamp(84px, 22dvh, 260px); }
+}

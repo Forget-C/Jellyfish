@@ -129,6 +129,11 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+            prompt = messages[1].content
+            control.setdefault("source_calls", []).append(prompt)
+            key = "repair" if prompt.startswith("## 一致性检查结果") else "check"
+            return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40
@@ -1316,6 +1321,8 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
+    if os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
+        return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
         return HarnessProvider(**params)
     return ControlledModel(**params)

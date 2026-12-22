@@ -1,4 +1,6 @@
 {
+  "两侧内容相同": "Both texts are identical",
+  "无可比较内容": "No content to compare",
   "读取章节失败，请重试": "Could not load chapter. Try again.",
   "请先确定本场指代": "Resolve references in this scene first",
   "本场指代": "Scene references",

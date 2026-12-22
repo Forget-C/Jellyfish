@@ -1,3 +1,4 @@
+import { TextComparison } from "../../../../components/TextComparison"
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
@@ -1685,15 +1686,9 @@ function ChapterEditor({
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("检查结果已过期或为旧版检查，请重新检查后修复")} />}
         {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          <h3>{uiText("原文异常修复预览")}</h3>
-          <div className="chapter-result-compare">
-            <label><span className="chapter-editor-label">{uiText("修改前")}</span>
-              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.source} />
-            </label>
-            <label><span className="chapter-editor-label">{uiText("修改后")}</span>
-              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.text} />
-            </label>
-          </div>
+          <TextComparison title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+            beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
+            state={{ before: displayedRepair.source, after: displayedRepair.text }} />
         </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
             <Tag color={consistencyIssues.length ? 'red' : 'green'}>
