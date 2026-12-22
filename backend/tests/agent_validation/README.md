@@ -1,6 +1,6 @@
 # 原文分析开发验证
 
-在 backend 目录使用已安装项目开发依赖的 Python 环境。下列命令依次预览选择、运行单例、交接组和全部已有样本。保留 --noconftest 跳过共享应用加载。
+在 backend 目录使用已安装项目开发依赖的 Python 环境。下列命令依次预览选择、运行单例、交接组和全部已有样本。常规 pytest 目录收集排除受控组。专用入口显式使用 `--noconftest`，跳过共享应用加载和本目录的收集排除规则。最后一条命令要求满足下文正式章节受控任务的隔离条件。
 
 ```sh
 python -m pytest --noconftest --collect-only -q tests/agent_validation

@@ -7,13 +7,7 @@ from app.core.contracts.source_analysis import AnalysisInput, Reading
 from app.services.directing.errors import DirectingOutputError
 
 from .handover import validate
-
-TITLE = '镜1 近景 3秒'
-BODY = '门开。'
-END = '门关。'
-SOURCE = '\n'.join([TITLE, BODY, TITLE, END])
-ORDER = [TITLE, BODY, TITLE, END]
-FULL = [(0, 8), (9, 12), (13, 21), (22, 25)]
+from .location import BODY, DUPLICATE, END, FULL, ORDER, SOURCE, TITLE, coverage_answer, first_conflict
 
 
 def test_complete():
@@ -41,7 +35,7 @@ def test_shared():
 
 
 @pytest.mark.parametrize('excerpts, expected, conflict, reason', [
-    pytest.param([TITLE, '近景', '3秒', BODY, TITLE, END], ORDER, 1,
+    pytest.param(DUPLICATE, ORDER, 1,
                  'ADR 0067 允许共享标注，整行只计一次。第 1 行拍法 [3,5)、时长 [6,8) 重计。第 3 行也有同文，无法仅凭摘录确定意图。',
                  id='duplicate'),
     pytest.param([TITLE, TITLE, END], ORDER, 1, '漏第 2 行 [9,12)，下一标题在 [13,21)。', id='gap'),
@@ -55,19 +49,8 @@ def test_conflict(excerpts, expected, conflict, reason):
     print('现行顺序定位拒绝', rejection.value)
     assert all(s in SOURCE for s in excerpts)
     # 只与人工分段逐项对照。末行拆开的样本允许“门关”后续接“。”。
-    mismatch = next(i for i, pair in enumerate(zip(excerpts, expected)) if pair[0] != pair[1])
-    print('独立对照，非内部执行轨迹。首个不符摘录', excerpts[mismatch], '应接', expected[mismatch],
+    mismatch, actual, wanted = first_conflict(excerpts, expected)
+    print('独立对照，非内部执行轨迹。首个不符摘录', actual, '应接', wanted,
           '后续无法核验', excerpts[mismatch + 1:])
     assert mismatch == conflict
     print('人工首处冲突', reason)
-
-
-def coverage_answer(excerpts, shared=False):
-    rows = [dict(excerpt=s, category='剧本结构' if s.startswith('镜') else
-                 '剧情正文' if s.endswith('。') else '拍摄要求') for s in excerpts]
-    if shared:
-        rows[0]['features'] = [
-            dict(kind=kind, detail=quote, purpose='制作', duration='瞬时', anchor='提及',
-                 quote=quote, story_time='现在', layer='现实')
-            for kind, quote in [('拍法', '近景'), ('时长', '3秒')]]
-    return dict(classifications=rows)
