@@ -1,4 +1,5 @@
 import { TextComparison } from "../../../../components/TextComparison"
+import { GenerationComparison } from "../../../../components/GenerationComparison"
 import { AnalysisScope } from './AnalysisScope'
 import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
@@ -449,7 +450,10 @@ function ChapterEditor({
   const [explanationVersion, setExplanationVersion] = useState('')
   const [decisions, setDecisions] = useState<Record<number, string>>({})
   const [intent, setIntent] = useState<Record<number, string>>({})
-  const [repairPreview, setRepairPreview] = useState<{ text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
+  const repairInstructions = JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision === "repair")
+    .map(([index]) => [index, intent[Number(index)] ?? ""]))
+  const requestedInstructions = useRef<string | undefined>(undefined)
+  const [repairPreview, setRepairPreview] = useState<{ instructions?: string; text: string; source: string; explanationVersion?: string; policyVersion?: number; reviewVersion?: string }>()
   useEffect(() => {
     let active = true
     setRawVersion(''); setExplanationVersion('')
@@ -554,7 +558,7 @@ function ChapterEditor({
           return
         }
         setShowRepairPreview(true)
-        setRepairPreview({ text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
+        setRepairPreview({ instructions: requestedInstructions.current, text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
         setSourceTaskError(errorMessage)
@@ -769,7 +773,7 @@ function ChapterEditor({
   const reportOutdated = !!consistencyResult && (consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
-  const repairOutdated = !!repairPreview && (reportOutdated || repairPreview.reviewVersion !== reviewVersion
+  const repairOutdated = !!repairPreview && (reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
   const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
@@ -1014,6 +1018,7 @@ function ChapterEditor({
     setOptimizingScript(true)
     try {
       const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
+      requestedInstructions.current = repairInstructions
       const request = sourceTaskRequest('repair', input)
       await executeAsyncTaskCreate({
         request: async () => {
@@ -1684,11 +1689,12 @@ function ChapterEditor({
         </div>}
       >
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
-        {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("检查结果已过期或为旧版检查，请重新检查后修复")} />}
+        {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
-          <TextComparison title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
+          {repairOutdated ? <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("原文异常修复预览")}
+            basis={displayedRepair.source || null} current={rawText} result={displayedRepair.text} /> : <TextComparison title={uiText("原文异常修复预览")} subject={chapterTitle.trim() || chapterId}
             beforeLabel={uiText("修改前")} afterLabel={uiText("修改后")}
-            state={{ before: displayedRepair.source, after: displayedRepair.text }} />
+            state={{ before: displayedRepair.source, after: displayedRepair.text }} />}
         </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
             <Tag color={consistencyIssues.length ? 'red' : 'green'}>

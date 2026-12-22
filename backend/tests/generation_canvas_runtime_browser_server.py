@@ -132,6 +132,8 @@ class ControlledModel:
         if fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW"):
             prompt = messages[1].content
             control.setdefault("source_calls", []).append(prompt)
+            if control["fail_next"]:
+                raise ValueError("Controlled source recheck failure")
             key = "repair" if prompt.startswith("## 一致性检查结果") else "check"
             return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):

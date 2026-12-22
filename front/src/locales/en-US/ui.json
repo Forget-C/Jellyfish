@@ -3846,6 +3846,7 @@
   "检查模型": "Check model",
   "检查此项": "Check item",
   "检查状态读取失败": "Could not load check status",
+  "原文、解释、处理意见或检查规则已变化，请重新检查后修复": "The source, notes, decisions or check rules have changed. Run the check again before repairing.",
   "检查结果已过期或为旧版检查，请重新检查后修复": "These results are outdated. Run the check again before applying corrections.",
   "检查范围说明": "Check scope details",
   "检查记录": "Check history",
