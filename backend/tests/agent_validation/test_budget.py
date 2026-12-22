@@ -13,6 +13,11 @@ def test_budget_receipt():
     call = dict(type='function', id='read', function=dict(name='load_source_method', arguments='{}'))
     with analyze(inputs(True), candidate(), merge_owner=True, shared=True, rounds=[([call], 'tool_calls')]) as run:
         report = run.result['result']['budget']
+        accepted = report['accepted']
+        assert accepted['project_id'] == 'project' and accepted['target_id'] == 'chapter'
+        assert accepted['ranges'] == [[0, 46]]
+        assert accepted['model_name'] == 'gpt-4o' and accepted['interactive'] is False
+        assert accepted['limits']['task'] == report['task']['limits']
         assert report['task']['limits'] == dict(requests=3, seconds=180, tools=16, corrections=2,
                                                 input=1048576, output=65536)
         assert report['task']['used']['requests'] == report['operation']['used']['requests'] == 2
@@ -56,6 +61,16 @@ def test_settlement():
         assert report[scope]['used']['input'] == 480
         assert report[scope]['used']['output'] == 150
     assert report['stages']['tool']['output_tokens'] == 75
+    for layer in ('task', 'operation'):
+        assert report[layer]['settled']['output'] == 150
+        assert report[layer]['reserved']['output'] == 0
+        assert report[layer]['released']['output'] == 75
+    for receipt, remaining in zip(receipts, (150, 75), strict=True):
+        assert receipt['response']['usage'] == dict(prompt_tokens=240, completion_tokens=75, total_tokens=315)
+        content = receipt['request']['messages'][0]['content']
+        view = json.JSONDecoder().raw_decode(content[content.index('{"task":'):])[0]
+        assert view['operation']['remaining']['output'] == remaining
+        assert view['task']['settled']['output'] == 150 - remaining
 
 
 def test_parallel_tools():
@@ -86,7 +101,8 @@ def exercise(limits, expected, reason, *, simulated=None, parallel=False):
         task = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
         wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
         result = get(task + '/result')
-        print(result, len(receipts))
+        print(result, len(receipts), '真实提供方实报未采集，回环模拟用量', simulated,
+              '未提供用量时仅按阶段估算，缺失计量为 null')
         assert result['status'] == 'failed'
         assert len(receipts) == expected
         report = result['result']['budget']
@@ -104,3 +120,35 @@ def test_unverified_usage():
         assert run.result['error_code'] == 'submission_failed'
         assert report['pending_output'] == 0
         assert report['task']['used']['output'] == report['operation']['used']['output'] == report['pending_output']
+
+
+def test_accepted_model_and_followup_capability():
+    """改默认模型不改已受理请求，首个响应期间停用工具能力则不再发送。"""
+    from .test_admission import MODEL, submit, execute
+
+    assert not (BACKEND / '.env').exists()
+
+    def disable_tools(_request):
+        client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
+        return [dict(type='function', id='read', function=dict(name='load_source_method', arguments='{}'))]
+
+    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"task":{"requests":2}}'}
+    with workload(iter([(disable_tools, 'tool_calls')]), worker_env=options,
+                  provider_handler=provider) as (client, _, receipts, launch):
+        version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
+        client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, expected_basis_version=version)).raise_for_status()
+        client.patch(MODEL, json=dict(params=dict(temperature=0.3))).raise_for_status()
+        accepted = submit(client)
+        accepted.raise_for_status()
+        client.post('/api/v1/llm/models', json=dict(id='other', name='other', category='text',
+                                                    provider_id='provider')).raise_for_status()
+        client.put('/api/v1/llm/model-settings', json=dict(default_text_model_id='other')).raise_for_status()
+        client.patch(MODEL, json=dict(params=dict(temperature=0.8))).raise_for_status()
+        result = execute(client, launch(), accepted)
+        assert result['error_code'] == 'chapter_model_changed' and '工具结果' in result['error']
+        receipt, = receipts
+        assert receipt['request']['temperature'] == 0.3 and receipt['request']['model'] == 'gpt-4o'
+        basis = result['result']['budget']['accepted']
+        assert basis['parameters']['temperature'] == 0.3 and basis['limits']['task']['requests'] == 2
+        chapter = client.get(CHAPTER).raise_for_status().json()['data']
+        assert not (chapter['understanding'] or {}).get('analyzed')

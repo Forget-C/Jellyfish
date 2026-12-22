@@ -67,6 +67,17 @@ def source_limits(raw):
     return result
 
 
+def effective_capacity(limits, settled, reserved, required):
+    """按资源独立判断下一步。预留释放后可能足够时，先核实在途工作。"""
+    balance = {key: max(0, limit - settled.get(key, 0)) for key, limit in limits.items()}
+    remaining = {key: max(0, amount - reserved.get(key, 0)) for key, amount in balance.items()}
+    decision = {}
+    for key, need in required.items():
+        decision[key] = ('allow' if remaining[key] >= need else
+                         'verify' if balance[key] >= need else 'exhausted')
+    return dict(balance=balance, remaining=remaining, decision=decision)
+
+
 class SourceQuestion(Exception):
     """在模型请求结算后将必要决定交还创作者。"""
 
@@ -78,6 +89,12 @@ class BudgetExceeded(DirectingOutputError):
         super().__init__(reason)
         self.scope = scope
         self.resource = resource
+
+
+def check_reservation(usage, key, shortage):
+    """只有核实未决占用可能满足当前需求时，才提示先核实而不申请追加。"""
+    if usage.get('pending_' + key, 0) >= shortage:
+        raise BudgetExceeded('在途模型请求用量待核实，请先核对原请求')
 
 
 def account_operation(root, row, budget, pending):
@@ -95,9 +112,11 @@ def account_operation(root, row, budget, pending):
         if used['corrections'] > budget.operation_limits['corrections']:
             raise BudgetExceeded('操作总预算：自主修正轮次已达上限', 'operation', 'corrections')
         if used['input'] > budget.operation_limits['input']:
+            check_reservation(used, 'input', used['input'] - budget.operation_limits['input'])
             raise BudgetExceeded('操作总预算：输入 Token 额度不足', 'operation', 'input')
         remaining = budget.operation_limits['output'] - used['output']
         if remaining <= 0:
+            check_reservation(used, 'output', 1 - remaining)
             raise BudgetExceeded('操作总预算：输出 Token 额度已用尽', 'operation', 'output')
         budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
         reserved = budget.options[budget.output_key]
@@ -112,6 +131,20 @@ def account_operation(root, row, budget, pending):
                 raise BudgetExceeded('原请求已结算')
             budget.usage['pending_output'] = previous['pending_output'] - reserved
         used['output'] -= reserved
+    if budget.source_agent and pending is not None:
+        # 账面 used 沿用含占用的口径。另存两层占用，重试只结算本次增量。
+        for side in ('input', 'output'):
+            key = 'pending_' + side
+            if side == 'input':
+                budget.usage[key] = previous.get(key, 0) + (budget.estimate if pending else -budget.estimate)
+            used[key] = used.get(key, previous.get(key, 0)) + budget.usage[key] - previous.get(key, 0)
+            if not pending:
+                release = 'released_' + side
+                hold = budget.estimate if side == 'input' else reserved
+                consumed = budget.usage[side] - previous[side] + (budget.estimate if side == 'input' else 0)
+                unused = max(0, hold - consumed)
+                budget.usage[release] = previous.get(release, 0) + unused
+                used[release] = used.get(release, 0) + unused
     budget.operation_used.update(used)
     root.storyboard_interaction = {**state, 'operation_usage': used}
 
@@ -138,6 +171,16 @@ class ChapterBudget(ExecutionBudget):
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
             budget.decisions = (task.storyboard_interaction or {}).get('source_decisions', [])
+            # 公开受理依据只列安全参数，不披露实际路由、请求头或原文。
+            basis = snapshot['model_execution_basis']
+            inputs = snapshot['agent_input']
+            params = basis.get('model_params', {})
+            budget.accepted = dict(
+                project_id=task.project_id, target_type=task.target_type, target_id=task.target_id,
+                ranges=inputs.get('authorized') or [[0, len(inputs['raw_text'])]],
+                interactive=budget.interactive, limits=snapshot['source_limits'],
+                model_name=basis['model_name'], model_id=basis['model_id'], provider_id=basis['provider_id'],
+                parameters={key: params[key] for key in ('temperature', 'top_p', 'seed') if key in params})
             policy = deepcopy(snapshot['source_limits'])
             for decision in budget.decisions:
                 if decision['action'] == 'extend':
@@ -178,6 +221,7 @@ class ChapterBudget(ExecutionBudget):
         self.questions = []
         self.decisions = []
         self.interactive = self.is_draft = False
+        self.accepted = None
         self.source_agent = False
         self.source_spans = ()
         self.verified_batch = None
@@ -198,6 +242,7 @@ class ChapterBudget(ExecutionBudget):
         self.event_progress = state.get('event_progress')
         self.analysis = deepcopy(state.get('analysis'))
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
+        self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
         self.output_cap = OUTPUT_LIMIT
@@ -255,6 +300,13 @@ class ChapterBudget(ExecutionBudget):
         def view(limits, usage, seconds):
             used = {key: usage.get(key, 0) for key in limits}
             used['seconds'] = round(seconds, 3)
+            if self.source_agent:
+                reserved = {key: usage.get('pending_' + key, 0) for key in ('input', 'output')}
+                released = {key: usage.get('released_' + key, 0) for key in reserved}
+                settled = {key: amount - reserved.get(key, 0) for key, amount in used.items()}
+                capacity = effective_capacity(limits, settled, reserved, dict.fromkeys(limits, 1))
+                return dict(limits=limits, used=used, settled=settled, reserved=reserved,
+                            released=released, unknown=reserved.copy(), **capacity)
             return dict(limits=limits, used=used,
                         remaining={key: max(0, value - used[key]) for key, value in limits.items()})
 
@@ -270,6 +322,7 @@ class ChapterBudget(ExecutionBudget):
         task_usage = dict(self.usage, output=self.usage['output'] + pending)
         progress = {}
         if self.source_agent:
+            progress['accepted'] = self.accepted
             progress['search_results'] = list(self.usage.get('search_results', ()))
             if reason and self.usage.get('search_ranges'):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
@@ -321,6 +374,7 @@ class ChapterBudget(ExecutionBudget):
         if self.source_agent:
             view = self.report()
             view.pop('stages')
+            view.pop('accepted')
             text += '按待核实工作量为复核和必要修正留出额度。' + json.dumps(view, ensure_ascii=False)
         text += self.progress
         if self.local:
@@ -368,6 +422,7 @@ class ChapterBudget(ExecutionBudget):
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
         estimate = sum(len(str(message).encode()) for message in messages) + len(str(tools).encode())
         if self.usage['input'] + estimate > self.task_limits['input']:
+            check_reservation(self.usage, 'input', self.usage['input'] + estimate - self.task_limits['input'])
             raise BudgetExceeded('任务输入 Token 额度不足', 'task', 'input')
         remaining = self.task_limits['output'] - self.usage['output'] - self.usage.get('pending_output', 0)
         if self.source_agent:
@@ -376,6 +431,7 @@ class ChapterBudget(ExecutionBudget):
             if self.context_window:
                 remaining = min(remaining, self.context_window - estimate)
         if remaining <= 0:
+            check_reservation(self.usage, 'output', 1 - remaining)
             raise BudgetExceeded('任务输出 Token 额度已用尽', 'task', 'output')
         if self.local:
             self.local.start_request(messages, tools)
@@ -393,6 +449,7 @@ class ChapterBudget(ExecutionBudget):
         self.stage['requests'] += 1
         self.stage['unavailable'] += 1
         self.usage['requests'] += 1
+        self.estimate = estimate
         self.usage['input'] += estimate
         self.options = {self.output_key: min(remaining, self.output_cap)}
         return estimate, self.options

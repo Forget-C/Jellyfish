@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from .controlled import analyze
@@ -65,13 +67,36 @@ def test_stop(change, reason):
         assert result['budget']['task']['used']['corrections'] == len(rounds)
 
 
-def test_no_correction_budget():
+@pytest.mark.parametrize('layer', ['task', 'operation'])
+def test_no_correction_budget(layer):
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
-    with analyze(inputs(True), {}, merge_owner=True, shared=True, limits={'task': {'corrections': 0}},
+    with analyze(inputs(True), {}, merge_owner=True, shared=True, limits={layer: {'corrections': 0}},
                  final_reply=lambda _: call('submit_events', request='first', body=body),
                  delivery='tool_calls') as run:
         result = run.result['result']
         assert result['correction_stop'] == '剩余额度不足以复核'
         assert result['pending_relations'] == [[1, 0, 2]]
         assert result['budget']['task']['used']['corrections'] == 0
+
+
+def test_two_checks_in_one_correction():
+    body = candidate()
+    body['classifications'][1]['events'][0]['participants'].pop()
+    checks = [dict(type='function', id=name, function=dict(name='search_source', arguments=json.dumps(dict(query=name))))
+              for name in ('工程师', '眼镜')]
+    rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (checks, 'tool_calls')]
+
+    def edit(request):
+        rows = request['messages']
+        assert {row['tool_call_id'] for row in rows[-2:]} == {'工程师', '眼镜'}
+        assert all(json.loads(row['content'])['matches'] for row in rows[-2:])
+        assert '自主修正 1/1' in rows[0]['content']
+        return repair(dict(messages=rows[:-3]))
+
+    with analyze(inputs(True), {}, merge_owner=True, shared=True, rounds=rounds,
+                 limits={'task': {'corrections': 1}}, final_reply=edit, delivery='tool_calls') as run:
+        result = run.result['result']
+        for layer in ('task', 'operation'):
+            counts = result['budget'][layer]['used']
+            assert (counts['requests'], counts['tools'], counts['corrections']) == (3, 4, 1)

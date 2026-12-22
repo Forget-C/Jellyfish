@@ -42,6 +42,13 @@ def test_unknown():
         assert result['status'] == 'failed' and '重复计费' in str(result)
         report = result['result']['budget']
         assert report['pending_output'] == report['operation']['used']['output'] > 0
+        for layer in ('task', 'operation'):
+            view = report[layer]
+            assert view['unknown']['output'] == view['reserved']['output'] == report['pending_output']
+            assert view['settled']['input'] == view['settled']['output'] == 0
+            assert view['unknown']['input'] == view['used']['input'] > 0
+            assert view['balance']['output'] == view['limits']['output']
+        assert report['task']['remaining']['output'] < report['task']['balance']['output']
         assert report['task']['used']['requests'] == report['operation']['used']['requests'] == 1
         assert not (get(CHAPTER)['understanding'] or {}).get('analyzed')
 

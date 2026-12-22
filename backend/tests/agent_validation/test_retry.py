@@ -50,6 +50,7 @@ def test_explicit_retry(fault):
             assert report['task']['used']['output'] == report['operation']['used']['output'] == report['pending_output']
             assert '重复计费' in str(original), original.get('error')
             assert child['status'] == 'failed' and len(receipts) == 1
+            assert '待核实' in child['result']['budget']['stop_reason']
             assert child['result']['budget']['pending_output'] == report['pending_output']
             return
         assert child['status'] == 'succeeded', child.get('error')
