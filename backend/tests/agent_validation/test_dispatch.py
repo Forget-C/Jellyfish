@@ -79,7 +79,10 @@ def run_dispatch(point, change=None):
         result = get(task + '/result')
         assert result['task_id'] == task_id
         if change == 'cancel':
-            assert result['status'] == 'cancelled' and not receipts
+            assert result['status'] == 'cancelled' and len(receipts) == int(point == 'return')
+            assert not (get(CHAPTER)['understanding'] or {}).get('analyzed')
+            if receipts:
+                assert result['result']['budget']['task']['used']['requests'] == 1
             return
         if change == 'source':
             assert len(receipts) == int(point == 'return')
@@ -126,3 +129,4 @@ def test_invalid_response():
 
 def test_revoked():
     run_dispatch('call', 'cancel')
+    run_dispatch('return', 'cancel')

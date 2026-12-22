@@ -677,7 +677,17 @@ class TaskService:
         row.next_poll_at = None
         row.error_code = error_code
         row.error_message = error
-        if status == TaskStatus.succeeded or status == TaskStatus.failed and result is not None:
+        if status == TaskStatus.cancelled and row.input_snapshot.get('source_agent'):
+            # 重启后可能直接终结，按已落盘的计量回执报告，取消时不发布候选。
+            if not budget or budget.task_id != row.id:
+                budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
+                root = row if budget.operation_root == row.id else await self.db.get(Task, budget.operation_root)
+                state = root.storyboard_interaction or {}
+                budget.operation_used = dict(state.get('operation_usage', {}))
+                seconds = state.get('operation_seconds', {})
+                budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(row.id, 0)
+            row.result = {'budget': budget.report(error)}
+        elif status == TaskStatus.succeeded or status == TaskStatus.failed and result is not None:
             row.result = deepcopy(result)
         if status == TaskStatus.succeeded:
             row.progress = 100
