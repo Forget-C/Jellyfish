@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools
-from app.services.chapters.source_evidence import Evidence
+from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import SourceQuestion
 from app.services.directing.errors import DirectingOutputError
@@ -145,6 +145,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
+    enhanced = llm.budget.variant in ('C', 'D', 'E', 'F')
+    if enhanced and not hasattr(llm.budget, 'exploration'):
+        llm.budget.exploration = Exploration()
+
     allowed = {t.name: set(t.args) for t in tools}
 
     withheld = set()
@@ -191,6 +195,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
+        if enhanced and isinstance(last, ToolMessage):
+            reason = _exploration_stop(llm.budget.exploration, request.messages, events)
+            if reason:
+                if not events.book.read(events.owner):
+                    raise DirectingOutputError('尚未提交事件：' + reason)
+                raise StopCorrection(reason)
         if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and receipt.report.issues:
@@ -283,3 +293,27 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         result.correction_stop = str(stop)
         return result
     return events.finish(final)
+
+
+def _exploration_stop(watch, history, events):
+    """同次并行查询合并核对，避免先完成的空结果遮蔽有效依据。"""
+    replies = []
+    for message in reversed(history):
+        if not isinstance(message, ToolMessage):
+            break
+        replies.append(message)
+    calls = getattr(message, 'tool_calls', [])
+    if not calls or any(c['name'] not in ('event_progress', 'load_source_method', 'search_source')
+                        for c in calls):
+        return None
+    keys = [key for key, _, _ in events.book.questions(events.owner)]
+    if not keys:
+        keys = [(*events.window, '确认' if events.book.read(events.owner) else '提交')]
+    results = [json.loads(row.content) for row in replies if row.name == 'search_source']
+    combined = dict(gains=[gain for result in results for gain in result.get('gains', [])])
+    if results and all(row.get('status') == '无权访问' for row in results):
+        combined['status'] = '无权访问'
+    elif len(results) == 1:
+        combined['status'] = results[0].get('status')
+    return watch.observe(keys, calls[0]['name'], combined,
+                         reread=all(c['args'].get('reference') for c in calls))
