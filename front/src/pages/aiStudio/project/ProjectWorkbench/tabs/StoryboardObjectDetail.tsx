@@ -1,3 +1,4 @@
+import { TextComparison } from '../../../../../components/TextComparison'
 import { reliableExcerpt } from './objectSummary'
 import { EditOutlined, SwapOutlined } from '@ant-design/icons'
 import { CandidateMove } from './CandidateMove'
@@ -42,6 +43,7 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
     const name = key === 'name'
     const choice = value.choices?.[key]
     const different = current[key] !== incoming[key]
+    const title = uiText(name ? "本场名称" : "本场描述")
     const select = (next: Choice) => editor.change({
       ...value, choices: { ...value.choices, [key]: next },
       [key]: next === 'new' ? incoming[key] : next === 'keep' ? current[key] : value.custom?.[key] ?? current[key],
@@ -55,15 +57,17 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
     }
     return <div>
       {different && <>
-        <p>{uiText(name ? "当前名称" : "当前描述")} · {current[key]}</p>
-        <p>{uiText(name ? "新名称" : "新描述")} · {incoming[key]}</p>
-        <Radio.Group value={choice ?? null} disabled={busy} onChange={event => select(event.target.value)}>
+        <TextComparison compact title={title}
+          beforeLabel={uiText(name ? "当前名称" : "当前描述")}
+          afterLabel={uiText(name ? "新名称" : "新描述")}
+          state={{ before: current[key], after: incoming[key] }} />
+        <Radio.Group aria-label={title} value={choice ?? null} disabled={busy} onChange={event => select(event.target.value)}>
           <Radio value="keep">{uiText(name ? "保留当前名称" : "保留当前描述")}</Radio>
           <Radio value="new">{uiText(name ? "使用新名称" : "使用新描述")}</Radio>
           <Radio value="custom">{uiText(name ? "自定义名称" : "自定义描述")}</Radio>
         </Radio.Group>
       </>}
-      <label>{uiText(name ? "本场名称" : "本场描述")}
+      <label>{title}{!different && <span> · {uiText("未变")}</span>}
         {name ? <Input {...props} maxLength={255} status={!value.name.trim() ? 'error' : undefined} />
           : <Input.TextArea {...props} maxLength={2000} />}
       </label>
@@ -83,7 +87,16 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
         <Radio value="new">{uiText("使用新形象")}</Radio>
       </Radio.Group>
     </div>}
-    {field('description')}</>
+    {field('description')}
+    <section aria-label={uiText("组合预览")} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+      <strong>{uiText("组合预览")}</strong>
+      {(['name', 'description'] as const).map(key => {
+        const pending = current[key] !== incoming[key] && !value.choices?.[key]
+        const result = value[key].trim() || uiText(key === "name" ? "空值" : "清空")
+        return <p key={key}>{uiText(key === 'name' ? "本场名称" : "本场描述")} · {pending ? uiText("待决定") : result}</p>
+      })}
+    </section>
+  </>
 }
 
 export function formalAppearanceScenes(draft: DraftRead, story: string, appearance: string) {
