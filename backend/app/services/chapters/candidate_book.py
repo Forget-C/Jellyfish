@@ -91,6 +91,12 @@ class CandidateBook:
         result.events = list(checked.ready.values())
         return result
 
+    def submitted(self, owner, request, body):
+        """按原提交的编号和完整内容判断是否应重放，避免误入后续局部修正。"""
+        self._check(owner)
+        prior = self._history.get(request) if isinstance(request, str) else None
+        return prior is not None and prior[0] == json.dumps(['submit', body], sort_keys=True)
+
     def submit(self, owner, request, body):
         """同一提交只处理一次，重放保留原始回执。"""
         return self._apply(owner, request, ['submit', body])

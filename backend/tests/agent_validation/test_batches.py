@@ -104,7 +104,7 @@ def test_replayed_submission():
 
     rounds = [(call('submit_events', 'submit', request='one', body=candidate()), 'tool_calls'),
               (repeat, 'tool_calls')]
-    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish) as run:
+    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish, expected_tools=1) as run:
         assert len(run.after['understanding']['events']) == 4
 
 

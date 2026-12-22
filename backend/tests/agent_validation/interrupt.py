@@ -14,6 +14,9 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == 'submission' and event == 'call' and frame.f_code.co_name == 'authorize'
+            and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
+        contenders.wait()
     if frame.f_code is BudgetedModel.invoke.__code__:
         if event == 'call':
             calls += 1
