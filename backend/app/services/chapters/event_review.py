@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
-from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, StoryEvent
+from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, Reading
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
@@ -33,6 +33,8 @@ class EventReport:
     pending: list[Position]
     blocked: str | None = None
 
+    deviations: tuple[tuple, ...] = ()
+
     @property
     def complete(self):
         return not (self.issues or self.pending or self.blocked)
@@ -42,23 +44,66 @@ class EventReview:
     """先用原文契约定位事件，再独立检查本事件的关系。"""
 
     def __init__(self, basis, candidate, *, required=None, window=None):
+        self.basis = basis
+        self.window = window
         body = deepcopy(candidate)
         self.links = {}
         self._checks = {}
         self.required = dict(required or {})
         self.events = []
-        for i, passage in enumerate(body['classifications']):
-            for j, event in enumerate(passage.get('events', [])):
+        self.deviations = []
+        self.base = None
+        self.failure = None
+        rows = body.get('classifications') if isinstance(body, dict) else None
+        for i, passage in enumerate(rows if isinstance(rows, list) else []):
+            if not isinstance(passage, dict):
+                continue
+            # 仅接受纯排版说明，混入任何指令仍交由严格契约拒绝。
+            note = passage.get('references_note')
+            if isinstance(note, str) and note.strip() in ('以下摘录按原文排列', '以下摘录按原文排列。'):
+                del passage['references_note']
+                self.deviations.append(('classifications', i, 'references_note'))
+            events = passage.get('events')
+            if not isinstance(events, list):
+                continue
+            for j, event in enumerate(events):
+                if not isinstance(event, dict):
+                    continue
                 links = event.pop('relations', [])
                 if not isinstance(links, list):
-                    raise ValueError('关系须按事件提交列表')
+                    event['relations'] = links
+                    continue
                 self.links[i, j] = links
-                self.events.append(StoryEvent.model_validate(event))
+        try:
+            reading = Reading.model_validate(body)
+        except ValidationError as error:
+            self.failure = '结构拒绝：' + '、'.join(
+                '.'.join(map(str, item['loc'])) or '响应' for item in error.errors())
+            self.links.clear()
+            return
+        self.events = [event for row in reading.classifications for event in row.events]
         try:
             self.base = validate_reading(SimpleNamespace(text=json.dumps(body)), SourceLookup(basis),
                                          basis, *(window or (0, len(basis.raw_text))))
         except DirectingOutputError:
             self.base = None
+
+    def receive(self, text: str, finish: str | None) -> EventReport:
+        """按同一依据独立核验另一次完整提交，不覆盖已有进度。"""
+        return self.from_response(self.basis, text, finish, required=self.required, window=self.window)
+
+    @classmethod
+    def from_response(cls, basis, text, finish, *, required=None, window=None) -> EventReport:
+        """仅在提供方已确认完整时解析整份 JSON。"""
+        if finish != 'stop':
+            return EventReport(None, [], [], '截断' if finish == 'length' else '完整性不明')
+        if not text or not text.strip():
+            return EventReport(None, [], [], '空输出')
+        try:
+            body = json.loads(text, object_pairs_hook=_unique_fields)
+        except (ValueError, RecursionError):
+            return EventReport(None, [], [], '无法解析')
+        return cls(basis, body, required=required, window=window).report()
 
     def submit(self, event: tuple[int, int], link: dict):
         """追加一项关系，目标事件须已提交。"""
@@ -92,7 +137,7 @@ class EventReview:
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
-        return EventReport(result, issues, pending, blocked)
+        return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations))
 
 
 def _check_link(raw, counts, event, located):
@@ -124,3 +169,10 @@ def endpoint_names(raw):
     if not isinstance(raw, dict):
         return ()
     return tuple(raw[k].strip() for k in ('subject', 'target') if isinstance(raw.get(k), str))
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('重复字段')
+    return fields
