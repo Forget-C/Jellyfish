@@ -67,17 +67,17 @@ def test_expanded():
     check_expanded("")
 
 
-def check_expanded(variant, interrupt=None):
-    optimized = variant == "E"
+def check_expanded(variant, interrupt=None, *, cap=8):
+    edit_last = variant == "E" or cap == 4
 
     rounds = [([search('first', query='工程师', offset=40)], 'tool_calls'),
               (submit, 'tool_calls'), (expand, 'tool_calls')]
-    if not optimized:
+    if not edit_last:
         rounds.append((verified_edit, 'tool_calls'))
     basis = inputs(True)
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
-                 final_reply=verified_edit if optimized else finish,
-                 delivery="tool_calls" if optimized else "stop", candidate_requests=8, variant=variant, interrupt=interrupt) as run:
+                 final_reply=verified_edit if edit_last else finish,
+                 delivery="tool_calls" if edit_last else "stop", candidate_requests=cap, variant=variant, interrupt=interrupt) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
@@ -85,7 +85,7 @@ def check_expanded(variant, interrupt=None):
         assert budget['search_results'] == ['完整', '完整']
         assert budget['stop_reason'] is None
         assert ('计划预留' in run.first_system) == bool(variant)
-        assert budget['task']['limits']['requests'] == 8
+        assert budget['accepted']['limits']['task']['requests'] == budget['task']['limits']['requests'] == cap
         for scope in ('task', 'operation'):
             used = budget[scope]['used']
             assert (used['requests'], used['tools'], used['corrections']) == (len(run.requests), 4, 1)
@@ -145,3 +145,11 @@ def test_resume_handover():
         result = run.result['result']
         assert result['events'] == expected, point
         assert not any(result.get(k) for k in ('pending_events', 'pending_relations', 'deferred_ranges'))
+
+
+def test_c_boundary():
+    # 四次时末次工具写入可直接采用，五次及以上沿用原协议确认结束。
+    for cap, received in ((4, 4), (5, 5), (6, 5)):
+        run = check_expanded('C', cap=cap)
+        assert len(run.requests) == received
+        assert run.result['result']['budget']['task']['remaining']['requests'] == cap - received

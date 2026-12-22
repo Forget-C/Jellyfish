@@ -17,9 +17,12 @@ def test_three():
     with analyze(inputs(True), {}, shared=True, merge_owner=True, rounds=rounds,
                  candidate_requests=3, variant='C', final_reply=path.expand, delivery='tool_calls') as run:
         budget = run.result['result']['budget']
-        assert budget['stop_reason'] == '任务模型请求次数已达上限'
-        assert budget['search_ranges'][-1] == dict(matches=[[0, 3], [11, 14]], reused=[[42, 45]])
-        assert not (run.after['understanding'] or {}).get('analyzed')
+        result = run.result['result']
+        assert budget['task']['remaining']['requests'] == 0
+        assert result['applied'] and not result['goal']['complete']
+        assert result['pending_relations'] == [[1, 0, 2]]
+        assert result['events'] == run.after['understanding']['events']
+        assert budget['search_results'] == ['完整', '完整']
         assert budget['task']['used']['requests'] == budget['task']['used']['tools'] == 3
 
 
