@@ -67,6 +67,17 @@ class CandidateBook:
         self._check(owner)
         return deepcopy(self._current)
 
+    def repeated_problem(self, owner):
+        """对照重放后重建的业务进度，忽略提交编号与工具引用。"""
+        self._check(owner)
+        reports = [item.report for _, item in self._history.values()]
+        if reports and reports[-1].issues:
+            if reports[-1] in reports[-2:-1]:
+                return '无进展'
+            if reports[-1] in reports[:-2]:
+                return '判断往返'
+        return None
+
     def eligible(self, owner):
         """按最新编辑后的候选及固定身份核对可交付的独立范围。"""
         self._check(owner)

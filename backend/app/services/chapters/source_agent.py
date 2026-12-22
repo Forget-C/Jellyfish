@@ -132,15 +132,24 @@ def run_source_agent(llm, messages, inputs, left, right):
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         call = request.tool_call
-        if call['name'] != 'search_source' and set(call['args']) - allowed[call['name']]:
+        writing = call['name'] in ('submit_events', 'edit_event')
+        extras = set(call['args']) - allowed[call['name']]
+        if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
             llm.tool()
             return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
-        result = handler(request)
-        if call['name'] in ('submit_events', 'edit_event'):
+        if writing and (reason := events.correction_error(call, extras)):
+            result = ToolMessage(content=json.dumps({'stop': reason}, ensure_ascii=False),
+                                 name=call['name'], tool_call_id=call['id'])
+        else:
+            result = handler(request)
+        if writing:
             progress = events.book.snapshot(events.owner)
             llm.tool(event_progress=dict(progress, call=call, feedback=result.content,
                                          evidence=list(evidence.references.values())))
         return result
+
+    class StopCorrection(Exception):
+        """结束当前循环，交回独立可采用的范围。"""
 
     @wrap_model_call
     def decide(request, _handler):
@@ -152,6 +161,12 @@ def run_source_agent(llm, messages, inputs, left, right):
         if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and receipt.report.issues:
+                if reason := json.loads(last.content).get('stop') or events.book.repeated_problem(events.owner):
+                    raise StopCorrection(reason)
+                view = llm.budget.report()
+                if any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
+                       for key in ('requests', 'tools', 'corrections')):
+                    raise StopCorrection('剩余额度不足以复核')
                 semantic = True
         if llm.budget.interactive and events.book.read(events.owner):
             progress = events.book.eligible(events.owner)
@@ -187,5 +202,10 @@ def run_source_agent(llm, messages, inputs, left, right):
         call = saved['call']
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
-    final = agent.invoke({'messages': history})['messages'][-1]
+    try:
+        final = agent.invoke({'messages': history})['messages'][-1]
+    except StopCorrection as stop:
+        result = events.book.eligible(events.owner)
+        result.correction_stop = str(stop)
+        return result
     return events.finish(final)

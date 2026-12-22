@@ -68,7 +68,11 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
     assert len(receipts) == 1, '请求次数与预期不符'
     receipt = receipts[0]
     assert receipt.get('response'), '证据不足，实发记录缺失'
-    if delivery != 'error':
+    if delivery == 'tool_calls':
+        assert receipt['http'] == 200
+        choice, = receipt['response']['choices']
+        assert choice['finish_reason'] == delivery and choice['message']['tool_calls'] == expected(receipt['request'])
+    elif delivery != 'error':
         assert receipt['http'] == 200
         choice, = receipt['response']['choices']
         assert choice['finish_reason'] == delivery, '结束信息不符'
@@ -214,7 +218,8 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
                 continue
             if not callable(calls):
                 assert choice['message']['tool_calls'] == calls
-        require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts[len(rounds):], content, delivery)
+        expected = final_reply if delivery == 'tool_calls' else content
+        require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts[len(rounds):], expected, delivery)
         if worker is None:
             assert get(CHAPTER + '/history') == history
             print('启动 Worker 前取消，已证实未发送，结构与定位未进入')
