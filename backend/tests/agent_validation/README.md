@@ -24,3 +24,9 @@ python -m pytest --noconftest -vs tests/agent_validation/test_controlled.py
 ```
 
 节点 test_formal[first] 无身份，test_formal[preset] 经公开操作合并两处工程师并预置四个身份。两者各自创建临时 SQLite、API、实际 Worker 与本地提供方。每个任务用独立编号标记人工说明并核对实际请求。按初态、任务回执、实收资料、实发候选与重读事件核对。两例都应一次请求正常结束，四项事件生效，原文、人工说明、身份决定及历史不变。提供方未报告用量，无真实费用或语义评估，未测试长章、重试或恢复。
+
+## 故障与证据缺口
+
+沿用正式章节的隔离条件，执行 `python -m pytest --noconftest -vs tests/agent_validation/test_faults.py`。取消例在启动 Worker 前取得立即取消回执，预期零请求。其余三个任务各预期一次请求，分别核对 HTTP 400、length 截断和 stop 后空分类被拒绝。后两者可有相同业务错误码，结合实发内容与结束信息独立复核。任务应失败且章节和历史不变。用量未知，任务中的估算不代表真实消耗。
+
+test_evidence_gap 仅以合成记录检查证据缺失或冲突能否阻止复核。该组通过只说明按预期发现缺口。未选样本、真实模型、稳定性和恢复均无验证结论。
