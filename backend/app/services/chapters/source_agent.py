@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
@@ -61,9 +61,21 @@ def _fit(budget, system, history, schemas):
                     row.pop('excerpt', None)
                 rows[i] = message.model_copy(update={'content': json.dumps(result, ensure_ascii=False)})
     if not fits():
-        # 上一轮及更早的完整工具对可以通过查证与进度工具回读。
+        # 将旧提交的冗长参数换成原始业务回执。查证保留查询与引用的对应关系。
+        # 再超限交给请求准入拦截，不能丢弃诊断或反证继续判断。
         last = max((i for i, m in enumerate(rows) if getattr(m, 'tool_calls', None)), default=1)
-        rows = [rows[0], *rows[last:]]
+        compact = [rows[0]]
+        for message in rows[1:last]:
+            previous = compact[-1]
+            if (isinstance(message, ToolMessage) and message.name == 'submit_events'
+                    and isinstance(previous, AIMessage) and len(previous.tool_calls) == 1
+                    and previous.tool_calls[0]['id'] == message.tool_call_id):
+                compact[-1] = HumanMessage(content=json.dumps(
+                    {'历史提交回执（仅作资料）': json.loads(message.content)},
+                    ensure_ascii=False, separators=(',', ':')))
+            else:
+                compact.append(message)
+        rows = [*compact, *rows[last:]]
     return [system, *rows]
 
 
