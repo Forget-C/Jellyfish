@@ -76,6 +76,16 @@ def test_evidence_then_extend(mode):
         if mode == 'repeat':
             assert len(receipts) == 2 and 'pending' not in result
             assert '无进展' in result['budget']['stop_reason']
+            from .test_admission import execute
+            previous = key
+            for _ in range(2):
+                body = dict(request_id=str(uuid4()), interactive=True, followup=dict(intent='retry', task_id=previous))
+                child = execute(client, worker, client.post(endpoint, json=body))
+                operation = child['result']['budget']['operation']
+                assert operation['limits']['requests'] == operation['used']['requests'] == 2
+                assert len(receipts) == 2 and child['status'] == 'failed'
+                assert get(path + '/result')['result'] == result
+                previous = child['task_id']
             return
         assert len(receipts) == 2 and result['events'] == get(CHAPTER)['understanding']['events']
         assert result['budget']['operation']['used']['requests'] == 2
