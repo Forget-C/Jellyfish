@@ -1,10 +1,12 @@
 """章节智能任务的额度由 Worker 分配，模型仅能读取剩余量。"""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from hashlib import sha256
+from threading import Lock
 from time import monotonic
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
@@ -51,6 +53,19 @@ LIMITS = {
 }
 
 
+def source_limits(raw):
+    """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
+    defaults = dict(requests=LIMITS['chapter_analysis'][0], seconds=LIMITS['chapter_analysis'][1],
+                    tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
+    result = {'task': defaults, 'operation': OPERATION_LIMITS.copy()}
+    for scope, entries in json.loads(raw).items():
+        for key, value in entries.items():
+            if type(value) is not int or value < 0:
+                raise ValueError('额度须为非负整数')
+            result[scope][key] = min(result[scope][key], value)
+    return result
+
+
 class BudgetExceeded(DirectingOutputError):
     """区分应停止后续批次的额度错误与单批格式错误。"""
 
@@ -75,9 +90,19 @@ def account_operation(root, row, budget, pending):
         if remaining <= 0:
             raise BudgetExceeded('操作总预算：输出 Token 额度已用尽')
         budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
-        used['output'] += budget.options[budget.output_key]
+        reserved = budget.options[budget.output_key]
+        used['output'] += reserved
+        if budget.source_agent:
+            budget.usage['pending_output'] = previous.get('pending_output', 0) + reserved
     elif pending is False:
-        used['output'] -= budget.options[budget.output_key]
+        reserved = budget.options[budget.output_key]
+        if budget.source_agent:
+            # 仅结算本次请求，先前仍未核实的预留随累计用量继续保留。
+            if (row.storyboard_interaction or {}).get('request_state') != 'pending':
+                raise BudgetExceeded('原请求已结算')
+            budget.usage['pending_output'] = previous['pending_output'] - reserved
+        used['output'] -= reserved
+    budget.operation_used.update(used)
     root.storyboard_interaction = {**state, 'operation_usage': used}
 
 
@@ -98,6 +123,13 @@ class ChapterBudget(ExecutionBudget):
         budget.task_id = task.id
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
+        budget.source_agent = snapshot.get('source_agent', False)
+        if budget.source_agent:
+            policy = snapshot['source_limits']
+            budget.task_limits = policy['task'].copy()
+            budget.requests = budget.task_limits['requests']
+            budget.limit_seconds = min(worker_seconds, budget.task_limits['seconds'])
+            budget.operation_limits = policy['operation'].copy()
         budget.operation_root = snapshot.get('operation_root')
         if extensions := snapshot.get('operation_extensions'):
             # 只有明确追加的整理任务获得一个任务上限，普通重试沿用原累计上限。
@@ -121,6 +153,11 @@ class ChapterBudget(ExecutionBudget):
         self.kind = kind
         self.by_issue = kind == 'directing_storyboard'
         self.task_id = self.provider = self.model = ''
+        self.previous_task_seconds = state.get('previous_task_seconds', 0)
+        self.source_agent = False
+        self.task_limits = dict(tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
+        self.operation_used = {}
+        self.context_window = None
         self.operation_root = None
         self.operation_limits = OPERATION_LIMITS.copy()
         self.time_error = '任务执行时间已达上限'
@@ -166,8 +203,32 @@ class ChapterBudget(ExecutionBudget):
             if params.get(key):
                 self.output_key = key
                 break
+        self.context_window = getattr(capability, 'context_window', None)
         self.input_cap = capability.max_input_tokens or INPUT_LIMIT
         self.output_cap = min(capability.max_output_tokens or OUTPUT_LIMIT, params.get(self.output_key) or OUTPUT_LIMIT)
+
+    def report(self, reason=None):
+        """给决策和终态回执提供同一份预算视图。无实报的阶段只展示估算。"""
+        def view(limits, usage, seconds):
+            used = {key: usage.get(key, 0) for key in limits}
+            used['seconds'] = round(seconds, 3)
+            return dict(limits=limits, used=used,
+                        remaining={key: max(0, value - used[key]) for key, value in limits.items()})
+
+        limits = dict(self.task_limits, requests=self.requests, seconds=self.limit_seconds)
+        stages = deepcopy(self.usage.get('stages', {}))
+        for stage in stages.values():
+            for side in ('input', 'output'):
+                if not stage.get(side + '_reported'):
+                    stage[side + '_tokens'] = None
+        elapsed = self.used_seconds
+        total = self.operation_used.get('seconds', 0) + elapsed - self.previous_task_seconds
+        pending = self.usage.get('pending_output', 0)
+        task_usage = dict(self.usage, output=self.usage['output'] + pending)
+        return dict(task=view(limits, task_usage, elapsed), pending_output=pending,
+                    operation=view(self.operation_limits, self.operation_used, total),
+                    context_window=self.context_window, max_input=self.input_cap, max_output=self.output_cap,
+                    stages=stages, stop_reason=reason)
 
     def model_middleware(self):
         @wrap_model_call
@@ -193,12 +254,16 @@ class ChapterBudget(ExecutionBudget):
     def model_system_message(self, original):
         message = super().model_system_message(original)
         used = self.usage['requests']
-        limit = '按问题分别限制' if self.by_issue else str(CORRECTION_LIMIT)
+        limit = '按问题分别限制' if self.by_issue else str(self.task_limits['corrections'])
         text = (f'任务预算：模型请求 {used}/{self.requests}，剩余 {self.requests - used} 次，'
                 f'执行时间 {int(self.used_seconds)}/{self.limit_seconds} 秒。'
-                f"工具 {self.usage['tools']}/{TOOL_LIMIT}。"
+                f"工具 {self.usage['tools']}/{self.task_limits['tools']}。"
                 f"自主修正 {self.usage['corrections']}/{limit}。"
-                f"输入 Token {self.usage['input']}/{INPUT_LIMIT}，输出 Token {self.usage['output']}/{OUTPUT_LIMIT}。")
+                f"输入 Token {self.usage['input']}/{self.task_limits['input']}，输出 Token {self.usage['output']}/{self.task_limits['output']}。")
+        if self.source_agent:
+            view = self.report()
+            view.pop('stages')
+            text += '按待核实工作量为复核和必要修正留出额度。' + json.dumps(view, ensure_ascii=False)
         text += self.progress
         if self.local:
             text += f'局部修复还可请求 {self.local.requests - self.local.usage["requests"]} 次、执行 {int(self.local.remaining_seconds)} 秒，受任务总剩余额度约束。'
@@ -207,7 +272,7 @@ class ChapterBudget(ExecutionBudget):
     def tool(self):
         """工具调用与触发它的模型请求独立计数。"""
         self.check()
-        if self.usage['tools'] >= TOOL_LIMIT:
+        if self.usage['tools'] >= self.task_limits['tools']:
             raise BudgetExceeded('任务工具次数已达上限')
         self.usage['tools'] += 1
         self.stage['tools'] = self.stage.get('tools', 0) + 1
@@ -226,7 +291,7 @@ class ChapterBudget(ExecutionBudget):
 
     def correct(self, stage='structure'):
         """分镜由问题范围控制，其他任务所有批次共用修正轮次。"""
-        if not self.by_issue and self.usage['corrections'] >= CORRECTION_LIMIT:
+        if not self.by_issue and self.usage['corrections'] >= self.task_limits['corrections']:
             raise BudgetExceeded('任务自主修正轮次已达上限')
         self.usage['corrections'] += 1
         self.correction = stage
@@ -244,9 +309,14 @@ class ChapterBudget(ExecutionBudget):
             raise BudgetExceeded('任务模型请求次数已达上限')
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
         estimate = sum(len(str(message).encode()) for message in messages) + len(str(tools).encode())
-        if self.usage['input'] + estimate > INPUT_LIMIT:
+        if self.usage['input'] + estimate > self.task_limits['input']:
             raise BudgetExceeded('任务输入 Token 额度不足')
-        remaining = OUTPUT_LIMIT - self.usage['output']
+        remaining = self.task_limits['output'] - self.usage['output'] - self.usage.get('pending_output', 0)
+        if self.source_agent:
+            if estimate > self.input_cap or self.context_window and estimate >= self.context_window:
+                raise BudgetExceeded('模型上下文容量不足')
+            if self.context_window:
+                remaining = min(remaining, self.context_window - estimate)
         if remaining <= 0:
             raise BudgetExceeded('任务输出 Token 额度已用尽')
         if self.local:
@@ -290,6 +360,8 @@ class ChapterBudget(ExecutionBudget):
             if count is None:
                 key = 'estimated_' + side
                 count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
+            elif self.source_agent:
+                self.stage[side + '_reported'] = self.stage.get(side + '_reported', 0) + 1
             self.stage[key] += count
             self.usage[side] += count
         cached = (usage.get('input_token_details') or {}).get('cache_read')
@@ -307,17 +379,19 @@ class BudgetedModel:
         self.model = model
         self.budget = budget
         self.loop = asyncio.get_running_loop()
+        self.tool_lock = Lock()
 
     def tool(self):
-        """整理工具须在读取场次前取得操作额度。"""
-        self.budget.tool()
-        if self.budget.operation_root:
-            try:
-                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
-            except BudgetExceeded:
-                self.budget.usage['tools'] -= 1
-                self.budget.stage['tools'] -= 1
-                raise
+        """同轮并行工具逐次申请额度，避免在前一次落库前改变共享计数。"""
+        with self.tool_lock:
+            self.budget.tool()
+            if self.budget.operation_root:
+                try:
+                    asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+                except BudgetExceeded:
+                    self.budget.usage['tools'] -= 1
+                    self.budget.stage['tools'] -= 1
+                    raise
 
     def checkpoint_division(self, understanding):
         """先保存已核验的原文理解，再发起划分，接管时复用。"""
@@ -351,6 +425,7 @@ class BudgetedModel:
                     if previous:
                         self.budget.usage = previous
                     raise
+            self.budget.check()
             model = self.model.bind_tools(tools) if tools else self.model
             response = model.invoke(request, **options)
         self.budget.finish_request(response, estimate)

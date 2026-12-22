@@ -4,6 +4,7 @@
 终态、取消竞争、输出登记及领域交付在这里统一受 Task 行锁保护。
 """
 
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -119,12 +120,16 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        prior = previous.input_snapshot if previous else {}
+        if kind == 'chapter_analysis' and (prior.get('source_agent') or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
+            limits = prior.get('source_limits') or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
+            frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=prior.get('operation_root', row.id))
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)
         if trace_receipt:
             trace_receipt(row, False)
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
-                                    target_type in ('storyboard_organization', 'storyboard_division') or snapshot.get('operation_root') or
+                                    target_type in ('storyboard_organization', 'storyboard_division') or frozen_snapshot.get('operation_root') or
                                     (previous.storyboard_interaction or {}).get('analysis'))
         if carry_usage and not snapshot.get('budget_extension') and ChapterBudget.applies(row):
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
@@ -663,6 +668,9 @@ class TaskService:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
             elif status != TaskStatus.failed:
                 row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'analysis'}
+        budget = task_budget.active_budget.get()
+        if budget and budget.task_id == row.id and budget.source_agent:
+            result = {**(result or {}), 'budget': budget.report(error)}
         row.status = status
         row.stage = "finished"
         row.finished_at = utcnow()
@@ -695,6 +703,8 @@ class TaskService:
         root = await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
         seconds = dict(state.get('operation_seconds', {}))
+        budget.operation_used = dict(state.get('operation_usage', {}))
+        budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(task.id, 0)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
         if task.id in seconds:
             limit = seconds[task.id] + (task.storyboard_interaction or {}).get('previous_task_seconds', 0)

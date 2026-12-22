@@ -154,7 +154,9 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                 *(["--reload", "--reload-dir", str(root)] if reload_api else []),
             ],
             cwd=BACKEND,
-            env={**env, **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
+            env={**env, **{k: v for k, v in (worker_env or {}).items()
+                           if k in ("JELLYFISH_SOURCE_AGENT", "JELLYFISH_SOURCE_LIMITS")},
+                 **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
             pass_fds=(sock.fileno(),),
             stderr=diagnostics,
         )
