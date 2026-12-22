@@ -11,7 +11,8 @@ from .controlled import CHAPTER, provider
 from .handover import candidate, inputs
 
 
-@pytest.mark.parametrize('action', ['answer', 'extend', 'reject', 'optional', 'stale', 'cancel'])
+@pytest.mark.parametrize('action', ['exhausted', 'background', 'answer', 'deny', 'unknown', 'defer',
+                                    'refuse', 'stop', 'extend', 'reject', 'optional', 'stale', 'cancel'])
 def test_answer(action):
     exercise(action)
 
@@ -21,6 +22,8 @@ def exercise(action, *, race=None):
     options = {'JELLYFISH_SOURCE_AGENT': '1'}
     args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
     call = dict(type='function', id='ask', function=dict(name='ask_creator', arguments=json.dumps(args)))
+    if action == 'exhausted':
+        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'task': {'requests': 2}})
     if action == 'extend':
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': 1}})
         call['function'] = dict(name='load_source_method', arguments='{}')
@@ -42,11 +45,20 @@ def exercise(action, *, race=None):
 
         client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
                                       expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+        before = get(CHAPTER)
         worker = launch()
-        task_id = submit(interactive=True).raise_for_status().json()['data']['task_id']
+        task_id = submit(interactive=action != 'background').raise_for_status().json()['data']['task_id']
         task = '/api/v1/film/tasks/' + task_id
         wait_for(worker, lambda: get(task + '/status')['stage'] in {'awaiting_source_answer', 'finished'})
         waiting = get(task + '/result')['result']
+        if action in ('background', 'exhausted'):
+            assert len(receipts) == 2
+            assert get(task + '/status')['stage'] == 'finished'
+            if action == 'background':
+                assert 'ask_creator' not in str(receipts[-1]['request']['tools'])
+            else:
+                assert len(waiting['events']) == 3
+            return
         if action == 'optional':
             assert waiting['applied'] and len(receipts) == 2
             assert waiting['questions'][0]['excerpt'] == '林渡'
@@ -56,6 +68,8 @@ def exercise(action, *, race=None):
         pending = waiting['pending']
         if action != 'extend':
             assert pending['question'] == args['question']
+            assert pending['events'] == [1]
+            assert get(CHAPTER)['understanding'] == before['understanding']
         assert waiting['budget']['task']['used']['requests'] == count
         if needs_answer:
             assert [event['action'] for event in waiting['verified']] == [
@@ -75,8 +89,10 @@ def exercise(action, *, race=None):
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 422
             assert submit(decision=dict(decision, amount=0)).status_code == 422
             decision['amount'] = 1
-        elif action == 'reject':
+        elif action in ('reject', 'stop', 'deny', 'unknown', 'defer', 'refuse'):
+            assert submit(decision=decision).status_code == 422
             decision.pop('answer')
+            assert submit(decision=dict(decision, amount=1)).status_code == 422
         elif action == 'cancel':
             client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
             assert get(task + '/status')['status'] == 'cancelled'
@@ -107,7 +123,7 @@ def exercise(action, *, race=None):
         wait_for(worker, lambda: get(task + '/status')['stage'] == 'finished')
         final = get(task + '/result')
         assert submit(decision=decision).raise_for_status().json()['data'] == receipt
-        if action == 'reject':
+        if action in ('reject', 'stop'):
             assert final['status'] == 'failed' and len(receipts) == count
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409
@@ -123,9 +139,17 @@ def exercise(action, *, race=None):
             assert budget['stages']['additional']['requests'] == 1
         else:
             assert final['result']['events'] == waiting['verified']
-            assert final['result']['decisions'][0]['answer'] == '林渡本人'
-            assert final['result']['budget']['task']['used']['seconds'] - waiting['budget']['task']['used']['seconds'] < delay
-            assert '林渡本人' in str(receipts[-1]['request']['messages'])
+            after = get(CHAPTER)
+            assert after['understanding']['events'] == waiting['verified']
+            for key in ('raw_text', 'source_identities', 'manual_decisions'):
+                assert after[key] == before[key]
+            assert final['result']['decisions'][0]['action'] == action
+            assert final['result']['budget']['task']['used']['tools'] == waiting['budget']['task']['used']['tools']
+            reply = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+            assert reply['action'] == action and reply['events'] == [1]
+            if action == 'answer':
+                assert reply['answer'] == '林渡本人'
+                assert final['result']['budget']['task']['used']['seconds'] - waiting['budget']['task']['used']['seconds'] < delay
         assert final['result']['budget']['task']['remaining']['requests'] == 2 - count
 
 
@@ -154,3 +178,10 @@ def test_extend_time(scope):
         result = get(task + '/result')
         assert result['status'] == 'succeeded' and len(receipts) == 1
         assert result['result']['budget'][scope]['limits']['seconds'] == 20
+
+
+def test_choice():
+    from app.core.contracts.source_analysis import SourceDecision
+
+    choice = SourceDecision(task_id='t', question_id='q', action='unknown')
+    assert choice.answer is None
