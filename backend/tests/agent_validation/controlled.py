@@ -24,14 +24,13 @@ class Run:
 
 
 def provider(receipts, case):
-    content, delivery = case
-
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             receipt = {'request': request}
             receipts.append(receipt)
-            message = dict(role='assistant', content=content)
+            content, delivery = next(case)
+            message = dict(role="assistant", content=content)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if delivery == 'error':
@@ -70,8 +69,8 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, delivery="stop"):
-    """通过人工说明中的本轮编号对应实收输入，每个专属提供方只服务一次任务。"""
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop"):
+    """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
     key = str(uuid4())
@@ -80,7 +79,11 @@ def analyze(basis, answer, *, merge_owner=False, delivery="stop"):
     content = json.dumps(answer, ensure_ascii=False)
     if delivery == 'length':
         content = content[:-1]
-    with workload((content, delivery), provider_handler=provider) as (client, _, receipts, launch):
+    answers = [(content, delivery)]
+    if prior_answer is not None:
+        assert delivery != "cancel"
+        answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
+    with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -100,14 +103,28 @@ def analyze(basis, answer, *, merge_owner=False, delivery="stop"):
             save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         saved = client.patch(CHAPTER, json=save)
         assert saved.is_success, saved.text
+        worker = None if delivery == "cancel" else launch()
+        if prior_answer is not None:
+            setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
+            setup.raise_for_status()
+            path = '/api/v1/film/tasks/' + setup.json()['data']['task_id']
+            wait_for(worker, lambda: get(path + '/status')['status'] in {'failed', 'succeeded'})
+            initial = get(path + '/result')
+            print('初态准备任务', path, initial)
+            assert initial['status'] == 'succeeded' and initial['result']['applied']
+            assert initial['result']['events'] == get(CHAPTER)['understanding']['events']
+            assert len(receipts) == 1
+            receipts.clear()
         before = get(CHAPTER)
         history = get(CHAPTER + '/history')
         print('初态', before, '历史条数', len(history), flush=True)
         assert history and before['raw_text'] == basis.raw_text
         assert [row['name'] for row in before['source_identities']] == [i['name'] for i in basis.identities]
-        worker = None if delivery == "cancel" else launch()
         started = monotonic()
-        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=key))
+        request = dict(request_id=key)
+        if prior_answer is not None:
+            request.update(scope='full', basis_version=before['basis_version'])
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
         if worker is None:

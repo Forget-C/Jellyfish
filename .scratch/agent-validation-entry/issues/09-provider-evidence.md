@@ -15,3 +15,4 @@
 ## Comments
 
 - backend 下运行 `python -m pytest --noconftest -qs tests/agent_validation/test_faults.py tests/agent_validation/test_controlled.py`，13 passed。启动 Worker 前取消零请求，HTTP 400 对应 submission_failed，length 截断和 stop 空分类均为 directing_output_invalid，各一次实收，章节与历史不变。7 个合成证据异常均阻止复核。
+- 合并 07、08 后同命令追加 tests/agent_validation/test_rejection.py，15 passed。单独运行 test_controlled_location.py，2 passed。
