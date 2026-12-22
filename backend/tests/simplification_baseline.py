@@ -127,8 +127,15 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None):
     """Keep the API and disposable database alive across Worker launches."""
+    api_module = ["uvicorn", "app.main:app"]
+    if candidate_requests is not None:
+        if (mysql or reload_api or (BACKEND / ".env").exists()
+                or type(candidate_requests) is not int or candidate_requests not in (3, 8, 12)
+                or worker_env != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
+            raise ValueError("需要隔离 SQLite、共享原文分析和固定候选额度")
+        api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
@@ -158,8 +165,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             [
                 sys.executable,
                 "-m",
-                "uvicorn",
-                "app.main:app",
+                *api_module,
                 "--fd",
                 str(sock.fileno()),
                 "--log-level",

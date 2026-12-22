@@ -22,6 +22,7 @@ class Run:
     payload: dict
     content: str | None
     finish: str | None = None
+    first_system: str = ""
 
 
 def provider(receipts, case, *, usage=None):
@@ -80,7 +81,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -112,7 +113,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
     if limits:
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
-    with workload(iter(answers), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(answers), worker_env=options, provider_handler=provider, candidate_requests=candidate_requests) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -263,4 +264,5 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         for field in ('raw_text', 'source_identities', 'source_explanations', 'manual_decisions'):
             assert after[field] == before[field]
         assert get(CHAPTER + '/history') == history
-        yield Run(before, after, status, result, payload, actual, choice['finish_reason'])
+        yield Run(before, after, status, result, payload, actual, choice['finish_reason'],
+                  receipts[0]['request']['messages'][0]['content'])
