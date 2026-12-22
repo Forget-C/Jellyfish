@@ -202,7 +202,8 @@ class ChapterBudget(ExecutionBudget):
         if budget.source_agent:
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
-            budget.decisions = (task.storyboard_interaction or {}).get('source_decisions', [])
+            budget.decisions = [*snapshot.get('prior_decisions', []),
+                                *(task.storyboard_interaction or {}).get('source_decisions', [])]
             # 公开受理依据只列安全参数，不披露实际路由、请求头或原文。
             basis = snapshot['model_execution_basis']
             inputs = snapshot['agent_input']

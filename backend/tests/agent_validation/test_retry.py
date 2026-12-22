@@ -161,3 +161,56 @@ def test_reconcile_late_response():
             used = report[layer]['used']
             assert (used['requests'], used['input'], used['output']) == (1, 240, 75)
             assert report[layer]['reserved']['output'] == 0
+
+
+@pytest.mark.parametrize('segmented', [False, True])
+def test_retry_rebuilds_progress(segmented):
+    from .test_batches import call
+
+    assert not (BACKEND / '.env').exists()
+    rounds = [(call('search_source', 'find', query='工程师'), 'tool_calls'),
+              (call('submit_events', 'first', request='one', body=candidate()), 'tool_calls'),
+              ('{}', 'stop'), ('{"done":true}', 'stop')]
+    raw = inputs().raw_text
+    if segmented:
+        from .handover import passage
+
+        def segment(letter, action):
+            row = passage(letter * 6000 + '。', action)
+            row['events'][0]['audience'] = letter
+            return json.dumps(dict(classifications=[row]), ensure_ascii=False), 'stop'
+
+        raw = '甲' * 6000 + '。' + '乙' * 6000 + '。'
+        rounds = [segment('甲', '进场'), (None, 429), segment('乙', '退场'), ('{"links":[]}', 'stop')]
+    with workload(iter(rounds), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider, candidate_requests=8) as (client, _, receipts, launch):
+        version = client.get(CHAPTER).json()['data']['basis_version']
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=[], source_explanations=[],
+                                       expected_basis_version=version)).raise_for_status()
+        worker = launch()
+
+        def submit(**body):
+            return execute(client, worker, client.post(CHAPTER + '/analysis/tasks',
+                           json=dict(request_id=str(uuid4()), **body)))
+
+        original = submit()
+        assert original['status'] == 'failed' and len(receipts) == (2 if segmented else 3)
+        child = submit(followup=dict(intent='retry', task_id=original['task_id']))
+        assert len(receipts) == 4
+        if segmented:
+            assert child['status'] == 'succeeded'
+            assert json.loads(receipts[2]['request']['messages'][-1]['content'])['segment_start'] == 6001
+            events = client.get(CHAPTER).json()['data']['understanding']['events']
+            assert [e['action'] for e in events] == ['进场', '退场']
+            return
+
+        def feedback(index):
+            return {m['tool_call_id']: json.loads(m['content']) for m in receipts[index]['request']['messages']
+                    if m['role'] == 'tool'}
+        before, after = feedback(2), feedback(3)
+        assert after.keys() == {'first', 'find'}
+        assert after['first']['issues'] == before['first']['issues']
+        assert after['first']['refs'].keys().isdisjoint(before['first']['refs'])
+        assert after['find']['matches'][0]['reference'] != before['find']['matches'][0]['reference']
+        assert child['status'] == 'succeeded' and child['result']['applied']
+        assert client.get(CHAPTER).json()['data']['understanding']['events'] == child['result']['events']

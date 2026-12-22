@@ -1,5 +1,8 @@
 """工具只操作当前任务的候选，最终结果仍由原文任务采用。"""
+from copy import deepcopy
 from dataclasses import asdict
+from secrets import token_urlsafe
+from uuid import uuid4
 import json
 
 from langchain_core.tools import tool
@@ -9,6 +12,38 @@ from app.core.contracts.source_analysis import EventParticipant, ObjectRelation
 from app.services.chapters.candidate_book import CandidateBook, Ownership
 from app.services.chapters.event_review import EventReview
 from app.services.directing.errors import DirectingOutputError
+
+
+def retry_progress(previous):
+    """仅重建已受理的候选变更及补查，引用在新任务内重新分配。"""
+    saved = deepcopy(previous)
+    try:
+        refs = {key: uuid4().hex for key in saved['issued']}
+        saved['issued'] = list(refs.values())
+        for entry in saved['commands']:
+            command = json.loads(entry[1])
+            if command[0] == 'edit':
+                command[1] = refs[command[1]]
+                entry[1] = json.dumps(command, sort_keys=True)
+        if saved['call']['name'] == 'edit_event':
+            args = saved['call']['args']
+            args['ref'] = refs[args['ref']]
+        evidence = {}
+        for row in saved['evidence']:
+            key = token_urlsafe(9)
+            evidence[row['reference']] = key
+            row['reference'] = key
+        for lookup in saved.get('lookups', []):
+            lookup['refs'] = [evidence[key] for key in lookup['refs']]
+            summary = lookup['summary']
+            summary['references'] = [evidence[key] for key in summary.get('references', [])]
+            for gain in summary.get('gains', []):
+                if 'reference' in gain:
+                    gain['reference'] = evidence[gain['reference']]
+        saved['feedback'] = None
+        return saved
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise ValueError('原候选或查证引用无法还原，请重新核对') from exc
 
 
 class EventTools:
@@ -21,6 +56,8 @@ class EventTools:
         saved = budget.event_progress or {}
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
         self.book.restore(self.owner, saved.get('commands', ()))
+        if saved and saved.get('feedback') is None:
+            saved['feedback'] = json.dumps(_progress(self.book.read(self.owner)), ensure_ascii=False)
         self.charge = llm.tool
         self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
         self.window = left, right

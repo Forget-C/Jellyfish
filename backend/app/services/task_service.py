@@ -147,13 +147,27 @@ class TaskService:
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.storyboard_interaction = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
+            # 关联重试沿用同依据下的决定，原问题回执仍只属于原任务。
+            if retry_of_task_id and prior.get('source_agent'):
+                if (previous.project_id, previous.target_type, previous.target_id, prior['agent_input'],
+                        prior['model_execution_basis']) != (
+                        project_id, target_type, target_id, snapshot['agent_input'], snapshot['model_execution_basis']
+                ) or previous.status != TaskStatus.failed or previous.error_code in ('source_rejected', 'source_invalidated'):
+                    raise HTTPException(409, '原任务授权或分析依据已失效')
+                frozen_snapshot['prior_decisions'] = [
+                    *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
             if retry_of_task_id and state.get('late_responses'):
                 # 仅同依据重试可消费迟到回包，保留其阶段计量供恢复校验。
                 row.storyboard_interaction.update(unvalidated_responses=state['late_responses'],
                                                   budget_usage=state['budget_usage'])
-                for key in ('event_progress', 'source_decisions'):
-                    if key in state:
-                        row.storyboard_interaction[key] = state[key]
+                if 'event_progress' in state:
+                    row.storyboard_interaction['event_progress'] = state['event_progress']
+            elif retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
+                from app.services.chapters.event_tools import retry_progress
+                try:
+                    row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
             if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
                 row.storyboard_interaction['analysis'] = deepcopy(state['analysis'])
         self.db.add(row)
