@@ -1,5 +1,6 @@
 """Optional development tracing, loaded only by serving processes."""
 
+import logging
 import re
 
 from opentelemetry import trace
@@ -128,6 +129,14 @@ def instrument_api(app, exporter):
     return provider
 
 
+def _safe_export_log(record):
+    """Drop untrusted receiver reasons, exception details and response text."""
+    record.msg = "Local trace export diagnostic. Check the development receiver."
+    record.args = ()
+    record.exc_info = record.exc_text = record.stack_info = None
+    return True
+
+
 def _exporter(endpoint):
     """Restrict export to the local HTTP receiver."""
     import requests
@@ -135,6 +144,7 @@ def _exporter(endpoint):
 
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1/traces", endpoint):
         raise ValueError("Invalid local trace endpoint")
+    logging.getLogger(OTLPSpanExporter.__module__).addFilter(_safe_export_log)
     session = requests.Session()
     session.trust_env = False
     session.max_redirects = 0
