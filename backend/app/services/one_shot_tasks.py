@@ -104,12 +104,20 @@ async def create_one_shot_task(
     if operation.key == 'chapter_analysis':
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
-            Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+            Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1)
+            .with_for_update().execution_options(populate_existing=True))
         followup = (request_payload or {}).get('followup')
         if followup or (previous and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:
                 raise HTTPException(409, '请核对最近一次分析，选择关联重试或重新分析。独立分析会新增消耗，费用未知')
+            # 只对上次仍在途的请求确认风险，不能借普通重试或新额度跳过确认。
+            unresolved = (previous.storyboard_interaction or {}).get('request_state') == 'pending'
+            accepted = followup.get('accept_duplicate_charge', False)
+            if unresolved and not accepted:
+                raise HTTPException(409, '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认')
+            if accepted and not unresolved:
+                raise HTTPException(409, '原请求没有待确认的重复计费风险')
             prior_request = previous.input_snapshot.get('agent_request') or {}
             same_basis = (previous.input_snapshot['agent_input'] == payload
                           and previous.input_snapshot['model_execution_basis'] == snapshot['model_execution_basis']

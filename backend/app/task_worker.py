@@ -350,7 +350,9 @@ class TaskWorker:
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
                         async def persist(pending):
                             async with self.sessions.begin() as db:
-                                await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                            if active is False:
+                                raise ValueError('迟到回执已结算，原执行已停止')
 
                         async def verify():
                             async with self.sessions() as db:

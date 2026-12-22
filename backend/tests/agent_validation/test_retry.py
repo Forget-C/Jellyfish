@@ -9,8 +9,8 @@ from .handover import inputs, candidate
 from .test_admission import execute
 
 
-@pytest.mark.parametrize('fault', [429, 503, 400])
-def test_explicit_retry(fault):
+@pytest.mark.parametrize('fault, spare', [(429, False), (503, False), (503, True), (400, False)])
+def test_explicit_retry(fault, spare):
     assert not (BACKEND / '.env').exists()
     replies = [(None, fault), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
@@ -24,6 +24,8 @@ def test_explicit_retry(fault):
         def submit(**body):
             return client.post(CHAPTER + '/analysis/tasks', json=body)
 
+        if spare:
+            client.patch('/api/v1/llm/models/model', json=dict(capability_profile=dict(max_output_tokens=4096))).raise_for_status()
         key = str(uuid4())
         original = execute(client, worker, submit(request_id=key))
         assert original['status'] == 'failed' and original['error']
@@ -33,6 +35,14 @@ def test_explicit_retry(fault):
         retry = str(uuid4())
         assert submit(request_id=retry).status_code == 409
         action = dict(intent='retry', task_id=original['task_id'])
+        if fault == 503:
+            assert submit(request_id=retry, followup=action).status_code == 409
+            assert submit(request_id=retry, followup=dict(action, intent='reanalyze_with_new_budget')).status_code == 409
+            assert submit(request_id=retry, followup=dict(action, accept_duplicate_charge=1)).status_code == 422
+            for choice in (dict(action='answer', answer='继续'), dict(action='extend', amount=1)):
+                decision = dict(choice, task_id=original['task_id'], question_id=original['task_id'])
+                assert submit(request_id=retry, decision=decision).status_code == 409
+            action['accept_duplicate_charge'] = True
         child = execute(client, worker, submit(request_id=retry, followup=action))
         assert submit(request_id=retry, followup=action).json()['data']['task_id'] == child['task_id'] != original['task_id']
         path = '/api/v1/film/tasks/'
@@ -51,6 +61,12 @@ def test_explicit_retry(fault):
             assert report['pending_output'] > 0
             assert report['task']['used']['output'] == report['operation']['used']['output'] == report['pending_output']
             assert '重复计费' in str(original), original.get('error')
+            if spare:
+                assert child['status'] == 'succeeded' and len(receipts) == 2
+                for layer in ('task', 'operation'):
+                    assert report[layer]['remaining']['output'] > 0
+                    assert child['result']['budget'][layer]['reserved'] == report[layer]['reserved']
+                return
             assert child['status'] == 'failed' and len(receipts) == 1
             assert '待核实' in child['result']['budget']['stop_reason']
             assert child['result']['budget']['pending_output'] == report['pending_output']
@@ -104,3 +120,44 @@ def test_followup_contract(followup):
 
     with pytest.raises(ValidationError):
         SourceAnalysisRequest(request_id='new', followup=followup)
+
+
+def test_reconcile_late_response():
+    from threading import Event
+    from tests.simplification_baseline import wait_for
+    from .test_mysql_budget import measured, submit
+
+    release = Event()
+
+    def delayed(_request):
+        assert release.wait(45)
+        return json.dumps(candidate(), ensure_ascii=False)
+
+    assert not (BACKEND / '.env').exists()
+    with workload(iter([(delayed, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=measured) as (client, _, receipts, launch):
+        task, get = submit(client)
+        before = get(CHAPTER)
+        old = launch(interrupt='late')
+        try:
+            wait_for(old, lambda: len(receipts) == 1)
+            worker = launch()
+            wait_for(worker, lambda: get(task + '/status')['status'] == 'failed')
+            original = get(task + '/result')
+        finally:
+            release.set()
+        assert old.wait(timeout=15) == 82
+        assert get(task + '/result') == original and get(CHAPTER) == before
+        action = dict(intent='retry', task_id=original['task_id'])
+        child = execute(client, worker, client.post(CHAPTER + '/analysis/tasks',
+                        json=dict(request_id=str(uuid4()), followup=action)))
+        assert child['status'] == 'succeeded' and child['result']['applied']
+        assert len(receipts) == 1
+        retained = get(task + '/result')
+        for field in ('status', 'result', 'error_code', 'error'):
+            assert retained[field] == original[field]
+        report = child['result']['budget']
+        for layer in ('task', 'operation'):
+            used = report[layer]['used']
+            assert (used['requests'], used['input'], used['output']) == (1, 240, 75)
+            assert report[layer]['reserved']['output'] == 0

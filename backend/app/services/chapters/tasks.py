@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -122,6 +122,7 @@ class AnalysisFollowup(BaseModel, extra='forbid'):
     """针对最近一次分析选择关联重试、更新依据或独立分析（会新增消耗，费用未知）。"""
     task_id: str
     intent: Literal['retry', 'revise', 'reanalyze_with_new_budget']
+    accept_duplicate_charge: StrictBool = False
 
 
 class SourceAnalysisRequest(TaskRetryRequest):

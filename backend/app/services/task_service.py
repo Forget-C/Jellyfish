@@ -147,6 +147,13 @@ class TaskService:
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.storyboard_interaction = dict(organization=saved, budget_usage=usage,
                                                 used_seconds=used, previous_task_seconds=used)
+            if retry_of_task_id and state.get('late_responses'):
+                # 仅同依据重试可消费迟到回包，保留其阶段计量供恢复校验。
+                row.storyboard_interaction.update(unvalidated_responses=state['late_responses'],
+                                                  budget_usage=state['budget_usage'])
+                for key in ('event_progress', 'source_decisions'):
+                    if key in state:
+                        row.storyboard_interaction[key] = state[key]
             if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
                 row.storyboard_interaction['analysis'] = deepcopy(state['analysis'])
         self.db.add(row)
@@ -859,6 +866,14 @@ class TaskService:
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
+        # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
+        if (root and row and budget.source_agent and pending is False and budget.responses
+                and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
+                and row.storyboard_interaction.get('request_state') == 'pending'):
+            task_budget.account_operation(root, row, budget, False)
+            row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
+                                              budget_usage=budget.usage, late_responses=budget.responses)
+            return False
         if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id or row.cancel_requested_at:
             raise ValueError('章节任务已停止')
         if root and organization is None:
@@ -887,6 +902,7 @@ class TaskService:
             if pending is None:
                 row.storyboard_interaction['request_state'] = 'ready'
         row.storyboard_interaction['unvalidated_responses'] = list(budget.responses)
+        return True
 
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
