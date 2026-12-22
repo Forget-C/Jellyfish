@@ -1,8 +1,8 @@
 """Explicit process acceptance for the synthetic simplification workload."""
 
 import asyncio
-from contextlib import ExitStack
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -32,6 +32,7 @@ USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
 
 async def seed(url, port):
     from app.models import Base
+    from app.models.studio import Project, Chapter
     from app.models.llm import Model, ModelSettings, Provider
 
     engine = create_async_engine(url)
@@ -49,6 +50,9 @@ async def seed(url, port):
                 )
             )
             await db.flush()
+            db.add(Project(id="project", name="项目", style="真人都市"))
+            await db.flush()
+            db.add(Chapter(id="chapter", project_id="project", index=1, title="章节", raw_text=""))
             db.add(Model(id="model", provider_id="provider", name="gpt-4o", category="text"))
             await db.flush()
             db.add(ModelSettings(id=1, default_text_model_id="model"))
@@ -59,7 +63,11 @@ async def seed(url, port):
 def handler(requests, case):
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
-            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(payload)
+            outcome = case(payload) if callable(case) else case
+            if outcome is None:  # Worker terminated after sending the request.
+                return
             message = {"role": "assistant", "content": json.dumps(RESULT)}
             response = {
                 "id": "chatcmpl-example",
@@ -69,9 +77,9 @@ def handler(requests, case):
                 "usage": USAGE,
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             }
-            if case == "failure":
+            if outcome == "failure":
                 response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
-            self.send_response(400 if case == "failure" else 200)
+            self.send_response(400 if outcome == "failure" else 200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(response).encode())
@@ -101,8 +109,9 @@ def wait_for(process, check):
     raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
 
 
-def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=None, corrupt_context=False):
-    """Submit before launching the Worker so the queue boundary is observable."""
+@contextmanager
+def workload(case, api_env=None, worker_env=None):
+    """Keep the API and disposable database alive across Worker launches."""
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
@@ -115,7 +124,7 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
         }
         env.update(HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
         validate_worker_environment(env, sqlite_root=root)
-        server = stack.enter_context(HTTPServer(("127.0.0.1", 0), handler(requests, case)))
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler(requests, case)))
         Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
         asyncio.run(seed(env["DATABASE_URL"], server.server_port))
@@ -141,6 +150,19 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
             httpx.Client(base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", trust_env=False)
         )
         wait_for(api, lambda: client.get("/health").is_success)
+
+        def launch():
+            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
+            worker = start_test_worker({**env, **options}, sqlite_root=root)
+            stack.callback(stop, worker)
+            return worker
+
+        yield client, database, requests, launch
+
+
+def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=None, corrupt_context=False):
+    """Submit before launching the Worker so the queue boundary is observable."""
+    with workload(case, api_env, worker_env) as (client, database, requests, launch):
         path = "/api/v1/text/simplification/tasks"
         body = {"request_id": request_id or case, "script_text": TEXT}
         first = client.post(path, json=body, headers=headers).raise_for_status()
@@ -156,9 +178,7 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
                     ("!" * 55, task_id),
                 )
             conn.close()
-        options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
-        worker = start_test_worker({**env, **options}, sqlite_root=root)
-        stack.callback(stop, worker)
+        worker = launch()
 
         def status():
             return client.get(task + "/status").raise_for_status().json()["data"]
