@@ -19,6 +19,7 @@
 ## 设计
 
 - [章节创作、拍摄制作与 Agent 执行的需求共识（本轮已确认，待实施）](design/chapter-agent-workflow.md#本轮共识与首期范围)
+- [Agent 执行预算、进展判定与结束机制（S02c 已确认，待实施和验证）](design/agent-execution-budgets.md)
 - [Agent 开发观测范围与插桩边界（已确认，待实施）](design/agent-development-observability.md)
 - [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [章节画布创建方案](design/chapter-canvas-creation.md)
@@ -144,6 +145,8 @@
 - [开发期按独立使用价值与兼容成本保留旧成果（已确认，待实施）](adr/0096-development-data-reuse.md)
 - [项目保留可复用的文件，生成历史允许主动释放未使用的原件（已确认，待实施）](adr/0097-project-files-and-history.md)
 - [影视化表达保留剧情事实，剧本调整不改写故事依据（已确认，待实施）](adr/0098-screen-adaptation-and-story-facts.md)
+- [业务判断完成条件，Agent 按有效进展在授权预算内继续（已确认，待实施）](adr/0099-agent-progress-and-completion.md)
+- [原任务按有效进展恢复，关联重试继承消耗并重新核对权限（已确认，待实施）](adr/0100-agent-resume-and-retry.md)
 
 ## 开发与维护指南
 
