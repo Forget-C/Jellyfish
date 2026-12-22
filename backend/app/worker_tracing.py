@@ -27,11 +27,16 @@ class ModelCalls(BaseCallbackHandler):
     def on_llm_end(self, response, *, run_id, **kwargs):
         span, token = self.calls.pop(run_id)
         try:
-            # The adapter's AIMessage usage_metadata fills missing counts with zero.
+            # Only optional cache details preserve absence in normalized usage metadata.
             usage = (response.llm_output or {}).get("token_usage")
             if isinstance(usage, dict):
                 counts = {key: usage.get(key + "_tokens") for key in ("prompt", "completion", "total")}
-                details = usage.get("input_token_details")
+                try:
+                    from langchain_openai.chat_models.base import _create_usage_metadata
+                    details = _create_usage_metadata(usage).get("input_token_details")
+                except (ImportError, AttributeError, TypeError, ValueError):
+                    # A changed adapter or malformed details must not discard valid totals.
+                    details = None
                 if isinstance(details, dict):
                     counts["prompt_details.cache_read"] = details.get("cache_read")
                 for name, value in counts.items():
