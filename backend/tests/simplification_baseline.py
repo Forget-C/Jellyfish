@@ -7,6 +7,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -100,7 +101,7 @@ def wait_for(process, check):
     raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
 
 
-def run_case(case, *, api_env=None, headers=None):
+def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=None, corrupt_context=False):
     """Submit before launching the Worker so the queue boundary is observable."""
     requests = []
     with ExitStack() as stack:
@@ -141,13 +142,22 @@ def run_case(case, *, api_env=None, headers=None):
         )
         wait_for(api, lambda: client.get("/health").is_success)
         path = "/api/v1/text/simplification/tasks"
-        body = {"request_id": case, "script_text": TEXT}
+        body = {"request_id": request_id or case, "script_text": TEXT}
         first = client.post(path, json=body, headers=headers).raise_for_status()
         task_id = first.json()["data"]["task_id"]
         replay = client.post(path, json=body).raise_for_status()
         conflict = client.post(path, json={**body, "script_text": "改文"})
         task = f"/api/v1/film/tasks/{task_id}"
-        worker = start_test_worker(env, sqlite_root=root)
+        if corrupt_context:
+            # Simulate a damaged legacy row only in this disposable SQLite fixture.
+            with sqlite3.connect(database) as conn:
+                conn.execute(
+                    "UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$._traceparent', ?) WHERE id=?",
+                    ("!" * 55, task_id),
+                )
+            conn.close()
+        options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
+        worker = start_test_worker({**env, **options}, sqlite_root=root)
         stack.callback(stop, worker)
 
         def status():
@@ -156,6 +166,9 @@ def run_case(case, *, api_env=None, headers=None):
         wait_for(worker, lambda: status()["status"] in {"failed", "succeeded"})
         result = client.get(task + "/result").raise_for_status().json()["data"]
         final = status()
+        public = json.dumps([first.json(), replay.json(), conflict.json(), result, final, requests])
+        if "traceparent" in public:
+            raise AssertionError("Trace context leaked into task receipts or provider inputs")
         evidence = {key: result[key] for key in ("status", "result", "usage", "error", "error_code")}
         evidence.update(
             same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],

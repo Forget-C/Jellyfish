@@ -54,6 +54,9 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+inject_trace: Callable[[Task], None] | None = None
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -114,6 +117,10 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        # A new task must never inherit the trace of a copied retry snapshot.
+        frozen_snapshot.pop("_traceparent", None)
+        if inject_trace:
+            inject_trace(row)
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
                                     target_type in ('storyboard_organization', 'storyboard_division') or snapshot.get('operation_root') or
                                     (previous.storyboard_interaction or {}).get('analysis'))
