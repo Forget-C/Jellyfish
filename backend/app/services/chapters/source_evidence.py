@@ -1,4 +1,5 @@
 """只在一次执行内还原逐字查证的短引用。"""
+from threading import Lock
 from secrets import token_urlsafe
 
 
@@ -9,31 +10,42 @@ class Evidence:
         self.text = inputs.raw_text
         self.spans = tuple((a, b) for a, b in (inputs.authorized or [(0, len(self.text))]))
         self.references = {}
-        self.pages = {}
+        self.positions = {}
+        self.lock = Lock()
 
     def query(self, query='', reference='', offset=0):
         """按字面查找，或回读本次执行已经发出的短引用。"""
-        if reference and not query and offset == 0:
-            row = self.references.get(reference)
-            return dict(status='完整', matches=[row]) if row else dict(status='引用无效')
-        if reference or not query.strip() or not 0 <= offset <= len(self.text):
-            return dict(status='查询无效')
-        if (query, offset) in self.pages:
-            return dict(status='已提供', **self.pages[query, offset])
-        matches = []
+        with self.lock:
+            if reference and not query and offset == 0:
+                row = self.references.get(reference)
+                return dict(status='完整', matches=[row]) if row else dict(status='引用无效')
+            if reference or not query.strip() or offset < 0:
+                return dict(status='查询无效')
+            if offset > len(self.text):
+                return dict(status='查询失败')
+            if offset and not any(a <= offset < b for a, b in self.spans):
+                return dict(status='无权访问')
+            return self._page(query, offset)
+
+    def _page(self, query, offset):
+        matches, reused = [], []
         for a, b in self.spans:
             start = self.text.find(query, max(offset, a), b)
             while start >= 0:
-                if len(matches) == 20:
-                    self.pages[query, offset] = dict(references=[r['reference'] for r in matches], next_offset=start)
-                    return dict(status='仍有剩余', matches=matches, next_offset=start)
+                if len(matches) + len(reused) == 20:
+                    return dict(status='仍有剩余' if matches else '已提供',
+                                matches=matches, references=reused, next_offset=start)
                 end = start + len(query)
-                key = token_urlsafe(9)
-                row = dict(start=start, end=end, excerpt=query, reference=key,
-                           context=self.text[max(a, start - 32):min(b, end + 32)])
-                self.references[key] = row
-                matches.append(row)
+                if key := self.positions.get((start, end)):
+                    reused.append(key)
+                else:
+                    key = token_urlsafe(9)
+                    row = dict(start=start, end=end, excerpt=query, reference=key,
+                               context=self.text[max(a, start - 32):min(b, end + 32)])
+                    self.positions[start, end] = key
+                    self.references[key] = row
+                    matches.append(row)
                 start = self.text.find(query, start + 1, b)
-        if matches:
-            self.pages[query, offset] = dict(references=[r['reference'] for r in matches])
+        if reused:
+            return dict(status='完整' if matches else '已提供', matches=matches, references=reused)
         return dict(status='完整' if matches else '范围内无匹配', matches=matches)

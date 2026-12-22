@@ -91,6 +91,8 @@ def read_source(llm, inputs, prompt, validate):
         capacity = budget.analysis['capacity']
     # 局部补查只发送授权首尾之间的内容，引用校验仍使用全章坐标。
     left, right = (inputs.authorized[0][0], inputs.authorized[-1][1]) if inputs.authorized else (0, len(inputs.raw_text))
+    if shared:
+        budget.source_spans = inputs.authorized or [[left, right]]
     spans = [(a + left, b + left) for a, b in ranges(inputs.raw_text[left:right], capacity)]
     if len(spans) == 1:
         payload['raw_text'] = inputs.raw_text[left:right]

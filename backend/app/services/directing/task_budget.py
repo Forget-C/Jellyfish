@@ -155,6 +155,8 @@ class ChapterBudget(ExecutionBudget):
         self.task_id = self.provider = self.model = ''
         self.previous_task_seconds = state.get('previous_task_seconds', 0)
         self.source_agent = False
+        self.source_spans = ()
+        self.verified_until = None
         self.task_limits = dict(tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
         self.operation_used = {}
         self.context_window = None
@@ -225,10 +227,17 @@ class ChapterBudget(ExecutionBudget):
         total = self.operation_used.get('seconds', 0) + elapsed - self.previous_task_seconds
         pending = self.usage.get('pending_output', 0)
         task_usage = dict(self.usage, output=self.usage['output'] + pending)
+        progress = {}
+        if reason and self.source_spans:
+            progress['unprocessed'] = self.source_spans
+            if self.verified_until is not None:
+                cut = self.verified_until
+                progress['verified_ranges'] = [[a, min(b, cut)] for a, b in self.source_spans if a < cut]
+                progress['unprocessed'] = [[max(a, cut), b] for a, b in self.source_spans if b > cut]
         return dict(task=view(limits, task_usage, elapsed), pending_output=pending,
                     operation=view(self.operation_limits, self.operation_used, total),
                     context_window=self.context_window, max_input=self.input_cap, max_output=self.output_cap,
-                    stages=stages, stop_reason=reason)
+                    stages=stages, stop_reason=reason, **progress)
 
     def model_middleware(self):
         @wrap_model_call
