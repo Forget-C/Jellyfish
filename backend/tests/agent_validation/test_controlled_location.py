@@ -5,7 +5,7 @@ from app.services.directing.errors import DirectingOutputError
 
 from .controlled import analyze
 from .handover import validate
-from .test_coverage import SOURCE, ORDER, TITLE, BODY, END, FULL, coverage_answer
+from .location import DUPLICATE, FULL, ORDER, SOURCE, coverage_answer, first_conflict
 
 
 def test_location_control():
@@ -28,21 +28,17 @@ def replay(run):
 
 def test_duplicate():
     with analyze(AnalysisInput(raw_text=SOURCE, identities=[], classifications=[], explanations=[], decisions=[]),
-                 coverage_answer([TITLE, '近景', '3秒', BODY, TITLE, END])) as run:
+                 coverage_answer(DUPLICATE)) as run:
         assert run.result['status'] == 'failed'
         assert run.result['error']
+        assert run.result['error_code'] == 'directing_output_invalid'
         assert run.result['result'] is run.result['partial_result'] is None
         assert run.before['understanding'] is run.after['understanding'] is None
         assert not run.after['understanding_unsaved']
         with pytest.raises(DirectingOutputError) as rejection:
             replay(run)
         print('同一响应定位拒绝', rejection.value)
-        assert first_conflict(run.content) == (1, '近景', '门开。')
+        rows = Reading.model_validate_json(run.content).classifications
+        assert first_conflict([row.excerpt for row in rows], ORDER) == (1, '近景', '门开。')
         print('人工对照，首行 [0,8) 已覆盖近景 [3,5) 和时长 [6,8)，应接门开。 [9,12)。'
               '第三行也有同文。后续定位和内部执行轨迹未验证。独立合成任务，不归因于第 80 票首轮。')
-
-
-def first_conflict(content):
-    rows = Reading.model_validate_json(content).classifications
-    return next((index, row.excerpt, expected) for index, (row, expected) in enumerate(zip(rows, ORDER))
-                if row.excerpt != expected)
