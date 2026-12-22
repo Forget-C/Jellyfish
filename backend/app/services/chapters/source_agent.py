@@ -132,15 +132,31 @@ def run_source_agent(llm, messages, inputs, left, right):
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         call = request.tool_call
-        if call['name'] != 'search_source' and set(call['args']) - allowed[call['name']]:
+        writing = call['name'] in ('submit_events', 'edit_event')
+        extras = set(call['args']) - allowed[call['name']]
+        if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
             llm.tool()
             return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
-        result = handler(request)
-        if call['name'] in ('submit_events', 'edit_event'):
+        if not writing:
+            return handler(request)
+        # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
+        with llm.tool_lock:
+            args = call['args']
+            if (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
+                    and events.book.submitted(events.owner, **args)):
+                return handler(request)
+            if reason := events.correction_error(call, extras):
+                result = ToolMessage(content=json.dumps({'stop': reason}, ensure_ascii=False),
+                                     name=call['name'], tool_call_id=call['id'])
+            else:
+                result = handler(request)
             progress = events.book.snapshot(events.owner)
             llm.tool(event_progress=dict(progress, call=call, feedback=result.content,
                                          evidence=list(evidence.references.values())))
         return result
+
+    class StopCorrection(Exception):
+        """结束当前循环，交回独立可采用的范围。"""
 
     @wrap_model_call
     def decide(request, _handler):
@@ -152,6 +168,12 @@ def run_source_agent(llm, messages, inputs, left, right):
         if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and receipt.report.issues:
+                if reason := json.loads(last.content).get('stop') or events.book.repeated_problem(events.owner):
+                    raise StopCorrection(reason)
+                view = llm.budget.report()
+                if any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
+                       for key in ('requests', 'tools', 'corrections')):
+                    raise StopCorrection('剩余额度不足以复核')
                 semantic = True
         if llm.budget.interactive and events.book.read(events.owner):
             progress = events.book.eligible(events.owner)
@@ -175,6 +197,12 @@ def run_source_agent(llm, messages, inputs, left, right):
             raise DirectingOutputError('原文分析输出完整性不明')
         parallel_write = len(response.tool_calls) > 1 and any(
             call['name'] in ('submit_events', 'edit_event', 'ask_creator') for call in response.tool_calls)
+        if parallel_write:
+            first = response.tool_calls[0]
+            # 仅放行完全相同的提交。不同写入没有可靠的执行次序。
+            parallel_write = first['name'] != 'submit_events' or any(
+                call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
+                != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])
         if (parallel_write or response.invalid_tool_calls
                 or any(call['name'] not in allowed for call in response.tool_calls)):
             raise DirectingOutputError('原文分析工具不可用')
@@ -187,5 +215,10 @@ def run_source_agent(llm, messages, inputs, left, right):
         call = saved['call']
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
-    final = agent.invoke({'messages': history})['messages'][-1]
+    try:
+        final = agent.invoke({'messages': history})['messages'][-1]
+    except StopCorrection as stop:
+        result = events.book.eligible(events.owner)
+        result.correction_stop = str(stop)
+        return result
     return events.finish(final)

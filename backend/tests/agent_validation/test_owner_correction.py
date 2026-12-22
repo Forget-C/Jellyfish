@@ -19,7 +19,7 @@ def feedback(request, name):
     return {}
 
 
-def repair(request):
+def missing_owner_ref(request):
     receipt = feedback(request, 'submit_events')
     print('实收问题', receipt.get('issues'))
     for issue in receipt.get('issues', []):
@@ -30,8 +30,14 @@ def repair(request):
                 and json.loads(request['messages'][1]['content'])['raw_text'][8:22] == '林渡把工程师的眼镜递给阿旧。'):
             for ref, path in receipt['refs'].items():
                 if path == [1, 0, 'event']:
-                    return call('edit_event', request='owner', ref=ref, add='participants',
-                                value=dict(role='所有者', name='工程师'))
+                    return ref
+    return None
+
+
+def repair(request):
+    if ref := missing_owner_ref(request):
+        return call('edit_event', request='owner', ref=ref, add='participants',
+                    value=dict(role='所有者', name='工程师'))
     return []
 
 

@@ -67,6 +67,17 @@ class CandidateBook:
         self._check(owner)
         return deepcopy(self._current)
 
+    def repeated_problem(self, owner):
+        """对照重放后重建的业务进度，忽略提交编号与工具引用。"""
+        self._check(owner)
+        reports = [item.report for _, item in self._history.values()]
+        if reports and reports[-1].issues:
+            if reports[-1] in reports[-2:-1]:
+                return '无进展'
+            if reports[-1] in reports[:-2]:
+                return '判断往返'
+        return None
+
     def eligible(self, owner):
         """按最新编辑后的候选及固定身份核对可交付的独立范围。"""
         self._check(owner)
@@ -79,6 +90,12 @@ class CandidateBook:
         result.pending_events = [dict(index=i, reasons=reasons) for i, reasons in checked.blockers.items()]
         result.events = list(checked.ready.values())
         return result
+
+    def submitted(self, owner, request, body):
+        """按原提交的编号和完整内容判断是否应重放，避免误入后续局部修正。"""
+        self._check(owner)
+        prior = self._history.get(request) if isinstance(request, str) else None
+        return prior is not None and prior[0] == json.dumps(['submit', body], sort_keys=True)
 
     def submit(self, owner, request, body):
         """同一提交只处理一次，重放保留原始回执。"""
