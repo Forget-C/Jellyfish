@@ -379,6 +379,22 @@ async def verify_analysis_basis(db, task):
             raise DirectingOutputError('原文分析依据已变化，请核对后重新提交')
 
 
+def _record_goal(inputs, result):
+    """阶段按窗口核验。整体覆盖按受理范围重算，采用只计终态实际写入的事件。"""
+    if not (stages := result.get('stages')):
+        return
+    text = inputs['raw_text']
+    target = inputs.get('authorized') or [[0, len(text)]]
+    remaining = list(gaps(text, result['classifications'], target))
+    applied = result.get('applied')
+    result['goal'] = dict(
+        target=target, remaining=remaining,
+        complete=applied is not False and not remaining and not result.get('deferred_ranges')
+        and all(stage['complete'] for stage in stages),
+        adopted_events=[[e['start'], e['end']] for e in result['events']] if applied else [],
+    )
+
+
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     scoped = task.input_snapshot.get("source_agent", False)
@@ -387,6 +403,7 @@ async def deliver_analysis(db, task, result):
         result.update(task.input_snapshot['task_public_metadata'])
         # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
         indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
+        _record_goal(inputs, result)
         result['summaries'] = indexed.get('summaries', {})
         result['classifications'] = merge_classifications(inputs['raw_text'], inputs['classifications'], result)
         return
@@ -394,6 +411,7 @@ async def deliver_analysis(db, task, result):
     spans = task.input_snapshot['agent_input'].get('authorized', [])
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
+        _record_goal(task.input_snapshot['agent_input'], result)
         if scoped:
             result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
@@ -424,6 +442,7 @@ async def deliver_analysis(db, task, result):
             understanding[key] = sorted(kept + result.get(key, []), key=lambda r: r['start'])
         else:
             understanding.pop(key, None)
+    _record_goal(task.input_snapshot['agent_input'], result)
     if spans:
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)

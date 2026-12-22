@@ -56,4 +56,9 @@ class Evidence:
                 start = self.text.find(query, start + 1, b)
         if reused:
             return dict(status='完整' if matches else '已提供', matches=matches, references=reused)
+        if not matches and offset:
+            # 这次调用未核对游标之前的授权原文，不能据此排除整个目标。
+            unchecked = [[a, min(b, offset)] for a, b in self.spans if a < offset]
+            if unchecked:
+                return dict(status='后续范围无匹配', matches=[], unchecked=unchecked)
         return dict(status='完整' if matches else '范围内无匹配', matches=matches)

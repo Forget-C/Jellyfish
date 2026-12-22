@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
+from app.services.chapters.analysis_scope import gaps
 from app.services.chapters.dependencies import review_dependencies
 from app.services.chapters.event_review import EventReport, EventReview, endpoint_names
 
@@ -26,6 +27,7 @@ class Receipt:
     report: EventReport
     refs: dict[str, tuple]
     changed: tuple[str, ...]
+    stage: dict
 
 
 class CandidateBook:
@@ -89,6 +91,7 @@ class CandidateBook:
         result.pending_relations = report.pending + [issue.position for issue in checked.relation_issues]
         result.pending_events = [dict(index=i, reasons=reasons) for i, reasons in checked.blockers.items()]
         result.events = list(checked.ready.values())
+        result.stages = [deepcopy(self._current.stage)]
         return result
 
     def submitted(self, owner, request, body):
@@ -118,7 +121,34 @@ class CandidateBook:
             changed = tuple(self._refs)
         else:
             changed = self._edit(*command[1:])
-        self._current = Receipt(self._review.report(), self._refs.copy(), changed)
+        report = self._review.report()
+        target = owner.basis.authorized or [[0, len(owner.basis.raw_text)]]
+        rows = report.verified.classifications
+        stage = dict(target=target, verified_ranges=[[r.start, r.end] for r in rows],
+                     remaining=list(gaps(owner.basis.raw_text, [r.model_dump() for r in rows], target)),
+                     complete=False)
+        try:
+            checked = review_dependencies(owner.basis, self._review)
+        except ValueError as error:
+            stage['blocked'] = str(error)
+        else:
+            stage.update(verified_events=list(checked.ready), optional_questions=checked.questions,
+                         dependencies=[dict(index=i, reasons=r) for i, r in checked.blockers.items()],
+                         pending_relations=report.pending + [issue.position for issue in checked.relation_issues],
+                         complete=report.complete and not checked.blockers and not checked.relation_issues)
+            # 关系按稳定引用跨修正核对，撤回或依赖受阻都不算解决。
+            verified = {key for index, key in enumerate(self._review.links) if index in checked.ready}
+            stage['resolved_relations'] = []
+            if self._current:
+                prior = self._current
+                unresolved = set(prior.stage.get('pending_relations', ()))
+                for token, (i, j, field, *slot) in prior.refs.items():
+                    if field != 'relations' or (i, j, slot[0]) not in unresolved or token not in self._refs:
+                        continue
+                    position = (i, j, self._refs[token][3])
+                    if (i, j) in verified and position not in stage['pending_relations']:
+                        stage['resolved_relations'].append(position)
+        self._current = Receipt(report, self._refs.copy(), changed, stage)
         self._history[request] = signature, self._current
         return deepcopy(self._current)
 

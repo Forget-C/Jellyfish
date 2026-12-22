@@ -50,6 +50,8 @@ def test_batches(mismatch):
             assert run.after['understanding'] == run.before['understanding']
             return
         assert run.result['result']['applied']
+        assert run.result['result']['goal']['complete']
+        assert run.result['result']['stages'][0]['resolved_relations'] == [[1, 0, 2]]
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in run.after['understanding']['events']])
 
 
@@ -64,7 +66,8 @@ def test_unresolved_progress():
 
     def claim(request):
         state = feedback(request, 'read')
-        if (state.get('pending') == [[1, 0, 2]] and not state['complete']
+        if (state.get('stage', {}).get('pending_relations') == [[1, 0, 2]]
+                and state.get('pending') == [[1, 0, 2]] and not state['complete']
                 and len(state['events']) == 4 and state['issues'][0]['reasons'].get('target')):
             return '{"done": true}'
         return '{}'
@@ -75,6 +78,10 @@ def test_unresolved_progress():
         assert result and result['applied'] and result['pending_relations'] == [[1, 0, 2]]
         assert result['events'] == run.after['understanding']['events']
         assert len(result['events']) == 4
+        goal = result['goal']
+        assert goal['target'] == [[0, 46]] and not goal['complete']
+        assert goal['adopted_events'] == [[0, 8], [8, 22], [22, 34], [34, 46]]
+        assert not result['stages'][0]['complete']
         event = result['events'][1]
         assert [p['name'] for p in event['participants']] == ['林渡', '阿旧', '眼镜']
         assert [r['kind'] for r in event['relations']] == ['持有', '持有']
