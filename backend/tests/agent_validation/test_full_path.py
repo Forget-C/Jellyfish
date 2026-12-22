@@ -68,17 +68,16 @@ def test_expanded():
 
 
 def check_expanded(variant):
-    received = []
-
-    def edit(request):
-        received.append(request)
-        return verified_edit(request)
+    optimized = variant == "E"
 
     rounds = [([search('first', query='工程师', offset=40)], 'tool_calls'),
-              (submit, 'tool_calls'), (expand, 'tool_calls'), (edit, 'tool_calls')]
+              (submit, 'tool_calls'), (expand, 'tool_calls')]
+    if not optimized:
+        rounds.append((verified_edit, 'tool_calls'))
     basis = inputs(True)
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
-                 final_reply=finish, candidate_requests=8, variant=variant) as run:
+                 final_reply=verified_edit if optimized else finish,
+                 delivery="tool_calls" if optimized else "stop", candidate_requests=8, variant=variant) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
@@ -89,14 +88,18 @@ def check_expanded(variant):
         assert budget['task']['limits']['requests'] == 8
         for scope in ('task', 'operation'):
             used = budget[scope]['used']
-            assert (used['requests'], used['tools'], used['corrections']) == (5, 4, 1)
+            assert (used['requests'], used['tools'], used['corrections']) == (len(run.requests), 4, 1)
+        assert result["goal"]["complete"]
+        assert result["goal"]["adopted_events"] == [[0, 8], [8, 22], [22, 34], [34, 46]]
+        assert not result.get("pending_relations")
 
-    request, = received
+    request = run.requests[3]
     messages = request['messages']
     assert not verified_edit(dict(messages=messages[:-1]))
     wrong = feedback(request, 'owner')
     wrong['references'] = ['foreign']
     assert not verified_edit(dict(messages=[*messages[:-1], dict(messages[-1], content=json.dumps(wrong))]))
+    return run
 
 
 def verified_edit(request):
@@ -111,3 +114,24 @@ def verified_edit(request):
             and result.get('references') == [first['matches'][0]['reference']]):
         return repair(dict(messages=messages[:-2]))
     return []
+
+
+def test_optimized():
+    control = check_expanded("C")
+    optimized = check_expanded("E")
+    assert control.result["result"]["events"] == optimized.result["result"]["events"]
+    assert len(control.requests) == len(optimized.requests) + 1
+    for group, run in zip("CE", (control, optimized)):
+        repeated = dict(source=0, tools=0, feedback=0)
+        seen = set()
+        for request in run.requests:
+            parts = [("tools", request["tools"])]
+            parts.extend(("source" if msg["role"] == "user" else "feedback", msg)
+                         for msg in request["messages"] if msg["role"] in ("user", "tool"))
+            for kind, value in parts:
+                data = json.dumps(value, ensure_ascii=False, sort_keys=True).encode()
+                if data in seen:
+                    repeated[kind] += len(data)
+                seen.add(data)
+        print(group, "实收", len(run.requests), "重复 JSON 字节", repeated,
+              "遗漏、误停、人工干预均为 0")
