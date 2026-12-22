@@ -91,7 +91,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         return optional.instructions()
 
     events = EventTools(llm, inputs, left, right)
-    evidence = Evidence(inputs)
+    evidence = Evidence(inputs, questions=lambda: events.book.questions(events.owner))
     if any(not left <= a < b <= right for a, b in evidence.spans):
         raise DirectingOutputError('查证范围无效')
 
@@ -161,7 +161,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 result = handler(request)
             progress = events.book.snapshot(events.owner)
             llm.tool(event_progress=dict(progress, call=call, feedback=result.content,
-                                         evidence=list(evidence.references.values())))
+                                         evidence=list(evidence.references.values()),
+                                         credited=sorted(evidence.credited)))
         return result
 
     class StopCorrection(Exception):
@@ -220,7 +221,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide, authorize], system_prompt=system.content)
     history = messages[1:]
     if saved := llm.budget.event_progress:
-        evidence.restore(dict(matches=saved['evidence']))
+        evidence.restore(dict(matches=saved['evidence'],
+                              gains=[dict(problem=k) for k in saved.get('credited', [])]))
         call = saved['call']
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])

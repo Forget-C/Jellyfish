@@ -6,7 +6,9 @@ from secrets import token_urlsafe
 class Evidence:
     """按授权片段分别搜索，任何上下文都不跨越片段边界。"""
 
-    def __init__(self, inputs):
+    def __init__(self, inputs, *, questions=None):
+        self.questions = questions
+        self.credited = set()
         self.text = inputs.raw_text
         self.spans = tuple((a, b) for a, b in (inputs.authorized or [(0, len(self.text))]))
         self.references = {}
@@ -16,6 +18,8 @@ class Evidence:
     def restore(self, result):
         """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""
         with self.lock:
+            for gain in result.get('gains', []):
+                self.credited.add(tuple(gain['problem']))
             for row in result.get('matches', []):
                 key = row['reference']
                 self.references[key] = row
@@ -24,16 +28,43 @@ class Evidence:
     def query(self, query='', reference='', offset=0):
         """按字面查找，或回读本次执行已经发出的短引用。"""
         with self.lock:
-            if reference and not query and offset == 0:
-                row = self.references.get(reference)
-                return dict(status='完整', matches=[row]) if row else dict(status='引用无效')
-            if reference or not query.strip() or offset < 0:
-                return dict(status='查询无效')
-            if offset > len(self.text):
-                return dict(status='查询失败')
-            if offset and not any(a <= offset < b for a, b in self.spans):
-                return dict(status='无权访问')
-            return self._page(query, offset)
+            result = self._query(query, reference, offset)
+            if self.questions and (questions := self.questions()):
+                result['gains'] = self._gains(questions, result, query)
+            return result
+
+    def _gains(self, questions, result, query):
+        """必要字面条件由业务指定。只有查遍授权材料才能据此排除。"""
+        gains = []
+        for key, literal, reason in questions:
+            if key in self.credited:
+                continue
+            if reason == '排除候选':
+                if result['status'] == '范围内无匹配' and query == literal:
+                    self.credited.add(key)
+                    gains.append(dict(problem=key, reason=reason, checked=[list(span) for span in self.spans]))
+                continue
+            left, right = key[:2]
+            for row in result.get('matches', []):
+                start = self.text.find(literal, max(left, row['start']), min(right, row['end']))
+                if start >= 0:
+                    self.credited.add(key)
+                    gains.append(dict(problem=key, reason=reason, range=[start, start + len(literal)],
+                                      reference=row['reference']))
+                    break
+        return gains
+
+    def _query(self, query, reference, offset):
+        if reference and not query and offset == 0:
+            row = self.references.get(reference)
+            return dict(status='完整', matches=[row]) if row else dict(status='引用无效')
+        if reference or not query.strip() or offset < 0:
+            return dict(status='查询无效')
+        if offset > len(self.text):
+            return dict(status='查询失败')
+        if offset and not any(a <= offset < b for a, b in self.spans):
+            return dict(status='无权访问')
+        return self._page(query, offset)
 
     def _page(self, query, offset):
         matches, reused = [], []
