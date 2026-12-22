@@ -133,10 +133,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         @tool
         def ask_creator(excerpt: str, question: str, dependency: str) -> dict:
             """仅无法确定必要参与者时单独提问，dependency 为 participant，普通疑问填 optional。"""
-            llm.tool()
             item = dict(excerpt=excerpt, question=question.strip(), dependency=dependency)
             if not excerpt.strip() or not item['question'] or len(question) > 500 or not any(
                     excerpt in inputs.raw_text[a:b] for a, b in evidence.spans):
+                llm.tool()
                 return {'blocked': '缺少有效原文出处或问题'}
             if dependency == 'participant' and events.book.read(events.owner):
                 progress = events.book.eligible(events.owner)
@@ -144,11 +144,19 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                                   if any(r.startswith(excerpt + '：') for r in event['reasons'])]
             for decision in llm.budget.decisions:
                 if decision['item'] == item:
-                    return {'answer': decision['answer']}
+                    meaning = {'answer': '明确答复', 'deny': '否定', 'unknown': '无法确认',
+                               'refuse': '拒答', 'defer': '暂缓'}
+                    return dict(action=decision['action'], answer=decision['answer'],
+                                meaning=meaning[decision['action']], events=item['events'])
+            llm.tool()
             if not item.get('events'):
                 if item not in llm.budget.questions:
                     llm.budget.questions.append(item)
                 return {'pending': item, 'continue': True}
+            view = llm.budget.report()
+            if any(not view[layer]['remaining'][key] for layer in ('task', 'operation')
+                   for key in ('requests', 'input', 'output', 'tools', 'seconds', 'corrections')):
+                raise StopCorrection('无剩余修正机会')
             raise SourceQuestion(item)
 
         tools.append(ask_creator)

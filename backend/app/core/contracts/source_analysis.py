@@ -20,7 +20,7 @@ class SourceDecision(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     task_id: str
     question_id: str
-    action: Literal['answer', 'reject', 'extend']
+    action: Literal['answer', 'deny', 'unknown', 'refuse', 'defer', 'stop', 'reject', 'extend']
     amount: int | None = Field(None, strict=True, gt=0)
     increments: list[SourceIncrement] | None = Field(None, min_length=1, max_length=12, exclude_if=lambda v: v is None)
     answer: str | None = Field(None, min_length=1, max_length=500)

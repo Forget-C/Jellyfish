@@ -503,7 +503,7 @@ class TaskService:
         state = row.storyboard_interaction or {}
         # 受理回执记录决定生效时的状态，后续领取和交付不改变原回执。
         receipt = TaskCreatedRead(task_id=row.id, reused=True,
-                                  status=TaskStatus.failed if command.action == 'reject' else TaskStatus.queued)
+                                  status=TaskStatus.failed if command.action in ('reject', 'stop') else TaskStatus.queued)
         decision = command.model_dump(exclude={'task_id'})
         for previous in state.get('source_decisions', []):
             if previous['question_id'] == command.question_id:
@@ -518,11 +518,11 @@ class TaskService:
         item = dict(state['source_pending'])
         if item.pop('id') != command.question_id:
             raise HTTPException(409, '事项已失效')
-        expected = 'extend' if 'resource' in item else 'answer'
+        choices = ('extend',) if 'resource' in item else ('answer', 'deny', 'unknown', 'refuse', 'defer')
         if command.amount and command.increments:
             raise HTTPException(422, '请只选择一种追加方式')
         extending = bool(command.amount or command.increments)
-        if (command.action not in ('reject', expected)
+        if (command.action not in ('reject', 'stop', *choices)
                 or (command.action == 'answer') != bool(command.answer)
                 or (command.action == 'extend') != extending
                 or command.amount and command.amount > task_budget.source_limits('{}')[item['scope']][item['resource']]):
@@ -549,8 +549,9 @@ class TaskService:
         row.storyboard_interaction = dict(state, source_pending=None, source_decisions=decisions)
         row.result = {**row.result, 'decisions': decisions, 'budget': report}
         row.result.pop('pending')
-        if command.action == 'reject':
-            await self.finish(row.id, error_code='source_rejected', error='已拒绝', result=row.result)
+        if command.action in ('reject', 'stop'):
+            reason = '已停止分析' if command.action == 'stop' else '已拒绝'
+            await self.finish(row.id, error_code='source_rejected', error=reason, result=row.result)
         else:
             row.status, row.stage = TaskStatus.queued, 'queued'
             row.started_at = None
