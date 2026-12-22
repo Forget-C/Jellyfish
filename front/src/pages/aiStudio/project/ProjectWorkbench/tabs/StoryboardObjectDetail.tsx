@@ -273,7 +273,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
   const referenceChanged = assetId !== (reference.asset_id ?? null) || (!!localAsset && expectedImage !== reference.image_file_id)
   const memberChanged = auto ? !!local.unsaved.length : mappingChanged || !!(adding && (span || kind !== target.item.kind)) || !!choice || identityChanged || (textChanged && !candidateText) || referenceChanged
-  const confirmImpact = (scenes: string[]) => reviewImpact(scenes, undefined, undefined, undefined, {
+  const confirmImpact = (scenes: string[]) => reviewImpact(scenes, {
     details: <p>{uiText("成员")} · {scene.title} · {previous?.name ?? current.name}</p>,
   })
   const dirty = !!localUpdate || memberChanged || (!shared && profileChanged)

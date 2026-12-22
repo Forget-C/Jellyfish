@@ -684,7 +684,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           story(row) !== (old.story_id || old.id) || asset(row) !== old.asset_id || expectedImage(row) !== old.image_file_id
       })
       const affected = [...new Set([...changed, ...adjusted.filter(inUse)])]
-      if (!await confirmImpact([...sharedScenes, ...affected.map(item => item.scene_id)], undefined, undefined, undefined, {
+      if (!await confirmImpact([...sharedScenes, ...affected.map(item => item.scene_id)], {
         details: affected.map(row => <p key={id(row)}>{uiText("成员")} · {title(row)} · {previous(row)?.name ?? row.candidate.name}</p>),
       })) return false
       if (adoptedChanges) setFormalSave('saving')
@@ -831,9 +831,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         </div>
       </details>
     </>
-    if (!await confirmImpact(confirmed.map(row => row.scene_id), undefined,
-      uiText("删除整组成员及其暂存和未保存修改，保留项目资源。"), undefined,
-      { title: uiText("删除分组") + ' · ' + group.name, okText: uiText("确认删除"), details })) return
+    if (!await confirmImpact(confirmed.map(row => row.scene_id), {
+      loss: uiText("删除整组成员及其暂存和未保存修改，保留项目资源。"),
+      title: uiText("删除分组") + ' · ' + group.name, okText: uiText("确认删除"), details,
+    })) return
     const delete_group = { story_id: story(rows[0]), members: Object.fromEntries(rows.map(row => [id(row), row.task_id])) }
     await deleteMembers(rows, () => StudioChaptersService.adoptCrossSceneObjects({
       projectId, chapterId, draftId, xStoryboardWindow, requestBody: {
@@ -843,9 +844,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
   }
   const dissolve = async (group: Group) => {
     if (disabled || group.members.some(row => row.read_only)) return
-    if (!await confirmImpact([], undefined,
-      uiText("将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。", { count: group.members.length }),
-      undefined, { title: uiText("解散分组") + ' · ' + group.name, okText: uiText("确认解散") })) return
+    if (!await confirmImpact([], {
+      loss: uiText("将 {{count}} 个成员各自独立为新分组，保留形象、描述、参考图和确认状态。", { count: group.members.length }),
+      title: uiText("解散分组") + ' · ' + group.name, okText: uiText("确认解散"),
+    })) return
     const independent = group.members.map(row => ({ row, key: 'new:' + crypto.randomUUID() }))
     setNames(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [key, row.candidate.name])) }))
     setStories(values => ({ ...values, ...Object.fromEntries(independent.map(({ row, key }) => [id(row), key])) }))
@@ -1501,8 +1503,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           })}
         </div>
         if (!plan.count) { Modal.info({ zIndex: 2200, title: uiText("撤销上次整理"), content: <>{summary}{details}</> }); return }
-        if (!await confirmImpact(plan.scenes, undefined, summary, undefined,
-          { title: uiText("撤销上次整理"), okText: uiText("确认撤销"), details })) return
+        if (!await confirmImpact(plan.scenes, {
+          loss: summary,
+          title: uiText("撤销上次整理"), okText: uiText("确认撤销"), details,
+        })) return
         setSaving(true)
         try {
           const { data } = await StudioChaptersService.undoStoryboardOrganization({

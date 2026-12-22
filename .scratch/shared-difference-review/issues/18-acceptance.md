@@ -88,3 +88,7 @@ run_difference_case chapterObjectDescription --layouts
 - S03 独立复核，不依赖下游或观测服务。未实施下游、调用真实模型、部署、清理业务数据或改写历史进度。
 
 - 追加回归发现 browserManifest.test.mjs 拒绝未登记脚本。将 11 个新增脚本加入 workbench，按实际端口更新 chapterObjectDescription。清单检查通过（309 项），all 和 workbench 各包含这 12 项一次。Node 24.22.1 下 pnpm --dir front run test:unit 通过。特殊参数 --outside 和 --layouts 仍按上文单独复跑。
+
+- 审查补验：LinkedComparison 交回 intent（submit 或 batch）、targets（完整决定组 ID）和 decisions（组内全部项的 ID 与值）。业务允许 custom 时可编辑整组，默认取新项值。业务传入 processing 锁定决定、试选和提交，用 feedback 显示进度或失败，失败保留输入。新一轮核对更换 key。仅验证公开交互和回调，业务仍负责校验、保存和回执核实。
+- Chrome 复跑 linked、batch、generation、list、resource 五个 Comparison 脚本通过。list 首次 Tab 焦点断言失败，日志显示同时修改 CrossSceneObjects.tsx 触发 Vite 整页刷新，停止改动后原样连续复跑三轮通过。resource 在导航前监听写请求。03 第三项仍待规划。
+- 影响确认迁移至具名选项后，storyboardImpact、chapterObjectDescription、storyboardAppearanceDescription、storyboardGroupConfirmation 的 Chrome 回归通过。Node 24.22.1 下 typecheck 和 test:unit 通过。

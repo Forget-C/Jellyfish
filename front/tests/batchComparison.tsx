@@ -16,7 +16,7 @@ const item = (id: string, subject: string) => ({ id, subject, before: '旧', aft
 function Example() {
   const [received, setReceived] = useState('')
   return <>
-    <LinkedComparison labels={{ filter: '筛选', before: '原项', after: '新项', change: '变化',
+    <LinkedComparison labels={{ custom: '自定义', filter: '筛选', before: '原项', after: '新项', change: '变化',
       pending: '待决定', keep: '整体保留', accept: '整体采用', submit: '交回已决定项' }}
       batch={{ scope: '可批量采用', excluded: '未纳入', preview: '试选可见组', cancel: '取消试选', submit: '确认批量采用' }}
       onSubmit={result => setReceived(JSON.stringify(result))}

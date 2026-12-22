@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { comparisonPage } from './comparison-page.mjs'
 
-const { origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'generation-review-', port: 4916, apiPort: 8916, env: { CANVAS_TEST_CONTEXT: '1' },
-})
-console.log(output)
+const { page, cleanup } = await comparisonPage('generation', 4916, 8916)
 try {
-  const page = await device({ viewport: { width: 1280, height: 800 } })
-  page.setDefaultTimeout(4000)
-  await page.goto(origin + '/tests/generationComparison.html')
   const editor = page.getByLabel('编辑')
   const draft = '红灯\n'.repeat(60)
   await editor.fill(draft)

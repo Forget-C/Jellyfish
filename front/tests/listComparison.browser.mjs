@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { comparisonPage } from './comparison-page.mjs'
 
-const { origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'list-review-', port: 4917, apiPort: 8917, env: { CANVAS_TEST_CONTEXT: '1' },
-})
-console.log(output)
+const { page, cleanup } = await comparisonPage('list', 4917, 8917)
 try {
-  const page = await device({ viewport: { width: 1280, height: 800 } })
-  page.setDefaultTimeout(4000)
-  await page.goto(origin + '/tests/listComparison.html')
   const group = page.getByRole('region', { name: '甲 · 移动 · 修改' })
   assert.equal(await group.getByLabel('原项').inputValue(), '第一幕 1 · 小李\n等待')
   assert.equal(await group.getByLabel('新项').inputValue(), '第二幕 2 · 小李\n离开')

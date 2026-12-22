@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { comparisonPage } from './comparison-page.mjs'
 
-const { origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'resource-review-', port: 4908, apiPort: 8908, env: { CANVAS_TEST_CONTEXT: '1' },
-})
-console.log(output)
-try {
-  const page = await device({ viewport: { width: 1280, height: 800 } })
-  page.setDefaultTimeout(4000)
-  const writes = []
+const writes = []
+const { page, cleanup } = await comparisonPage('resource', 4908, 8908, page => {
   page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()) })
-  await page.goto(origin + '/tests/resourceComparison.html')
+})
+try {
   const notes = page.getByLabel('备注')
   await notes.fill('保留')
   const group = page.getByRole('region', { name: '第二幕背景' })
