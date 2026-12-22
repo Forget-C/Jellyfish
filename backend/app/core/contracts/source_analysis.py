@@ -191,3 +191,5 @@ class AnalysisResult(BaseModel):
     mentions: list[LocatedMention] = []
     events: list[LocatedEvent] = []
     features: list[LocatedFeature] = []
+    pending_relations: list[tuple[int, int, int]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    pending_events: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)

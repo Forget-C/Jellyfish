@@ -52,14 +52,12 @@ class EventTools:
         try:
             body = json.loads(response.text)
             if receipt is None:
-                receipt = self.book.submit(self.owner, 'final', body)
+                self.book.submit(self.owner, 'final', body)
             elif body != {'done': True} or body['done'] is not True:
                 raise ValueError
+            return self.book.eligible(self.owner)
         except (ValueError, PermissionError) as error:
             raise DirectingOutputError('候选结构或原文定位未通过') from error
-        if not receipt.report.complete:
-            raise DirectingOutputError('事件候选仍有未核实的问题')
-        return receipt.report.verified
 
 
 def _progress(receipt):

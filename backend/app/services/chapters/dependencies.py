@@ -17,7 +17,7 @@ class DependencyReport:
     bindings: dict[int, dict[str, str]] = field(default_factory=dict)
 
 
-def review_dependencies(basis: AnalysisInput, candidate: dict, *, positions=None, gaps=None) -> DependencyReport:
+def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, positions=None, gaps=None) -> DependencyReport:
     """保留未决指代的定位和依据，暂缓依赖具体人选的整个动作。"""
     # 保留原短编号顺序用于解析，待核对项不能进入下游绑定。
     spans = basis.authorized or [[0, len(basis.raw_text)]]
@@ -31,7 +31,7 @@ def review_dependencies(basis: AnalysisInput, candidate: dict, *, positions=None
         if not located(identity):
             raise ValueError('身份出处无效或超出本次范围')
         identity.pop("needs_review", None)
-    submitted = EventReview(frozen, candidate)
+    submitted = candidate if isinstance(candidate, EventReview) else EventReview(frozen, candidate)
     review = submitted.report()
     if not review.verified:
         raise ValueError(review.blocked)
@@ -54,7 +54,7 @@ def review_dependencies(basis: AnalysisInput, candidate: dict, *, positions=None
     for index, (key, event) in enumerate(zip(submitted.links, review.verified.events, strict=True)):
         reasons = [reason for reason, affected in gaps.items() if index in affected]
         bindings = {}
-        for person in submitted.events[index].participants:
+        for person in submitted.base.events[index].participants:
             name = person.name
             start = (positions or {}).get((index, name))
             if start is None and event.excerpt.count(name) != 1:
@@ -66,7 +66,9 @@ def review_dependencies(basis: AnalysisInput, candidate: dict, *, positions=None
                        and ref["start"] == start and event.start <= ref['start'] and ref['end'] <= event.end]
             if not matches:
                 matches = [dict(targets=[row['id']], certainty='已确定') for row in basis.identities
-                           if row["excerpt"] == name and row["start"] == start and event.start <= row['start'] and row['end'] <= event.end]
+                           for anchor in [row, *row.get('aliases', [])]
+                           if not anchor.get('needs_review') and located(anchor) and anchor['excerpt'] == name
+                           and anchor['start'] == start and event.start <= start and anchor['end'] <= event.end]
                 matches.extend(dict(targets=[m.identity_id], certainty="已确定") for m in review.verified.mentions
                                if m.excerpt == name and m.start == start and event.start <= start and m.end <= event.end)
             if len(matches) != 1:

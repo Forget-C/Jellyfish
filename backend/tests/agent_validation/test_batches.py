@@ -71,8 +71,13 @@ def test_unresolved_progress():
 
     rounds = [(call('submit_events', 'submit', request='one', body=body), 'tool_calls'), (query, 'tool_calls')]
     with analyze(inputs(True), {'done': True}, shared=True, rounds=rounds, final_reply=claim) as run:
-        assert run.result['status'] == 'failed'
-        assert run.after['understanding'] == run.before['understanding']
+        result = run.result['result']
+        assert result and result['applied'] and result['pending_relations'] == [[1, 0, 2]]
+        assert result['events'] == run.after['understanding']['events']
+        assert len(result['events']) == 4
+        event = result['events'][1]
+        assert [p['name'] for p in event['participants']] == ['林渡', '阿旧', '眼镜']
+        assert [r['kind'] for r in event['relations']] == ['持有', '持有']
 
 
 def test_foreign_read():
@@ -99,7 +104,7 @@ def test_replayed_submission():
 
     rounds = [(call('submit_events', 'submit', request='one', body=candidate()), 'tool_calls'),
               (repeat, 'tool_calls')]
-    with analyze(inputs(True), {'done': True}, shared=True, rounds=rounds, final_reply=finish) as run:
+    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish) as run:
         assert len(run.after['understanding']['events']) == 4
 
 
@@ -120,7 +125,7 @@ def test_truncated_after_verified():
 
     rounds = [(call('submit_events', 'initial', request='one', body=candidate()), 'tool_calls'),
               ('{"残片":', 'length')]
-    with analyze(inputs(), {'done': True}, shared=True, rounds=rounds, final_reply=finish) as run:
+    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish) as run:
         assert run.result['result']['applied']
         assert len(run.after['understanding']['events']) == 4
 
@@ -140,7 +145,7 @@ def test_truncated_first(second_truncated):
         return reply
 
     rounds = [('{"残片":', 'length'), (part(0, 22, 0), 'stop')]
-    with analyze(inputs(), dict(classifications=rows[2:]), shared=True, rounds=rounds,
+    with analyze(inputs(True), dict(classifications=rows[2:]), shared=True, merge_owner=True, rounds=rounds,
                  delivery='length' if second_truncated else 'stop',
                  final_reply=None if second_truncated else part(22, 46, 2)) as run:
         if second_truncated:
