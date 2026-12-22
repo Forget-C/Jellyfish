@@ -1,4 +1,5 @@
 {
+  "核对字段 {{done}}/{{total}} · 更新对象 {{count}}": "Fields reviewed {{done}}/{{total}} · Objects updated {{count}}",
   "两侧内容相同": "Both texts are identical",
   "上一处": "Previous change",
   "下一处": "Next change",

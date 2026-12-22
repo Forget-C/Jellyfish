@@ -28,9 +28,16 @@ export type MemberText = Record<TextField, string> & AppearanceChange & {
 
 type UpdateEditor = { value?: MemberText; change: (value: MemberText) => void }
 
+export function updateFields(current: MemberText, incoming: MemberText, proposed?: string | null) {
+  const fields: (TextField | 'appearance')[] = []
+  if (current.name !== incoming.name) fields.push('name')
+  if (proposed && proposed !== (current.appearance_id || 'default')) fields.push('appearance')
+  if (current.description !== incoming.description) fields.push('description')
+  return fields
+}
+
 export function updateIncomplete(current: MemberText, incoming: MemberText, proposed?: string | null, value?: MemberText) {
-  return !value || (['name', 'description'] as const).some(key => current[key] !== incoming[key] && !value.choices?.[key]) ||
-    !!proposed && proposed !== (current.appearance_id || 'default') && !value.choices?.appearance
+  return !value || updateFields(current, incoming, proposed).some(key => !value.choices?.[key])
 }
 
 function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
@@ -55,7 +62,7 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
         editor.change({ ...value, [key]: text, custom: { ...value.custom, [key]: text } })
       },
     }
-    return <div>
+    return <div data-update-field={key}>
       {different && <>
         <TextComparison compact title={title}
           beforeLabel={uiText(name ? "当前名称" : "当前描述")}
@@ -76,7 +83,7 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
   }
   const original = current.appearance_id || 'default'
   return <>{field('name')}
-    {proposed && original !== proposed && <div>
+    {proposed && original !== proposed && <div data-update-field="appearance">
       <p>{uiText("当前形象")} · {options[original]?.name || uiText("默认形象")}</p>
       <p>{uiText("新形象")} · {options[proposed]?.name || uiText("默认形象")}</p>
       <Radio.Group value={value.choices?.appearance ?? null} disabled={busy}
