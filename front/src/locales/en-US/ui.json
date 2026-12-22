@@ -1,5 +1,11 @@
 {
   "两侧内容相同": "Both texts are identical",
+  "生成核对": "Generation review",
+  "查看生成核对": "Review generation",
+  "生成时依据": "Source at generation",
+  "当前手改": "Current edits",
+  "新结果": "New result",
+  "缺少生成时依据，仅可比较当前手改与新结果，无法据此确认结果有效。": "The original source is missing. Comparing current edits with the new result cannot establish its validity.",
   "无可比较内容": "No content to compare",
   "读取章节失败，请重试": "Could not load chapter. Try again.",
   "请先确定本场指代": "Resolve references in this scene first",
