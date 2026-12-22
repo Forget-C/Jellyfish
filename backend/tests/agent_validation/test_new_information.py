@@ -11,6 +11,10 @@ from .test_full_path import submit, expand, verified_edit
 
 
 def test_new_information():
+    staged_information('')
+
+
+def staged_information(variant):
     basis = inputs(True)
     gap = '雨' * 40 + '。'
     basis.raw_text = basis.raw_text[:22] + gap + '阿旧看向窗外。'
@@ -46,13 +50,22 @@ def test_new_information():
         return []
 
     rounds = [(step, 'tool_calls') for step in (initial, lookup, submit_seen, correct)]
+    if variant:
+        # 增强控制下两次提交前读取触发无进展，直接请求所需材料。
+        def needed(request):
+            seen.append(request)
+            return [search('owner', query='眼镜')]
+        rounds = [(needed, 'tool_calls'), (submit_seen, 'tool_calls')]
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, staged=True, candidate_requests=8,
-                 rounds=rounds, final_reply=finish) as run:
-        assert '工程师的眼镜' not in str(seen[:2])
-        assert '工程师的眼镜' not in str(seen[2]['messages'][:-1])
-        assert not propose(dict(messages=seen[2]['messages'][:-1]))
+                 variant=variant, expected_tools=3 if variant == 'F' else None,
+                 delivery='tool_calls' if variant else 'stop',
+                 rounds=rounds, final_reply=correct if variant else finish) as run:
+        assert '工程师的眼镜' not in str(seen[:-1])
+        assert '工程师的眼镜' not in str(seen[-1]['messages'][:-1])
+        assert not propose(dict(messages=seen[-1]['messages'][:-1]))
         assert run.result['result']['applied']
         assert run.after['understanding']['events'][1]['participants'][-1]['name'] == '工程师'
+    return run
 
 
 def test_invalid_origin():

@@ -137,3 +137,22 @@ def _progress(receipt):
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
                 issues=[asdict(issue) for issue in report.issues], pending=report.pending + [i.position for i in report.issues],
                 blocked=report.blocked, deviations=report.deviations)
+
+
+def diagnostic_query(data, basis, spans):
+    """F 组只对单一缺端、已知身份和本事件内唯一字面出处追加逐字查询。"""
+    issues = data.get('issues', [])
+    if len(issues) != 1:
+        return None
+    issue = issues[0]
+    if (issue['reasons'] != {'target': '本事件缺少参与者'} or issue['link']['kind'] != '所属'
+            or [*issue['position'][:2], 'event'] not in data['refs'].values()):
+        return None
+    name = issue['link']['target']
+    left, right = issue['source']
+    if not name or not any(a <= left < right <= b for a, b in spans):
+        return None
+    identities = [item for item in basis.identities if item.get('name') == name]
+    if len(identities) != 1 or identities[0].get('needs_review'):
+        return None
+    return name if basis.raw_text[left:right].count(name) == 1 else None

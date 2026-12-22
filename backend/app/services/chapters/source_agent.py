@@ -10,7 +10,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
 
 from app.services.chapters.event_review import EventReview
-from app.services.chapters.event_tools import EventTools
+from app.services.chapters.event_tools import EventTools, diagnostic_query
 from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
@@ -214,6 +214,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                                      name=call['name'], tool_call_id=call['id'])
             else:
                 result = handler(request)
+            if llm.budget.variant == 'F' and call['name'] == 'submit_events':
+                data = json.loads(result.content)
+                query = diagnostic_query(data, inputs, evidence.spans)
+                view = llm.budget.report()
+                if query and all(view[k]['remaining']['tools'] >= 3 for k in ('task', 'operation')):
+                    data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0))
+                    result = result.model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
             progress = events.book.snapshot(events.owner)
             llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
