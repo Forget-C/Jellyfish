@@ -1,10 +1,13 @@
 """F637 在同一任务内按实收查证、诊断、补查，测量默认预算的停止位置。"""
 import json
 
+from app.core.contracts.source_analysis import LocatedEvent
+from .test_handover import assert_handover
+
 from .controlled import analyze
 from .handover import inputs, candidate
 from .test_first_read import call as search
-from .test_owner_correction import call, missing_owner_ref, feedback
+from .test_owner_correction import call, missing_owner_ref, feedback, repair, finish
 
 
 def submit(request):
@@ -58,3 +61,48 @@ def test_full_path():
             assert tuple(budget[scope]['used'][key] for key in keys[:3]) == (3, 3, 1)
             assert all(budget[scope]['remaining'][key] > 0 for key in keys[1:])
         assert budget['task']['remaining']['requests'] == 0
+
+
+def test_expanded():
+    received = []
+
+    def edit(request):
+        received.append(request)
+        return verified_edit(request)
+
+    rounds = [([search('first', query='工程师', offset=40)], 'tool_calls'),
+              (submit, 'tool_calls'), (expand, 'tool_calls'), (edit, 'tool_calls')]
+    basis = inputs(True)
+    with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
+                 final_reply=finish, candidate_requests=8) as run:
+        result = run.result['result']
+        assert result['applied'] and result['events'] == run.after['understanding']['events']
+        assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
+        budget = result['budget']
+        assert budget['search_results'] == ['完整', '完整']
+        assert budget['stop_reason'] is None
+        assert budget['task']['limits']['requests'] == 8
+        for scope in ('task', 'operation'):
+            used = budget[scope]['used']
+            assert (used['requests'], used['tools'], used['corrections']) == (5, 4, 1)
+
+    request, = received
+    messages = request['messages']
+    assert not verified_edit(dict(messages=messages[:-1]))
+    wrong = feedback(request, 'owner')
+    wrong['references'] = ['foreign']
+    assert not verified_edit(dict(messages=[*messages[:-1], dict(messages[-1], content=json.dumps(wrong))]))
+
+
+def verified_edit(request):
+    messages = request['messages']
+    result = feedback(request, 'owner')
+    print('补查', result)
+    first = feedback(dict(messages=messages[:-4]), 'first')
+    if (first.get('matches') and result.get('status') == '完整'
+            and [(m['start'], m['end'], m['excerpt']) for m in result['matches']]
+            == [(0, 3, '工程师'), (11, 14, '工程师')]
+            and all(m.get('reference') for m in result['matches'])
+            and result.get('references') == [first['matches'][0]['reference']]):
+        return repair(dict(messages=messages[:-2]))
+    return []
