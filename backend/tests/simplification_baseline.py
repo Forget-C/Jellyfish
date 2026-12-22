@@ -165,7 +165,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         wait_for(api, lambda: client.get("/health").is_success)
 
         def launch():
-            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
+            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_") or k == "JELLYFISH_SOURCE_AGENT"}
             worker = start_test_worker({**env, **options}, sqlite_root=root, stderr=diagnostics)
             stack.callback(stop, worker)
             return worker

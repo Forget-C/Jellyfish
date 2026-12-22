@@ -37,10 +37,10 @@ class ProductSkill:
 
 
 @cache
-def skill_catalog() -> dict[str, ProductSkill]:
+def skill_catalog(root=SKILL_ROOT) -> dict[str, ProductSkill]:
     """Discover only the skill packages bundled with the application."""
     catalog = {}
-    for path in sorted(SKILL_ROOT.glob('*/SKILL.md')):
+    for path in sorted(root.glob('*/SKILL.md')):
         with path.open(encoding='utf-8') as source:
             if source.readline().strip() != '---':
                 raise ValueError(f'Missing canvas skill front matter in {path.name}')

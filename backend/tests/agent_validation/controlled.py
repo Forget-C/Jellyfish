@@ -30,7 +30,11 @@ def provider(receipts, case):
             receipt = {'request': request}
             receipts.append(receipt)
             content, delivery = next(case)
+            if callable(content):
+                content = content(request)
             message = dict(role="assistant", content=content)
+            if delivery == 'tool_calls':
+                message = dict(role='assistant', content=None, tool_calls=content)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if delivery == 'error':
@@ -69,7 +73,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=()):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -79,11 +83,19 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     content = json.dumps(answer, ensure_ascii=False)
     if delivery == 'length':
         content = content[:-1]
-    answers = [(content, delivery)]
+    def after_method(request):
+        result = request['messages'][-1]
+        if (result['role'] == 'tool' and result['tool_call_id'] == rounds[-1][0][-1]['id']
+                and '分别摘录支持和反驳' in result['content']):
+            return content
+        return '{}'
+
+    answers = [*rounds, (after_method if rounds else content, delivery)]
     if prior_answer is not None:
         assert delivery != "cancel"
         answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
-    with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):
+    options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
+    with workload(iter(answers), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -144,15 +156,34 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
         print('请求数', len(receipts), '用量未知，未修正')
-        require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts, content, delivery)
+        for turn, (calls, reason) in zip(receipts, rounds):
+            choice, = turn['response']['choices']
+            assert turn['http'] == 200 and choice['finish_reason'] == reason == 'tool_calls'
+            assert choice['message']['tool_calls'] == calls
+        require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts[len(rounds):], content, delivery)
         if worker is None:
             assert get(CHAPTER + '/history') == history
             print('启动 Worker 前取消，已证实未发送，结构与定位未进入')
             yield Run(before, after, status, result, {}, None)
             return
+        if rounds:
+            followup = receipts[-1]['request']['messages']
+            assert followup[-1]['role'] == 'tool'
+            assert followup[-1]['tool_call_id'] == rounds[-1][0][-1]['id']
+            assert '分别摘录支持和反驳' in followup[-1]['content']
+            assert '工具 1/' in followup[0]['content']
+            assert '模型请求 1/' in followup[0]['content']
         receipt = receipts[0]
         payload = json.loads(receipt['request']['messages'][-1]['content'])
         print('实收', payload, '实发', receipt.get('response'))
+        if shared:
+            system = receipt['request']['messages'][0]['content']
+            assert '逐项核对事件前后状态' in system
+            assert '完整覆盖 raw_text' in system
+            assert 'lookup_source' not in system
+            assert '分别摘录支持和反驳' not in system
+            assert '剩余' in system
+            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method'}
         assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
         assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'
@@ -162,7 +193,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             print('提供方 HTTP 400，无候选，结构与定位未进入')
             yield Run(before, after, status, result, payload, None)
             return
-        choice, = receipt['response']['choices']
+        choice, = receipts[-1]['response']['choices']
         actual = choice['message']['content']
         for field in ('raw_text', 'source_identities', 'source_explanations', 'manual_decisions'):
             assert after[field] == before[field]
