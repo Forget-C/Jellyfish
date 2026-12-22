@@ -64,6 +64,10 @@ def test_full_path():
 
 
 def test_expanded():
+    check_expanded("")
+
+
+def check_expanded(variant):
     received = []
 
     def edit(request):
@@ -74,13 +78,14 @@ def test_expanded():
               (submit, 'tool_calls'), (expand, 'tool_calls'), (edit, 'tool_calls')]
     basis = inputs(True)
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
-                 final_reply=finish, candidate_requests=8) as run:
+                 final_reply=finish, candidate_requests=8, variant=variant) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
         budget = result['budget']
         assert budget['search_results'] == ['完整', '完整']
         assert budget['stop_reason'] is None
+        assert ('计划预留' in run.first_system) == bool(variant)
         assert budget['task']['limits']['requests'] == 8
         for scope in ('task', 'operation'):
             used = budget[scope]['used']
