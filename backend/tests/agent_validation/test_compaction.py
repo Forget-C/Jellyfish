@@ -23,7 +23,7 @@ def test_compact_diagnosis(interrupt):
     rounds = [(call('submit_events', 'submit', request='one', body=body), 'tool_calls'),
               (locate, 'tool_calls')]
     with analyze(inputs(True), {'done': True}, merge_owner=True, shared=True, rounds=rounds,
-                 interrupt=interrupt, limits={'task': {'input': 75600}}, final_reply=finish) as run:
+                 interrupt=interrupt, limits={'task': {'input': 74000}}, final_reply=finish) as run:
         print(run.result['result']['budget']['task']['used'], len(seen))
         issues, messages = seen
         basis = json.loads(messages[1]['content'])

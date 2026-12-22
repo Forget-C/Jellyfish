@@ -23,6 +23,7 @@ class Run:
     content: str | None
     finish: str | None = None
     first_system: str = ""
+    requests: tuple = ()
 
 
 def provider(receipts, case, *, usage=None):
@@ -275,4 +276,4 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert after[field] == before[field]
         assert get(CHAPTER + '/history') == history
         yield Run(before, after, status, result, payload, actual, choice['finish_reason'],
-                  receipts[0]['request']['messages'][0]['content'])
+                  receipts[0]['request']['messages'][0]['content'], tuple(r['request'] for r in receipts))
