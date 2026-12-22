@@ -42,7 +42,7 @@ def provider(receipts, content):
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, draft_id=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -92,9 +92,16 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
         assert [row['name'] for row in before['source_identities']] == [i['name'] for i in basis.identities]
         started = monotonic()
         request = dict(request_id=key)
-        if prior_answer is not None:
+        endpoint = CHAPTER + '/analysis/tasks'
+        if draft_id is not None:
+            endpoint = '/api/v1/studio/chapters/drafts/analysis/tasks'
+            note = dict(note, text=f'合成草稿编号 {draft_id}')
+            request.update(project_id='project', chapter_id='chapter', draft_id=draft_id,
+                           raw_text=basis.raw_text, source_explanations=[note],
+                           source_identities=before['source_identities'])
+        elif prior_answer is not None:
             request.update(scope='full', basis_version=before['basis_version'])
-        accepted = client.post(CHAPTER + '/analysis/tasks', json=request)
+        accepted = client.post(endpoint, json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
         wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
@@ -103,6 +110,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
         print('请求数', len(receipts), '用量未知，未修正')
+        assert status['task_id'] == result['task_id'] == accepted.json()['data']['task_id']
         assert status['status'] == result['status']
         assert len(receipts) == 1
         receipt = receipts[0]
