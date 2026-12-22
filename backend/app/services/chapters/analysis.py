@@ -327,6 +327,21 @@ def validate_reading(response, lookup, inputs, left, right):
                           features=features, references=references)
 
 
+def matches_analysis_basis(chapter, task):
+    """授权区间来自任务，正文及人工决定必须与受理时一致。"""
+    snapshot = dict(task.input_snapshot['agent_input'])
+    snapshot.pop('authorized', None)
+    return chapter is not None and basis(chapter).model_dump(mode='json') == snapshot
+
+
+async def verify_analysis_basis(db, task):
+    """草稿沿用受理快照，正式分析在发送和恢复前核对当前依据。"""
+    if task.target_type != 'chapter_draft_analysis':
+        chapter = await db.get(Chapter, task.target_id)
+        if not matches_analysis_basis(chapter, task):
+            raise DirectingOutputError('原文分析依据已变化，请核对后重新提交')
+
+
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     if task.target_type == 'chapter_draft_analysis':
@@ -338,9 +353,8 @@ async def deliver_analysis(db, task, result):
         result['classifications'] = merge_classifications(inputs['raw_text'], inputs['classifications'], result)
         return
     chapter = await db.get(Chapter, task.target_id, with_for_update=True)
-    snapshot = dict(task.input_snapshot['agent_input'])
-    spans = snapshot.pop('authorized', [])
-    if not chapter or basis(chapter).model_dump(mode='json') != snapshot:
+    spans = task.input_snapshot['agent_input'].get('authorized', [])
+    if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         return
     existing = chapter.source_classifications
