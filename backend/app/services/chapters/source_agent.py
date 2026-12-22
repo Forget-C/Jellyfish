@@ -25,6 +25,16 @@ class SearchArgs(BaseModel):
     offset: int = 0
 
 
+def review_plan(left, prompt, delivery, edit, correcting):
+    """下一次请求可同时读取反馈和提交修改，本地复核免费。优先保全当前直接交付。"""
+    followup = prompt + delivery + edit
+    if (not edit or left['requests'] < 2 or not left['tools']
+            or not (correcting or left['corrections'])
+            or left['input'] < prompt + followup or left['output'] < delivery + edit):
+        return {}
+    return dict(requests=1, tools=1, input=followup, output=edit)
+
+
 def _available(budget, system, rows, schemas, limit=None):
     """按实际工具定义、系统指令和模型窗口计算本次输入余量。"""
     request = [budget.model_system_message(system), *rows]
@@ -137,10 +147,15 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     allowed = {t.name: set(t.args) for t in tools}
 
+    withheld = set()
+
     @wrap_tool_call
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         call = request.tool_call
+        if call['id'] in withheld:
+            return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
+                               name=call['name'], tool_call_id=call['id'])
         writing = call['name'] in ('submit_events', 'edit_event')
         extras = set(call['args']) - allowed[call['name']]
         if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
@@ -170,6 +185,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     @wrap_model_call
     def decide(request, _handler):
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
+        llm.budget.review_plan = {}
         messages = _fit(llm.budget, system, request.messages, schemas)
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
@@ -187,7 +203,27 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if llm.budget.interactive and events.book.read(events.owner):
             progress = events.book.eligible(events.owner)
             llm.budget.verified_events = [event.model_dump(mode='json') for event in progress.events]
-        response = llm.invoke(messages, tools=schemas, semantic=semantic)
+        receipt = events.book.read(events.owner)
+        view = llm.budget.report()
+        left_now = {k: min(view[layer]['remaining'][k] for layer in ('task', 'operation'))
+                    for k in ('tools', 'requests', 'input', 'output', 'corrections')}
+        # 以一项局部关系修改的 JSON 及工具封装估算。已有候选只考虑仍缺依据的关系。
+        if llm.budget.variant and (not receipt or receipt.report.issues):
+            prompt = llm.budget.input_cap - _available(llm.budget, system, messages[1:], schemas)
+            if receipt:
+                links = [issue.link for issue in receipt.report.issues]
+                edit = len(json.dumps(links, ensure_ascii=False).encode()) + 128
+                delivery = edit
+            else:
+                edit = 256
+                delivery = len(inputs.raw_text[left:right].encode()) + edit
+            plan = review_plan(left_now, prompt, delivery, edit, bool(receipt))
+            if plan and prompt + len(str(plan)) + 128 < min(llm.budget.input_cap, left_now['input']):
+                llm.budget.review_plan = plan
+        try:
+            response = llm.invoke(messages, tools=schemas, semantic=semantic)
+        finally:
+            llm.budget.review_plan = {}
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
             if not receipt and len(request.messages) == 1:
@@ -215,6 +251,20 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if (parallel_write or response.invalid_tool_calls
                 or any(call['name'] not in allowed for call in response.tool_calls)):
             raise DirectingOutputError('原文分析工具不可用')
+        withheld.clear()
+        if llm.budget.variant and not llm.budget.replay_searches:
+            view = llm.budget.report()
+            remaining = [view[layer]['remaining'] for layer in ('task', 'operation')]
+            can_read = all(row[k] for row in remaining for k in ('requests', 'input', 'output', 'seconds'))
+            # 写操作前面已做整组一致性校验。独立读取优先保留能落库的查证。
+            slots = min(row['tools'] for row in remaining) - int(bool(receipt and receipt.report.issues and can_read))
+            for call in sorted(response.tool_calls, key=lambda c: c['name'] != 'search_source'):
+                if call['name'] not in ('search_source', 'load_source_method', 'event_progress'):
+                    continue
+                if slots <= 0 or (not can_read and call['name'] != 'search_source'):
+                    withheld.add(call['id'])
+                else:
+                    slots -= 1
         return ModelResponse(result=[response])
 
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide, authorize], system_prompt=system.content)

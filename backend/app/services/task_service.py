@@ -126,6 +126,9 @@ class TaskService:
         prior = previous.input_snapshot if previous else {}
         if kind == 'chapter_analysis' and (prior.get('source_agent') or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
             limits = prior.get('source_limits') or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'))
+            variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
+            if variant:
+                frozen_snapshot['source_variant'] = variant
             frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=prior.get('operation_root', row.id))
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)

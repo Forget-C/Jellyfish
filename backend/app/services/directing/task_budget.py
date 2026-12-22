@@ -35,6 +35,7 @@ def save_usage(task, budget=None):
 
 OPERATION_LIMITS = {'requests': 144, 'tools': 32, 'seconds': 1800, 'corrections': 12,
                     'input': 8_388_608, 'output': 1_048_576}
+SOURCE_VARIANT = ''  # 仅隔离验证进程选择增强策略。
 TOOL_LIMIT = 16
 CORRECTION_LIMIT = 2
 INPUT_LIMIT = 1_048_576
@@ -181,6 +182,9 @@ class ChapterBudget(ExecutionBudget):
                 interactive=budget.interactive, limits=snapshot['source_limits'],
                 model_name=basis['model_name'], model_id=basis['model_id'], provider_id=basis['provider_id'],
                 parameters={key: params[key] for key in ('temperature', 'top_p', 'seed') if key in params})
+            budget.variant = snapshot.get('source_variant', '')
+            if budget.variant:
+                budget.accepted['variant'] = budget.variant
             policy = deepcopy(snapshot['source_limits'])
             for decision in budget.decisions:
                 if decision['action'] == 'extend':
@@ -245,6 +249,8 @@ class ChapterBudget(ExecutionBudget):
         self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
+        self.variant = ''
+        self.review_plan = {}
         self.output_cap = OUTPUT_LIMIT
         self.input_cap = INPUT_LIMIT
         # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
@@ -375,6 +381,8 @@ class ChapterBudget(ExecutionBudget):
             view = self.report()
             view.pop('stages')
             view.pop('accepted')
+            if self.review_plan:
+                text += f'计划预留（未扣费，查证后读取并修正）：{self.review_plan}。'
             text += '按待核实工作量为复核和必要修正留出额度。' + json.dumps(view, ensure_ascii=False)
         text += self.progress
         if self.local:
@@ -451,6 +459,10 @@ class ChapterBudget(ExecutionBudget):
         self.usage['requests'] += 1
         self.estimate = estimate
         self.usage['input'] += estimate
+        if self.review_plan:
+            view = self.report()
+            available = min(view[k]['remaining']['output'] for k in ('task', 'operation'))
+            remaining = min(remaining, max(1, available - self.review_plan['output']))
         self.options = {self.output_key: min(remaining, self.output_cap)}
         return estimate, self.options
 
