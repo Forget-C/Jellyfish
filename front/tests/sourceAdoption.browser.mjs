@@ -5,7 +5,7 @@ const source = '灯已坏却发光。\n\n别走。\n别走。'
 const repaired = source.replace('却', '不再')
 const issue = { excerpt: '灯已坏却发光。', issue_type: 'fact', classification: 'contradiction', description: '灯已损坏', suggestion: '熄灯' }
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'source-adoption-', port: 4914, apiPort: 8914,
+  prefix: 'source-adoption-', port: 4916, apiPort: 8916,
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues: [issue] }, repair: { optimized_script_text: repaired, change_summary: '熄灯' },
   }) },
@@ -70,9 +70,37 @@ try {
   await raw.pressSequentially('!')
   const final = repaired + '!'
   assert.equal(await raw.inputValue(), final)
-  const saved = page.waitForResponse(r => r.url().endsWith('/chapters/adopt') && r.request().method() === 'PATCH')
-  await button('保存').click()
-  assert.ok((await saved).ok())
+  const save = button('保存')
+  let writes = 0
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  await page.route('**/chapters/adopt', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    if (++writes === 1) {
+      const response = await route.fetch({ postData: { ...route.request().postDataJSON(), request_id: {} } })
+      assert.equal(response.status(), 422)
+      return route.fulfill({ response })
+    }
+    const response = await route.fetch()
+    assert.ok(response.ok())
+    await delayed
+    await route.abort()
+  })
+  await save.click()
+  await page.locator('.chapter-editor-feedback [role=alert]').first().waitFor()
+  assert.equal(await raw.inputValue(), final)
+  assert.equal((await send(endpoint)).raw_text, source)
+  await save.click()
+  await save.press('Enter')
+  release()
+  await page.getByText('保存结果未知', { exact: true }).waitFor({ timeout: 5000 })
+  await page.route('**/adopt/receipts/*', route => route.abort(), { times: 1 })
+  await button('核实保存结果').click()
+  await page.getByText('保存结果未知', { exact: true }).waitFor()
+  assert.equal(await raw.inputValue(), final)
+  await button('核实保存结果').click()
+  await page.getByText(/上次提交已保存/).waitFor()
+  assert.equal(writes, 2)
   const chapter = await send(endpoint)
   assert.equal(chapter.raw_text, final)
   assert.deepEqual(chapter.source_explanations.map(n => [n.text, n.source_version]), [['指路灯', '']])

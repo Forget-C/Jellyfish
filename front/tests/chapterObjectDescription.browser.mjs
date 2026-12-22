@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-object-text-', port: 4811, apiPort: 8811, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+  prefix: 'jellyfish-object-text-', port: 4816, apiPort: 8816, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
 })
 const page = await device()
 try {
@@ -259,11 +259,32 @@ try {
   await keepName.check()
   await custom.check()
   await description.fill('深蓝色外套')
+  const beforeSave = await read()
+  const submissions = []
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  const loseResponse = async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    submissions.push(route.request().postDataJSON())
+    if (submissions.length > 1) return route.continue()
+    const response = await route.fetch()
+    assert.ok(response.ok())
+    await delayed
+    await route.abort()
+  }
+  await page.route('**/cross-scene-objects?*', loseResponse)
   await saveOnly()
+  await button('保存中').waitFor({ timeout: 5000 })
+  await button('保存中').press('Enter')
+  release()
   await custom.waitFor({ state: 'hidden' })
   await button('返回').click()
   await page.getByRole('tab', { name: '待确认 1' }).waitFor()
+  await page.unroute('**/cross-scene-objects?*', loseResponse)
+  assert.equal(submissions.length, 2)
+  assert.deepEqual(submissions[1], submissions[0])
   const after = await read()
+  assert.equal(after.revision, beforeSave.revision + 1)
   assert.deepEqual(after.contexts.b.objects, [{ ...changed.contexts.b.objects[0], description: '深蓝色外套' }])
   assert.deepEqual(after.contexts.a, initial.contexts.a)
   assert.deepEqual((await send(cross)).items.filter(row => !row.adopted).map(row => row.candidate.name), ['老李'])

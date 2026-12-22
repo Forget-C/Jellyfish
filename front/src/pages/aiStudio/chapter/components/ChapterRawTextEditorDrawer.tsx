@@ -1224,13 +1224,14 @@ function ChapterEditor({
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 
+  const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
     if (!canWrite() || !chapterId || actionsLoading || canvasCount === undefined) return false
     if (analysisBusy || conflict || !base) return false
     if (!hasUnsavedChanges && !base.understanding_unsaved) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
-    if (impact && !confirmed) { setConfirmRaw(rawText); return false }
+    if (!pending && impact && !confirmed) { setConfirmRaw(rawText); return false }
     setSaving(true); setSaveError('')
     try {
       if (pending) {
@@ -1246,10 +1247,15 @@ function ChapterEditor({
             setIdentities(data.source_identities ?? [])
           }
           message.success(uiText("上次提交已保存，后续输入仍保留在编辑器中。"))
+          onSaved?.({ title: data.title, rawText: data.raw_text ?? '', condensedText: data.condensed_text ?? '' })
           return currentText.current === pending.input
         }
+        // 核实只读回执，未找到时由作者决定是否重新保存。
+        setPending(undefined)
+        setSaveError(uiText("未查到保存回执，请重新保存。"))
+        return false
       }
-      const request = pending?.input === input ? pending : { input, requestId: crypto.randomUUID() }
+      const request = { input, requestId: crypto.randomUUID() }
       flushSync(() => setPending(request))
       const saved = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({ chapterId, requestBody: {
         request_id: request.requestId,
@@ -1284,8 +1290,13 @@ function ChapterEditor({
       message.success(uiText("章节已保存"))
       return true
     } catch (cause) {
-      setSaveError(apiErrorMessage(cause))
-      if (cause instanceof ApiError && cause.status < 500) setPending(undefined)
+      if (pending) {
+        setSaveError(uiText("保存结果未知"))
+        return false
+      }
+      const rejected = cause instanceof ApiError && cause.status < 500 && cause.status !== 408
+      setSaveError(rejected ? apiErrorMessage(cause) : uiText("保存结果未知"))
+      if (rejected) setPending(undefined)
       if (cause instanceof ApiError && cause.status === 409) {
         try {
           const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
@@ -1402,8 +1413,8 @@ function ChapterEditor({
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
-          <Button aria-label={uiText("保存")} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
-            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{uiText("保存")}</Button>
+          <Button aria-label={saveLabel} type="primary" icon={<SaveOutlined aria-hidden />} loading={saving}
+            disabled={analysisBusy || actionsLoading || !!conflict || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'

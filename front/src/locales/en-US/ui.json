@@ -3768,6 +3768,7 @@
   "标记横坐标百分比": "Marker horizontal position (%)",
   "标记纵坐标百分比": "Marker vertical position (%)",
   "校验失败，请重试": "Validation failed. Try again.",
+  "未查到保存回执，请重新保存。": "No save receipt found. Please save again.",
   "核实保存结果": "Verify save result",
   "核实定向修正": "Verify targeted correction",
   "核实应用结果": "Verify application result",
