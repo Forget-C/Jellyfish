@@ -43,3 +43,39 @@ curl --noproxy '*' -fsS http://127.0.0.1:6006/v1/projects/jellyfish/traces | pyt
 Phoenix 原生默认保留 7 天。可在首次启动前用 `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=14 docker compose up -d` 指定默认天数。已有项目应在 Phoenix 中核对项目保留策略。缩短期限可能清除旧记录。
 
 用 `docker volume inspect jellyfish-phoenix_sqlite` 核对 Compose 标签中的项目为 `jellyfish-phoenix`、卷为 `sqlite`。按需在界面删除选定记录，删除不可撤销。仅需完全重置时，在 down 后核对标签并单独删除该卷，再启动会得到空库，所有本机 Phoenix 项目、设置和追踪均会丢失。不要清理业务卷或执行全局清理。
+
+## 后端独立联验
+
+在 macOS 或 Linux 准备 uv 和 Python 3.12。完成上面的合成接收检查后，另开终端从仓库根目录执行。使用干净检出，不放业务环境文件。仅用合成材料，禁止真实模型、媒体或实际数据。以下命令串行运行，避免其他导出挤出最近一页。普通开发、业务回归和 CI 均无需运行。
+
+~~~sh
+cd backend
+uv sync --frozen --group dev
+export NO_PROXY=127.0.0.1
+uv run --frozen python -m tests.simplification_baseline
+uv run --frozen python -m tests.api_phoenix
+uv run --frozen python -m tests.continuity_phoenix
+uv run --frozen python -m tests.export_failures
+uv run --frozen pytest -q tests/api_tracing.py tests/worker_tracing.py tests/content_limits.py
+~~~
+
+脚本自行配置并启停独立 API 与 Worker，使用临时 SQLite 和回环 HTTP 提供方。各命令应成功退出。
+
+1. 基线比较公开结果、任务身份关系、重送、冲突和提供方实收输入摘要与次数，忽略自然变化的编号与时间。
+2. 接收检查在 API 返回后才启动 Worker，从 Phoenix 的 `/v1/projects/jellyfish/spans` 按本次 Trace ID 筛选，检查受理结束时间、执行开始时间、父子 ID 和模型外发。仅有任务编号或业务成功无法确认传播。
+3. 后续分别检查交错与恢复、代理模拟的接收故障与重载。恢复后用新任务确认实收。最后一项仅通过内存导出补验采样、隔离、容量和受限字段。
+
+## 隔离环境手动调试
+
+联验脚本无需以下设置。仅在已配置隔离库与受控提供方时，在 API 和 Worker 各自的临时终端设置下列变量，再按[本地开发指南](../../docs/development/guides/local-development.md)启动两个进程。
+
+~~~sh
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6006/v1/traces
+~~~
+
+- 必须使用上述回环 IP 和完整路径。localhost、gRPC 或通用 OTLP 变量均不能替代该配置。缺少 dev 组的 SDK 或插桩、端点格式错误时检查启动警告。修正后重启两个进程。
+- 尊重已有的 `OTEL_SDK_DISABLED=true`（忽略大小写）。空值、false 和未设置均不禁用 SDK。默认根采样，继承有效父级决定。
+- 项目 jellyfish 中应能辨认 jellyfish-api 与 jellyfish-worker。仅看到一端时检查两端配置、采样及旧任务缺少上下文的可能。批量导出存在延迟，队列满或退出时允许丢记录。
+- 属性上限 512，字符串上限 131072，事件上限 128。超限可能省略或截断，结构化文本可能无法解析。无法从记录还原正文、私有地址、异常详情或费用。
+
+停止提交，待任务结束后正常停止 API 和 Worker，再按上文停止 Phoenix。关闭临时终端或撤销本次设置的端点变量，再普通启动两个进程。无需修改业务环境文件或删除专用卷。
