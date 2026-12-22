@@ -90,6 +90,8 @@ function UpdateFields({ editor, current, incoming, busy, options, proposed }: {
     {field('description')}
     <section aria-label={uiText("组合预览")} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
       <strong>{uiText("组合预览")}</strong>
+      <p>{uiText("形象")} · {proposed && original !== proposed && !value.choices?.appearance
+        ? uiText("待决定") : options[value.appearance_id || original]?.name || uiText("默认形象")}</p>
       {(['name', 'description'] as const).map(key => {
         const pending = current[key] !== incoming[key] && !value.choices?.[key]
         const result = value[key].trim() || uiText(key === "name" ? "空值" : "清空")
@@ -207,7 +209,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
   const options = draft.appearances?.[story] ?? {}
   const originalAppearance = previous?.appearance_id || staged?.appearance_id || item.appearance_id || review?.appearance_id || 'default'
   const [choice, setChoice] = useState<AppearanceChange>()
-  const appearance = localUpdate ?? (candidateText ? candidateText.initial : choice)
+  const appearance = updateEditor?.value ?? localUpdate ?? (candidateText ? candidateText.initial : choice)
   const appearanceId = appearance?.appearance_name ? 'new' : appearance?.appearance_id || originalAppearance
   const appearanceName = appearance?.appearance_name || options[appearanceId]?.name
   const extractedAppearance = review?.extracted_appearance_id === 'default' ? uiText("默认形象")
