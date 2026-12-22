@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
+from app.services.chapters.dependencies import review_dependencies
 from app.services.chapters.event_review import EventReport, EventReview, endpoint_names
 
 
@@ -49,6 +50,19 @@ class CandidateBook:
         """仅返回当前任务可见的副本。"""
         self._check(owner)
         return deepcopy(self._current)
+
+    def eligible(self, owner):
+        """按最新编辑后的候选及固定身份核对可交付的独立范围。"""
+        self._check(owner)
+        report = self._review.report()
+        if report.blocked:
+            raise ValueError(report.blocked)
+        checked = review_dependencies(owner.basis, self._review)
+        result = report.verified
+        result.pending_relations = report.pending + [issue.position for issue in checked.relation_issues]
+        result.pending_events = [dict(index=i, reasons=reasons) for i, reasons in checked.blockers.items()]
+        result.events = list(checked.ready.values())
+        return result
 
     def submit(self, owner, request, body):
         """同一提交只处理一次，重放保留原始回执。"""

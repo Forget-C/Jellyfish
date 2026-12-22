@@ -327,9 +327,46 @@ def validate_reading(response, lookup, inputs, left, right):
                           features=features, references=references)
 
 
+def _retain_events(previous, result, spans, text):
+    """按出处整体核对替换。缺项、暂时未知或重新分段均不足以撤销旧判断。"""
+    retained = []
+    previous_groups = defaultdict(list)
+    incoming = defaultdict(list)
+    for row in result['events']:
+        incoming[row['start'], row['end']].append(row)
+    for old in previous:
+        a, b = old['start'], old['end']
+        if spans and not covered(old, spans):
+            retained.append(old)
+        elif not old.get('needs_review') and text[a:b] == old['excerpt']:
+            previous_groups[a, b].append(old)
+
+    def replaces(old, new):
+        return (new['nature'] != '待定'
+                and all(person in new['participants'] for person in old.get('participants', []))
+                and all(link in new.get('relations', []) for link in old.get('relations', [])))
+
+    deferred = []
+    for span, group in previous_groups.items():
+        rows = incoming[span]
+        # 同一出处有多件事时，不能把一条新事件重复用作多条旧事件的替换依据。
+        if len(rows) == len(group) == 1 and replaces(group[0], rows[0]):
+            continue
+        if all(old in rows for old in group) and len(rows) >= len(group):
+            continue
+        retained.extend(group)
+        deferred.append(list(span))
+    if deferred:
+        result['deferred_ranges'] = deferred
+        result['events'] = [row for row in result['events']
+                            if not any(a < row['end'] and row['start'] < b for a, b in deferred)]
+    return retained
+
+
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
-    if task.target_type == 'chapter_draft_analysis':
+    scoped = task.input_snapshot.get("source_agent", False)
+    if task.target_type == "chapter_draft_analysis":
         inputs = task.input_snapshot['agent_input']
         result.update(task.input_snapshot['task_public_metadata'])
         # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
@@ -340,7 +377,7 @@ async def deliver_analysis(db, task, result):
     chapter = await db.get(Chapter, task.target_id, with_for_update=True)
     snapshot = dict(task.input_snapshot['agent_input'])
     spans = snapshot.pop('authorized', [])
-    if not chapter or basis(chapter).model_dump(mode='json') != snapshot:
+    if not chapter or chapter.project_id != task.project_id or basis(chapter).model_dump(mode='json') != snapshot:
         result['applied'] = False
         return
     existing = chapter.source_classifications
@@ -364,6 +401,8 @@ async def deliver_analysis(db, task, result):
             ref['targets'] = [renamed.get(target, target) for target in ref['targets']]
     for key in ('mentions', 'events', 'features', 'references'):
         kept = [row for row in understanding.get(key, []) if spans and not covered(row, spans)]
+        if key == 'events' and scoped:
+            kept = _retain_events(understanding.get(key, []), result, spans, chapter.raw_text)
         if kept or result.get(key):
             understanding[key] = sorted(kept + result.get(key, []), key=lambda r: r['start'])
         else:

@@ -12,7 +12,7 @@ def test_unsaved_draft():
     prior = candidate()
     prior['classifications'][0]['events'][0]['action'] = '工程师留在车间外'
     draft_id = str(uuid4())
-    with analyze(basis, candidate(), merge_owner=True, prior_answer=prior, draft_id=draft_id) as run:
+    with analyze(basis, candidate(), merge_owner=True, prior_answer=prior, draft_id=draft_id, shared=True) as run:
         assert run.before['manual_decisions']
         assert run.before['understanding']['events'][0]['action'] == '工程师留在车间外'
         assert run.after == run.before
