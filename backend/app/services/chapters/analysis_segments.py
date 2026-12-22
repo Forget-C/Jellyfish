@@ -121,7 +121,8 @@ def read_source(llm, inputs, prompt, validate):
         segment = SystemMessage(content=prompt + '本次仅覆盖当前段。全章提及序号和证据出现次序均改为本段从 1 开始。')
         response = lookup.run(llm, [segment, HumanMessage(content=json.dumps(data, ensure_ascii=False))])
         part = validate(response, lookup, inputs, start, end)
-        for field in AnalysisResult.model_fields.keys():
+        # 长章仅合并各段已核验的成果，单段专项的待决项及停止原因不参与拼接。
+        for field in ('classifications', 'references', 'mentions', 'events', 'features'):
             getattr(combined, field).extend(getattr(part, field))
         llm.checkpoint_analysis(combined)
     for index, mention in enumerate(combined.mentions, 1):

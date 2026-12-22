@@ -43,9 +43,14 @@ def test_explicit_retry(fault):
             assert child['result']['budget']['stop_reason'] == '操作总预算：模型请求次数已达上限'
             return
         if fault == 503:
+            assert receipts[0]['http'] == 503
+            report = original['result']['budget']
+            assert report['stages']['initial']['unavailable'] == 1
+            assert report['pending_output'] > 0
+            assert report['task']['used']['output'] == report['operation']['used']['output'] == report['pending_output']
             assert '重复计费' in str(original), original.get('error')
             assert child['status'] == 'failed' and len(receipts) == 1
-            assert child['result']['budget']['pending_output'] > 0
+            assert child['result']['budget']['pending_output'] == report['pending_output']
             return
         assert child['status'] == 'succeeded', child.get('error')
         assert [r['http'] for r in receipts] == [fault, 200]
