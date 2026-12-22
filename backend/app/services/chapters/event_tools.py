@@ -3,8 +3,11 @@ from dataclasses import asdict
 import json
 
 from langchain_core.tools import tool
+from pydantic import ValidationError
 
+from app.core.contracts.source_analysis import EventParticipant, ObjectRelation
 from app.services.chapters.candidate_book import CandidateBook, Ownership
+from app.services.chapters.event_review import EventReview
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -19,6 +22,59 @@ class EventTools:
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
         self.book.restore(self.owner, saved.get('commands', ()))
         self.charge = llm.tool
+        self.window = left, right
+
+    def correction_error(self, call, extras):
+        """局部修正不能替换整份提交或借新关系覆盖已成立的判断。"""
+        if extras:
+            return '工具参数错误：' + '、'.join(sorted(extras))
+        receipt = self.book.read(self.owner)
+        if not receipt or not receipt.report.issues:
+            return None
+        args = call['args']
+        if call['name'] == 'submit_events':
+            check = EventReview(self.owner.basis, args.get('body'), window=self.window)
+            if not check.base:
+                return check.failure or '原文覆盖或定位错误'
+            return '提交冲突，请仅修正未决位置'
+        if not isinstance(args.get('ref'), str):
+            return '工具参数错误：ref'
+        path = receipt.refs.get(args['ref'])
+        if not path:
+            return '引用不可用'
+        i, j, field, *slot = path
+        issues = [item for item in receipt.report.issues if item.position[:2] == (i, j)]
+        value = args.get('value')
+        if field == 'event' and args.get('add') == 'participants':
+            try:
+                participant = EventParticipant.model_validate(value)
+            except ValidationError as error:
+                return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
+            for issue in issues:
+                for side, reason in issue.reasons.items():
+                    if reason == '本事件缺少参与者' and issue.link[side] == participant.name:
+                        if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
+                            return '所属变更缺少复核依据'
+                        return None
+        if field != 'relations' or args.get('add'):
+            return '超出未决关系修正范围'
+        if value is None:
+            return '未决关系不可直接删除'
+        try:
+            link = ObjectRelation.model_validate(value)
+        except ValidationError as error:
+            return '关系结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
+        issue = next((item for item in issues if item.position[2] == slot[0]), None)
+        if not issue:
+            return f'{link.kind}不在本次修正范围'
+        # 仍有明确结构或端点问题时交由原校验器给出下一轮定位。
+        if link.subject != link.target and issue.link != link.model_dump():
+            keys = [path[:2] for path in receipt.refs.values() if path[2] == 'event']
+            event = receipt.report.verified.events[keys.index((i, j))]
+            names = {p.name for p in event.participants}
+            if {link.subject, link.target} <= names:
+                return f'{link.kind}变更缺少复核依据'
+        return None
 
     def tools(self):
         """每次变更返回当次回执，独立查询始终返回最新状态。"""
