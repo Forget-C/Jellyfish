@@ -103,9 +103,10 @@ async def create_one_shot_task(
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
             Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
-        if (previous and previous.status == TaskStatus.failed and (previous.storyboard_interaction or {}).get('analysis')
+        if (previous and previous.status == TaskStatus.failed
+                and (previous.input_snapshot.get('source_agent') or (previous.storyboard_interaction or {}).get('analysis'))
                 and previous.input_snapshot['agent_input'] == payload):
-            # 有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
+            # 共享执行或已有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
             retry_of_task_id = previous.id
     presentation = operation.presentation
     if presentation is not None:

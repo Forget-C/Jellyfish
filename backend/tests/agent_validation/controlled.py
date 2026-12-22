@@ -40,10 +40,10 @@ def provider(receipts, case, *, usage=None):
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
                 response['usage'] = usage
-            if delivery == 'error':
+            if delivery == 'error' or isinstance(delivery, int):
                 response = {'error': {'message': 'synthetic unavailable', 'type': 'invalid_request_error'}}
             body = json.dumps(response).encode()
-            code = 400 if delivery == 'error' else 200
+            code = delivery if isinstance(delivery, int) else 400 if delivery == 'error' else 200
             self.send_response(code)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()

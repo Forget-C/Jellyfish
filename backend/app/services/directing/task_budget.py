@@ -9,6 +9,7 @@ from hashlib import sha256
 from threading import RLock
 from time import monotonic
 
+from httpx import HTTPStatusError
 from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -66,8 +67,17 @@ def source_limits(raw):
     return result
 
 
+class SourceQuestion(Exception):
+    """在模型请求结算后将必要决定交还创作者。"""
+
+
 class BudgetExceeded(DirectingOutputError):
-    """区分应停止后续批次的额度错误与单批格式错误。"""
+    """只有明确标注范围和种类的额度错误允许申请追加。"""
+
+    def __init__(self, reason, scope=None, resource=None):
+        super().__init__(reason)
+        self.scope = scope
+        self.resource = resource
 
 
 def account_operation(root, row, budget, pending):
@@ -78,17 +88,17 @@ def account_operation(root, row, budget, pending):
     for key in ('requests', 'input', 'output', 'corrections', 'tools'):
         used[key] = used.get(key, 0) + budget.usage[key] - previous.get(key, 0)
     if used['tools'] > budget.operation_limits['tools']:
-        raise BudgetExceeded('操作总预算：工具次数已达上限')
+        raise BudgetExceeded('操作总预算：工具次数已达上限', 'operation', 'tools')
     if pending:
         if used['requests'] > budget.operation_limits['requests']:
-            raise BudgetExceeded('操作总预算：模型请求次数已达上限')
+            raise BudgetExceeded('操作总预算：模型请求次数已达上限', 'operation', 'requests')
         if used['corrections'] > budget.operation_limits['corrections']:
-            raise BudgetExceeded('操作总预算：自主修正轮次已达上限')
+            raise BudgetExceeded('操作总预算：自主修正轮次已达上限', 'operation', 'corrections')
         if used['input'] > budget.operation_limits['input']:
-            raise BudgetExceeded('操作总预算：输入 Token 额度不足')
+            raise BudgetExceeded('操作总预算：输入 Token 额度不足', 'operation', 'input')
         remaining = budget.operation_limits['output'] - used['output']
         if remaining <= 0:
-            raise BudgetExceeded('操作总预算：输出 Token 额度已用尽')
+            raise BudgetExceeded('操作总预算：输出 Token 额度已用尽', 'operation', 'output')
         budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
         reserved = budget.options[budget.output_key]
         used['output'] += reserved
@@ -125,7 +135,17 @@ class ChapterBudget(ExecutionBudget):
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
         if budget.source_agent:
-            policy = snapshot['source_limits']
+            budget.verified_events = []
+            budget.questions = []
+            budget.interactive = (task.target_type == 'chapter_analysis'
+                                  and snapshot.get('agent_request', {}).get('interactive', False))
+            budget.decisions = (task.storyboard_interaction or {}).get('source_decisions', [])
+            policy = deepcopy(snapshot['source_limits'])
+            for decision in budget.decisions:
+                if decision['action'] == 'extend':
+                    item = decision['item']
+                    policy[item['scope']][item['resource']] += decision['amount']
+                    budget.base_stage = 'additional'
             budget.task_limits = policy['task'].copy()
             budget.requests = budget.task_limits['requests']
             budget.limit_seconds = min(worker_seconds, budget.task_limits['seconds'])
@@ -301,7 +321,7 @@ class ChapterBudget(ExecutionBudget):
         """工具调用与触发它的模型请求独立计数。"""
         self.check()
         if self.usage['tools'] >= self.task_limits['tools']:
-            raise BudgetExceeded('任务工具次数已达上限')
+            raise BudgetExceeded('任务工具次数已达上限', 'task', 'tools')
         self.usage['tools'] += 1
         self.stage['tools'] = self.stage.get('tools', 0) + 1
 
@@ -320,7 +340,7 @@ class ChapterBudget(ExecutionBudget):
     def correct(self, stage='structure'):
         """分镜由问题范围控制，其他任务所有批次共用修正轮次。"""
         if not self.by_issue and self.usage['corrections'] >= self.task_limits['corrections']:
-            raise BudgetExceeded('任务自主修正轮次已达上限')
+            raise BudgetExceeded('任务自主修正轮次已达上限', 'task', 'corrections')
         self.usage['corrections'] += 1
         self.correction = stage
 
@@ -334,11 +354,11 @@ class ChapterBudget(ExecutionBudget):
         """每次调用前扣减，包括格式纠错。"""
         self.check()
         if self.usage['requests'] >= self.requests:
-            raise BudgetExceeded('任务模型请求次数已达上限')
+            raise BudgetExceeded('任务模型请求次数已达上限', 'task', 'requests')
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
         estimate = sum(len(str(message).encode()) for message in messages) + len(str(tools).encode())
         if self.usage['input'] + estimate > self.task_limits['input']:
-            raise BudgetExceeded('任务输入 Token 额度不足')
+            raise BudgetExceeded('任务输入 Token 额度不足', 'task', 'input')
         remaining = self.task_limits['output'] - self.usage['output'] - self.usage.get('pending_output', 0)
         if self.source_agent:
             if estimate > self.input_cap or self.context_window and estimate >= self.context_window:
@@ -346,13 +366,13 @@ class ChapterBudget(ExecutionBudget):
             if self.context_window:
                 remaining = min(remaining, self.context_window - estimate)
         if remaining <= 0:
-            raise BudgetExceeded('任务输出 Token 额度已用尽')
+            raise BudgetExceeded('任务输出 Token 额度已用尽', 'task', 'output')
         if self.local:
             self.local.start_request(messages, tools)
         stage = self.base_stage
         if self.local:
             stage = 'semantic'
-        elif isinstance(messages[-1], ToolMessage):
+        elif isinstance(messages[-1], ToolMessage) and not (self.source_agent and stage == 'additional'):
             stage = 'tool'
         self.stage = self.usage.setdefault('stages', {}).setdefault(self.correction or stage, {
             'requests': 0, 'estimated_input': 0, 'estimated_output': 0, 'input_tokens': 0,
@@ -481,7 +501,14 @@ class BudgetedModel:
                     raise
             self.budget.check()
             model = self.model.bind_tools(tools) if tools else self.model
-            response = model.invoke(request, **options)
+            try:
+                response = model.invoke(request, **options)
+            except HTTPStatusError as error:
+                status = error.response.status_code
+                # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
+                if self.budget.source_agent and 400 <= status < 500 and status != 408:
+                    asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
+                raise
         self.budget.finish_request(response, estimate)
         self.budget.remember(response)
         if self.budget.persist:
