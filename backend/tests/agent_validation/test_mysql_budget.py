@@ -19,13 +19,13 @@ def measured(receipts, case):
     return provider(receipts, case, usage=dict(prompt_tokens=240, completion_tokens=75, total_tokens=315))
 
 
-def submit(client):
+def submit(client, **options):
     def get(path):
         return client.get(path).raise_for_status().json()['data']
 
     client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
                                   expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
-    accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
+    accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), **options))
     task = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
     return task, get
 
@@ -49,6 +49,9 @@ def test_last_tool(scope, reason):
         for layer in ('task', 'operation'):
             used = report[layer]['used']
             assert used['requests'] == used['tools'] == 1
+            view = report[layer]
+            assert view["remaining"]["tools"] == view["limits"]["tools"] - 1
+            assert (view["remaining"]["tools"] == 0) == (layer == scope)
             assert (used['input'], used['output'], used['corrections']) == (240, 75, 0)
             assert 0 < used['seconds'] <= report[layer]['limits']['seconds']
         assert report['pending_output'] == 0
@@ -101,3 +104,74 @@ def test_search_restart(point):
         else:
             assert result['error_code'] == 'chapter_request_unknown'
             assert report['pending_output'] == 75
+
+
+def test_extension_during_takeover():
+    from .test_mysql_replay import race
+    from .test_admission import execute
+
+    release = Event()
+
+    def delayed(_request):
+        assert release.wait(50)
+        return json.dumps(candidate(), ensure_ascii=False)
+
+    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    call = dict(type='function', id='method', function=dict(name='load_source_method', arguments='{}'))
+    rounds = iter([([call], 'tool_calls'), (delayed, 'stop')])
+    with workload(rounds, worker_env=options, provider_handler=measured, mysql=True) as (client, _, receipts, launch):
+        task, get = submit(client, interactive=True)
+        endpoint = CHAPTER + '/analysis/tasks'
+        old = launch(interrupt='late')
+        assert old.wait(timeout=30) == 82
+        waiting = get(task + '/result')
+        key = waiting['task_id']
+        decision = dict(task_id=key, question_id=waiting['result']['pending']['id'], action='extend', amount=1)
+        old = launch(interrupt='late')
+        try:
+            approvals = race(client, dict(request_id=str(uuid4()), decision=decision))
+            accepted = [a.raise_for_status().json()['data'] for a in approvals]
+            assert accepted[0] == accepted[1]
+            wait_for(old, lambda: len(receipts) == 2)
+            replay = client.post(endpoint, json=dict(request_id=str(uuid4()), decision=decision))
+            assert replay.raise_for_status().json()['data'] == accepted[0]
+            worker = launch()
+            wait_for(worker, lambda: get(task + '/status')['status'] == 'failed')
+            failed = get(task + '/result')
+            assert failed['error_code'] == 'chapter_request_unknown'
+            followup = dict(task_id=key, intent='retry')
+            body = dict(request_id=str(uuid4()), followup=followup, interactive=True)
+            assert client.post(endpoint, json=body).status_code == 409
+            held = failed['result']['budget']
+            stage = held['stages']['additional']
+            assert stage['input_tokens'] is stage['output_tokens'] is None
+            assert held['task']['remaining']['output'] == 0
+            assert held['task']['decision']['output'] == 'verify'
+            assert len(receipts) == 2
+        finally:
+            release.set()
+        assert old.wait(timeout=15) == 82
+        child = execute(client, worker, client.post(endpoint, json=body))
+        assert child['status'] == 'succeeded'
+        assert len(receipts) == 2
+
+        assert child['result']['events'] == get(CHAPTER)['understanding']['events']
+        assert get(task + '/result')['result'] == failed['result']
+        assert execute(client, worker, client.post(endpoint, json=body)) == child
+        assert len(receipts) == 2
+        for scope in ('task', 'operation'):
+            pending = held[scope]
+            final = child['result']['budget'][scope]
+            limits = waiting['result']['budget'][scope]['limits']
+            expected = dict(limits, requests=2) if scope == 'operation' else limits
+            assert pending['limits'] == final['limits'] == expected
+            assert pending['remaining']['requests'] == final['remaining']['requests'] == expected['requests'] - 2
+            assert pending['reserved'] == pending['unknown']
+            assert pending['reserved']['output'] == 65461 and pending['reserved']['input'] > 0
+            assert final['reserved'] == final['unknown'] == dict(input=0, output=0)
+            assert final['settled']['requests'] == 2
+            for resource, reported in [('input', 240), ('output', 75)]:
+                assert pending['settled'][resource] == reported
+                assert final['settled'][resource] == 2 * reported
+                released = final['released'][resource] - pending['released'][resource]
+                assert released == pending['reserved'][resource] - reported
