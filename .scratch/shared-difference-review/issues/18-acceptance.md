@@ -86,3 +86,5 @@ run_difference_case chapterObjectDescription --layouts
 - S06 可接长文、三方只读与生成建议核对。接入时用真实章节入口复验依据变化、解释独立、整稿应用与保存恢复。不能承诺查看被拒稿。
 - S10a 可接结构、资源预览和关联选择。接入时以画布自身权限、目标身份和修订复验资源失效、共同提交、接管、回执未知与撤销。资源绑定权限及多成员全场批量写入未在此验证。
 - S03 独立复核，不依赖下游或观测服务。未实施下游、调用真实模型、部署、清理业务数据或改写历史进度。
+
+- 追加回归发现 browserManifest.test.mjs 拒绝未登记脚本。将 11 个新增脚本加入 workbench，按实际端口更新 chapterObjectDescription。清单检查通过（309 项），all 和 workbench 各包含这 12 项一次。Node 24.22.1 下 pnpm --dir front run test:unit 通过。特殊参数 --outside 和 --layouts 仍按上文单独复跑。
