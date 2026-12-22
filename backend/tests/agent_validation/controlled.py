@@ -183,7 +183,15 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content)
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             return
-        if interrupt:
+        if interrupt == 'adopted':
+            assert worker.wait(timeout=40) == 82
+            applied = get(task + '/result')
+            chapter = get(CHAPTER)
+            assert applied['status'] == 'succeeded' and applied['result']['applied']
+            worker = launch()
+            assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
+            assert get(task + '/result') == applied and get(CHAPTER) == chapter
+        elif interrupt:
             assert worker.wait(timeout=40) == 81
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'

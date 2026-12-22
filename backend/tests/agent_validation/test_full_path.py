@@ -67,7 +67,7 @@ def test_expanded():
     check_expanded("")
 
 
-def check_expanded(variant):
+def check_expanded(variant, interrupt=None):
     received = []
 
     def edit(request):
@@ -78,7 +78,7 @@ def check_expanded(variant):
               (submit, 'tool_calls'), (expand, 'tool_calls'), (edit, 'tool_calls')]
     basis = inputs(True)
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
-                 final_reply=finish, candidate_requests=8, variant=variant) as run:
+                 final_reply=finish, candidate_requests=8, variant=variant, interrupt=interrupt) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
@@ -91,12 +91,14 @@ def check_expanded(variant):
             used = budget[scope]['used']
             assert (used['requests'], used['tools'], used['corrections']) == (5, 4, 1)
 
+    assert not any(result.get(k) for k in ('pending_events', 'pending_relations', 'deferred_ranges'))
     request, = received
     messages = request['messages']
     assert not verified_edit(dict(messages=messages[:-1]))
     wrong = feedback(request, 'owner')
     wrong['references'] = ['foreign']
     assert not verified_edit(dict(messages=[*messages[:-1], dict(messages[-1], content=json.dumps(wrong))]))
+    return result['events']
 
 
 def verified_edit(request):
@@ -111,3 +113,9 @@ def verified_edit(request):
             and result.get('references') == [first['matches'][0]['reference']]):
         return repair(dict(messages=messages[:-2]))
     return []
+
+
+def test_resume_handover():
+    expected = check_expanded('')
+    for point in ('call-1', 'call-2', 'call-3', 'call-4', 'return-4', 'call-5', 'adopted'):
+        assert check_expanded('', point) == expected, point

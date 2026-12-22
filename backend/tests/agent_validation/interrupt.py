@@ -48,7 +48,9 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] == 'staged':
+    if sys.argv[1] == 'adopted':
+        sys.setprofile(exit_after_job)
+    elif sys.argv[1] == 'staged':
         # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。
         invoke = BudgetedModel.invoke
 
