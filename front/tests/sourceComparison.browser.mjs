@@ -26,7 +26,14 @@ async function check() {
   const { send } = storyboardRequests(page, controls)
   await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
   await page.goto(origin + '/projects/canvas-project?tab=chapters&edit=review')
-  if (process.argv.includes("--layouts")) return (await import("./differenceLayouts.mjs")).sourceLayouts(page, output, source, repaired)
+  if (process.argv.includes("--layouts")) {
+    let index = 0
+    return (await import("./differenceLayouts.mjs")).sourceLayouts(page, output, source, repaired, async () => {
+      const id = "review-" + ++index
+      await send(studio + "/chapters", { id, project_id: "canvas-project", index, title: "灯下" + index, raw_text: source })
+      return origin + "/projects/canvas-project?tab=chapters&edit=" + id
+    })
+  }
   const button = (name) => page.getByRole('button', { name, exact: true }).last()
   await button('原文一致性检查').click()
   await button('检查结果').click()

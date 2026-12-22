@@ -1282,7 +1282,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
         requestAnimationFrame(() => switchButton.current?.focus({ preventScroll: true }))
       }
     }}>
-      <Modal centered open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
+      <Modal centered transitionName="" open={switching} title={uiText("切换对象")} footer={null} className="storyboard-object-picker"
         focusTriggerAfterClose={false} onCancel={() => setSwitching(false)} afterClose={() => switchButton.current?.focus()}>
         {filters}
         {totals}
