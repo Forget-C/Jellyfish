@@ -41,9 +41,10 @@ class EventReport:
 class EventReview:
     """先用原文契约定位事件，再独立检查本事件的关系。"""
 
-    def __init__(self, basis, candidate, *, required=None):
+    def __init__(self, basis, candidate, *, required=None, window=None):
         body = deepcopy(candidate)
         self.links = {}
+        self._checks = {}
         self.required = dict(required or {})
         self.events = []
         for i, passage in enumerate(body['classifications']):
@@ -55,7 +56,7 @@ class EventReview:
                 self.events.append(StoryEvent.model_validate(event))
         try:
             self.base = validate_reading(SimpleNamespace(text=json.dumps(body)), SourceLookup(basis),
-                                         basis, 0, len(basis.raw_text))
+                                         basis, *(window or (0, len(basis.raw_text))))
         except DirectingOutputError:
             self.base = None
 
@@ -75,32 +76,51 @@ class EventReview:
         for (i, j), event in zip(self.links, result.events if result else self.events, strict=True):
             counts = Counter(p.name for p in event.participants)
             for k, raw in enumerate(self.links[i, j]):
-                try:
-                    link = ObjectRelation.model_validate(raw)
-                except ValidationError as error:
-                    reasons = {}
-                    for failure in error.errors():
-                        field = next(iter(failure['loc']), 'relation')
-                        reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
-                                          in ('missing', 'string_too_short') else '关系结构错误')
-                else:
-                    reasons = {}
-                    for side, name in [('subject', link.subject), ('target', link.target)]:
-                        if not counts[name]:
-                            reasons[side] = '本事件缺少参与者'
-                        elif counts[name] > 1:
-                            reasons[side] = '同名歧义'
-                        elif link.subject == link.target:
-                            reasons[side] = '自指'
-                        elif result and name not in event.excerpt:
-                            reasons[side] = '原文未见参与者'
-                    if not reasons:
-                        if result:
-                            event.relations.append(link)
-                        continue
+                # 事件出处固定，只有端点重名数或关系内容改变才需重验。
+                names = endpoint_names(raw)
+                signature = (i, j, json.dumps(raw, sort_keys=True),
+                             tuple(counts[n] for n in names))
+                if signature not in self._checks:
+                    self._checks[signature] = _check_link(raw, counts, event, result is not None)
+                link, reasons = self._checks[signature]
+                if not reasons:
+                    if result:
+                        event.relations.append(link.model_copy(deep=True))
+                    continue
                 source = (event.start, event.end) if result else None
-                issues.append(RelationIssue((i, j, k), deepcopy(raw), reasons, source))
+                issues.append(RelationIssue((i, j, k), deepcopy(raw), reasons.copy(), source))
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
         return EventReport(result, issues, pending, blocked)
+
+
+def _check_link(raw, counts, event, located):
+    link = None
+    try:
+        link = ObjectRelation.model_validate(raw)
+    except ValidationError as error:
+        reasons = {}
+        for failure in error.errors():
+            field = next(iter(failure['loc']), 'relation')
+            reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
+                              in ('missing', 'string_too_short') else '关系结构错误')
+    else:
+        reasons = {}
+        for side, name in [('subject', link.subject), ('target', link.target)]:
+            if not counts[name]:
+                reasons[side] = '本事件缺少参与者'
+            elif counts[name] > 1:
+                reasons[side] = '同名歧义'
+            elif link.subject == link.target:
+                reasons[side] = '自指'
+            elif located and name not in event.excerpt:
+                reasons[side] = '原文未见参与者'
+    return link, reasons
+
+
+def endpoint_names(raw):
+    """按关系契约去除端点前后空白，用于核对参与者依赖。"""
+    if not isinstance(raw, dict):
+        return ()
+    return tuple(raw[k].strip() for k in ('subject', 'target') if isinstance(raw.get(k), str))
