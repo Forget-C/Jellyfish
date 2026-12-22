@@ -1,12 +1,11 @@
 """Explicit synthetic long-text check against the local receiver."""
 
-import time
 from uuid import uuid4
 
 import httpx
 
 from tests import simplification_baseline as baseline
-from tests.api_phoenix import ENDPOINT, HOST
+from tests.api_phoenix import ENDPOINT, HOST, has_model, poll_trace
 
 
 def test_long_text(monkeypatch, capfd):
@@ -23,13 +22,8 @@ def test_long_text(monkeypatch, capfd):
     assert actual == expected
     assert actual["task_status"] == "succeeded" and len(actual["requests"]) == 1
     with httpx.Client(base_url=HOST, trust_env=False) as client:
-        for _ in range(20):
-            records = client.get("/v1/projects/jellyfish/spans", params={"limit": 100}).raise_for_status().json()["data"]
-            received = [s for s in records if s["context"]["trace_id"] == trace]
-            if any(s.get("span_kind") == "LLM" for s in received):
-                break
-            time.sleep(.3)
-    assert any(s.get("span_kind") == "LLM" for s in received)
+        received = poll_trace(client, trace, has_model, retries=20)
+    assert has_model(received)
     assert any(s["attributes"].get("request.id") == request_id for s in received)
     for record in received:
         assert len(record["attributes"]) <= 512

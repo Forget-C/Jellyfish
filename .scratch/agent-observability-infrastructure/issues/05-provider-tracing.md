@@ -14,4 +14,4 @@
 
 本机 Phoenix 实收通过 `tests.api_phoenix.Reception.test_handoff` 和 `test_usage`。合成成功、明确零、缺失、无效用量和 HTTP 拒绝均与关闭观测时的请求摘要、次数和业务结果一致。`tests/worker_tracing.py` 补验线程隔离与敏感字段。
 
-LangChain 原生回调读取已有 token_usage，避免使用会补零的 usage_metadata。仅记录可核实的计数和标准缓存读取量。此路径没有统一的费用实报字段，不估算费用。自由文本、配置模型名与目标 URL 无法可靠分离私有内容，故不导出。
+LangChain 原生回调从 token_usage 读取输入、输出和总量，避开框架的默认零值和推算值。缓存读取量复用已锁定的 langchain-openai 1.1.10 的 _create_usage_metadata，从现有 token_usage 字典取规范化的可选 input_token_details.cache_read，不重读原始报文。该私有接口升级后可能变动，无法规范化时省略缓存，升级需复验。受控回执使用 prompt_tokens_details.cached_tokens，修复前本机 Phoenix 漏记 40，修复后实收 40 和明确的 0 各一次，缺失时省略。此路径没有统一的费用实报字段，不估算费用。自由文本、配置模型名与目标 URL 无法可靠分离私有内容，故不导出。

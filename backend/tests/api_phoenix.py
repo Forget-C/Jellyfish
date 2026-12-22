@@ -12,6 +12,25 @@ HOST = "http://127.0.0.1:6006"
 ENDPOINT = {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": HOST + "/v1/traces"}
 
 
+def poll_trace(client, trace, ready=bool, retries=12):
+    """Wait for the expected spans from this synthetic request only."""
+    for _ in range(retries):
+        records = client.get("/v1/projects/jellyfish/spans", params={"limit": 100}).raise_for_status().json()["data"]
+        received = [s for s in records if s["context"]["trace_id"] == trace]
+        if ready(received):
+            break
+        time.sleep(.3)
+    return received
+
+
+def has_model(records):
+    return any(s.get("span_kind") == "LLM" for s in records)
+
+
+def attempts(records):
+    return [s for s in records if "http.request.method" in s["attributes"] and "http.route" not in s["attributes"]]
+
+
 class Reception(unittest.TestCase):
     def test_handoff(self):
         trace = uuid4().hex
@@ -22,12 +41,7 @@ class Reception(unittest.TestCase):
         })
         self.assertEqual(expected, actual)
         with httpx.Client(base_url=HOST, trust_env=False) as client:
-            for _ in range(12):
-                records = client.get("/v1/projects/jellyfish/spans").raise_for_status().json()["data"]
-                received = [s for s in records if s["context"]["trace_id"] == trace]
-                if any(s.get("span_kind") == "LLM" for s in received):
-                    break
-                time.sleep(.3)
+            received = poll_trace(client, trace, has_model)
         api, = [s for s in received if "http.route" in s["attributes"]]
         worker, = [s for s in received if s["name"] == "task.execute"]
         thread, = [s for s in received if s.get("span_kind") == "CHAIN"]
@@ -48,7 +62,7 @@ class Reception(unittest.TestCase):
 
     def test_usage(self):
         with httpx.Client(base_url=HOST, trust_env=False) as client:
-            for case in ("zero", "missing", "invalid", "failure"):
+            for case in ("cached", "zero", "missing", "invalid", "failure"):
                 with self.subTest(case=case):
                     expected = baseline.run_case(case)
                     trace = uuid4().hex
@@ -56,20 +70,17 @@ class Reception(unittest.TestCase):
                         "traceparent": f"00-{trace}-1234567890abcdef-01",
                     })
                     self.assertEqual(expected, actual)
-                    for _ in range(12):
-                        records = client.get("/v1/projects/jellyfish/spans").raise_for_status().json()["data"]
-                        received = [s for s in records if s["context"]["trace_id"] == trace]
-                        attempts = [s for s in received if "http.request.method" in s["attributes"]
-                                    and "http.route" not in s["attributes"]]
-                        if len(attempts) == len(expected["requests"]):
-                            break
-                        time.sleep(.3)
-                    self.assertEqual(len(attempts), len(expected["requests"]))
+                    count = len(expected["requests"])
+                    received = poll_trace(client, trace, lambda records: len(attempts(records)) == count)
+                    self.assertEqual(len(attempts(received)), count)
                     usage = [(k, v) for s in received for k, v in s["attributes"].items()
                              if k.startswith(("llm.token_count.", "llm.cost."))]
                     self.assertCountEqual(usage, [
                         ("llm.token_count.prompt", 0), ("llm.token_count.prompt_details.cache_read", 0),
-                    ] if case == "zero" else [])
+                    ] if case == "zero" else [
+                        ("llm.token_count.prompt", 120), ("llm.token_count.completion", 30),
+                        ("llm.token_count.total", 150), ("llm.token_count.prompt_details.cache_read", 40),
+                    ] if case == "cached" else [])
 
     def test_legacy_handoff(self):
         expected = baseline.run_case("success")
@@ -107,12 +118,7 @@ class Reception(unittest.TestCase):
                         "traceparent": f"00-{trace}-1234567890abcdef-01",
                     })
                     self.assertEqual(expected, actual)
-                    for _ in range(10):
-                        time.sleep(.3)
-                        records = client.get("/v1/projects/jellyfish/spans").raise_for_status().json()["data"]
-                        received = [s for s in records if s["context"]["trace_id"] == trace]
-                        if received:
-                            break
+                    received = poll_trace(client, trace, retries=10)
                     self.assertEqual(bool(received), enabled)
                     if enabled:
                         self.assertEqual(received[0]["parent_id"], "1234567890abcdef")

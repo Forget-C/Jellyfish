@@ -32,7 +32,8 @@ USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
 
 RECEIPTS = {
     "success": USAGE,
-    "zero": {"prompt_tokens": 0, "input_token_details": {"cache_read": 0}},
+    "cached": {**USAGE, "prompt_tokens_details": {"cached_tokens": 40}},
+    "zero": {"prompt_tokens": 0, "prompt_tokens_details": {"cached_tokens": 0}},
     "missing": None,
     "invalid": {"total_tokens": "invalid"},
 }
