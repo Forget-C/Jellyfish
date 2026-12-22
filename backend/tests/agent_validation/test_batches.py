@@ -153,9 +153,32 @@ def test_truncated_first(second_truncated):
             report = run.result['result']['budget']
             assert report['unprocessed'] == [[22, 46]]
             assert report['verified_ranges'] == [[0, 22]]
+            assert [event["action"] for event in report["verified"]["events"]] == ["工程师在车间外", "林渡递眼镜给阿旧"]
             assert report['task']['remaining']['requests'] == 0
             assert run.after['understanding'] == run.before['understanding']
             return
         assert run.result['result']['applied']
         assert len(run.after['understanding']['events']) == 4
         assert run.result['result']['budget']['operation']['used']['requests'] == 3
+
+
+def test_long_source_resume():
+    from .handover import passage
+    segments = ['甲' * 6000 + '。', '乙' * 6000 + '。']
+    basis = inputs().model_copy(update={'raw_text': ''.join(segments)})
+
+    def reply(index):
+        def respond(request):
+            data = json.loads(request['messages'][-1]['content'])
+            assert data['segment_start'] == index * 6001
+            assert data['raw_text'] == segments[index] and request['tools']
+            row = passage(data['raw_text'], '进场' if not index else '退场')
+            row['events'][0]['audience'] = data['raw_text'][:1]
+            return json.dumps(dict(classifications=[row]), ensure_ascii=False)
+        return respond
+
+    rounds = [(reply(0), 'stop'), (reply(1), 'stop')]
+    with analyze(basis, {'links': []}, shared=True, rounds=rounds, interrupt='return-2') as run:
+        assert run.result['status'] == 'succeeded'
+        assert [event['action'] for event in run.after['understanding']['events']] == ['进场', '退场']
+        assert run.result['result']['budget']['task']['used']['requests'] == 3

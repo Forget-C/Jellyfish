@@ -93,15 +93,19 @@ def exercise(action, *, race=None):
         if race:
             body = dict(request_id=str(uuid4()), decision=decision)
             responses = race(client, body)
-            assert sorted(r.status_code for r in responses) == [201, 409]
+            assert sorted(r.status_code for r in responses) == [201, 201]
             accepted = next(r for r in responses if r.is_success)
             assert accepted.json()['data']['task_id'] == task_id
-            assert client.post(CHAPTER + '/analysis/tasks', json=body).status_code == 409
+            receipt = accepted.json()['data']
+            assert all(r.json()['data'] == receipt for r in responses)
+            assert client.post(CHAPTER + '/analysis/tasks', json=body).json()['data'] == receipt
         else:
-            assert submit(decision=decision).raise_for_status().json()['data']['task_id'] == task_id
-        assert submit(decision=decision).status_code == 409
+            receipt = submit(decision=decision).raise_for_status().json()['data']
+            assert receipt['task_id'] == task_id
+        assert submit(decision=decision).raise_for_status().json()['data'] == receipt
         wait_for(worker, lambda: get(task + '/status')['stage'] == 'finished')
         final = get(task + '/result')
+        assert submit(decision=decision).raise_for_status().json()['data'] == receipt
         if action == 'reject':
             assert final['status'] == 'failed' and len(receipts) == count
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409

@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.workspace import SourceSpan
+from app.core.contracts.source_analysis import SourceDecision
 from app.core.contracts.task import TaskStatus
 from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
@@ -117,16 +118,6 @@ async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairReq
     )
 
 
-class SourceDecision(BaseModel):
-    """仅能答复当前任务正在等待的事项。"""
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    task_id: str
-    question_id: str
-    action: Literal['answer', 'reject', 'extend']
-    amount: int | None = Field(None, strict=True, gt=0)
-    answer: str | None = Field(None, min_length=1, max_length=500)
-
-
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
     interactive: bool = False
@@ -147,8 +138,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
     if body.decision:
         if body.scope != 'first' or body.spans or body.basis_version or body.interactive:
             raise HTTPException(422, '答复不能改变授权范围')
-        row = await TaskService(db).answer_source(chapter, body.decision)
-        return TaskCreatedRead(task_id=row.id, status=row.status, reused=True)
+        return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
                    request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True))
     if prior := await find_one_shot_request(db, **request):

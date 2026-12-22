@@ -37,6 +37,9 @@ class EventTools:
             if not check.base:
                 return check.failure or '原文覆盖或定位错误'
             return '提交冲突，请仅修正未决位置'
+        return self._edit_error(receipt, args)
+
+    def _edit_error(self, receipt, args):
         if not isinstance(args.get('ref'), str):
             return '工具参数错误：ref'
         path = receipt.refs.get(args['ref'])
@@ -46,18 +49,27 @@ class EventTools:
         issues = [item for item in receipt.report.issues if item.position[:2] == (i, j)]
         value = args.get('value')
         if field == 'event' and args.get('add') == 'participants':
-            try:
-                participant = EventParticipant.model_validate(value)
-            except ValidationError as error:
-                return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
-            for issue in issues:
-                for side, reason in issue.reasons.items():
-                    if reason == '本事件缺少参与者' and issue.link[side] == participant.name:
-                        if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
-                            return '所属变更缺少复核依据'
-                        return None
+            return self._participant_error(issues, value)
         if field != 'relations' or args.get('add'):
             return '超出未决关系修正范围'
+        return self._relation_error(receipt, issues, value, i, j, slot)
+
+    @staticmethod
+    def _participant_error(issues, value):
+        try:
+            participant = EventParticipant.model_validate(value)
+        except ValidationError as error:
+            return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
+        for issue in issues:
+            for side, reason in issue.reasons.items():
+                if reason == '本事件缺少参与者' and issue.link[side] == participant.name:
+                    if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
+                        return '所属变更缺少复核依据'
+                    return None
+        return '超出未决关系修正范围'
+
+    @staticmethod
+    def _relation_error(receipt, issues, value, i, j, slot):
         if value is None:
             return '未决关系不可直接删除'
         try:

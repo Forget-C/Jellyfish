@@ -62,7 +62,7 @@ def run_repair(interrupt=None, change_source=False):
 
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (respond, 'tool_calls')]
     with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish, interrupt=interrupt,
-                 change_source=change_source) as run:
+                 limits={"task": {"corrections": 1}}, change_source=change_source) as run:
         if change_source:
             assert run.result['status'] == 'failed' and '依据' in run.result['error']
             assert not (run.after['understanding'] or {}).get('analyzed')
