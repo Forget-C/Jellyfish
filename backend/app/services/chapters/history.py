@@ -407,6 +407,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
+    from app.services.task_service import TaskService
+    await TaskService(db).invalidate_source(chapter)
 
 
 def fingerprint(body) -> str:

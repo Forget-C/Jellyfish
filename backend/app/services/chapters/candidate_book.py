@@ -99,6 +99,17 @@ class CandidateBook:
                 return '判断往返'
         return None
 
+    def resolved_participant(self, owner, name):
+        """仅复用已经核验的唯一人工身份，出现多个对应事件时不猜测所问出处。"""
+        self._check(owner)
+        checked = review_dependencies(owner.basis, self._review)
+        matches = [(index, row[name]) for index, row in checked.bindings.items() if name in row]
+        if len(matches) == 1:
+            index, target = matches[0]
+            if any(row['id'] == target and row.get('source') == 'manual' for row in owner.basis.identities):
+                return dict(resolved=target, events=[index])
+        return None
+
     def eligible(self, owner):
         """按最新编辑后的候选及固定身份核对可交付的独立范围。"""
         self._check(owner)
