@@ -1,0 +1,198 @@
+"""Explicit process acceptance for the synthetic simplification workload."""
+
+import asyncio
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from hashlib import sha256
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+import unittest
+
+import httpx
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from tests.worker_process import (
+    BACKEND,
+    sqlite_worker_environment,
+    start_test_worker,
+    validate_worker_environment,
+)
+
+TEXT = "下了一整晚的雨，终于停了。"
+RESULT = {"simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。"}
+USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+
+
+async def seed(url, port):
+    from app.models import Base
+    from app.models.llm import Model, ModelSettings, Provider
+
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(
+                Provider(
+                    id="provider",
+                    provider_key="openai",
+                    name="fixture",
+                    api_key="synthetic",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                )
+            )
+            await db.flush()
+            db.add(Model(id="model", provider_id="provider", name="gpt-4o", category="text"))
+            await db.flush()
+            db.add(ModelSettings(id=1, default_text_model_id="model"))
+    finally:
+        await engine.dispose()
+
+
+def handler(requests, case):
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            message = {"role": "assistant", "content": json.dumps(RESULT)}
+            response = {
+                "id": "chatcmpl-example",
+                "object": "chat.completion",
+                "model": "gpt-4o",
+                "created": 1700000000,
+                "usage": USAGE,
+                "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            }
+            if case == "failure":
+                response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
+            self.send_response(400 if case == "failure" else 200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+    return Provider
+
+
+def stop(process):
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
+
+
+def wait_for(process, check):
+    deadline = time.monotonic() + 35
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            if check():
+                return
+        except httpx.ConnectError:
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
+
+
+def run_case(case):
+    """Submit before launching the Worker so the queue boundary is observable."""
+    requests = []
+    with ExitStack() as stack:
+        root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        database = root / "tasks.db"
+        database.touch()
+        env = {
+            key: value
+            for key, value in sqlite_worker_environment(database).items()
+            if key in {"DATABASE_URL", "S3_BUCKET_NAME", "S3_ENDPOINT_URL", "S3_ORPHAN_CLEANUP_SCOPE", "PATH"}
+        }
+        env.update(HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
+        validate_worker_environment(env, sqlite_root=root)
+        server = stack.enter_context(HTTPServer(("127.0.0.1", 0), handler(requests, case)))
+        Thread(target=server.serve_forever, daemon=True).start()
+        stack.callback(server.shutdown)
+        asyncio.run(seed(env["DATABASE_URL"], server.server_port))
+        sock = stack.enter_context(socket.socket())
+        sock.bind(("127.0.0.1", 0))
+        api = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--fd",
+                str(sock.fileno()),
+                "--log-level",
+                "warning",
+            ],
+            cwd=BACKEND,
+            env=env,
+            pass_fds=(sock.fileno(),),
+        )
+        stack.callback(stop, api)
+        client = stack.enter_context(
+            httpx.Client(base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", trust_env=False)
+        )
+        wait_for(api, lambda: client.get("/health").is_success)
+        path = "/api/v1/text/simplification/tasks"
+        body = {"request_id": case, "script_text": TEXT}
+        first = client.post(path, json=body).raise_for_status()
+        task_id = first.json()["data"]["task_id"]
+        replay = client.post(path, json=body).raise_for_status()
+        conflict = client.post(path, json={**body, "script_text": "改文"})
+        task = f"/api/v1/film/tasks/{task_id}"
+        worker = start_test_worker(env, sqlite_root=root)
+        stack.callback(stop, worker)
+
+        def status():
+            return client.get(task + "/status").raise_for_status().json()["data"]
+
+        wait_for(worker, lambda: status()["status"] in {"failed", "succeeded"})
+        result = client.get(task + "/result").raise_for_status().json()["data"]
+        final = status()
+        evidence = {key: result[key] for key in ("status", "result", "usage", "error", "error_code")}
+        evidence.update(
+            same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],
+            http=[first.status_code, replay.status_code, conflict.status_code],
+            task_status=final["status"],
+            provider_usage=USAGE if case == "success" else None,
+            requests=[sha256(json.dumps(item, sort_keys=True).encode()).hexdigest() for item in requests],
+        )
+        print(json.dumps(evidence, ensure_ascii=False))
+        return evidence
+
+
+class Baseline(unittest.TestCase):
+    def check_case(self, case):
+        evidence = run_case(case)
+        self.assertTrue(evidence["same_task"])
+        self.assertEqual(evidence["http"], [201, 201, 409])
+        self.assertEqual(evidence["task_status"], evidence["status"])
+        self.assertIsNone(evidence["usage"])
+        expected = ["f2a8fe51aa3d28829caf21b51a06e1165eceae162601c04311929d9e2c8c1713"]
+        if case == "failure":
+            expected.append("1927d9fa2bb055f81131f1e29a9984297629555e3f87c71a78eb2aa9297111f5")
+        self.assertEqual(evidence["requests"], expected)
+        return evidence
+
+    def test_failure(self):
+        evidence = self.check_case("failure")
+        self.assertEqual(evidence["status"], "failed")
+        self.assertEqual(evidence["error_code"], "submission_failed")
+        self.assertEqual(evidence["error"], "供应商请求失败，HTTP 400")
+        self.assertIsNone(evidence["result"])
+
+    def test_success(self):
+        evidence = self.check_case("success")
+        self.assertEqual(evidence["status"], "succeeded")
+        self.assertEqual(evidence["result"], RESULT)
+
+
+if __name__ == "__main__":
+    unittest.main()
