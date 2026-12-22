@@ -135,6 +135,7 @@ class ChapterBudget(ExecutionBudget):
         budget.source_agent = snapshot.get('source_agent', False)
         if budget.source_agent:
             budget.verified_events = []
+            budget.questions = []
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
             budget.decisions = (task.storyboard_interaction or {}).get('source_decisions', [])

@@ -109,17 +109,16 @@ def run_source_agent(llm, messages, inputs, left, right):
             if not excerpt.strip() or not item['question'] or len(question) > 500 or not any(
                     excerpt in inputs.raw_text[a:b] for a, b in evidence.spans):
                 return {'blocked': '缺少有效原文出处或问题'}
-            if events.book.read(events.owner):
+            if dependency == 'participant' and events.book.read(events.owner):
                 progress = events.book.eligible(events.owner)
-                if dependency == 'participant' and any(
-                        reason.startswith(excerpt + '：') for event in progress.pending_events
-                        for reason in event['reasons']):
-                    item['events'] = [event['index'] for event in progress.pending_events
-                                      if any(r.startswith(excerpt + '：') for r in event['reasons'])]
+                item['events'] = [event['index'] for event in progress.pending_events
+                                  if any(r.startswith(excerpt + '：') for r in event['reasons'])]
             for decision in llm.budget.decisions:
                 if decision['item'] == item:
                     return {'answer': decision['answer']}
             if not item.get('events'):
+                if item not in llm.budget.questions:
+                    llm.budget.questions.append(item)
                 return {'pending': item, 'continue': True}
             raise SourceQuestion(item)
 

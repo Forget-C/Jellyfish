@@ -478,13 +478,14 @@ class TaskService:
             return
         budget = task_budget.active_budget.get()
         save_usage(row, budget)
+        await self._settle_operation_time(row)
         pending = dict(id=uuid4().hex, **item)
         row.stage = AWAITING_SOURCE
         row.worker_instance_id = row.deadline_at = None
         row.storyboard_interaction = dict(row.storyboard_interaction or {}, source_pending=pending,
                                           used_seconds=budget.used_seconds, claim_start_used_seconds=None)
         row.result = dict(pending=pending, budget=budget.report(item['question']), decisions=budget.decisions,
-                          verified=budget.verified_events)
+                          verified=budget.verified_events, questions=budget.questions)
         self._publish_status(row)
 
     async def answer_source(self, chapter, command):
@@ -509,7 +510,8 @@ class TaskService:
         record = dict(item=item, **command.model_dump(exclude={'task_id'}))
         decisions = [*state.get('source_decisions', []), record]
         row.storyboard_interaction = dict(state, source_pending=None, source_decisions=decisions)
-        row.result = dict(budget=row.result['budget'], decisions=decisions, verified=row.result['verified'])
+        row.result = {**row.result, 'decisions': decisions}
+        row.result.pop('pending')
         if command.action == 'reject':
             await self.finish(row.id, error_code='source_rejected', error='已拒绝', result=row.result)
         else:
@@ -724,6 +726,8 @@ class TaskService:
         budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.source_agent:
             result = {**(result or {}), 'budget': budget.report(error)}
+            if budget.questions:
+                result['questions'] = budget.questions
             if budget.decisions:
                 result['decisions'] = budget.decisions
         row.status = status
@@ -761,7 +765,17 @@ class TaskService:
         budget.operation_used = dict(state.get('operation_usage', {}))
         budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(task.id, 0)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if task.id in seconds:
+        if budget.source_agent and budget.interactive:
+            # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
+            limit = min(budget.limit_seconds, budget.operation_limits['seconds']
+                        - budget.operation_used['seconds'] + budget.previous_task_seconds)
+            seconds[task.id] = max(0, limit - budget.previous_task_seconds)
+            root.storyboard_interaction = {**state, 'operation_seconds': seconds}
+            if limit <= budget.previously_used:
+                scope = 'operation' if limit < budget.limit_seconds else 'task'
+                reason = '操作总预算：执行时间已达上限' if scope == 'operation' else budget.time_error
+                raise task_budget.BudgetExceeded(reason, scope, 'seconds')
+        elif task.id in seconds:
             limit = seconds[task.id] + (task.storyboard_interaction or {}).get('previous_task_seconds', 0)
         else:
             # 同批提取并发时给其他场次留出执行时间。
@@ -773,7 +787,7 @@ class TaskService:
         if limit < budget.limit_seconds:
             budget.time_error = '操作总预算：执行时间已达上限'
             if limit <= budget.used_seconds:
-                raise task_budget.BudgetExceeded(budget.time_error)
+                raise task_budget.BudgetExceeded(budget.time_error, 'operation', 'seconds')
             budget.limit_seconds = limit
 
     async def _settle_operation_time(self, row):
