@@ -53,3 +53,48 @@ def test_private_request():
     for span in spans:
         assert span.attributes["http.route"] == PATH
         assert "private-marker" not in span.to_json() + str(span.parent)
+
+
+def test_untrusted_exception_event(caplog):
+    from opentelemetry import trace
+
+    app = FastAPI()
+
+    @app.post(PATH)
+    def fail():
+        span = trace.get_current_span()
+        span.add_event("exception", {"exception.type": "private-marker", "exception.stacktrace": "private-marker"})
+        raise RuntimeError("private-marker")
+
+    sink = InMemorySpanExporter()
+    provider = instrument_api(app, sink)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.post(PATH, headers={"cookie": "session=private-marker"}, content=b"private-marker").status_code == 500
+    provider.shutdown()
+    span, = sink.get_finished_spans()
+    assert span.attributes["http.route"] == PATH
+    assert "private-marker" not in span.to_json() + caplog.text
+
+
+def test_native_capacity(monkeypatch):
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+    monkeypatch.setenv("OTEL_SPAN_EVENT_COUNT_LIMIT", "256")
+    provider = instrument_api(FastAPI(), InMemorySpanExporter())
+    # Inspect synthetic SDK output before the application drops non-public fields.
+    sink = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(sink))
+    for extra in (0, 1):
+        text = "文" * (131072 + extra)
+        with provider.get_tracer(__name__).start_as_current_span("capacity") as span:
+            span.set_attribute("text", text)
+            for i in range(511 + extra):
+                span.set_attribute(str(i), i)
+            for _ in range(128 + extra):
+                span.add_event("event")
+        record, = sink.get_finished_spans()
+        assert len(record.attributes) == 512
+        assert record.attributes["text"] == "文" * 131072
+        assert len(record.events) == 128
+        sink.clear()
+    provider.shutdown()
