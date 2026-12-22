@@ -61,8 +61,16 @@ def utcnow() -> datetime:
 trace_receipt: Callable[[Task, bool], None] | None = None
 
 
+def analysis_authorization_ended(task):
+    decisions = (task.storyboard_interaction or {}).get('source_decisions', [])
+    return (task.status == TaskStatus.cancelled or task.error_code in ('source_rejected', 'source_revoked')
+            or any(d['action'] in ('stop', 'reject', 'revoke') for d in decisions))
+
+
 def retryable_analysis(task, snapshot):
     """正式局部采用也会成功结束，但业务目标尚未完成。"""
+    if analysis_authorization_ended(task) or task.error_code == 'source_invalidated':
+        return False
     return task.status == TaskStatus.failed or (
         task.status == TaskStatus.succeeded and snapshot.get('partial_basis_version')
         and snapshot['partial_basis_version'] == (task.storyboard_interaction or {}).get('partial_basis_version')
@@ -160,7 +168,7 @@ class TaskService:
                 if (previous.project_id, previous.target_type, previous.target_id, prior['agent_input'],
                         prior['model_execution_basis']) != (
                         project_id, target_type, target_id, snapshot['agent_input'], snapshot['model_execution_basis']
-                ) or not retryable_analysis(previous, snapshot) or previous.error_code in ('source_rejected', 'source_invalidated'):
+                ) or not retryable_analysis(previous, snapshot):
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
@@ -924,8 +932,8 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
-        if (root and row and budget.source_agent and pending is False and budget.responses
-                and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
+        late = root and row and budget.source_agent and pending is False and budget.responses
+        if (late and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
                 and row.storyboard_interaction.get('request_state') == 'pending'):
             task_budget.account_operation(root, row, budget, False)
             row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',

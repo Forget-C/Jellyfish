@@ -63,7 +63,7 @@ def test_provider_rejection_after_submission():
     body['classifications'][1]['events'][0]['participants'].pop()
     body['classifications'][3]['events'][0]['action'] = '林渡澄清所属'
     submit = call('submit_events', request='one', body=body)
-    with analyze(inputs(True), {}, shared=True, merge_owner=True, prior_answer=candidate(),
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, prior_answer=candidate(), variant='C', candidate_requests=3,
                  rounds=[(submit, 'tool_calls')], final_reply=lambda _: '', delivery='error') as run:
         result = run.result['result']
         assert result and '提供方' in result['correction_stop']
@@ -83,7 +83,7 @@ def test_draft_truncated_after_submission():
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
     submit = call('submit_events', request='one', body=body)
-    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, draft_id=draft,
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, draft_id=draft, variant='C', candidate_requests=3,
                  rounds=[(submit, 'tool_calls')], final_reply=lambda _: '{"done": true', delivery='length') as run:
         result = run.result['result']
         assert result and result['draft_id'] == draft

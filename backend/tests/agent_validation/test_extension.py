@@ -101,7 +101,7 @@ def test_evidence_then_extend(mode):
             assert result['budget']['task']['limits']['requests'] == 3
 
 
-@pytest.mark.parametrize('mode', ['direct', 'edited_retry', 'terminal_retry', 'resume', 'partial', 'stale', 'ordinary', 'reject', 'stop', 'cancel', 'revoke'])
+@pytest.mark.parametrize('mode', ['full', 'selection', 'direct', 'edited_retry', 'terminal_retry', 'resume', 'partial', 'stale', 'ordinary', 'reject', 'stop', 'cancel', 'revoke'])
 def test_repair_after_evidence(mode):
     from app.core.contracts.source_analysis import LocatedEvent
     from .test_handover import assert_handover
@@ -122,6 +122,8 @@ def test_repair_after_evidence(mode):
 
         endpoint = CHAPTER + '/analysis/tasks'
         basis = inputs(True)
+        if mode == "selection":
+            basis.raw_text += "门外响起脚步声。"
         save = dict(raw_text=basis.raw_text, source_identities=[], source_explanations=[],
                     expected_basis_version=get(CHAPTER)['basis_version'])
         client.patch(CHAPTER, json=save).raise_for_status()
@@ -135,7 +137,11 @@ def test_repair_after_evidence(mode):
         save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         client.patch(CHAPTER, json=save).raise_for_status()
         worker = launch()
-        request = dict(request_id=str(uuid4()), interactive=mode not in ("direct", "edited_retry", "terminal_retry"))
+        request = dict(request_id=str(uuid4()), interactive=mode not in ("direct", "edited_retry", "terminal_retry", "full", "selection"))
+        if mode in ("full", "selection"):
+            request.update(scope=mode, basis_version=get(CHAPTER)["basis_version"])
+            if mode == "selection":
+                request["spans"] = [dict(start=0, end=46)]
         key = client.post(endpoint, json=request).raise_for_status().json()['data']['task_id']
         path = '/api/v1/film/tasks/' + key
         wait_for(worker, lambda: get(path + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
@@ -155,6 +161,11 @@ def test_repair_after_evidence(mode):
             retry = dict(request, request_id=str(uuid4()), followup=dict(task_id=key, intent='retry'))
             before = get(CHAPTER)
             history = get(CHAPTER + '/history')
+            if mode in ('full', 'selection'):
+                assert client.post(endpoint, json=retry).status_code == 409
+                retry.update(basis_version=before['basis_version'])
+                changed = dict(retry, scope='selection', spans=[dict(start=8, end=22)])
+                assert client.post(endpoint, json=changed).status_code == 409
             if mode == 'edited_retry':
                 client.patch(CHAPTER, json=dict(raw_text='原文已变更。', source_identities=[], source_explanations=[],
                                                expected_basis_version=before['basis_version'])).raise_for_status()
@@ -169,6 +180,7 @@ def test_repair_after_evidence(mode):
             outcome = child['result']
             assert outcome['pending_relations'] == [[1, 0, 2]] and not outcome['goal']['complete']
             assert outcome['correction_stop'] == '剩余额度不足以复核'
+            assert outcome['goal']['target'] == result['goal']['target'] == [[0, 46]]
             for scope in ('task', 'operation'):
                 budget = outcome['budget'][scope]
                 assert budget['limits'] == result['budget'][scope]['limits']

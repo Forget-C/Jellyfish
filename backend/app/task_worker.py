@@ -437,8 +437,8 @@ class TaskWorker:
             await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
             budget = active_budget.get()
-            if (error.resource and budget and budget.source_agent and budget.interactive
-                    and not budget.variant and not budget.usage.get('pending_output')):
+            interactive = budget and budget.source_agent and budget.interactive
+            if error.resource and interactive and not budget.variant and not budget.usage.get('pending_output'):
                 item = dict(question=str(error), scope=error.scope, resource=error.resource)
                 async with self.sessions.begin() as db:
                     await TaskService(db).pause_source(task_id, self.worker_id, item)

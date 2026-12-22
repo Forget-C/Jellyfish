@@ -155,17 +155,24 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
     inputs.authorized = authorize(chapter, body)
-    if body.scope == 'first' and (chapter.understanding or {}).get('analyzed'):
+    first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
+    retry = body.followup and body.followup.intent == 'retry'
+    if first_done or retry:
         from app.schemas.studio.projects import ChapterRead
         from app.core.contracts.source_analysis import AnalysisInput
 
-        parent = await db.get(Task, body.followup.task_id) if body.followup and body.followup.intent == 'retry' else None
+        parent = await db.get(Task, body.followup.task_id) if retry else None
         version = ChapterRead.model_validate(chapter).basis_version
-        if (not parent or parent.target_id != chapter.id or parent.target_type != 'chapter_analysis'
-                or (parent.storyboard_interaction or {}).get('partial_basis_version') != version):
+        if (parent and parent.target_id == chapter.id and parent.target_type == 'chapter_analysis'
+                and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
+            # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
+            original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
+            if original.authorized != inputs.authorized:
+                raise HTTPException(409, '分析范围已变化，请重新确认')
+            inputs = original
+            request['snapshot_metadata'] = dict(partial_basis_version=version)
+        elif first_done:
             raise HTTPException(409, '本章已有分析结果')
-        inputs = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-        request['snapshot_metadata'] = dict(partial_basis_version=version)
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
                                       title={'first': '分析原文', 'update': '更新分析'}.get(body.scope, '重新分析'))
