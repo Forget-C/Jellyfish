@@ -267,6 +267,8 @@ class ChapterBudget(ExecutionBudget):
         progress = {}
         if self.source_agent:
             progress['search_results'] = list(self.usage.get('search_results', ()))
+            if reason and self.usage.get('search_ranges'):
+                progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
         if reason and self.source_spans:
             progress['unprocessed'] = self.source_spans
             if self.verified_until is not None:
@@ -461,6 +463,11 @@ class BudgetedModel:
             result = evidence.query(query, reference, offset)
             # MySQL JSON 会重排对象键。保存原次序，确保下一轮工具消息与已核实输入一致。
             searches.append(dict(args=args, result=json.dumps(result, ensure_ascii=False)))
+            # 触限后无法再外发工具结果，回执只列新增和复用位置，不公开原文或执行引用。
+            reused = [evidence.references[key] for key in result.get('references', [])]
+            self.budget.usage.setdefault('search_ranges', []).append(dict(
+                matches=[[row['start'], row['end']] for row in result.get('matches', [])],
+                reused=[[row['start'], row['end']] for row in reused]))
             self.budget.usage.setdefault('search_results', []).append(result['status'])
             asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
             return result
