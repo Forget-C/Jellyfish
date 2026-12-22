@@ -30,8 +30,9 @@ class SearchArgs(BaseModel):
 def review_plan(left, prompt, delivery, edit, correcting):
     """下一次请求可同时读取反馈和提交修改，本地复核免费。优先保全当前直接交付。"""
     followup = prompt + delivery + edit
-    if (not edit or left['requests'] < 2 or not left['tools']
-            or not (correcting or left['corrections'])
+    if not edit or left['requests'] < 2 or not left['tools']:
+        return {}
+    if (not (correcting or left['corrections'])
             or left['input'] < prompt + followup or left['output'] < delivery + edit):
         return {}
     return dict(requests=1, tools=1, input=followup, output=edit)
@@ -326,7 +327,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 if response.tool_calls:
                     raise DirectingOutputError('确认阶段不可调用工具')
             if response.response_metadata.get('finish_reason') != 'stop':
-                if receipt:
+                if enhanced and receipt:
                     raise StopCorrection('后续响应截断，请复核未决范围后重试')
                 raise DirectingOutputError(f'原文分析输出被截断，未完成核对范围 {evidence.spans}')
         expected = 'tool_calls' if response.tool_calls else 'stop'
@@ -382,7 +383,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             final = agent.invoke({'messages': history})['messages'][-1]
         except (SourceQuestion, BudgetExceeded):
             # 只冻结通过完整窗口校验的独立成果，分段候选尚未完成跨段核对。
-            if llm.budget.interactive and not llm.budget.analysis and events.book.read(events.owner):
+            if enhanced and llm.budget.interactive and not llm.budget.analysis and events.book.read(events.owner):
                 eligible = events.book.eligible(events.owner)
                 eligible.stages[-1]['complete'] = False
                 llm.budget.source_delivery = eligible.model_dump(mode='json')
@@ -390,6 +391,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     except GoalReached:
         return events.book.eligible(events.owner)
     except (StopCorrection, BudgetExceeded, HTTPStatusError) as stop:
+        if not enhanced and not isinstance(stop, StopCorrection):
+            raise
         if isinstance(stop, HTTPStatusError):
             # 含末次确认在内，只处理明确拒绝。超时和服务端故障继续走提交未知保护。
             status = stop.response.status_code
@@ -418,6 +421,8 @@ def _exploration_stop(watch, history, events):
         if not isinstance(message, ToolMessage):
             break
         replies.append(message)
+    else:
+        return None
     calls = getattr(message, 'tool_calls', [])
     if not calls or any(c['name'] not in ('event_progress', 'load_source_method', 'search_source')
                         for c in calls):
