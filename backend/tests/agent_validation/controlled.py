@@ -23,7 +23,7 @@ class Run:
     finish: str | None = None
 
 
-def provider(receipts, case):
+def provider(receipts, case, *, usage=None):
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -37,6 +37,8 @@ def provider(receipts, case):
                 message = dict(role='assistant', content=None, tool_calls=content)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
+            if usage is not None:
+                response['usage'] = usage
             if delivery == 'error':
                 response = {'error': {'message': 'synthetic unavailable', 'type': 'invalid_request_error'}}
             body = json.dumps(response).encode()
