@@ -508,6 +508,8 @@ class TaskService:
         for previous in state.get('source_decisions', []):
             if previous['question_id'] == command.question_id:
                 if previous == dict(item=previous['item'], **decision):
+                    if previous['item'].get('partial'):
+                        receipt.status = TaskStatus.running
                     return receipt
                 raise HTTPException(409, '事项已失效')
         if (row.stage != AWAITING_SOURCE or row.status != TaskStatus.running
@@ -517,15 +519,35 @@ class TaskService:
         if item.pop('id') != command.question_id:
             raise HTTPException(409, '事项已失效')
         expected = 'extend' if 'resource' in item else 'answer'
+        if command.amount and command.increments:
+            raise HTTPException(422, '请只选择一种追加方式')
+        extending = bool(command.amount or command.increments)
         if (command.action not in ('reject', expected)
                 or (command.action == 'answer') != bool(command.answer)
-                or (command.action == 'extend') != bool(command.amount)
+                or (command.action == 'extend') != extending
                 or command.amount and command.amount > task_budget.source_limits('{}')[item['scope']][item['resource']]):
             raise HTTPException(422, '请明确答复')
         record = dict(item=item, **decision)
+        report = deepcopy(row.result['budget'])
+        try:
+            gaps = task_budget.remaining_gaps(record, report) if command.action == 'extend' else []
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         decisions = [*state.get('source_decisions', []), record]
+        if gaps:
+            question = '已保留批准额度，仍需补齐以下缺口才能继续。费用未知，可拒绝。'
+            pending = dict(item, id=uuid4().hex, question=question, increments=gaps,
+                           scope=gaps[0]['scope'], resource=gaps[0]['resource'])
+            item['partial'] = True
+            report['stop_reason'] = question
+            row.storyboard_interaction = dict(state, source_pending=pending, source_decisions=decisions)
+            row.result = dict(row.result, pending=pending, decisions=decisions, budget=report)
+            receipt.status = TaskStatus.running
+            self._publish_status(row)
+            await self.db.flush()
+            return receipt
         row.storyboard_interaction = dict(state, source_pending=None, source_decisions=decisions)
-        row.result = {**row.result, 'decisions': decisions}
+        row.result = {**row.result, 'decisions': decisions, 'budget': report}
         row.result.pop('pending')
         if command.action == 'reject':
             await self.finish(row.id, error_code='source_rejected', error='已拒绝', result=row.result)

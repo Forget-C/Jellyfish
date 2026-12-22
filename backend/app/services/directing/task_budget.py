@@ -79,6 +79,37 @@ def effective_capacity(limits, settled, reserved, required):
     return dict(balance=balance, remaining=remaining, decision=decision)
 
 
+def grants(decision):
+    """单项旧决定仍按提问中的层级和资源生效。"""
+    item = decision['item']
+    return decision.get('increments') or [dict(scope=item['scope'], resource=item['resource'],
+                                              amount=decision['amount'])]
+
+
+def remaining_gaps(record, report):
+    """一个待交付结果的所有必要条件满足前只更新余额，不发起工作。"""
+    gaps = record['item'].get('increments', [])
+    if not gaps:
+        if record.get('increments'):
+            raise ValueError('没有多项申请')
+        return []
+    limits = source_limits('{}')
+    left = {(g['scope'], g['resource']): g['amount'] for g in gaps}
+    seen = set()
+    for grant in grants(record):
+        scope, key, amount = grant['scope'], grant['resource'], grant['amount']
+        pair = scope, key
+        if pair in seen or amount > min(left.get(pair, 0), limits[scope][key]):
+            raise ValueError('额度超出申请')
+        seen.add(pair)
+        left[pair] -= amount
+        view = report[scope]
+        view['limits'][key] += amount
+        view.update(effective_capacity(view['limits'], view['settled'], view['reserved'],
+                                       dict.fromkeys(view['limits'], 1)))
+    return [dict(scope=s, resource=k, amount=n) for (s, k), n in left.items() if n]
+
+
 class SourceQuestion(Exception):
     """在模型请求结算后将必要决定交还创作者。"""
 
@@ -188,8 +219,8 @@ class ChapterBudget(ExecutionBudget):
             policy = deepcopy(snapshot['source_limits'])
             for decision in budget.decisions:
                 if decision['action'] == 'extend':
-                    item = decision['item']
-                    policy[item['scope']][item['resource']] += decision['amount']
+                    for grant in grants(decision):
+                        policy[grant['scope']][grant['resource']] += grant['amount']
                     budget.base_stage = 'additional'
             budget.task_limits = policy['task'].copy()
             budget.requests = budget.task_limits['requests']

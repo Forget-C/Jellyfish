@@ -1,5 +1,6 @@
 """受控事件专项。仅使用原文业务能力，沿用 Worker 的同步计量模型。"""
 import json
+from math import ceil
 from pathlib import Path
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
@@ -154,6 +155,15 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     schemas = [convert_to_openai_tool(t) for t in tools]
     system = SystemMessage(content=messages[0].content + '\n' + skills['event-reading'].instructions())
 
+    direct = llm.budget.variant in ('E', 'F')
+    if direct:
+        for schema in schemas:
+            function = schema['function']
+            if function['name'] in ('submit_events', 'edit_event'):
+                function['parameters']['properties']['final'] = {'type': 'boolean'}
+        system = system.model_copy(update={'content': system.content +
+            '\n提交或修改可附 final。阶段提交填 false，必要语义判断已做完填 true。省略时仅独立可证的目标可直接结束。'})
+
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
@@ -170,11 +180,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     @wrap_tool_call
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
-        call = request.tool_call
+        original = call = request.tool_call
         if call['id'] in withheld:
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
         writing = call['name'] in ('submit_events', 'edit_event')
+        if direct and writing and isinstance(call['args'].get('final'), bool):
+            clean = dict(call['args'])
+            clean.pop('final')
+            request = request.override(tool_call=dict(call, args=clean))
+            call = request.tool_call
         extras = set(call['args']) - allowed[call['name']]
         if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
             llm.tool()
@@ -200,13 +215,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             else:
                 result = handler(request)
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=call, feedback=result.content, lookups=list(lookups),
+            llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
         return result
 
     class StopCorrection(Exception):
         """结束当前循环，交回独立可采用的范围。"""
+
+    class GoalReached(Exception):
+        """进入既有业务采用流程。"""
 
     @wrap_model_call
     def decide(request, _handler):
@@ -216,6 +234,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
+        if direct and isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
+            receipt = events.book.read(events.owner)
+            if receipt and 'stage' in json.loads(last.content):
+                intent = llm.budget.event_progress['call']['args'].get('final')
+                if receipt.can_finish(intent):
+                    raise GoalReached
         if enhanced and isinstance(last, ToolMessage):
             reason = _exploration_stop(llm.budget.exploration, request.messages, events)
             if reason:
@@ -230,6 +254,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 view = llm.budget.report()
                 if not llm.budget.recovering and any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
                        for key in ('requests', 'tools', 'corrections')):
+                    if enhanced and llm.budget.interactive:
+                        prompt = llm.budget.input_cap - _available(llm.budget, system, messages[1:], schemas)
+                        links = [issue.link for issue in receipt.report.issues]
+                        delivery = len(json.dumps(links, ensure_ascii=False).encode()) + 128
+                        ask_extension(llm.budget, BudgetExceeded('剩余额度不足以复核'),
+                                      request.messages, prompt, delivery, events, correction=True)
                     raise StopCorrection('剩余额度不足以复核')
                 semantic = True
         if llm.budget.interactive and events.book.read(events.owner):
@@ -260,6 +290,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise
         finally:
             llm.budget.review_plan = {}
+        if direct and receipt and (response.response_metadata.get('finish_reason') not in ('tool_calls', 'stop')
+                                   or (not response.tool_calls and not response.text.strip())):
+            raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
             if not receipt and len(request.messages) == 1:
@@ -323,8 +356,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
     try:
         final = agent.invoke({'messages': history})['messages'][-1]
+    except GoalReached:
+        return events.book.eligible(events.owner)
     except StopCorrection as stop:
         result = events.book.eligible(events.owner)
+        if direct:
+            result.stages[-1]['complete'] = False
         result.correction_stop = str(stop)
         return result
     return events.finish(final)
@@ -356,16 +393,18 @@ def _exploration_stop(watch, history, events):
 
 def extension_plan(report, need):
     """仅列出两层已结算缺口。额度无法解决模型单次容量或未知占用。"""
+    if need.keys() - {'requests', 'input', 'output', 'tools', 'seconds', 'corrections'}:
+        return []
     if any(need[k] > report['max_' + k] * need['requests'] for k in ('input', 'output')):
         return []
     if any(any(report[s]['reserved'].values()) for s in ('task', 'operation')):
         return []
-    return [dict(scope=s, resource=k, amount=n - report[s]['remaining'][k])
+    return [dict(scope=s, resource=k, amount=ceil(n - report[s]['remaining'][k]))
             for s in ('task', 'operation') for k, n in need.items()
             if n > report[s]['remaining'][k]]
 
 
-def ask_extension(budget, error, history, prompt, delivery, events):
+def ask_extension(budget, error, history, prompt, delivery, events, *, correction=False):
     """仅为刚取得且可供下一请求使用的定位申请额度，修正轮内不重复收费。"""
     receipt = events.book.read(events.owner)
     positions = []
@@ -376,6 +415,8 @@ def ask_extension(budget, error, history, prompt, delivery, events):
             result = json.loads(message.content)
             if not receipt or result.get('gains'):
                 positions.extend([row['start'], row['end']] for row in result.get('matches', []))
+    if correction:
+        positions = [list(issue.source) for issue in receipt.report.issues if issue.source]
     if any(d['action'] == 'extend' for d in budget.decisions):
         previous = [span for d in budget.decisions for span in d['item'].get('evidence', [])]
         if not any(span not in previous for span in positions):
@@ -385,17 +426,20 @@ def ask_extension(budget, error, history, prompt, delivery, events):
     # 首次可直接交付。已提交的候选需要写入修正，旧协议另需一次结束确认。
     confirm = bool(receipt and budget.variant in ('C', 'D'))
     need = dict(requests=1 + int(confirm), input=prompt + (prompt + delivery if confirm else 0),
-                output=delivery + (32 if confirm else 0), tools=int(bool(receipt)))
+                output=delivery + (32 if confirm else 0), tools=int(bool(receipt)), seconds=1 + int(confirm))
+    if correction:
+        need['corrections'] = 1
     if budget.context_window and prompt + delivery > budget.context_window:
         return
     gaps = extension_plan(budget.report(), need)
-    if not any(g['scope'] == error.scope and g['resource'] == error.resource for g in gaps):
+    if not gaps or not correction and not any(g['scope'] == error.scope and g['resource'] == error.resource for g in gaps):
         return
     work = '读取补查依据、修正关系并本地复核' if receipt else '读取查证结果并直接提交事件'
     if confirm:
         work += '，再确认结束'
     unresolved = [issue.source for issue in receipt.report.issues if issue.source] if receipt else []
+    first = gaps[0]
     raise SourceQuestion(dict(question=f'{error}。已取得原文定位，下一步{work}。费用未知，追加不保证完成，可拒绝。',
-                              scope=error.scope, resource=error.resource, increments=gaps,
-                              expected=need, cost=None, evidence=positions, unresolved=unresolved or [events.window],
+                              scope=first['scope'], resource=first['resource'], increments=gaps,
+                              purpose=work, expected=need, cost=None, evidence=positions, unresolved=unresolved or [events.window],
                               verified_count=len(budget.verified_events))) from error
