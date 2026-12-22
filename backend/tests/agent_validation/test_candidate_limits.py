@@ -25,7 +25,7 @@ def test_candidate(cap):
         assert f'任务预算：模型请求 0/{cap}，' in run.first_system
 
 
-@pytest.mark.parametrize('cap', [True, 8.0, '8', 9, -1])
+@pytest.mark.parametrize('cap', [True, 8.0, '8', 4, 5, 6, 9, -1])
 def test_invalid_candidate(cap):
     with pytest.raises(ValueError, match='固定候选额度'):
         with workload(iter(()), candidate_requests=cap, worker_env={'JELLYFISH_SOURCE_AGENT': '1'}):
