@@ -80,6 +80,7 @@ def exercise(action, *, race=None):
         elif action == 'cancel':
             client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
             assert get(task + '/status')['status'] == 'cancelled'
+            assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             assert submit(decision=dict(decision, action='answer')).status_code == 409
             assert len(receipts) == count
             return
@@ -108,6 +109,7 @@ def exercise(action, *, race=None):
         assert submit(decision=decision).raise_for_status().json()['data'] == receipt
         if action == 'reject':
             assert final['status'] == 'failed' and len(receipts) == count
+            assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409
             return
         assert final['status'] == 'succeeded', final
