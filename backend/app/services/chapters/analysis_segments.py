@@ -100,7 +100,7 @@ def read_source(llm, inputs, prompt, validate):
         messages = [system, HumanMessage(content=json.dumps(payload, ensure_ascii=False))]
         if shared:
             from app.services.chapters.source_agent import run_source_agent
-            response = run_source_agent(llm, messages)
+            return run_source_agent(llm, messages, inputs, left, right)
         else:
             response = lookup.run(llm, messages)
         return validate(response, lookup, inputs, left, right)

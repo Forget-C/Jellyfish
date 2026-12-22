@@ -96,6 +96,7 @@ class ChapterBudget(ExecutionBudget):
         kind = 'local_repair' if task.input_snapshot.get('chapter_candidate') else task.kind
         budget = cls(kind, worker_seconds, task.storyboard_interaction or {})
         budget.task_id = task.id
+        budget.project_id = task.project_id
         snapshot = task.input_snapshot
         budget.operation_root = snapshot.get('operation_root')
         if extensions := snapshot.get('operation_extensions'):
@@ -105,6 +106,7 @@ class ChapterBudget(ExecutionBudget):
             for key, value in extra.items():
                 budget.operation_limits[key] += extensions * value
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
+        budget.is_draft = bool((snapshot.get('task_public_metadata') or {}).get('draft_id'))
         if snapshot.get('budget_extension'):
             budget.base_stage = 'additional'
         elif task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
