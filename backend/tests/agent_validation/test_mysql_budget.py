@@ -19,13 +19,17 @@ def measured(receipts, case):
     return provider(receipts, case, usage=dict(prompt_tokens=240, completion_tokens=75, total_tokens=315))
 
 
-def submit(client, **options):
+def submit(client, *, draft_id=None, **options):
     def get(path):
         return client.get(path).raise_for_status().json()['data']
 
     client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
                                   expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
-    accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), **options))
+    endpoint = CHAPTER + '/analysis/tasks'
+    if draft_id:
+        endpoint = '/api/v1/studio/chapters/drafts/analysis/tasks'
+        options.update(project_id='project', chapter_id='chapter', draft_id=draft_id, raw_text=inputs().raw_text)
+    accepted = client.post(endpoint, json=dict(request_id=str(uuid4()), **options))
     task = '/api/v1/film/tasks/' + accepted.raise_for_status().json()['data']['task_id']
     return task, get
 
