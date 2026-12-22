@@ -19,30 +19,57 @@ class Run:
     status: dict
     result: dict
     payload: dict
-    content: str
+    content: str | None
+    finish: str | None = None
 
 
-def provider(receipts, content):
+def provider(receipts, case):
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             receipt = {'request': request}
             receipts.append(receipt)
-            message = dict(role='assistant', content=next(content))
+            content, delivery = next(case)
+            message = dict(role="assistant", content=content)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
-                            model='gpt-4o', choices=[dict(index=0, message=message, finish_reason='stop')])
+                            model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
+            if delivery == 'error':
+                response = {'error': {'message': 'synthetic unavailable', 'type': 'invalid_request_error'}}
             body = json.dumps(response).encode()
-            self.send_response(200)
+            code = 400 if delivery == 'error' else 200
+            self.send_response(code)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
             self.wfile.write(body)
+            receipt['http'] = code
             receipt['response'] = json.loads(body)
 
     return Provider
 
 
+def require_evidence(task_id, status, result, after, receipts, expected, delivery):
+    """仅将终态、章节和实发记录可对应的样本交给后续复核。"""
+    assert status and result, '证据不足，回执缺失'
+    assert task_id == status.get('task_id') == result.get('task_id'), '任务不匹配'
+    assert status.get('status') in {'failed', 'succeeded', 'cancelled'}, '任务未完成'
+    assert status['status'] == result.get('status'), '任务终态不一致'
+    assert after, '证据不足，章节无法读取'
+    if delivery == 'cancel':
+        assert not receipts and result['status'] == 'cancelled'
+        return
+    assert receipts, '证据不足，实收记录不足，无法确认是否发送'
+    assert len(receipts) == 1, '请求次数与预期不符'
+    receipt = receipts[0]
+    assert receipt.get('response'), '证据不足，实发记录缺失'
+    if delivery != 'error':
+        assert receipt['http'] == 200
+        choice, = receipt['response']['choices']
+        assert choice['finish_reason'] == delivery, '结束信息不符'
+        assert choice['message']['content'] == expected, '响应与预期不符'
+
+
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop"):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -50,9 +77,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
     note = dict(id='manual', policy_version=2, excerpt='', text=f'合成章节编号 {key}',
                 source_version=sha256(basis.raw_text.encode()).hexdigest())
     content = json.dumps(answer, ensure_ascii=False)
-    answers = [content]
+    if delivery == 'length':
+        content = content[:-1]
+    answers = [(content, delivery)]
     if prior_answer is not None:
-        answers.insert(0, json.dumps(prior_answer, ensure_ascii=False))
+        assert delivery != "cancel"
+        answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
     with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
@@ -73,7 +103,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
             save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         saved = client.patch(CHAPTER, json=save)
         assert saved.is_success, saved.text
-        worker = launch()
+        worker = None if delivery == "cancel" else launch()
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
             setup.raise_for_status()
@@ -97,25 +127,37 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None):
         accepted = client.post(CHAPTER + '/analysis/tasks', json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
-        wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
+        if worker is None:
+            cancellation = client.post(task + '/cancel', json={}).raise_for_status().json()['data']
+            assert cancellation['effective_immediately']
+        else:
+            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
         status = get(task + '/status')
         result = get(task + '/result')
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
         print('请求数', len(receipts), '用量未知，未修正')
-        assert status['status'] == result['status']
-        assert len(receipts) == 1
+        require_evidence(accepted.json()['data']['task_id'], status, result, after, receipts, content, delivery)
+        if worker is None:
+            assert get(CHAPTER + '/history') == history
+            print('启动 Worker 前取消，已证实未发送，结构与定位未进入')
+            yield Run(before, after, status, result, {}, None)
+            return
         receipt = receipts[0]
         payload = json.loads(receipt['request']['messages'][-1]['content'])
         print('实收', payload, '实发', receipt.get('response'))
         assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
-        assert note['text'] in [row['text'] for row in payload['explanations']]
+        assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'
+        if delivery == 'error':
+            assert receipt['http'] == 400 and receipt['response']['error']['message'] == 'synthetic unavailable'
+            assert get(CHAPTER + '/history') == history
+            print('提供方 HTTP 400，无候选，结构与定位未进入')
+            yield Run(before, after, status, result, payload, None)
+            return
         choice, = receipt['response']['choices']
-        assert choice['finish_reason'] == 'stop'
         actual = choice['message']['content']
-        assert actual == content
         for field in ('raw_text', 'source_identities', 'source_explanations', 'manual_decisions'):
             assert after[field] == before[field]
         assert get(CHAPTER + '/history') == history
-        yield Run(before, after, status, result, payload, actual)
+        yield Run(before, after, status, result, payload, actual, choice['finish_reason'])
