@@ -132,7 +132,7 @@ def _progress(receipt):
     if receipt is None:
         return {'complete': False, 'pending': ['尚未提交事件']}
     report = receipt.report
-    return dict(complete=report.complete, refs=receipt.refs, changed=receipt.changed,
+    return dict(complete=report.complete, stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
                 issues=[asdict(issue) for issue in report.issues], pending=report.pending + [i.position for i in report.issues],
                 blocked=report.blocked, deviations=report.deviations)

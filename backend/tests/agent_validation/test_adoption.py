@@ -28,6 +28,8 @@ def test_omitted_and_unknown():
         assert len(events) == 4 and events[-1]['action'] == '林渡澄清所属'
         result = run.result['result']
         assert result['applied'] and result['events'] == events[3:]
+        assert result['stages'][0]['complete'] and not result['goal']['complete']
+        assert result['goal']['adopted_events'] == [[34, 46]]
         assert result['deferred_ranges'] == [[0, 8], [8, 22], [22, 34]]
 
 

@@ -130,6 +130,7 @@ def read_source(llm, inputs, prompt, validate):
             combined.pending_relations.extend((i + offset, j, k) for i, j, k in part.pending_relations)
             event_offset = len(combined.events) + len(combined.pending_events)
             combined.pending_events.extend(dict(row, index=row['index'] + event_offset) for row in part.pending_events)
+            combined.stages.extend(part.stages)
             combined.correction_stop = part.correction_stop or combined.correction_stop
         else:
             response = lookup.run(llm, messages)
