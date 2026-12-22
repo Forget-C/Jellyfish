@@ -31,8 +31,10 @@ def test_explicit_retry(fault):
         assert submit(request_id=key, scope='full').status_code == 409
         assert len(receipts) == 1
         retry = str(uuid4())
-        child = execute(client, worker, submit(request_id=retry))
-        assert submit(request_id=retry).json()['data']['task_id'] == child['task_id'] != original['task_id']
+        assert submit(request_id=retry).status_code == 409
+        action = dict(intent='retry', task_id=original['task_id'])
+        child = execute(client, worker, submit(request_id=retry, followup=action))
+        assert submit(request_id=retry, followup=action).json()['data']['task_id'] == child['task_id'] != original['task_id']
         path = '/api/v1/film/tasks/'
         assert client.get(path + child['task_id'] + '/status').json()['data']['retry_of_task_id'] == original['task_id']
         retained = client.get(path + original['task_id'] + '/result').json()['data']
@@ -59,3 +61,46 @@ def test_explicit_retry(fault):
         report = child['result']['budget']
         assert report['operation']['used']['requests'] == report['task']['used']['requests'] == 2
         assert report['stages']['retry']['estimated_input'] > 0
+
+
+def test_revision_shares_operation_until_new_authorization():
+    assert not (BACKEND / '.env').exists()
+    env = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    with workload(iter([(None, 429), (None, 429)]), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):
+        def submit(**body):
+            return client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), **body))
+
+        def save(raw):
+            version = client.get(CHAPTER).json()['data']['basis_version']
+            return client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=version)).raise_for_status().json()['data']
+
+        save(inputs().raw_text)
+        worker = launch()
+        original = execute(client, worker, submit())
+        updated = save(inputs().raw_text + '雨停了。')
+        client.patch('/api/v1/llm/models/model', json=dict(params=dict(temperature=0.5))).raise_for_status()
+        action = dict(task_id=original['task_id'], intent='retry')
+        assert submit(followup=action).status_code == 409
+        revision = dict(scope='full', basis_version=updated['basis_version'], followup=dict(action, intent='revise'))
+        blocked = submit(**revision)
+        assert blocked.status_code == 409
+        token = blocked.json()['data']['target']['confirmation']
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()), **revision),
+                               headers={'X-Storyboard-Model': token})
+        revised = execute(client, worker, accepted)
+        assert len(receipts) == 1 and '操作总预算' in revised['result']['budget']['stop_reason']
+        fresh = execute(client, worker, submit(followup=dict(task_id=revised['task_id'], intent='reanalyze_with_new_budget')))
+        assert len(receipts) == 2 and receipts[-1]['request']['temperature'] == 0.5
+        assert fresh['result']['budget']['operation']['used']['requests'] == 1
+
+
+@pytest.mark.parametrize('followup', [
+    {'intent': 'retry'}, {'task_id': 'prior', 'intent': 'reanalyze'},
+    {'task_id': 'prior', 'intent': 'retry', 'budget': 100},
+])
+def test_followup_contract(followup):
+    from pydantic import ValidationError
+    from app.services.chapters.tasks import SourceAnalysisRequest
+
+    with pytest.raises(ValidationError):
+        SourceAnalysisRequest(request_id='new', followup=followup)

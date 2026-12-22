@@ -20,6 +20,7 @@ export type { AddTextCard } from './models/AddTextCard';
 export type { AdoptedObject } from './models/AdoptedObject';
 export type { AdoptFirstFrameTarget } from './models/AdoptFirstFrameTarget';
 export type { AdoptReferenceMainRequest } from './models/AdoptReferenceMainRequest';
+export type { AnalysisFollowup } from './models/AnalysisFollowup';
 export type { ApiResponse_Abandonment_ } from './models/ApiResponse_Abandonment_';
 export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
 export type { ApiResponse_CanvasAssistantApprovalSetting_ } from './models/ApiResponse_CanvasAssistantApprovalSetting_';

@@ -1,5 +1,7 @@
 """在业务目标锁下受理一次性 Agent 任务。"""
 
+import os
+
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -103,10 +105,32 @@ async def create_one_shot_task(
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
             Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
-        if (previous and previous.status == TaskStatus.failed
-                and (previous.input_snapshot.get('source_agent') or (previous.storyboard_interaction or {}).get('analysis'))
+        followup = (request_payload or {}).get('followup')
+        if followup or (previous and (previous.input_snapshot.get('source_agent')
+                                     or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
+            if not previous or not followup or followup['task_id'] != previous.id:
+                raise HTTPException(409, '请核对最近一次分析，选择关联重试或重新分析。独立分析会新增消耗，费用未知')
+            prior_request = previous.input_snapshot.get('agent_request') or {}
+            same_basis = (previous.input_snapshot['agent_input'] == payload
+                          and previous.input_snapshot['model_execution_basis'] == snapshot['model_execution_basis']
+                          and prior_request.get('scope', 'first') == request_payload.get('scope', 'first')
+                          and prior_request.get('interactive', False)
+                          == request_payload.get('interactive', False))
+            if followup['intent'] != 'reanalyze_with_new_budget' and (
+                    previous.status == TaskStatus.cancelled or previous.error_code == 'source_rejected'):
+                raise HTTPException(409, '已撤回授权，请独立重新分析')
+            if followup['intent'] == 'revise':
+                if same_basis or not previous.input_snapshot.get('source_agent'):
+                    raise HTTPException(409, '请核对变更后的分析依据')
+                snapshot['source_revision_from'] = previous.id
+            elif followup['intent'] == 'retry':
+                if previous.status != TaskStatus.failed or not same_basis:
+                    raise HTTPException(409, '原任务状态或分析依据不适用，请重新确认')
+                retry_of_task_id = previous.id
+        elif (previous and previous.status == TaskStatus.failed
+                and (previous.storyboard_interaction or {}).get('analysis')
                 and previous.input_snapshot['agent_input'] == payload):
-            # 共享执行或已有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
+            # 普通执行已有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
             retry_of_task_id = previous.id
     presentation = operation.presentation
     if presentation is not None:
