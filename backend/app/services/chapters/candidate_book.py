@@ -1,0 +1,143 @@
+"""一次执行中一个授权片段的自动事件候选，业务调用方提供当前任务快照。"""
+import json
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import Literal
+from uuid import uuid4
+
+from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
+from app.services.chapters.event_review import EventReport, EventReview, endpoint_names
+
+
+@dataclass(frozen=True)
+class Ownership:
+    """由业务服务重读，禁止从模型参数构造。"""
+    project: str
+    kind: Literal['chapter', 'draft']
+    target: str
+    task: str
+    basis: AnalysisInput
+
+
+@dataclass
+class Receipt:
+    """引用按事件、参与者、关系各自的原始提交顺序排列。"""
+    report: EventReport
+    refs: dict[str, tuple]
+    changed: tuple[str, ...]
+
+
+class CandidateBook:
+    """由任务执行循环串行使用，不持有正式写入能力。"""
+
+    def __init__(self, owner: Ownership, *, window=None):
+        self._window = tuple(window or (0, len(owner.basis.raw_text)))
+        if not 0 <= self._window[0] < self._window[1] <= len(owner.basis.raw_text):
+            raise PermissionError('候选不可用')
+        self._protected = set()
+        self._owner = deepcopy(owner)
+        self._history = {}
+        self._current = None
+        self._review = None
+        self._refs = {}
+
+    def _check(self, owner):
+        if owner != self._owner:
+            raise PermissionError('候选不可用')
+
+    def read(self, owner):
+        """仅返回当前任务可见的副本。"""
+        self._check(owner)
+        return deepcopy(self._current)
+
+    def submit(self, owner, request, body):
+        """同一提交只处理一次，重放保留原始回执。"""
+        return self._apply(owner, request, ['submit', body])
+
+    def edit(self, owner, request, ref, value=None, *, add=None):
+        """向事件追加角色或关系，按成员引用替换，省略值则撤回。"""
+        return self._apply(owner, request, ['edit', ref, value, add])
+
+    def _apply(self, owner, request, command):
+        self._check(owner)
+        signature = json.dumps(command, sort_keys=True, allow_nan=False)
+        if request in self._history:
+            original, receipt = self._history[request]
+            if original != signature:
+                raise ValueError('提交冲突')
+            return deepcopy(receipt)
+        if command[0] == 'submit':
+            self._start(owner, command[1])
+            changed = tuple(self._refs)
+        else:
+            changed = self._edit(*command[1:])
+        self._current = Receipt(self._review.report(), self._refs.copy(), changed)
+        self._history[request] = signature, self._current
+        return deepcopy(self._current)
+
+    def _start(self, owner, body):
+        if self._current:
+            raise PermissionError('候选不可用')
+        review = EventReview(owner.basis, body, window=self._window)
+        if not review.base:
+            raise PermissionError('候选不可用')
+        for key, event in zip(review.links, review.events, strict=True):
+            self._refs[uuid4().hex] = (*key, 'event')
+            for field, rows in [('participants', event.participants), ('relations', review.links[key])]:
+                for index in range(len(rows)):
+                    self._refs[uuid4().hex] = (*key, field, index)
+        self._review = review
+
+    def protect(self, owner, refs):
+        """业务侧采用或人工确认后锁定对应成果及必要依赖。"""
+        self._check(owner)
+        tokens = set(refs)
+        if not tokens.issubset(self._refs):
+            raise PermissionError('候选不可用')
+        self._protected.update(tokens)
+
+    def _edit(self, ref, value, add):
+        if ref not in self._refs:
+            raise PermissionError('候选不可用')
+        i, j, field, *slot = self._refs[ref]
+        if add is not None:
+            if field != 'event' or add not in ('participants', 'relations') or value is None:
+                raise PermissionError('候选不可用')
+            field = add
+        elif field == 'event':
+            raise PermissionError('候选不可用')
+        event = self._review.base.events[list(self._review.links).index((i, j))]
+        links = self._review.links[i, j]
+        rows = links if field == 'relations' else event.participants
+        if value is not None:
+            if not isinstance(value, dict):
+                raise ValueError('候选格式无效')
+            value = deepcopy(value) if field == 'relations' else EventParticipant.model_validate(value)
+        old = rows[slot[0]] if slot else None
+        if value == old:
+            return ()
+        changed = [ref]
+        if field == 'participants':
+            names = [p.name for p in (old, value) if p]
+            for token, path in self._refs.items():
+                if path[:3] == (i, j, 'relations'):
+                    link = links[path[3]]
+                    if any(name in names for name in endpoint_names(link)):
+                        changed.append(token)
+        if self._protected.intersection(changed) or any(
+                self._refs[token] == (i, j, 'event') for token in self._protected):
+            raise PermissionError('候选不可用')
+        if add:
+            ref = uuid4().hex
+            changed[0] = ref
+            self._refs[ref] = (i, j, field, len(rows))
+            rows.append(value)
+        elif value is None:
+            rows.pop(slot[0])
+            del self._refs[ref]
+            for token, path in self._refs.items():
+                if path[:3] == (i, j, field) and path[3] > slot[0]:
+                    self._refs[token] = (i, j, field, path[3] - 1)
+        else:
+            rows[slot[0]] = value
+        return tuple(changed)
