@@ -378,7 +378,15 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
     try:
-        final = agent.invoke({'messages': history})['messages'][-1]
+        try:
+            final = agent.invoke({'messages': history})['messages'][-1]
+        except (SourceQuestion, BudgetExceeded):
+            # 只冻结通过完整窗口校验的独立成果，分段候选尚未完成跨段核对。
+            if llm.budget.interactive and not llm.budget.analysis and events.book.read(events.owner):
+                eligible = events.book.eligible(events.owner)
+                eligible.stages[-1]['complete'] = False
+                llm.budget.source_delivery = eligible.model_dump(mode='json')
+            raise
     except GoalReached:
         return events.book.eligible(events.owner)
     except (StopCorrection, BudgetExceeded, HTTPStatusError) as stop:

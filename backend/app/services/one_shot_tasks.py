@@ -125,7 +125,9 @@ async def create_one_shot_task(
                           and prior_request.get('interactive', False)
                           == request_payload.get('interactive', False))
             if followup['intent'] != 'reanalyze_with_new_budget' and (
-                    previous.status == TaskStatus.cancelled or previous.error_code == 'source_rejected'):
+                    previous.status == TaskStatus.cancelled or previous.error_code in ('source_rejected', 'source_revoked')
+                    or any(d['action'] in ('stop', 'reject') for d in
+                           (previous.storyboard_interaction or {}).get('source_decisions', []))):
                 raise HTTPException(409, '已撤回授权，请独立重新分析')
             if followup['intent'] == 'revise':
                 if same_basis or not previous.input_snapshot.get('source_agent'):
