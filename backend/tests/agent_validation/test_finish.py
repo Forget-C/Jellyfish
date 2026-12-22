@@ -84,3 +84,17 @@ def test_open_judgment():
     receipt = CandidateBook(owner).submit(owner, 'one', body)
     assert receipt.stage['complete']
     assert not receipt.can_finish(None)
+
+
+def test_error_after_stage():
+    from .controlled import analyze
+    from .test_owner_correction import call
+
+    stage = call('submit_events', request='first', body=candidate(), final=False)
+    invalid = call('edit_event', request='next', ref='foreign', add='participants',
+                   value=dict(role='所有者', name='工程师'), final=True)
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, variant='E',
+                 candidate_requests=8, rounds=[(stage, 'tool_calls'), (invalid, 'tool_calls')],
+                 final_reply=lambda _: '{"done": true}') as run:
+        assert len(run.requests) == 3
+        assert '引用不可用' in run.requests[-1]['messages'][-1]['content']
