@@ -89,7 +89,8 @@ class RequestBatch(BatchSpanProcessor):
             safe["http.response.status_code"] = code
         for event in span.events:
             if event.name == "exception":
-                safe["error.type"] = event.attributes.get("exception.type", "Exception")
+                error = event.attributes.get("exception.type")
+                safe["error.type"] = error if error in ("RuntimeError", "ValueError", "TypeError") else "Exception"
                 break
         self._enqueue(span, f"POST {route}", safe)
 
@@ -110,7 +111,7 @@ def _provider(service, exporter):
     """Use an application-local provider so the SDK owns sampling decisions."""
     provider = TracerProvider(
         sampler=DEFAULT_ON,
-        span_limits=SpanLimits(max_span_attributes=512, max_attribute_length=131072),
+        span_limits=SpanLimits(max_span_attributes=512, max_attribute_length=131072, max_events=128),
         resource=Resource({
             "service.name": service,
             "deployment.environment.name": "development",

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from opentelemetry import trace
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 
@@ -15,14 +17,18 @@ from app.worker_tracing import execute_thread
 
 
 @pytest.mark.asyncio
-async def test_thread_isolation():
+async def test_thread_isolation(request):
     sink = InMemorySpanExporter()
     provider = instrument_worker(sink)
+    request.addfinalizer(HTTPXClientInstrumentor().uninstrument)
+    request.addfinalizer(ThreadingInstrumentor().uninstrument)
     gate = Barrier(2, timeout=5)
 
     def invoke(fail):
         gate.wait()
-        FakeListChatModel(responses=["private-marker"]).invoke("private-marker")
+        FakeListChatModel(responses=["private-marker"]).invoke(
+            "private-marker", config={"metadata": {"password": "private-marker", "media": b"private-marker"}}
+        )
         if fail:
             raise ValueError("private-marker")
 
