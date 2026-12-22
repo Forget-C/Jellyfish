@@ -753,6 +753,10 @@ class TaskService:
         if organization is not None:
             budget.responses.clear()
             row.storyboard_interaction.update(organization=organization, request_state='ready')
+        if budget.event_progress:
+            row.storyboard_interaction['event_progress'] = budget.event_progress
+            if pending is None:
+                row.storyboard_interaction['request_state'] = 'ready'
         if budget.analysis:
             row.storyboard_interaction['analysis'] = deepcopy(budget.analysis)
             if pending is None:

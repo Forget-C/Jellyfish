@@ -171,6 +171,7 @@ class ChapterBudget(ExecutionBudget):
         self.stage = {}
         self.local = None
         self.progress = ''
+        self.event_progress = state.get('event_progress')
         self.analysis = deepcopy(state.get('analysis'))
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
         self.options = {}
@@ -390,10 +391,14 @@ class BudgetedModel:
         self.loop = asyncio.get_running_loop()
         self.tool_lock = Lock()
 
-    def tool(self):
+    def tool(self, *, event_progress=None):
         """同轮并行工具逐次申请额度，避免在前一次落库前改变共享计数。"""
         with self.tool_lock:
             self.budget.tool()
+            if event_progress:
+                # 工具用量与已处理提交同时落库，接管时只消费之后的新回包。
+                self.budget.event_progress = event_progress
+                self.budget.responses.clear()
             if self.budget.operation_root:
                 try:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()

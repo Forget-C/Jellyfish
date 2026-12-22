@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
@@ -112,7 +112,11 @@ def run_source_agent(llm, messages, inputs, left, right):
         if call['name'] != 'search_source' and set(call['args']) - allowed[call['name']]:
             llm.tool()
             return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
-        return handler(request)
+        result = handler(request)
+        if call['name'] in ('submit_events', 'edit_event'):
+            progress = events.book.snapshot(events.owner)
+            llm.tool(event_progress=dict(progress, call=call, feedback=result.content))
+        return result
 
     @wrap_model_call
     def decide(request, _handler):
@@ -149,5 +153,10 @@ def run_source_agent(llm, messages, inputs, left, right):
         return ModelResponse(result=[response])
 
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide, authorize], system_prompt=system.content)
-    final = agent.invoke({'messages': messages[1:]})['messages'][-1]
+    history = messages[1:]
+    if saved := llm.budget.event_progress:
+        call = saved['call']
+        history.extend([AIMessage(content='', tool_calls=[call]),
+                        ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
+    final = agent.invoke({'messages': history})['messages'][-1]
     return events.finish(final)

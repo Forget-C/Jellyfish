@@ -44,7 +44,7 @@ def finish(request):
     return '{}'
 
 
-def test_repair():
+def run_repair(interrupt=None):
     basis = inputs(True)
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
@@ -55,7 +55,7 @@ def test_repair():
         return repair(request)
 
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (respond, 'tool_calls')]
-    with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish) as run:
+    with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish, interrupt=interrupt) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(event) for event in result['events']])
@@ -71,3 +71,10 @@ def test_repair():
     wrong = json.loads(messages[-1]['content'])
     wrong['issues'][0]['link']['target'] = '林渡'
     assert not repair(dict(messages=[*messages[:-1], dict(messages[-1], content=json.dumps(wrong))]))
+
+    return result['events']
+
+
+def test_repair():
+    expected = run_repair()
+    assert run_repair('before-2') == expected

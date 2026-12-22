@@ -31,7 +31,7 @@ class Receipt:
 class CandidateBook:
     """由任务执行循环串行使用，不持有正式写入能力。"""
 
-    def __init__(self, owner: Ownership, *, window=None):
+    def __init__(self, owner: Ownership, *, window=None, issued=()):
         self._window = tuple(window or (0, len(owner.basis.raw_text)))
         if not 0 <= self._window[0] < self._window[1] <= len(owner.basis.raw_text):
             raise PermissionError('候选不可用')
@@ -41,6 +41,22 @@ class CandidateBook:
         self._current = None
         self._review = None
         self._refs = {}
+        self._issued = iter(issued)
+
+    def _token(self):
+        """按原始分配顺序恢复引用，包含后续撤回的成员。"""
+        return next(self._issued, None) or uuid4().hex
+
+    def snapshot(self, owner):
+        """只记录通过受理的业务变更，接管时在相同依据上重新复核。"""
+        self._check(owner)
+        return dict(commands=[[key, signature] for key, (signature, _) in self._history.items()],
+                    issued=list(dict.fromkeys(ref for _, receipt in self._history.values() for ref in receipt.refs)))
+
+    def restore(self, owner, commands):
+        """重新建立历史回执和最新候选，不触发外部工具。"""
+        for key, signature in commands:
+            self._apply(owner, key, json.loads(signature))
 
     def _check(self, owner):
         if owner != self._owner:
@@ -96,10 +112,10 @@ class CandidateBook:
         if not review.base:
             raise PermissionError('候选不可用')
         for key, event in zip(review.links, review.events, strict=True):
-            self._refs[uuid4().hex] = (*key, 'event')
+            self._refs[self._token()] = (*key, 'event')
             for field, rows in [('participants', event.participants), ('relations', review.links[key])]:
                 for index in range(len(rows)):
-                    self._refs[uuid4().hex] = (*key, field, index)
+                    self._refs[self._token()] = (*key, field, index)
         self._review = review
 
     def protect(self, owner, refs):
@@ -142,7 +158,7 @@ class CandidateBook:
                 self._refs[token] == (i, j, 'event') for token in self._protected):
             raise PermissionError('候选不可用')
         if add:
-            ref = uuid4().hex
+            ref = self._token()
             changed[0] = ref
             self._refs[ref] = (i, j, field, len(rows))
             rows.append(value)
