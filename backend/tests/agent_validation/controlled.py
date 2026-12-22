@@ -248,7 +248,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
             assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
-        if not basis.authorized:
+        if not basis.authorized and 'segment_start' not in payload:
             assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
         assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'

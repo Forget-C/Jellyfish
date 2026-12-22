@@ -12,11 +12,20 @@ python -m pytest --noconftest -vs tests/agent_validation --ignore-glob='*/test_m
 
 每个受控场景新建临时 SQLite、回环 API、实际 Worker 与本地脚本提供方，中断组在同一初态下接续原任务。只用任务和工具回执、提供方实际收发与章节重读核对。下表以测试文件名省略 test_ 和 .py。可把命令中的目录替换为对应文件并用 -k 选例。跳过、未选和失败都不能计通过。耗时和估算引用所链接的分项原测，各行独立，不合计成一次执行。
 
-整组 691.29 秒，172 通过、4 失败，运行期间修复长章接续。以下三组按原命令参数选取，独立复跑 1、2、4 项全部通过，覆盖全部失败节点。合计 176 个非 MySQL 节点均有通过记录，未取得单一版本整组一次全绿。复用不涉及长章合并的分项结果。
+此前整组 691.29 秒，172 通过、4 失败，运行期间修复长章接续。以下三组按原命令参数选取，独立复跑 1、2、4 项全部通过，覆盖全部失败节点。合计 176 个非 MySQL 节点均有通过记录，未取得单一版本整组一次全绿。复用不涉及长章合并的分项结果。
 
 - `test_admission.py::test_confirm_change_for_verified_progress` 复核长章修复（3a0c9b03e）。
 - `test_batches.py::test_truncated_first` 两例恰逢编辑造成临时缩进错误，修正后分别核对首轮截断与再次截断。
 - `test_budget.py::test_unverified_usage` 和 `test_retry.py` 复核回执预留（7d95b70e6）。
+
+## 修复后分项复验
+
+以 `4c519f1dc` 为基线，使用同一隔离方法。常规 pytest 在受控目录收集 0 项，专用 `--noconftest` 入口收集 193 项（含 16 项 MySQL）。收集数不代表通过数。此前整组结果与消耗数据保留为历史记录。
+
+- `test_owner_correction.py::test_repair` 把任务修正额度收紧到 1。第二次请求的修正回包已保存时重启，先校验回包，再判断是否允许新增请求。和不中断组一样，实收三次、工具两次、修正一次，四事件相同。
+- `test_batches.py::test_truncated_first` 再次截断时，失败预算回执的 `verified` 保留首批两条事件与分类，末批未处理，正式章节未变。
+- `test_batches.py::test_long_source_resume` 两段各 6001 字符，首段核验后在第二段回包落库时中断。实收分段两次和跨段核对一次，两条事件按原序采用。未放宽共享请求额度。
+- `test_decision.py` 八项通过。对相同事项的原决定，受理后与终态后重送均沿用原回执。不同决定冲突，拒绝后不能改为同意。
 
 ## 按初态核对
 
@@ -47,9 +56,9 @@ python -m pytest --noconftest -vs tests/agent_validation --ignore-glob='*/test_m
 
 ## 隔离 MySQL 补验
 
-复用同一业务入口的独立分项记录，本轮未启动 MySQL。复跑时每个节点单独使用临时本机 mysql:9.0 空库，名称以 jellyfish_check_ 开头，JELLYFISH_TEST_MYSQL_URL 仅指向该回环库。将上面命令的目录及排除选项换成对应测试节点，每例结束销毁专用环境。无库跳过不算通过。
+修复后单独复跑第 20 票五例。第 21、22 票复用独立分项记录。复跑时每个节点单独使用临时本机 mysql:9.0 空库，名称以 jellyfish_check_ 开头，JELLYFISH_TEST_MYSQL_URL 仅指向该回环库。将上面命令的目录及排除选项换成对应测试节点，每例结束销毁专用环境。无库跳过不算通过。
 
-- [mysql_replay 五例](issues/20-mysql-replay.md)并发重放沿用原任务和一次工具扣减，丢回执恢复后一份三事件，改输入冲突。并发答复及追加各仅生效一次。
+- [mysql_replay 五例](issues/20-mysql-replay.md)并发重放沿用原任务和一次工具扣减，丢回执恢复后一份三事件，改输入冲突。并发答复及追加均返回两份相同的 201 回执，完成后重送回执不变。各仅生效一次。
 - [mysql_takeover 六例](issues/21-mysql-worker-takeover.md)正常与接管实收均两次，交付同三段，第二事件身份待确认。编辑或取消后旧执行者不能交付，交付后取消保留三项，未核实的迟到返回不能改终态。
 - [mysql_budget 五例](issues/22-mysql-budget-contention.md)任务或操作最后一次工具额度并行争用仅一项成功。两次请求恢复后模拟累计 480/150，在途未核实则保留输出 75。未覆盖跨任务并行争抢模型请求额度。
 

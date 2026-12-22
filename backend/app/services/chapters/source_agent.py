@@ -25,15 +25,21 @@ class SearchArgs(BaseModel):
     offset: int = 0
 
 
+def _available(budget, system, rows, schemas, limit=None):
+    """按实际工具定义、系统指令和模型窗口计算本次输入余量。"""
+    request = [budget.model_system_message(system), *rows]
+    size = sum(len(str(m).encode()) for m in request) + len(str(schemas).encode())
+    return min(budget.input_cap if limit is None else limit, budget.input_cap,
+               (budget.context_window or budget.input_cap + 1) - 1) - size
+
+
 def _fit(budget, system, history, schemas):
     """原文、授权、人工决定和身份始终完整发送。仅压缩原文中能定位的副本。"""
     view = budget.report()
     limit = min(view[scope]['remaining']['input'] for scope in ('task', 'operation'))
-    limit = min(limit, budget.input_cap, (budget.context_window or budget.input_cap + 1) - 1)
 
     def fits():
-        request = [budget.model_system_message(system), *rows]
-        return sum(len(str(m).encode()) for m in request) + len(str(schemas).encode()) <= limit
+        return _available(budget, system, rows, schemas, limit) >= 0
 
     rows = list(history)
     if not fits():
@@ -56,7 +62,7 @@ def _split_output(llm, system, message, inputs, left, right):
     view = llm.budget.report()
     text = inputs.raw_text
     cuts = [i for i in range(left + 1, right) if text[i - 1] in '。！？!?\n']
-    if not cuts or any(view[k]['remaining']['requests'] < 2 for k in ('task', 'operation')):
+    if not cuts or any(view[k]['remaining']['requests'] + len(llm.budget.recovering) < 2 for k in ('task', 'operation')):
         raise DirectingOutputError('原文分析输出被截断，无法继续分批核对')
     middle = min(cuts, key=lambda i: abs(2 * i - left - right))
     rows = []
@@ -65,16 +71,16 @@ def _split_output(llm, system, message, inputs, left, right):
             f'\n前次输出截断。本轮只提交 [{start},{end}) 的完整分类 JSON，坐标从全章起点算，其他原文只作依据。'})
         response = llm.invoke([part, message])
         finish = response.response_metadata.get('finish_reason')
-        if (response.tool_calls or response.invalid_tool_calls
-                or not EventReview.from_response(inputs, response.text, finish, window=(start, end)).complete):
+        report = EventReview.from_response(inputs, response.text, finish, window=(start, end))
+        if response.tool_calls or response.invalid_tool_calls or not report.complete:
             raise DirectingOutputError(f'分批核对未通过 [{start},{end})')
         rows.extend(json.loads(response.text)['classifications'])
         # 两份到齐后回到全范围核验，局部核验不授予采用权。
-        llm.budget.verified_until = middle if end == middle else None
+        llm.budget.verified_batch = (middle, report.verified) if end == middle else None
     return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 
-def run_source_agent(llm, messages, inputs, left, right):
+def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     """共享图负责工具回合。每次发送都通过原有模型的准入、计量和恢复。"""
     skills = skill_catalog(Path(__file__).with_name('skills'))
     optional = skills['counter-evidence']
@@ -126,6 +132,9 @@ def run_source_agent(llm, messages, inputs, left, right):
     schemas = [convert_to_openai_tool(t) for t in tools]
     system = SystemMessage(content=messages[0].content + '\n' + skills['event-reading'].instructions())
 
+    if measure:
+        return _available(llm.budget, system, messages[1:], schemas)
+
     allowed = {t.name: set(t.args) for t in tools}
 
     @wrap_tool_call
@@ -171,7 +180,7 @@ def run_source_agent(llm, messages, inputs, left, right):
                 if reason := json.loads(last.content).get('stop') or events.book.repeated_problem(events.owner):
                     raise StopCorrection(reason)
                 view = llm.budget.report()
-                if any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
+                if not llm.budget.recovering and any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
                        for key in ('requests', 'tools', 'corrections')):
                     raise StopCorrection('剩余额度不足以复核')
                 semantic = True

@@ -61,7 +61,7 @@ def source_limits(raw):
     result = {'task': defaults, 'operation': OPERATION_LIMITS.copy()}
     for scope, entries in json.loads(raw).items():
         for key, value in entries.items():
-            if type(value) is not int or value < 0:
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError('额度须为非负整数')
             result[scope][key] = min(result[scope][key], value)
     return result
@@ -135,8 +135,6 @@ class ChapterBudget(ExecutionBudget):
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
         if budget.source_agent:
-            budget.verified_events = []
-            budget.questions = []
             budget.interactive = (task.target_type == 'chapter_analysis'
                                   and snapshot.get('agent_request', {}).get('interactive', False))
             budget.decisions = (task.storyboard_interaction or {}).get('source_decisions', [])
@@ -175,9 +173,14 @@ class ChapterBudget(ExecutionBudget):
         self.worker_id = None
         self.task_id = self.provider = self.model = ''
         self.previous_task_seconds = state.get('previous_task_seconds', 0)
+        self.project_id = None
+        self.verified_events = []
+        self.questions = []
+        self.decisions = []
+        self.interactive = self.is_draft = False
         self.source_agent = False
         self.source_spans = ()
-        self.verified_until = None
+        self.verified_batch = None
         self.task_limits = dict(tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
         self.operation_used = {}
         self.context_window = None
@@ -203,7 +206,7 @@ class ChapterBudget(ExecutionBudget):
         self.request_key = None
         self.current_response = None
         self.responses = list(state.get('unvalidated_responses', []))
-        self.recovering = iter(self.responses.copy())
+        self.recovering = self.responses.copy()
         self.replay_searches = []
 
     def recover(self, messages):
@@ -216,7 +219,7 @@ class ChapterBudget(ExecutionBudget):
                     messages = [*messages[:2], *messages[index:]]
                     break
         self.request_key = sha256(repr([message.content for message in messages]).encode()).hexdigest()
-        saved = next(self.recovering, None)
+        saved = self.recovering.pop(0) if self.recovering else None
         if not saved:
             return None
         if saved['key'] != self.request_key:
@@ -272,8 +275,12 @@ class ChapterBudget(ExecutionBudget):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
         if reason and self.source_spans:
             progress['unprocessed'] = self.source_spans
-            if self.verified_until is not None:
-                cut = self.verified_until
+            if self.analysis and 'unprocessed' in self.analysis:
+                progress['unprocessed'] = self.analysis['unprocessed']
+                progress['verified'] = self.analysis['verified']
+            if self.verified_batch is not None:
+                cut, verified = self.verified_batch
+                progress["verified"] = verified.model_dump(mode="json")
                 progress['verified_ranges'] = [[a, min(b, cut)] for a, b in self.source_spans if a < cut]
                 progress['unprocessed'] = [[max(a, cut), b] for a, b in self.source_spans if b > cut]
         return dict(task=view(limits, task_usage, elapsed), pending_output=pending,
@@ -483,6 +490,7 @@ class BudgetedModel:
         """核验成功才推进范围。恢复时只重放最后一个未验证的请求。"""
         self.budget.analysis['verified'] = result.model_dump(mode='json')
         self.budget.analysis['unprocessed'].pop(0)
+        self.budget.event_progress = None
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 

@@ -7,6 +7,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
+class SourceDecision(BaseModel):
+    """仅能答复当前任务正在等待的事项。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    task_id: str
+    question_id: str
+    action: Literal['answer', 'reject', 'extend']
+    amount: int | None = Field(None, strict=True, gt=0)
+    answer: str | None = Field(None, min_length=1, max_length=500)
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)

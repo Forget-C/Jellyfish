@@ -21,7 +21,9 @@ from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVE
 from app.core.contracts.provider_media import RemoteCancellation
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
-from app.models.studio import FileItem
+from app.models.studio import Chapter, FileItem
+from app.core.contracts.source_analysis import SourceDecision
+from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing import task_budget
 from app.services.directing.task_budget import ChapterBudget, save_usage
@@ -488,16 +490,26 @@ class TaskService:
                           verified=budget.verified_events, questions=budget.questions)
         self._publish_status(row)
 
-    async def answer_source(self, chapter, command):
+    async def answer_source(self, chapter: Chapter, command: SourceDecision) -> TaskCreatedRead:
         """章节锁与任务锁内重验依据和事项，拒绝后不可再接续。"""
         from app.services.chapters.analysis import matches_analysis_basis
 
         row = await self._operation_root(command.task_id)
-        if (not row or row.target_id != chapter.id or row.stage != AWAITING_SOURCE
-                or row.status != TaskStatus.running or row.cancel_requested_at
-                or not matches_analysis_basis(chapter, row)):
+        if not row or row.target_id != chapter.id or row.project_id != chapter.project_id:
             raise HTTPException(409, '事项已失效')
-        state = row.storyboard_interaction
+        state = row.storyboard_interaction or {}
+        # 受理回执记录决定生效时的状态，后续领取和交付不改变原回执。
+        receipt = TaskCreatedRead(task_id=row.id, reused=True,
+                                  status=TaskStatus.failed if command.action == 'reject' else TaskStatus.queued)
+        decision = command.model_dump(exclude={'task_id'})
+        for previous in state.get('source_decisions', []):
+            if previous['question_id'] == command.question_id:
+                if previous == dict(item=previous['item'], **decision):
+                    return receipt
+                raise HTTPException(409, '事项已失效')
+        if (row.stage != AWAITING_SOURCE or row.status != TaskStatus.running
+                or row.cancel_requested_at or not matches_analysis_basis(chapter, row)):
+            raise HTTPException(409, '事项已失效')
         item = dict(state['source_pending'])
         if item.pop('id') != command.question_id:
             raise HTTPException(409, '事项已失效')
@@ -507,7 +519,7 @@ class TaskService:
                 or (command.action == 'extend') != bool(command.amount)
                 or command.amount and command.amount > task_budget.source_limits('{}')[item['scope']][item['resource']]):
             raise HTTPException(422, '请明确答复')
-        record = dict(item=item, **command.model_dump(exclude={'task_id'}))
+        record = dict(item=item, **decision)
         decisions = [*state.get('source_decisions', []), record]
         row.storyboard_interaction = dict(state, source_pending=None, source_decisions=decisions)
         row.result = {**row.result, 'decisions': decisions}
@@ -520,7 +532,7 @@ class TaskService:
             row.deadline_at = utcnow() + timedelta(days=1)
             self._publish_status(row)
         await self.db.flush()
-        return row
+        return receipt
 
     async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> tuple[int, bool]:
         """返回消息游标和本次是否首次受理，重放不能消费后续问题的暂存输入。"""
@@ -744,10 +756,7 @@ class TaskService:
             if not budget or budget.task_id != row.id:
                 budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
                 root = row if budget.operation_root == row.id else await self.db.get(Task, budget.operation_root)
-                state = root.storyboard_interaction or {}
-                budget.operation_used = dict(state.get('operation_usage', {}))
-                seconds = state.get('operation_seconds', {})
-                budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(row.id, 0)
+                self._operation_usage(budget, root.storyboard_interaction or {})
             row.result = {'budget': budget.report(error)}
         elif status == TaskStatus.succeeded or status == TaskStatus.failed and result is not None:
             row.result = deepcopy(result)
@@ -770,13 +779,19 @@ class TaskService:
             await self.db.execute(update(Task).where(Task.id == task_id).values(stage=Task.stage))
         return await self._lock(task_id)
 
+    @staticmethod
+    def _operation_usage(budget, state):
+        """报告和预留均排除当前任务自行计量的时间。"""
+        seconds = dict(state.get('operation_seconds', {}))
+        budget.operation_used = dict(state.get('operation_usage', {}))
+        budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(budget.task_id, 0)
+        return seconds
+
     async def reserve_operation_time(self, budget, task):
         """先占用当前执行段，恢复同一任务时沿用已预留的截止点。"""
         root = await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
-        seconds = dict(state.get('operation_seconds', {}))
-        budget.operation_used = dict(state.get('operation_usage', {}))
-        budget.operation_used['seconds'] = sum(seconds.values()) - seconds.get(task.id, 0)
+        seconds = self._operation_usage(budget, state)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
         if budget.source_agent and budget.interactive:
             # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
@@ -840,6 +855,8 @@ class TaskService:
             if pending is None:
                 row.storyboard_interaction['request_state'] = 'ready'
         if budget.analysis:
+            if not budget.event_progress:
+                row.storyboard_interaction.pop('event_progress', None)
             row.storyboard_interaction['analysis'] = deepcopy(budget.analysis)
             if pending is None:
                 row.storyboard_interaction['request_state'] = 'ready'
