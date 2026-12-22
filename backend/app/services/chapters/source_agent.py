@@ -90,8 +90,7 @@ def run_source_agent(llm, messages, inputs, left, right):
 
     @tool(args_schema=SearchArgs, description='offset 从 next_offset 续查。按 query 在授权原文逐字查证，返回全章起止位置（右端不含）与上下文，或仅给 reference 回读本次依据。')
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
-        llm.tool()
-        return evidence.query(query, reference, offset)
+        return llm.search(evidence, query, reference, offset)
 
     def denied(_error):
         llm.tool()
