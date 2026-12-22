@@ -1,6 +1,7 @@
 """FastAPI 应用入口。"""
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -72,14 +73,24 @@ def create_app(config: Settings = settings) -> FastAPI:
     async def lifespan(app: FastAPI):
         with process_identity('api'):
             bootstrap_all_registries()
-            if upload_endpoint is not None:
-                async with run_transport(upload_endpoint) as transport:
-                    app.state.canvas_mcp_transport = transport
+            if endpoint := os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+                try:
+                    from app.observability import start_api
+                    start_api(app, endpoint)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    logging.getLogger(__name__).warning("Optional API tracing unavailable.")
+            try:
+                if upload_endpoint is not None:
+                    async with run_transport(upload_endpoint) as transport:
+                        app.state.canvas_mcp_transport = transport
+                        yield
+                else:
+                    if config.mcp_enabled:
+                        logging.getLogger(__name__).warning('Canvas MCP is inactive. Set MCP_SECRET_KEY to enable access.')
                     yield
-            else:
-                if config.mcp_enabled:
-                    logging.getLogger(__name__).warning('Canvas MCP is inactive. Set MCP_SECRET_KEY to enable access.')
-                yield
+            finally:
+                if provider := getattr(app.state, "tracing", None):
+                    provider.shutdown()
 
     app = FastAPI(
         title=config.app_name,

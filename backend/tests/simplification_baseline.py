@@ -100,7 +100,7 @@ def wait_for(process, check):
     raise RuntimeError(f"Process exited or timed out (exit={process.poll()})")
 
 
-def run_case(case):
+def run_case(case, *, api_env=None, headers=None):
     """Submit before launching the Worker so the queue boundary is observable."""
     requests = []
     with ExitStack() as stack:
@@ -132,7 +132,7 @@ def run_case(case):
                 "warning",
             ],
             cwd=BACKEND,
-            env=env,
+            env={**env, **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
             pass_fds=(sock.fileno(),),
         )
         stack.callback(stop, api)
@@ -142,7 +142,7 @@ def run_case(case):
         wait_for(api, lambda: client.get("/health").is_success)
         path = "/api/v1/text/simplification/tasks"
         body = {"request_id": case, "script_text": TEXT}
-        first = client.post(path, json=body).raise_for_status()
+        first = client.post(path, json=body, headers=headers).raise_for_status()
         task_id = first.json()["data"]["task_id"]
         replay = client.post(path, json=body).raise_for_status()
         conflict = client.post(path, json={**body, "script_text": "改文"})
