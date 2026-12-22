@@ -56,14 +56,16 @@ uv run --frozen python -m tests.simplification_baseline
 uv run --frozen python -m tests.api_phoenix
 uv run --frozen python -m tests.continuity_phoenix
 uv run --frozen python -m tests.export_failures
-uv run --frozen pytest -q tests/api_tracing.py tests/worker_tracing.py tests/content_limits.py
+uv run --frozen pytest -q tests/api_tracing.py tests/worker_tracing.py
+uv run --frozen pytest -q tests/content_limits.py
 ~~~
 
 脚本自行配置并启停独立 API 与 Worker，使用临时 SQLite 和回环 HTTP 提供方。各命令应成功退出。
 
 1. 基线比较公开结果、任务身份关系、重送、冲突和提供方实收输入摘要与次数，忽略自然变化的编号与时间。
 2. 接收检查在 API 返回后才启动 Worker，从 Phoenix 的 `/v1/projects/jellyfish/spans` 按本次 Trace ID 筛选，检查受理结束时间、执行开始时间、父子 ID 和模型外发。仅有任务编号或业务成功无法确认传播。
-3. 后续分别检查交错与恢复、代理模拟的接收故障与重载。恢复后用新任务确认实收。最后一项仅通过内存导出补验采样、隔离、容量和受限字段。
+3. 后续分别检查交错与恢复、代理模拟的接收故障与重载。恢复后用新任务确认实收。
+4. api_tracing 和 worker_tracing 通过内存导出检查采样与隔离。content_limits 使用合成长文本跨进程联验，对比开关前后的业务结果和模型输入摘要，并检查 Phoenix 实收记录的容量和受限字段。
 
 ## 隔离环境手动调试
 

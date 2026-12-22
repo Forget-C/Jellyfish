@@ -54,7 +54,7 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-inject_trace: Callable[[Task], None] | None = None
+trace_receipt: Callable[[Task, bool], None] | None = None
 
 
 class TaskService:
@@ -119,8 +119,8 @@ class TaskService:
         )
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)
-        if inject_trace:
-            inject_trace(row)
+        if trace_receipt:
+            trace_receipt(row, False)
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
                                     target_type in ('storyboard_organization', 'storyboard_division') or snapshot.get('operation_root') or
                                     (previous.storyboard_interaction or {}).get('analysis'))
@@ -161,6 +161,8 @@ class TaskService:
             Task.input_snapshot["retry_request_id"].as_string() == request_id,
         ))
         if existing is not None:
+            if trace_receipt:
+                trace_receipt(existing, True)
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")

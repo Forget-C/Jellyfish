@@ -163,9 +163,11 @@ class Continuity(unittest.TestCase):
             for value in ("traceparent", a, b, c, d):
                 self.assertNotIn(value, public)
         spans = received()
-        for replay_trace in (b, d):
+        for replay_trace, task, request in ((b, origin, body["request_id"]), (d, child, retry["request_id"])):
             rows = [s for s in spans if s["context"]["trace_id"] == replay_trace]
-            self.assertTrue(any("http.route" in s["attributes"] for s in rows))
+            api, = [s["attributes"] for s in rows if "http.route" in s["attributes"]]
+            self.assertEqual(api.get("task.id"), task)
+            self.assertEqual(api.get("request.id"), request)
             self.assertFalse(any("task.id" in s["attributes"] and "http.route" not in s["attributes"]
                                  for s in rows))
         self.check_execution(spans, a, origin, body["request_id"])
