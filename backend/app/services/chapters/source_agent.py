@@ -117,7 +117,14 @@ def run_source_agent(llm, messages, inputs, left, right):
     @wrap_model_call
     def decide(request, _handler):
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
-        response = llm.invoke(_fit(llm.budget, system, request.messages, schemas), tools=schemas)
+        messages = _fit(llm.budget, system, request.messages, schemas)
+        # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
+        last = request.messages[-1]
+        if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
+            receipt = events.book.read(events.owner)
+            if receipt and receipt.report.issues:
+                llm.budget.correct('semantic')
+        response = llm.invoke(messages, tools=schemas)
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
             if not receipt and len(request.messages) == 1:
