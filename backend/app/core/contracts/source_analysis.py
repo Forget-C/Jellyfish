@@ -7,6 +7,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
+class SourceIncrement(BaseModel):
+    """按指定层级和资源批准一项额度。"""
+    model_config = ConfigDict(extra='forbid')
+    scope: Literal['task', 'operation']
+    resource: Literal['requests', 'input', 'output', 'tools', 'seconds', 'corrections']
+    amount: int = Field(strict=True, gt=0)
+
+
 class SourceDecision(BaseModel):
     """仅能答复当前任务正在等待的事项。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -14,6 +22,7 @@ class SourceDecision(BaseModel):
     question_id: str
     action: Literal['answer', 'reject', 'extend']
     amount: int | None = Field(None, strict=True, gt=0)
+    increments: list[SourceIncrement] | None = Field(None, min_length=1, max_length=12, exclude_if=lambda v: v is None)
     answer: str | None = Field(None, min_length=1, max_length=500)
 
 
