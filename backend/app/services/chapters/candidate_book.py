@@ -146,17 +146,10 @@ class CandidateBook:
                          pending_relations=report.pending + [issue.position for issue in checked.relation_issues],
                          complete=report.complete and not checked.blockers and not checked.relation_issues)
             # 关系按稳定引用跨修正核对，撤回或依赖受阻都不算解决。
-            verified = {key for index, key in enumerate(self._review.links) if index in checked.ready}
-            stage['resolved_relations'] = []
             if self._current:
-                prior = self._current
-                unresolved = set(prior.stage.get('pending_relations', ()))
-                for token, (i, j, field, *slot) in prior.refs.items():
-                    if field != 'relations' or (i, j, slot[0]) not in unresolved or token not in self._refs:
-                        continue
-                    position = (i, j, self._refs[token][3])
-                    if (i, j) in verified and position not in stage['pending_relations']:
-                        stage['resolved_relations'].append(position)
+                self._compare_relations(stage, self._current)
+            else:
+                stage['resolved_relations'] = []
         stage['gains'] = []
         for problem in missing_endpoints(report):
             if problem not in self._diagnosed:
@@ -165,6 +158,25 @@ class CandidateBook:
         self._current = Receipt(report, self._refs.copy(), changed, stage)
         self._history[request] = signature, self._current
         return deepcopy(self._current)
+
+    def _compare_relations(self, stage, prior):
+        """失效用旧位置，保留和解决用新位置，避免删除造成的序号漂移。"""
+        keys = list(self._review.links)
+
+        def accepted(state, refs):
+            ready = {keys[index] for index in state.get('verified_events', ())}
+            pending = set(state.get('pending_relations', ()))
+            return {token: (*path[:2], path[3]) for token, path in refs.items()
+                    if path[2] == 'relations' and path[:2] in ready and (*path[:2], path[3]) not in pending}
+
+        before = accepted(prior.stage, prior.refs)
+        after = accepted(stage, self._refs)
+        unresolved = set(prior.stage.get('pending_relations', ()))
+        stage['lost_relations'] = [pos for ref, pos in before.items() if ref not in after]
+        stage['retained_relations'] = [pos for ref, pos in after.items() if ref in before]
+        stage['resolved_relations'] = [
+            pos for ref, pos in after.items() if ref in prior.refs
+            and (*prior.refs[ref][:2], prior.refs[ref][3]) in unresolved]
 
     def _start(self, owner, body):
         if self._current:

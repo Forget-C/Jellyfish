@@ -22,6 +22,7 @@ class EventTools:
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
         self.book.restore(self.owner, saved.get('commands', ()))
         self.charge = llm.tool
+        self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
         self.window = left, right
 
     def correction_error(self, call, extras):
@@ -29,7 +30,7 @@ class EventTools:
         if extras:
             return '工具参数错误：' + '、'.join(sorted(extras))
         receipt = self.book.read(self.owner)
-        if not receipt or not receipt.report.issues:
+        if not receipt or (not self.enhanced and not receipt.report.issues):
             return None
         args = call['args']
         if call['name'] == 'submit_events':
