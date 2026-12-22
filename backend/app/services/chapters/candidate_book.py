@@ -37,6 +37,7 @@ class CandidateBook:
         self._window = tuple(window or (0, len(owner.basis.raw_text)))
         if not 0 <= self._window[0] < self._window[1] <= len(owner.basis.raw_text):
             raise PermissionError('候选不可用')
+        self._diagnosed = set()
         self._protected = set()
         self._owner = deepcopy(owner)
         self._history = {}
@@ -68,6 +69,14 @@ class CandidateBook:
         """仅返回当前任务可见的副本。"""
         self._check(owner)
         return deepcopy(self._current)
+
+    def questions(self, owner):
+        """只允许对当前缺端补足本事件内的原文定位。"""
+        self._check(owner)
+        if not self._current:
+            return []
+        return [(key, key[2] if key[-1] == 'subject' else key[4], '补足出处')
+                for key in missing_endpoints(self._current.report)]
 
     def repeated_problem(self, owner):
         """对照重放后重建的业务进度，忽略提交编号与工具引用。"""
@@ -148,6 +157,11 @@ class CandidateBook:
                     position = (i, j, self._refs[token][3])
                     if (i, j) in verified and position not in stage['pending_relations']:
                         stage['resolved_relations'].append(position)
+        stage['gains'] = []
+        for problem in missing_endpoints(report):
+            if problem not in self._diagnosed:
+                self._diagnosed.add(problem)
+                stage['gains'].append(dict(problem=problem, reason='定位缺端'))
         self._current = Receipt(report, self._refs.copy(), changed, stage)
         self._history[request] = signature, self._current
         return deepcopy(self._current)
@@ -218,3 +232,12 @@ class CandidateBook:
         else:
             rows[slot[0]] = value
         return tuple(changed)
+
+
+def missing_endpoints(report):
+    """以原文、关系和缺端辨认同一问题，忽略工具编号。"""
+    for issue in report.issues:
+        for side, reason in issue.reasons.items():
+            if issue.source and reason == '本事件缺少参与者':
+                link = issue.link
+                yield (*issue.source, link['subject'], link['kind'], link['target'], link['status'], side)
