@@ -127,15 +127,22 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant=''):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
+    if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
+        raise ValueError('增强策略须使用隔离候选入口')
     if candidate_requests is not None:
+        selection = dict(worker_env or {})
+        if variant:
+            selection.pop('JELLYFISH_SOURCE_LIMITS', None)
         if (mysql or reload_api or (BACKEND / ".env").exists()
                 or type(candidate_requests) is not int or candidate_requests not in (3, 8, 12)
-                or worker_env != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
+                or selection != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
             raise ValueError("需要隔离 SQLite、共享原文分析和固定候选额度")
         api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
+        if variant:
+            api_module.extend(["--variant", variant])
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
