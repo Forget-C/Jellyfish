@@ -121,7 +121,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler):
     """Keep the API and disposable database alive across Worker launches."""
     requests = []
     with ExitStack() as stack:
@@ -135,7 +135,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         }
         env.update(HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
         validate_worker_environment(env, sqlite_root=root)
-        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler(requests, case)))
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), provider_handler(requests, case)))
         Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
         asyncio.run(seed(env["DATABASE_URL"], server.server_port))

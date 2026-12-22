@@ -12,16 +12,20 @@ def test_handover(preset):
     print('无模型，空成果与决定，预置身份', basis.identities, '原文', basis.raw_text, flush=True)
     result = validate(basis, json.dumps(candidate(), ensure_ascii=False))
     print('契约通过，未运行任务或验证身份发现、模型语义与写回')
-    for event in result.events:
+    assert_handover(basis, result.events)
+
+
+def assert_handover(basis, events):
+    for event in events:
         print(event.model_dump())
         assert event.excerpt == basis.raw_text[event.start:event.end]
-    assert [(e.start, e.end, e.action, e.is_fact) for e in result.events] == [
+    assert [(e.start, e.end, e.action, e.is_fact) for e in events] == [
         (0, 8, '工程师在车间外', True),
         (8, 22, '林渡递眼镜给阿旧', True),
         (22, 34, '阿旧误认所有者', True),
         (34, 46, '林渡澄清眼镜属于工程师', True),
     ]
-    _, transfer, mistake, clarification = result.events
+    _, transfer, mistake, clarification = events
     assert [(p.role, p.name) for p in transfer.participants] == [
         ('递交者', '林渡'), ('接收者', '阿旧'), ('物品', '眼镜'), ('所有者', '工程师')]
     assert [(r.subject, r.kind, r.target, r.status) for r in transfer.relations] == [
