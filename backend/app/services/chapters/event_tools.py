@@ -1,4 +1,4 @@
-"""工具只操作当前任务的内存候选，最终结果仍由原文任务采用。"""
+"""工具只操作当前任务的候选，最终结果仍由原文任务采用。"""
 from dataclasses import asdict
 import json
 
@@ -15,7 +15,9 @@ class EventTools:
         budget = llm.budget
         self.owner = Ownership(budget.project_id, 'draft' if budget.is_draft else 'chapter',
                                budget.plan_id, budget.task_id, inputs)
-        self.book = CandidateBook(self.owner, window=(left, right))
+        saved = budget.event_progress or {}
+        self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
+        self.book.restore(self.owner, saved.get('commands', ()))
         self.charge = llm.tool
 
     def tools(self):
@@ -23,7 +25,6 @@ class EventTools:
         @tool
         def submit_events(request: str, body: dict) -> dict:
             """首次提交完整分段与事件，关系和参与者可后补。request 是本次提交唯一编号。"""
-            self.charge()
             try:
                 return _progress(self.book.submit(self.owner, request, body))
             except (PermissionError, ValueError):
@@ -32,7 +33,6 @@ class EventTools:
         @tool
         def edit_event(request: str, ref: str, value: dict | None = None, add: str | None = None) -> dict:
             """按引用替换成员，省略值撤回。向事件追加时 add 为 participants 或 relations。新提交用新编号。"""
-            self.charge()
             try:
                 return _progress(self.book.edit(self.owner, request, ref, value, add=add))
             except (PermissionError, ValueError):
