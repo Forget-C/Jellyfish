@@ -408,14 +408,14 @@ class BudgetedModel:
 
     def invoke(self, messages, *, tools=()):
         """保留原始消息，纠错时重新报告实际余量。"""
+        if self.budget.verify:
+            asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         if saved := self.budget.recover(messages):
             return saved
         if not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
-        if self.budget.verify:
-            asyncio.run_coroutine_threadsafe(self.budget.verify(), self.loop).result()
         previous = deepcopy(self.budget.usage) if self.budget.operation_root else None
         with self.budget.request(request, tools) as (estimate, options):
             if self.budget.persist:

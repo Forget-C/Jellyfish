@@ -355,6 +355,9 @@ class TaskWorker:
                         async def verify():
                             async with self.sessions() as db:
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
+                                if budget.source_agent:
+                                    from app.services.chapters.analysis import verify_analysis_basis
+                                    await verify_analysis_basis(db, task)
 
                         budget.verify = verify
                         budget.persist = persist
