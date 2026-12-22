@@ -174,6 +174,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     allowed = {t.name: set(t.args) for t in tools}
 
     withheld = set()
+    # 仅保留提供新出处的查证请求及引用，恢复时从已存证据重建工具反馈。
+    lookups = []
 
     @wrap_tool_call
     def authorize(request, handler):
@@ -192,6 +194,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
             llm.tool()
             return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
+        if call['name'] == 'search_source':
+            result = handler(request)
+            payload = json.loads(result.content)
+            if payload.get('matches') and not call['args'].get('reference'):
+                refs = [row['reference'] for row in payload.pop('matches')]
+                lookups.append(dict(call=call, refs=refs, summary=payload))
+            return result
         if not writing:
             return handler(request)
         # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
@@ -206,7 +215,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             else:
                 result = handler(request)
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=original, feedback=result.content,
+            llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
         return result
@@ -332,6 +341,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if saved := llm.budget.event_progress:
         evidence.restore(dict(matches=saved['evidence'],
                               gains=[dict(problem=k) for k in saved.get('credited', [])]))
+        for lookup in saved.get('lookups', []):
+            call = lookup['call']
+            matches = [evidence.references[key] for key in lookup['refs'] if key in evidence.references]
+            if len(matches) != len(lookup['refs']):
+                raise DirectingOutputError('查证引用无法还原，请重新查证')
+            payload = dict(lookup['summary'], matches=matches)
+            history.extend([AIMessage(content='', tool_calls=[call]),
+                            ToolMessage(name='search_source', tool_call_id=call['id'],
+                                        content=json.dumps(payload, ensure_ascii=False))])
+            lookups.append(lookup)
         call = saved['call']
         history.extend([AIMessage(content='', tool_calls=[call]),
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])

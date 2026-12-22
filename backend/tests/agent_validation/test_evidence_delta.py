@@ -111,3 +111,15 @@ def test_paged_matches_cannot_exclude():
     page = evidence.query('访客')
     assert page['status'] == '仍有剩余' and page['gains'] == []
     assert evidence.query('访客', offset=page['next_offset'])['gains'] == []
+
+
+def test_restore_requires_authorized_source():
+    from app.services.directing.errors import DirectingOutputError
+
+    basis = inputs()
+    result = Evidence(basis).query('工程师', offset=40)
+    basis.authorized = [[0, 22]]
+    evidence = Evidence(basis)
+    with pytest.raises(DirectingOutputError, match='重新查证'):
+        evidence.restore(result)
+    assert evidence.query(reference=result['matches'][0]['reference'])['status'] == '引用无效'

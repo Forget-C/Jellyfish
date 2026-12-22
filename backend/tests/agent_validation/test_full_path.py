@@ -67,7 +67,7 @@ def test_expanded():
     check_expanded("")
 
 
-def check_expanded(variant):
+def check_expanded(variant, interrupt=None):
     optimized = variant == "E"
 
     rounds = [([search('first', query='工程师', offset=40)], 'tool_calls'),
@@ -77,7 +77,7 @@ def check_expanded(variant):
     basis = inputs(True)
     with analyze(basis, dict(done=True), shared=True, merge_owner=True, rounds=rounds,
                  final_reply=verified_edit if optimized else finish,
-                 delivery="tool_calls" if optimized else "stop", candidate_requests=8, variant=variant) as run:
+                 delivery="tool_calls" if optimized else "stop", candidate_requests=8, variant=variant, interrupt=interrupt) as run:
         result = run.result['result']
         assert result['applied'] and result['events'] == run.after['understanding']['events']
         assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
@@ -135,3 +135,13 @@ def test_optimized():
                 seen.add(data)
         print(group, "实收", len(run.requests), "重复 JSON 字节", repeated,
               "遗漏、误停、人工干预均为 0")
+
+
+def test_resume_handover():
+    expected = check_expanded('').result['result']['events']
+    for point in ('call-1', 'call-2', 'call-3', 'call-4', 'return-4', 'call-5', 'adopted'):
+        run = check_expanded('', point)
+        assert len(run.requests) == 5, point
+        result = run.result['result']
+        assert result['events'] == expected, point
+        assert not any(result.get(k) for k in ('pending_events', 'pending_relations', 'deferred_ranges'))

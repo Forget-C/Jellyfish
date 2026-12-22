@@ -2,6 +2,8 @@
 from threading import Lock
 from secrets import token_urlsafe
 
+from app.services.directing.errors import DirectingOutputError
+
 
 class Evidence:
     """按授权片段分别搜索，任何上下文都不跨越片段边界。"""
@@ -18,6 +20,12 @@ class Evidence:
     def restore(self, result):
         """同一授权输入的已核实查证结果恢复原引用，供后续回读。"""
         with self.lock:
+            for row in result.get('matches', []):
+                start, end = row['start'], row['end']
+                if not any(a <= start < end <= b and self.text[start:end] == row['excerpt']
+                           and self.text[max(a, start - 32):min(b, end + 32)] == row['context']
+                           for a, b in self.spans):
+                    raise DirectingOutputError('无法还原授权原文，请重新查证')
             for gain in result.get('gains', []):
                 self.credited.add(tuple(gain['problem']))
             for row in result.get('matches', []):
