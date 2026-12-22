@@ -170,7 +170,7 @@ def test_retry_rebuilds_progress(segmented):
     assert not (BACKEND / '.env').exists()
     rounds = [(call('search_source', 'find', query='工程师'), 'tool_calls'),
               (call('submit_events', 'first', request='one', body=candidate()), 'tool_calls'),
-              (None, 429), ('{"done":true}', 'stop')]
+              ('{}', 'stop'), ('{"done":true}', 'stop')]
     raw = inputs().raw_text
     if segmented:
         from .handover import passage
