@@ -93,3 +93,32 @@ class Evidence:
             if unchecked:
                 return dict(status='后续范围无匹配', matches=[], unchecked=unchecked)
         return dict(status='完整' if matches else '范围内无匹配', matches=matches)
+
+
+class Exploration:
+    """按业务缺口累计空转。无指向的工具只消耗首个仍可推进的缺口。"""
+
+    def __init__(self):
+        self.misses = {}
+        self.stopped = {}
+
+    def observe(self, problems, tool, result, *, reread=False):
+        """只接受业务核实的增量。引用回读、失败与参数错误不消耗语义机会。"""
+        gains = result.get('gains', [])
+        for gain in gains:
+            key = tuple(gain['problem'])
+            if key not in self.stopped or gain['reason'] in ('反证', '人工依据'):
+                self.misses.pop(key, None)
+                self.stopped.pop(key, None)
+        focus = next((key for key in problems if key not in self.stopped), None)
+        if focus is not None and not gains and not (tool == 'search_source' and reread):
+            status = result.get('status')
+            if status == '无权访问':
+                self.stopped[focus] = status
+            elif status not in ('引用无效', '查询无效', '查询失败', '无权访问或参数无效'):
+                self.misses[focus] = self.misses.get(focus, 0) + 1
+                if self.misses[focus] >= 2:
+                    self.stopped[focus] = '无进展'
+        if problems and all(key in self.stopped for key in problems):
+            return self.stopped[problems[0]]
+        return None
