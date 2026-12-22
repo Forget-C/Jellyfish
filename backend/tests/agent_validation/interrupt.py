@@ -1,5 +1,6 @@
 """Terminate the real process on entry to, or normal return from, the metered model."""
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -47,5 +48,19 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    threading.setprofile(interrupt)
+    if sys.argv[1] == 'staged':
+        # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。
+        invoke = BudgetedModel.invoke
+
+        def staged(self, messages, **options):
+            if not any(getattr(m, 'tool_call_id', '') == 'submit_events' for m in messages):
+                data = json.loads(messages[1].content)
+                data['raw_text'] = ' ' * 22 + data['raw_text'][22:]
+                user = messages[1].model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
+                messages = [messages[0], user, *messages[2:]]
+            return invoke(self, messages, **options)
+
+        BudgetedModel.invoke = staged
+    else:
+        threading.setprofile(interrupt)
     asyncio.run(main())

@@ -102,7 +102,7 @@ def verified_edit(request):
     if (first.get('matches') and result.get('status') == '完整'
             and [(m['start'], m['end'], m['excerpt']) for m in result['matches']]
             == [(0, 3, '工程师'), (11, 14, '工程师')]
-            and all(m.get('reference') for m in result['matches'])
+            and all(m.get('reference') and '工程师的眼镜递给阿旧' in m.get('context', '') for m in result['matches'])
             and result.get('references') == [first['matches'][0]['reference']]):
         return repair(dict(messages=messages[:-2]))
     return []

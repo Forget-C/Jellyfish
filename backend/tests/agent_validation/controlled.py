@@ -81,7 +81,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant=''):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -133,7 +133,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         saved = client.patch(CHAPTER, json=save)
         assert saved.is_success, saved.text
-        worker = None if delivery == "cancel" else launch(interrupt=interrupt)
+        worker = None if delivery == "cancel" else launch(interrupt='staged' if staged else interrupt)
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
             setup.raise_for_status()
@@ -249,7 +249,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
             assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
-        if not basis.authorized and 'segment_start' not in payload:
+        if staged:
+            assert payload['raw_text'] == ' ' * 22 + basis.raw_text[22:]
+        elif not basis.authorized and 'segment_start' not in payload:
             assert payload['raw_text'] == basis.raw_text
         assert [i['name'] for i in payload['identities']] == [i['name'] for i in basis.identities]
         assert note['text'] in [row['text'] for row in payload['explanations']], '实收请求与本轮不匹配'
