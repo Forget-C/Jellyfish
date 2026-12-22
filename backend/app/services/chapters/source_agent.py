@@ -12,7 +12,7 @@ from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools
 from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
-from app.services.directing.task_budget import SourceQuestion
+from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
@@ -233,6 +233,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 llm.budget.review_plan = plan
         try:
             response = llm.invoke(messages, tools=schemas, semantic=semantic)
+        except BudgetExceeded as error:
+            if enhanced and llm.budget.interactive and error.resource and (not receipt or receipt.report.issues):
+                ask_extension(llm.budget, error, request.messages, prompt, delivery, events)
+            raise
         finally:
             llm.budget.review_plan = {}
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
@@ -317,3 +321,50 @@ def _exploration_stop(watch, history, events):
         combined['status'] = results[0].get('status')
     return watch.observe(keys, calls[0]['name'], combined,
                          reread=all(c['args'].get('reference') for c in calls))
+
+
+def extension_plan(report, need):
+    """仅列出两层已结算缺口。额度无法解决模型单次容量或未知占用。"""
+    if any(need[k] > report['max_' + k] * need['requests'] for k in ('input', 'output')):
+        return []
+    if any(any(report[s]['reserved'].values()) for s in ('task', 'operation')):
+        return []
+    return [dict(scope=s, resource=k, amount=n - report[s]['remaining'][k])
+            for s in ('task', 'operation') for k, n in need.items()
+            if n > report[s]['remaining'][k]]
+
+
+def ask_extension(budget, error, history, prompt, delivery, events):
+    """仅为刚取得且可供下一请求使用的定位申请额度，修正轮内不重复收费。"""
+    receipt = events.book.read(events.owner)
+    positions = []
+    for message in reversed(history):
+        if not isinstance(message, ToolMessage):
+            break
+        if message.name == 'search_source':
+            result = json.loads(message.content)
+            if not receipt or result.get('gains'):
+                positions.extend([row['start'], row['end']] for row in result.get('matches', []))
+    if any(d['action'] == 'extend' for d in budget.decisions):
+        previous = [span for d in budget.decisions for span in d['item'].get('evidence', [])]
+        if not any(span not in previous for span in positions):
+            raise BudgetExceeded('追加后未取得新依据，停止重复申请') from error
+    if not positions or budget.questions:
+        return
+    # 首次可直接交付。已提交的候选需要写入修正，旧协议另需一次结束确认。
+    confirm = bool(receipt and budget.variant in ('C', 'D'))
+    need = dict(requests=1 + int(confirm), input=prompt + (prompt + delivery if confirm else 0),
+                output=delivery + (32 if confirm else 0), tools=int(bool(receipt)))
+    if budget.context_window and prompt + delivery > budget.context_window:
+        return
+    gaps = extension_plan(budget.report(), need)
+    if not any(g['scope'] == error.scope and g['resource'] == error.resource for g in gaps):
+        return
+    work = '读取补查依据、修正关系并本地复核' if receipt else '读取查证结果并直接提交事件'
+    if confirm:
+        work += '，再确认结束'
+    unresolved = [issue.source for issue in receipt.report.issues if issue.source] if receipt else []
+    raise SourceQuestion(dict(question=f'{error}。已取得原文定位，下一步{work}。费用未知，追加不保证完成，可拒绝。',
+                              scope=error.scope, resource=error.resource, increments=gaps,
+                              expected=need, cost=None, evidence=positions, unresolved=unresolved or [events.window],
+                              verified_count=len(budget.verified_events))) from error
