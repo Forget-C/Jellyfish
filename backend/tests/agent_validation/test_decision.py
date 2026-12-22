@@ -16,7 +16,7 @@ def test_answer(action):
     exercise(action)
 
 
-def exercise(action):
+def exercise(action, *, race=None):
     assert not (BACKEND / '.env').exists()
     options = {'JELLYFISH_SOURCE_AGENT': '1'}
     args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
@@ -33,7 +33,7 @@ def exercise(action):
         rounds.insert(0, ([dict(type='function', id='submit', function=submission)], 'tool_calls'))
         rounds[-1] = ('{"done":true}', 'stop')
     count = 2 if needs_answer else 1
-    with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(rounds), worker_env=options, provider_handler=provider, mysql=race is not None) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -90,7 +90,15 @@ def exercise(action):
             assert len(receipts) == count
             return
         assert submit(decision=dict(decision, question_id='expired')).status_code == 409
-        assert submit(decision=decision).raise_for_status().json()['data']['task_id'] == task_id
+        if race:
+            body = dict(request_id=str(uuid4()), decision=decision)
+            responses = race(client, body)
+            assert sorted(r.status_code for r in responses) == [201, 409]
+            accepted = next(r for r in responses if r.is_success)
+            assert accepted.json()['data']['task_id'] == task_id
+            assert client.post(CHAPTER + '/analysis/tasks', json=body).status_code == 409
+        else:
+            assert submit(decision=decision).raise_for_status().json()['data']['task_id'] == task_id
         assert submit(decision=decision).status_code == 409
         wait_for(worker, lambda: get(task + '/status')['stage'] == 'finished')
         final = get(task + '/result')
@@ -100,6 +108,8 @@ def exercise(action):
             return
         assert final['status'] == 'succeeded', final
         assert len(receipts) == count + 1
+        if race:
+            assert len(final['result']['decisions']) == 1
         if action == 'extend':
             budget = final['result']['budget']
             assert budget['operation']['limits'] == dict(waiting['budget']['operation']['limits'], requests=2)

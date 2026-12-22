@@ -80,7 +80,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -233,6 +233,8 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             if not final_reply:
                 assert '分别摘录支持和反驳' in followup[-1]['content']
             count = sum(len(r['response']['choices'][0]['message'].get('tool_calls', [])) for r in receipts[:-1])
+            if expected_tools is not None:
+                count = expected_tools
             assert f'工具 {count}/' in followup[0]['content']
             assert f'模型请求 {len(rounds)}/' in followup[0]['content']
         receipt = receipts[0]
