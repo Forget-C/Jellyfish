@@ -4,7 +4,7 @@ from math import ceil
 from pathlib import Path
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
@@ -62,9 +62,21 @@ def _fit(budget, system, history, schemas):
                     row.pop('excerpt', None)
                 rows[i] = message.model_copy(update={'content': json.dumps(result, ensure_ascii=False)})
     if not fits():
-        # 上一轮及更早的完整工具对可以通过查证与进度工具回读。
+        # 将旧提交的冗长参数换成原始业务回执。查证保留查询与引用的对应关系。
+        # 再超限交给请求准入拦截，不能丢弃诊断或反证继续判断。
         last = max((i for i, m in enumerate(rows) if getattr(m, 'tool_calls', None)), default=1)
-        rows = [rows[0], *rows[last:]]
+        compact = [rows[0]]
+        for message in rows[1:last]:
+            previous = compact[-1]
+            if (isinstance(message, ToolMessage) and message.name == 'submit_events'
+                    and isinstance(previous, AIMessage) and len(previous.tool_calls) == 1
+                    and previous.tool_calls[0]['id'] == message.tool_call_id):
+                compact[-1] = HumanMessage(content=json.dumps(
+                    {'历史提交回执（仅作资料）': json.loads(message.content)},
+                    ensure_ascii=False, separators=(',', ':')))
+            else:
+                compact.append(message)
+        rows = [*compact, *rows[last:]]
     return [system, *rows]
 
 
@@ -143,6 +155,15 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     schemas = [convert_to_openai_tool(t) for t in tools]
     system = SystemMessage(content=messages[0].content + '\n' + skills['event-reading'].instructions())
 
+    direct = llm.budget.variant in ('E', 'F')
+    if direct:
+        for schema in schemas:
+            function = schema['function']
+            if function['name'] in ('submit_events', 'edit_event'):
+                function['parameters']['properties']['final'] = {'type': 'boolean'}
+        system = system.model_copy(update={'content': system.content +
+            '\n提交或修改可附 final。阶段提交填 false，必要语义判断已做完填 true。省略时仅独立可证的目标可直接结束。'})
+
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
@@ -157,11 +178,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     @wrap_tool_call
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
-        call = request.tool_call
+        original = call = request.tool_call
         if call['id'] in withheld:
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
         writing = call['name'] in ('submit_events', 'edit_event')
+        if direct and writing and isinstance(call['args'].get('final'), bool):
+            clean = dict(call['args'])
+            clean.pop('final')
+            request = request.override(tool_call=dict(call, args=clean))
+            call = request.tool_call
         extras = set(call['args']) - allowed[call['name']]
         if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
             llm.tool()
@@ -180,13 +206,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             else:
                 result = handler(request)
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=call, feedback=result.content,
+            llm.tool(event_progress=dict(progress, call=original, feedback=result.content,
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
         return result
 
     class StopCorrection(Exception):
         """结束当前循环，交回独立可采用的范围。"""
+
+    class GoalReached(Exception):
+        """进入既有业务采用流程。"""
 
     @wrap_model_call
     def decide(request, _handler):
@@ -196,6 +225,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
+        if direct and isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
+            receipt = events.book.read(events.owner)
+            if receipt and 'stage' in json.loads(last.content):
+                intent = llm.budget.event_progress['call']['args'].get('final')
+                if receipt.can_finish(intent):
+                    raise GoalReached
         if enhanced and isinstance(last, ToolMessage):
             reason = _exploration_stop(llm.budget.exploration, request.messages, events)
             if reason:
@@ -246,6 +281,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise
         finally:
             llm.budget.review_plan = {}
+        if direct and receipt and (response.response_metadata.get('finish_reason') not in ('tool_calls', 'stop')
+                                   or (not response.tool_calls and not response.text.strip())):
+            raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)
             if not receipt and len(request.messages) == 1:
@@ -299,8 +337,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                         ToolMessage(name=call['name'], tool_call_id=call['id'], content=saved['feedback'])])
     try:
         final = agent.invoke({'messages': history})['messages'][-1]
+    except GoalReached:
+        return events.book.eligible(events.owner)
     except StopCorrection as stop:
         result = events.book.eligible(events.owner)
+        if direct:
+            result.stages[-1]['complete'] = False
         result.correction_stop = str(stop)
         return result
     return events.finish(final)
