@@ -91,3 +91,59 @@ def test_missing_or_mismatched_feedback():
             'forged': {'status': '无权访问或参数无效'},
             '师傅': Evidence(selected()).query('师傅'), '他': Evidence(selected()).query('师傅')
         }.items()])) == '{}'
+
+
+def test_expanded_search():
+    evidence = Evidence(selected())
+    old, = evidence.query('他', offset=14)['matches']
+    expanded = evidence.query('他')
+    assert expanded['references'] == [old['reference']]
+    assert [r['start'] for r in expanded['matches']] == [5]
+    assert evidence.query('他', offset=4)['status'] == '已提供'
+    assert evidence.query('他', offset=10)['status'] == '无权访问'
+
+
+def test_pressure():
+    calls = [call(q, query=q) for q in ('工程师', '车间', '林渡', '眼镜', '阿旧', '误以为', '属于', '澄清')]
+
+    def finish(request):
+        messages = request['messages']
+        results = [json.loads(m['content']) for m in messages if m['role'] == 'tool']
+        if (len(results) == 8 and all('context' not in str(r) and 'reference' in str(r) for r in results)
+                and '工具 8/16' in messages[0]['content'] and '合成章节编号' in str(messages)
+                and inputs().raw_text in str(messages) and json.loads(messages[1]['content'])['identities'][0]['name'] == '工程师'):
+            return json.dumps(candidate(), ensure_ascii=False)
+        return '{}'
+
+    with analyze(inputs(True), candidate(), shared=True, rounds=[(calls, 'tool_calls')],
+                 limits={'task': {'input': 44500}}, final_reply=finish) as run:
+        assert run.result['result']['applied']
+        assert run.result['result']['budget']['task']['used']['tools'] == 8
+
+
+def test_incremental_tools():
+    def expand(request):
+        row, = json.loads(request['messages'][-1]['content'])['matches']
+        if row['start'] == 42 and '澄清' in row['context']:
+            return [call('new', query='工程师'), call('same', query='工程师', offset=40),
+                    call('again', reference=row['reference'])]
+        return []
+
+    def finish(request):
+        feedback = {m['tool_call_id']: json.loads(m['content']) for m in request['messages'] if m['role'] == 'tool'}
+        row, = feedback['old']['matches']
+        expanded = feedback['new']
+        if (expanded['references'] == [row['reference']] and feedback['same']['status'] == '已提供'
+                and feedback['again']['matches'] == [row]
+                and [r['start'] for r in expanded['matches']] == [0, 11]):
+            return json.dumps(candidate(), ensure_ascii=False)
+        return '{}'
+
+    rounds = [([call('old', query='工程师', offset=40)], 'tool_calls'), (expand, 'tool_calls')]
+    with analyze(inputs(), candidate(), shared=True, rounds=rounds, final_reply=finish) as run:
+        assert run.result['result']['applied']
+        assert run.result['result']['budget']['task']['used']['tools'] == 4
+
+
+def test_outdated_cursor():
+    assert Evidence(selected()).query('他', offset=99) == {'status': '查询失败'}

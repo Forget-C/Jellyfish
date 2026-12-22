@@ -37,6 +37,9 @@ def test_budget_receipt():
 ])
 def test_limits(scope, key, value, expected, reason):
     report, receipts = exercise({scope: {key: value}}, expected, reason)
+    if key == 'input':
+        assert report['unprocessed'] == [[0, 46]]
+        assert report[scope]['remaining']['input'] == 1
     if key == 'tools':
         assert report['operation']['used']['tools'] == report['task']['used']['tools'] == 1
     if key == 'requests' and scope == 'task':
