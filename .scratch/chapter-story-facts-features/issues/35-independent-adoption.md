@@ -22,3 +22,4 @@
 - 故事 104、105、107。任务成功，候选三件行动、两次转移、一项关系。结构核实一组转移，三件行动实际采用，目标未完成且语义未经确认。暂停 Worker 后排队取消，章节结果保持原状。再试同组无新增，保存后重读事件及待辨原因一致。公开任务补交物件及持有两端原先重复新增事件，现补入原事件并保留同段另一件交接。
 - 此处验证单批和排队取消。运行中断与恢复归 42，单次分析撤销归 46，未覆盖真实模型、撤权或 MySQL 并发。受控提供方提交的语义不能据此认定自主判断正确。
 - 后端 `tests/agent_validation/test_{chapter_story_facts,chapter_relations,story_adoption,reference_use,story_events,handover_periods}.py` 81 项通过。Pylint 10.00/10，前端类型检查通过。
+- 与 32 合并后在 dbf8acc6e 同版复验 `chapterPartialAdoption.browser.mjs` 和 `chapterOwnership.browser.mjs` 均通过。后端 `test_{chapter_relations,fact_coverage,story_conflicts,story_information,story_adoption,handover_periods,chapter_story_facts}.py` 93 项通过，最后一文件仅选交接端点与首次交付两例。
