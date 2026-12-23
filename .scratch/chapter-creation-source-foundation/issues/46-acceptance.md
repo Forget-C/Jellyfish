@@ -245,3 +245,17 @@
 | [44 任务交错与重复外发复验](44-mysql-tasks.md#comments) | 1 任务并发与计量 | 2 取消与恢复 | 3 持久化及双窗 | 4 越界重放 | 5 交错终态 | — |
 | [45 四十种布局与无障碍操作](45-layout-matrix.md#comments) | 1 十视口四组合 | 2 创建对照历史 | 3 窄屏返回 | 4 键盘和模拟触控 | 5 非悬停提示 | — |
 | 46 同版本复验与下游交接 | 1 逐项索引 | 2 三入口与恢复 | 3 专项对照 | 4 三类补验 | 5 缺全域零事件证明 | 6 分阶段交接 |
+
+### 审查修复与定向复验
+
+隔离基线 `c89a05b2c`，代码 `8953e34dd`。沿用本票开头独立依赖、临时存储、合成输入和真实浏览器流程，端口改为 16147 / 17147。以下为新增定向证据，不替代先前矩阵或缺证项。
+
+- 后端从 backend 运行 `.venv/bin/python -m pytest -q tests/services/test_script_execution.py tests/test_chapter_context_cost.py tests/test_studio_api_responses.py`。修正前 4 失败、12 通过。对照检查输入的 adopted / review_only、无在途任务的测试库、指代和揭示局部更新。自动分类按所在句计算缺口，人工判断与指代仍核对相邻语境。未改局部上下文测试断言，复验 16 通过。
+- 同一命令追加 `tests/test_chapter_one_shot_tasks.py tests/test_chapter_explanations_api.py tests/directing/test_storyboard_basis.py`，106 通过，2 项 MySQL 跳过。缺检查任务关联的修复原先两种入口均 201，现 409。正式章与新建稿均测合法选择、原请求重放、异报告标识、重复问题、扩大摘录、改描述、换稿及同文他章，合法稿和越界结果经实际 Worker 读取，错误归属不可读。新请求携带 check_task_id，按原检查归属、输入、报告和问题逐项核对，仅允许从原问题中选择并加处理意见。旧版无此字段的请求只可按旧快照找回已受理任务，未构造旧库联验。
+- 旧章关联草稿分析排队时修改标题原先 200，现 409，终态后仍能显式采用有效结果。仅查本章所属项目的关联草稿分析，正式章独立分析及其等待答复、依据失效处理沿用原交付校验。chapterStopAnalysis 在真实浏览器重开新建稿，运行中与取消请求已发时创建均 409，确认取消后可创建且无迟到采用。
+- 重叠摘录“哈哈哈”中“哈哈”无坐标保存原先 200，现 422，明确第二处坐标可保存。无坐标旧解释进入画布或分镜前也排除歧义。chapterRepairDecisions 修正测试中原文控件与区域同名的定位后，复现报告过期仍能添加解释。复验旧报告添加解释及处理意见均禁用，检查和修复各实收一次，越界操作未额外发送。
+- chapterTaskReceipts 先复现同标识建章后重放旧创意请求 409、填写建议后看不到发送与费用说明。复验首次和再次生成可见中文提示，重试保持原建议及用量。建章后原生成和重试都找回同一任务，新请求 409，含检查、修复共实收 8 次。重试快照在 TaskService 创建子任务时写入，用量回执随终态写入，复用路径只读。英文已同步，未单独验英文浏览器。
+- 本轮隔离端口不使用 8000，直接从当前应用 TestClient 读取 /openapi.json，再运行 `corepack pnpm@9.15.9 --dir front run openapi:gen`，仅 ChapterRepairRequest 契约变化，已剔除生成器额外的文件末空行。`corepack pnpm@9.15.9 --dir front run typecheck` 通过。
+- 现有依赖、模型和章节入口没有可用于授权的登录账号，experiment_sessions 路由也明确待接入 current_user。未新增身份系统。项目、章节或草稿、原检查任务和拒绝稿请求凭据的核对不能证明真实跨账号隔离或撤权，本票最后的零事件要求仍缺证。
+- 另用 chapterStopAnalysis 的浏览器及提供方闸门临时补验已有章。公开创建 scoped、正文“旧稿”，列表打开后改为“林渡走来，他坐下。？”，分析实收后续写“停稿前继续写。”并等待暂存。刷新重开，带原 basis_version 仅 PATCH 标题“续稿”返回 409。POST 本任务 cancel 确认 cancel_requested 后同请求仍 409。释放闸门，GET result 确认 cancelled 后同请求 200。任务 `fdece6a4a5a64468a55c0f0afc0ab72e`。未模拟取消及查询同时失联。
+- Pylint 首次报告 R0916，将任务有效性与归属检查按原条件拆开。复验 `.venv/bin/python -m pytest -q tests/test_chapter_one_shot_tasks.py -k consistency_and_optimization` 两项通过，`PYLINTHOME=$PWD/.home/pylint UV_CACHE_DIR=$PWD/.uv-cache uv run --offline --frozen --no-sync pylint app` 10.00/10，退出码 0。

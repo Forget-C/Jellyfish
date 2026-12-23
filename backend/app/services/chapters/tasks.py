@@ -109,9 +109,11 @@ async def _verify_check(db: AsyncSession, body: ChapterRepairRequest, project_id
     target_id = body.chapter_id or body.draft_id
     expected = body.model_dump(mode="json", include={"script_text", "source_explanations"})
     if (not check or check.kind != SCRIPT_CONSISTENCY.key or check.status != TaskStatus.succeeded
-            or check.project_id != project_id or check.target_type != target_type
+            or not isinstance(check.result, dict)):
+        raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
+    if (check.project_id != project_id or check.target_type != target_type
             or (target_id is not None and check.target_id != target_id)
-            or check.input_snapshot.get("agent_input") != expected or not isinstance(check.result, dict)):
+            or check.input_snapshot.get("agent_input") != expected):
         raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
     original = dict(check.result)
     issues = list(original.pop("issues", []) or [])
