@@ -7,8 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.tenant import get_tenant_db
-from app.dependencies import get_db
-from app.models.studio import Chapter
+from app.core.permissions import PermissionResource, PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession
+from app.models.studio import Chapter, Project
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
 from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
@@ -46,13 +47,26 @@ async def story_project(request: Request, db: AsyncSession = Depends(get_tenant_
     return body.get("project_id", "") if isinstance(body, dict) else ""
 
 
-def story_access(project_id: str = Depends(story_project)) -> StoryAccess:
-    """Studio currently runs as a single local editor without per-user accounts."""
-    return StoryAccess(project_id, write=True)
+async def story_access(project_id: str = Depends(story_project),
+                       db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> StoryAccess:
+    """每次按真实项目重查故事资料的授权，旧游标和历史选择不提供资格。"""
+    if not isinstance(project_id, str) or not project_id:
+        return StoryAccess("", read=False)
+    project = await db.get(Project, project_id)
+    if project is None or project.id != project_id:
+        raise HTTPException(404, "项目不存在")
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    resource = PermissionResource(kind="story", tenant_id=access.principal.membership.tenant_id,
+                                  project_id=project.id, resource_id=project.id)
+    read = await access.policy.allows(access.principal, "read", resource)
+    write = read and await access.policy.allows(access.principal, "update", resource)
+    return StoryAccess(project.id, read=read, write=write)
 
 
 def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
-                  db: AsyncSession = Depends(get_db, scope="function")) -> ProjectStoryGraph:
+                  db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ProjectStoryGraph:
     """Verify the route against the server grant before looking up any project data."""
     if access.project_id != project_id or not access.read:
         raise HTTPException(403, "无权读取故事资料")
