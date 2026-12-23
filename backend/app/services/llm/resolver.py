@@ -51,7 +51,7 @@ async def get_model_by_category(
             )
         return model
 
-    settings_row = await db.get(ModelSettings, 1)
+    settings_row = await db.scalar(select(ModelSettings))
     settings_model_id = _settings_model_id(settings_row, category)
     if settings_model_id:
         try:

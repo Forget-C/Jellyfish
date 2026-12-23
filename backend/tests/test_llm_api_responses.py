@@ -36,9 +36,11 @@ class _FakeLlmDB:
             return self.providers.get(entity_id)
         if model is Model:
             return self.models.get(entity_id)
-        if model is ModelSettings:
-            return self.model_settings.get(int(entity_id))
         return None
+
+    async def scalar(self, statement):
+        assert statement.column_descriptions[0]["entity"] is ModelSettings
+        return next(iter(self.model_settings.values()), None)
 
     def add(self, obj: Provider | Model | ModelSettings) -> None:
         if isinstance(obj, Provider):

@@ -14,7 +14,7 @@ uv run python -m app.scripts.seed_system_data
 uv run alembic current
 ```
 
-核对当前 revision 与 `uv run alembic heads` 输出一致，并按[本地开发指南](local-development.md)启动 API 和独立 Worker，检查健康接口和 Worker 日志。种子初始化全局设置和四条系统模板，详见[系统种子](../architecture/database-migrations.md#系统种子)。供应商、模型及所需凭据通过新环境的管理入口配置。
+核对当前 revision 与 `uv run alembic heads` 输出一致，并按[本地开发指南](local-development.md)启动 API 和独立 Worker，检查健康接口和 Worker 日志。种子为默认租户初始化模型设置和四条系统模板，详见[系统种子](../architecture/database-migrations.md#系统种子)。供应商、模型及所需凭据通过新环境的管理入口配置。
 
 ## 在专用 MySQL 核对基线
 

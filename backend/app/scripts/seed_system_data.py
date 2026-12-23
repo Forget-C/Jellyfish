@@ -1,11 +1,14 @@
-"""Seed global model settings and system prompt templates after the database schema is migrated."""
+"""Seed default tenant model settings and system prompt templates after the database schema is migrated."""
 
 import asyncio
 from pathlib import Path
 
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from app.config import settings
+from app.core.identity import SingleUserIdentityProvider
+from app.models.studio import PromptTemplate
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -56,16 +59,17 @@ async def _execute_seed(connection: AsyncConnection, dry_run: bool) -> int:
     statements = _seed_statements()
     if dry_run:
         return len(statements)
+    principal = await SingleUserIdentityProvider().current()
+    tenant = principal.membership.tenant_id
+    reserved = {f"system_{kind}_image" for kind in ("actor", "character", "prop", "costume")}
+    existing = await connection.execute(select(
+        PromptTemplate.id, PromptTemplate.category, PromptTemplate.tenant_id, PromptTemplate.is_system,
+    ).where(PromptTemplate.id.in_(reserved)))
+    for key, category, owner, system in existing:
+        if not system or owner != tenant or key not in reserved or key != f"system_{category}":
+            raise RuntimeError(f"reserved template conflict: {key}")
     for statement in statements:
-        if connection.dialect.name == "sqlite":
-            statement = statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO")
-        elif connection.dialect.name in {"mysql", "mariadb"}:
-            # aiomysql delegates to PyMySQL, whose cursor applies Python-style
-            # interpolation even when no SQL parameters were supplied. Prompt
-            # templates contain Jinja ``%`` tokens, so preserve them by giving
-            # the DB-API escaped percent characters.
-            statement = statement.replace("%", "%%")
-        await connection.exec_driver_sql(statement)
+        await connection.execute(text(statement), {"tenant": tenant})
     return len(statements)
 
 

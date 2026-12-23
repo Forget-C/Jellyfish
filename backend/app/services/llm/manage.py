@@ -396,17 +396,17 @@ async def delete_model(
 async def get_or_create_settings(
     db: AsyncSession,
 ) -> ModelSettings:
-    """获取或创建单例设置。"""
-    settings = await db.get(ModelSettings, 1)
+    """获取或创建本租户设置。"""
+    settings = await db.scalar(select(ModelSettings))
     if settings is None:
-        settings = await create_and_refresh(db, ModelSettings(id=1))
+        settings = await create_and_refresh(db, ModelSettings())
     return settings
 
 
 async def get_model_settings(
     db: AsyncSession,
 ) -> ModelSettings:
-    """获取模型全局设置。"""
+    """获取租户模型设置。"""
     return await get_or_create_settings(db)
 
 
@@ -415,7 +415,7 @@ async def update_model_settings(
     *,
     body: ModelSettingsUpdate,
 ) -> ModelSettings:
-    """部分更新模型全局设置，保留请求中未出现的模态默认模型。
+    """部分更新租户模型设置，保留请求中未出现的模态默认模型。
 
     前端会按 text、image、video 分别提交默认模型字段。必须只写入显式
     提交的字段，避免 Pydantic 的 ``None`` 默认值清空其他模态的已配置模型。
