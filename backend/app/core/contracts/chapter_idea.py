@@ -12,6 +12,7 @@ class IdeaInput(BaseModel):
 
 class IdeaRequest(IdeaInput):
     """按新建稿和请求标识核对同一次提交。"""
+    retry_of_task_id: str | None = Field(None, min_length=1, max_length=64, description="显式按原输入重试失败任务")
     project_id: str = Field(min_length=1, max_length=64)
     draft_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     request_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
