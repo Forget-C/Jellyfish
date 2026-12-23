@@ -53,12 +53,13 @@ function groupEvidence(rows: ChapterRelation[]) {
   return Array.from(groups.values())
 }
 
-function jointSources(row: ChapterRelation) {
+export function jointSources(row: ChapterRelation) {
   return (row.joint_sources ?? []).map(item => ({ ...item, end: item.start + Array.from(item.excerpt).length }))
 }
 
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
-export function ChapterRelations({ identities, reading, raw, locate }: {
+export function ChapterRelations({ review, identities, reading, raw, locate }: {
+  review: (row: ReferenceEvidence) => void
   identities: SourceIdentity[]
   reading?: AutomaticReading | null
   raw: string
@@ -117,6 +118,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
       const other = forward ? row.target : row.source
       return <div key={JSON.stringify(row)}>
         {row.pending_review && <strong>{uiText('待语义复核')}</strong>}
+        {row.pending_review && <Button size="small" onClick={() => review(row)}>{uiText('核对关系')}</Button>}
         {row.review_reason === 'exclusive' && <strong>{uiText('排他所有权冲突')}</strong>}
         {!!row.conflicting_views?.length && <strong>{uiText('与误认冲突')}</strong>}
         {row.conflicting_views?.map(view => <Button type="link" key={view.start} onClick={() => locate(view)}>{view.excerpt}</Button>)}

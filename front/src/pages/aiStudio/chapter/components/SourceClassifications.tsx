@@ -1,5 +1,5 @@
 import { ChapterRelations } from './ChapterRelations'
-import { ChapterStoryFacts } from './ChapterStoryFacts'
+import { ChapterStoryFacts, type FactReceipt } from './ChapterStoryFacts'
 import { ReviewNavigation, type reviewIndex } from './ReviewNavigation'
 import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -9,7 +9,7 @@ import { ReferenceReader, type AutomaticReading } from './ReferenceReader'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Select, Space } from 'antd'
 import { SourceIdentities } from './SourceIdentities'
-import type { SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
+import type { ReferenceEvidence, SourceIdentity, SourceClassification, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sourceSlice } from '../../directing/sourceSelection'
 
@@ -23,8 +23,9 @@ type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
   checks: ReturnType<typeof reviewIndex>
+  factReceipt?: FactReceipt
   classificationReceipt?: ClassificationReceipt
   identityActions: IdentityActions
   reading?: AutomaticReading | null
@@ -41,6 +42,11 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
 }) {
   const uiText = useUiText()
   const [tab, setTab] = useState('内容分类')
+  const [target, setTarget] = useState<ReferenceEvidence>()
+  const review = (subject: ReferenceEvidence) => {
+    setTarget(subject)
+    setTab('待核对')
+  }
   const [checked, setChecked] = useState<string[]>([])
   const [preview, setPreview] = useState<Batch>()
   const characters = Array.from(raw)
@@ -91,7 +97,7 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     <Space wrap size={4}>
       {['待核对', '故事身份', '内容分类', '剧情事实'].map(name => <Button key={name} size="small"
         aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
-        onClick={() => setTab(name)}>{uiText(name)}</Button>)}
+        onClick={() => { setTarget(undefined); setTab(name) }}>{uiText(name)}</Button>)}
     </Space>
     {tab === '内容分类' && <ClassificationProgress text={characters} rows={visible.filter(matches)}
       locate={locate} receipt={classificationReceipt} />}
@@ -137,12 +143,12 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
         <Button onClick={() => setPreview(undefined)}>{uiText('取消预览')}</Button>
       </Space>
     </div>}
-    <ReviewNavigation visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+    <ReviewNavigation target={target} visible={tab === '待核对'} rows={checks} span={span} locate={locate}
       reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
     {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!checks.some(row => row.pending || row.subject.needs_review)} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}
-    {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations {...{ identities, reading, raw, locate }} />}
+    {(tab === '故事身份' || tab === '剧情事实') && <ChapterRelations review={review} {...{ identities, reading, raw, locate }} />}
     {tab === '故事身份' && <ReferenceReader identities={identities} raw={raw} reading={reading} />}
     {tab === '故事身份' && <SourceIdentities reading={reading} background={background} identities={identities} onChange={onIdentities}
       raw={raw} span={span} locate={locate} disabled={disabled || !!identityActions.draft} />}
@@ -154,7 +160,7 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
       {[...affected].map(([key, quote]) => <Button key={key} type="link" onClick={() => locate(quote)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{uiText('待核对')} · {quote.excerpt}</Button>)}
     </div>}
-    {tab === '剧情事实' && <ChapterStoryFacts {...{ identities, reading, raw, span, locate }} />}
+    {tab === '剧情事实' && <ChapterStoryFacts receipt={factReceipt} review={review} {...{ identities, reading, raw, span, locate }} />}
     {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))

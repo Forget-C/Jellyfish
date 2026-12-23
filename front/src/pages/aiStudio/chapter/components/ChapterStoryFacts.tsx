@@ -7,6 +7,16 @@ import { sameSpan } from '../../directing/sourceSelection'
 import type { Feature } from './IdentityEvidence'
 import type { AutomaticReading } from './ReferenceReader'
 
+export type FactReceipt = {
+  budget?: { search_results?: string[] }
+  goal?: { complete: boolean }
+  relations?: AutomaticReading['relations']
+  draft_id?: string
+  stages?: { ownership_reviews?: {
+    index: number; kind: string; reason: string; counter?: ReferenceEvidence[]; adopted: boolean
+  }[] }[]
+}
+
 export const changes: Record<string, string> = {
   observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
 }
@@ -34,7 +44,9 @@ function citation(person: Participant, identities: SourceIdentity[], reading?: A
 }
 
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
-export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
+export function ChapterStoryFacts({ receipt, review, identities, reading, raw, span, locate }: {
+  receipt?: FactReceipt
+  review: (row: ReferenceEvidence) => void
   identities: SourceIdentity[]
   reading?: AutomaticReading | null; raw: string; span?: SourceSpan; locate: (source: SourceSpan) => void
 }) {
@@ -131,6 +143,24 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
         ? (person.states ?? []).filter(valid).map(state => ({ row, state, role: person.role_id }))
         : [])).sort((a, b) => a.state.start - b.state.start) : []
   return <>
+    {receipt?.budget?.search_results?.includes('查询失败') && <p>{uiText('查询失败，请重新查阅')}</p>}
+    {receipt?.budget?.search_results?.includes('无权访问') && <p>{uiText('无权查证，出处状态未变')}</p>}
+    {receipt?.goal?.complete === false && <p>{uiText('本次目标未完成，可补查缺口')}</p>}
+    {/* 草稿回执的关系已并入历史，不能用本批索引去猜对应的旧判断。 */}
+    {!receipt?.draft_id && receipt?.stages?.length === 1 && receipt.stages[0].ownership_reviews?.map(result => {
+      const claim = receipt.relations?.[result.index]
+      if (!claim || !valid(claim)) return null
+      return <div key={result.index}>
+        <Button type="link" onClick={() => locate(claim)}>
+          {uiText('本次归属复核')} · {claim.start + 1}–{claim.end}
+        </Button>
+        <p>{uiText(result.kind)} · {result.reason} · {uiText(result.adopted ? '已采用' : '待核对')}</p>
+        {result.counter?.map((item, index) => <Button key={index} type="link" disabled={!valid(item)}
+          style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} onClick={() => locate(item)}>
+          {uiText('反证')} · {item.excerpt}
+        </Button>)}
+      </div>
+    })}
     {!!options.size && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
       aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
       value={choice ? selected : undefined} onChange={select} options={Array.from(options, ([value, { label }]) => ({ value, label }))} />}
@@ -140,6 +170,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       <section className="chapter-classification" key={i}>
         <Button type="link" disabled={!valid(row)}
           onClick={() => locate(row)}>{uiText('待核对')}</Button>
+        <Button size="small" onClick={() => review(row)}>{uiText('查看差异')}</Button>
         <span>{uiText(row.need)} · {uiText(row.status)} · {row.excerpt} · {row.reason}</span>
       </section>)}
     {rows.some(({ participants }) => participants.some(({ person }) => person.states?.length)) &&
@@ -159,6 +190,13 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     {rows.map(({ row, current, participants, details, holding }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      {current && reading?.fact_waits?.filter(wait => valid(wait) && sameSpan(wait, row)).map((wait, index) =>
+        <Button key={index} size="small" onClick={() => review(wait)}>{uiText('待核对')} · {uiText(wait.need)} · {wait.anchor.excerpt}</Button>)}
+      {current && reading?.relations?.filter(link => valid(link) && link.pending_review &&
+        (link.event_links?.some(ref => ref.start === row.start && ref.excerpt === row.excerpt && ref.action === row.action)
+          || link.conflicting_views?.some(view => row.cognition && sameSpan(view, row.cognition))))
+        .map((link, index) => <Button key={index} size="small" onClick={() => review(link)}>
+          {uiText('核对此事件的关系')}</Button>)}
       {current && reading?.relations?.filter(valid).flatMap(link => link.event_links?.map(ref => {
         if (ref.start !== row.start || ref.excerpt !== row.excerpt || ref.action !== row.action) return null
         const endpoint = (id: string, start: number) => participants.find(({ person, active }) =>

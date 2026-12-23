@@ -1,8 +1,11 @@
+import { TextComparison } from '../../../../components/TextComparison'
 import { Button } from 'antd'
 import { useState } from 'react'
 import type { ReferenceEvidence, SourceClassification, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { uiText, useUiText } from '../../../../uiText'
-import { referenceLabel } from './ReferenceDecision'
+import { jointSources } from './ChapterRelations'
+import i18n from '../../../../i18n'
+import { identityLabel, referenceLabel } from './ReferenceDecision'
 import type { AutomaticReading } from './ReferenceReader'
 
 type Citation = ReferenceEvidence & { purpose?: string; condition?: string }
@@ -13,11 +16,13 @@ type Judgment = {
   suggestion?: string
   evidence?: Citation[]
   identityAnchor?: ReferenceEvidence
+  notes?: string[]
   pending?: boolean
+  comparison?: { before: string; after: string }
 }
 
 /** 只索引当前稿可读的判断。人工指向覆盖同位置的自动结果，选段查询仍可查到已确定项。 */
-export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[]) {
+export function reviewIndex(reading: AutomaticReading, identities: SourceIdentity[], classifications: SourceClassification[], explanations: Map<string, string>) {
   const roster = reading.identity_reading
   const names = [...identities, ...roster?.identities ?? [],
     ...(reading.mentions ?? []).map(item => ({ ...item, id: item.identity_id }))]
@@ -42,16 +47,6 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       }
     }
   }
-  for (const subject of reading.fact_waits ?? []) {
-    const clue = subject.clue
-    if (!clue) continue
-    const candidates = clue.candidates.map(id => names.find(row => row.id === id)?.name ?? uiText('身份失效'))
-    rows.push({ subject, pending: true, label: uiText('身份线索') + ' · ' + subject.anchor.excerpt,
-      reason: [subject.reason, uiText(subject.need), clue.impact].join(' · '),
-      suggestion: [candidates.length ? uiText('候选') + ' · ' + candidates.join('、') : '',
-        clue.counter && uiText('反证') + ' · ' + clue.counter].filter(Boolean).join(' · '),
-      identityAnchor: subject.anchor })
-  }
   for (const subject of reading.source_mentions ?? []) {
     const question = subject.question
     rows.push({ subject, label: uiText(question?.kind ?? subject.kind), reason: question?.impact,
@@ -62,16 +57,67 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   const manual = identities.flatMap(identity => (identity.references ?? []).map(reference => ({ identity, reference })))
   const automatic = (reading.references ?? []).filter(item => !manual.some(({ reference }) =>
     item.start === reference.start && item.end === reference.end && item.excerpt === reference.excerpt))
+  const references: Judgment[] = []
   for (const { reference, identity } of [...manual, ...automatic.map(reference => ({ reference, identity: undefined }))]) {
-    rows.push({ subject: reference, label: referenceLabel({ reference, identity, identities: names }),
+    const ids = 'explanation_ids' in reference && Array.isArray(reference.explanation_ids) ? reference.explanation_ids : []
+    references.push({ subject: reference, notes: ids.map(id => explanations.get(id) || uiText('依据失效')),
+      label: referenceLabel({ reference, identity, identities: names }),
       reason: reference.reason, evidence: reference.evidence,
       pending: !!reference.evidence?.some(c => c.needs_review)
         || ['未知', '有倾向', '多候选'].includes(reference.certainty ?? '') })
   }
+  const name = (id: string) => {
+    const person = names.find(item => item.id === id && !item.needs_review)
+    return person ? identityLabel(person, names) : uiText('身份失效')
+  }
+  rows.push(...references)
+  for (const subject of reading.fact_waits ?? []) {
+    const { anchor, clue, status, need } = subject
+    const matching = references.filter(row => row.subject.start === anchor.start && row.subject.end === anchor.end
+      && row.subject.excerpt === anchor.excerpt && !row.subject.needs_review)
+    const reference = matching.length === 1 ? matching[0] : undefined
+    const candidates = clue?.candidates.map(id => names.find(row => row.id === id)?.name ?? uiText('身份失效'))
+    const retained = (reading.events ?? []).filter(event => !event.needs_review && event.start === subject.start
+      && event.end === subject.end && event.excerpt === subject.excerpt).map(event => {
+      const transfer = event.transfer
+      const holding = transfer && event.outcome && !event.outcome.needs_review
+        ? [name(transfer.item), name(transfer.ended) + uiText('结束持有'), name(transfer.started) + uiText('开始持有')] : []
+      return [uiText('仍可使用'), event.action, ...holding].join(' · ')
+    })
+    const action = status === '有意留白' ? '保留留白，无需补猜'
+      : status === '未处理' ? '尚未注解，请核对此处指代'
+      : status === '反证' || clue?.counter ? '请核对反证与原判'
+      : '依据不足，请补充解释或核对所指'
+    rows.push({ subject, pending: true, label: [uiText(need), uiText(status), anchor.excerpt].join(' · '),
+      reason: [subject.reason, clue?.impact].filter(Boolean).join(' · '),
+      comparison: { before: reference?.label || uiText('未处理'),
+        after: [uiText(status), candidates?.length && uiText('候选') + ' · ' + candidates.join('、'),
+          clue?.counter && uiText('反证') + ' · ' + clue.counter].filter(Boolean).join(' · ') },
+      notes: reference?.notes, suggestion: [uiText(action), ...retained].join(' · '),
+      evidence: reference?.evidence, identityAnchor: anchor })
+  }
+  for (const subject of reading.relations ?? []) {
+    const views = subject.needs_review ? [] : subject.conflicting_views ?? []
+    const label = [name(subject.source), i18n.language.startsWith('en') ? subject.forward_en : subject.forward,
+      name(subject.target)].join(' · ')
+    const reason = [subject.scope, subject.period?.when, subject.period?.until,
+      ...Object.values(subject.qualifiers), subject.restriction].filter(Boolean).join(' · ')
+    const issue = views.length ? '与误认冲突' : subject.review_reason === 'exclusive' ? '排他所有权冲突'
+      : subject.review_reason === 'direction' ? '关系方向冲突' : '待语义复核'
+    rows.push({ subject, label, reason, pending: subject.pending_review,
+      comparison: subject.pending_review ? {
+        before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
+        after: label + ' · ' + uiText(issue),
+      } : undefined,
+      suggestion: views.length ? uiText('仍可使用误认事件，请另查实际归属') : undefined,
+      evidence: subject.needs_review ? [] : [...jointSources(subject).map(item => ({ ...item, purpose: '需合读' })),
+        ...views.map(view => ({ ...view, purpose: '反证' }))] })
+  }
   return rows
 }
 
-export function ReviewNavigation({ rows, span, locate, visible, reviewIdentity }: {
+export function ReviewNavigation({ target, rows, span, locate, visible, reviewIdentity }: {
+  target?: ReferenceEvidence
   reviewIdentity: (anchor: SourceSpan) => void
   visible: boolean; rows: Judgment[]; span?: SourceSpan; locate: (span: SourceSpan) => void
 }) {
@@ -83,10 +129,10 @@ export function ReviewNavigation({ rows, span, locate, visible, reviewIdentity }
   const pending = (row: Judgment) => row.pending || row.subject.needs_review
   const entries = rows.filter(row => pending(row) || active(row)).map(row => {
     const key = JSON.stringify(row)
-    return { row, key, rank: later.includes(key) ? 2 : active(row) ? 0 : 1 }
+    return { row, key, rank: later.includes(key) ? 2 : row.subject === target ? -1 : active(row) ? 0 : 1 }
   }).sort((a, b) => a.rank - b.rank || a.row.subject.start - b.row.subject.start)
   const link = (quote: Citation) => quote.needs_review ? <span>{t('依据失效')}</span>
-    : <Button type="link" onClick={() => locate(quote)}>
+    : <Button style={{ whiteSpace: "normal", height: "auto", maxWidth: "100%" }} type="link" onClick={() => locate(quote)}>
       {quote.purpose && t(quote.purpose) + ' · '}{quote.excerpt}{quote.condition && ' · ' + quote.condition}
     </Button>
   return <>
@@ -96,11 +142,14 @@ export function ReviewNavigation({ rows, span, locate, visible, reviewIdentity }
       const title = t(queue ? '当前疑问' : '选段相关判断')
       return <section key={title} aria-label={title}>
         <strong>{title} · {group.length}</strong>
-        {group.map(({ row, key, rank }) => <details key={key}>
+        {group.map(({ row, key, rank }) => <details key={key} open={row.subject === target || undefined}>
           <summary>{rank === 2 ? t('暂缓') + ' · ' : active(row) && t('影响当前选段') + ' · '}
             {row.subject.start + 1} · {row.subject.needs_review ? t('依据失效') : row.subject.excerpt} · {row.label}
             {row.reason && ' · ' + row.reason.slice(0, 48)}</summary>
           {row.reason && row.reason.length > 48 && <p>{row.reason}</p>}
+          {row.comparison && <TextComparison compact title={row.label} beforeLabel={t('原判')}
+            afterLabel={t('本次待核对')} state={row.comparison} />}
+          {row.notes?.map((note, i) => <p key={i}>{t('补充解释')} · {note}</p>)}
           {row.suggestion && <p>{row.suggestion}</p>}
           {link(row.subject)}
           {row.identityAnchor && !row.subject.needs_review &&

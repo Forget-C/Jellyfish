@@ -85,6 +85,12 @@ async function verify(stance) {
     assert.deepEqual([record.source, record.target], people.slice(0, 2).map(item => item.id))
     assert.deepEqual((await read()).understanding.relations, facts.relations)
     assert.deepEqual((await analyze('分析剧情事实')).relations, facts.relations)
+    await button('剧情事实').click()
+    assert.equal(await page.getByText('本次目标未完成，可补查缺口', { exact: true }).count(), 1)
+    if (believed) {
+      await page.getByText(/客观归属.*叙述者明确确认同日归属/).waitFor()
+      assert.equal(await button('核对关系').count(), 0)
+    }
     await button('保存').and(page.locator(':enabled')).click()
     await page.getByText('章节已保存').waitFor()
     await open()
@@ -107,6 +113,19 @@ async function verify(stance) {
     await group.getByText('与误认冲突').waitFor()
     await group.getByRole('button', { name: '林渡拥有眼镜', exact: true }).click()
     assert.deepEqual(await field('章节原文').evaluate(el => [el.selectionStart, el.selectionEnd]), [13, 19])
+    await button('返回判断').click()
+    await group.getByRole('button', { name: '核对关系' }).click()
+    const pending = page.getByRole('region', { name: '当前疑问' })
+    const review = pending.locator('details').filter({ hasText: '林渡 · 拥有 · 眼镜' })
+    assert.equal(await review.count(), 1)
+    assert.match(await review.innerText(), /反证.*林渡拥有眼镜/)
+    assert.match(await review.innerText(), /仍可使用.*误认/)
+    await review.getByRole('button', { name: /反证/ }).click()
+    assert.deepEqual(await field('章节原文').evaluate(el => [el.selectionStart, el.selectionEnd]), [13, 19])
+    await button('返回判断').click()
+    await button('剧情事实').click()
+    await button('核对此事件的关系').click()
+    assert.match(await review.innerText(), /反证.*林渡拥有眼镜/)
   } finally {
     await cleanup()
   }

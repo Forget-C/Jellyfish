@@ -2,6 +2,7 @@ import { FactScope, factModes } from './FactScope'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { useCurrentUser } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
+import type { FactReceipt } from './ChapterStoryFacts'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
@@ -824,7 +825,7 @@ function ChapterEditor({
     }
     return { task_id: draftReading.completed, draft_id: draftReading.id }
   }, [draftReading, analysisSource, identities])
-  const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
+  const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt; facts?: FactReceipt }>()
   const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
   const [oldAnalysis, setOldAnalysis] = useState<AutomaticReading & { classifications: SourceClassification[] }>()
@@ -845,7 +846,11 @@ function ChapterEditor({
           onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
-            const reading = result as AutomaticReading & { classification_progress?: ClassificationReceipt; draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
+            const reading = result as AutomaticReading & FactReceipt & {
+              classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
+              applied: boolean; classifications: SourceClassification[]
+            }
+            const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
@@ -856,7 +861,7 @@ function ChapterEditor({
                 return
               }
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
-              setProgress({ raw, rows: reading.classifications, report: reading.classification_progress })
+              setProgress({ raw, rows: reading.classifications, report: reading.classification_progress, facts })
               setClassifications(reading.classifications)
               setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
@@ -881,7 +886,7 @@ function ChapterEditor({
               setOldAnalysis(reading)
               return
             }
-            setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress })
+            setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress, facts })
             setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [] })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
@@ -1719,8 +1724,10 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
-  const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications),
-    [currentReadingForReview, comparedIdentities, classifications])
+  const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications,
+    new Map(explanations.filter(note => note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
+      .map(note => [note.id, note.text]))),
+    [currentReadingForReview, comparedIdentities, classifications, explanations, rawVersion])
   const sourceChanged = !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
@@ -2377,6 +2384,7 @@ function ChapterEditor({
             </section>
             {understanding && <SourceClassifications
               previousFacts={classificationsChanged && !readingTextChanged ? (restore ?? base)?.understanding : undefined}
+              factReceipt={reading && progress?.raw === rawText && progress?.rows === classifications ? progress.facts : undefined}
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
               identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,

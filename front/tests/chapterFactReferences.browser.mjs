@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -45,6 +46,7 @@ for (const word of ['另一位林先生', '雨伞']) {
     clue: word === '雨伞' ? { reason: '遗漏物件', impact: '带来什么' }
       : { reason: '同姓另有人', impact: '谁带来雨伞', candidates: [0], counter: '林渡还在屋里' } })
 }
+references[3].explanation_ids = ['camera']
 const corrected = references.map((row, i) => i === 3
   ? { ...row, certainty: '已确定', targets: [0], evidence: ['林渡扶着周宁'], reason: '承接林渡松手' } : row)
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -68,6 +70,9 @@ try {
   const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
   const chapter = studio + '/chapters/' + (await (await created).json()).data.id
+  await send(chapter, { source_explanations: ['两个人都在屋里', '窗外下雨'].map((text, i) => ({
+    id: i ? 'rain' : 'camera', text, source_version: createHash('sha256').update(raw).digest('hex'), policy_version: 2,
+  })) }, 'PATCH')
   const open = async () => {
     await page.goto(url)
     await button(/逐处等待 · 编辑章节/).click()
@@ -117,6 +122,19 @@ try {
   await page.getByText(/两人都可能拿手机/).first().waitFor()
   await button('故事身份').click()
   await page.getByRole('complementary', { name: '理解结果' }).getByRole('button', { name: '待核对', exact: true }).first().click()
+  const questions = page.getByRole('region', { name: '当前疑问' })
+  const review = questions.locator('details').filter({ hasText: '他拿走自己的手机 · 行动' })
+  assert.equal(await review.count(), 1)
+  await review.locator('summary').click()
+  assert.match(await review.innerText(), /林渡.*周宁/)
+  assert.match(await review.innerText(), /依据不足/)
+  assert.match(await review.innerText(), /补充解释.*两个人都在屋里/)
+  assert.doesNotMatch(await review.innerText(), /窗外下雨/)
+  await review.getByRole('button', { name: /林渡扶着周宁/ }).click()
+  await button('返回判断').click()
+  assert.equal(await review.locator('summary').isVisible(), true)
+  assert.match(await questions.innerText(), /另一个人是谁故意不说明 · 关系.*有意留白/)
+  assert.equal((await calls()).length, count + 1)
   const problem = page.locator('details').filter({ hasText: '谁带来雨伞' }).last()
   await problem.locator('summary').click()
   assert.match(await problem.innerText(), /另一位林先生带来雨伞/)

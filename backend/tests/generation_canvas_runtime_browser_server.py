@@ -163,6 +163,11 @@ class ControlledModel:
                             finding['claim'][key] = payload['identities'][finding['claim'][key]]['id']
                     return AIMessage(content=json.dumps(review), response_metadata={'finish_reason': 'stop'})
                 if 'source_mentions' in payload:
+                    if (queries := os.getenv('CANVAS_BROWSER_FACT_SEARCHES')) and len(messages) == 2:
+                        return AIMessage(content='', tool_calls=[
+                            dict(id=f'lookup-{i}', name='search_source', args=args)
+                            for i, args in enumerate(json.loads(queries))
+                        ], response_metadata={'finish_reason': 'tool_calls'})
                     if control.get('facts_sent'):
                         fixture = os.getenv('CANVAS_BROWSER_RECHECK_FACTS', fixture)
                     control['facts_sent'] = True

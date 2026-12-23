@@ -40,9 +40,10 @@ for (const row of events.slice(0, 2)) {
 }
 const relations = [{ code: 'owns', source: 0, target: 2, ...quote(events[0].excerpt), scope: '交接时' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-partial-', port: 15335, apiPort: 18335,
+  prefix: 'chapter-partial-', port: 15445, apiPort: 18445,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
+    CANVAS_BROWSER_FACT_SEARCHES: JSON.stringify([raw.length, raw.length + 1].map(offset => ({ query: '镜', offset }))),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations }) },
 })
@@ -94,8 +95,15 @@ try {
   assert.deepEqual(first.events[1].participants.map(p => p.name), ['林渡', '阿旧'])
   assert.ok(!first.events[1].transfer)
   assert.ok(!first.relations?.length)
+  assert.deepEqual([...first.budget.search_results].sort(), ['无权访问', '查询失败'])
   await button('剧情事实').click()
+  assert.equal(await page.getByText('查询失败，请重新查阅', { exact: true }).count(), 1)
+  assert.equal(await page.getByText('无权查证，出处状态未变', { exact: true }).count(), 1)
   await button('左镜 · 林渡结束持有 · 阿旧开始持有').waitFor()
+  await page.getByRole('button', { name: '待核对 · 关系 · 他', exact: true }).click()
+  const detail = page.getByRole('region', { name: '当前疑问' }).locator('details[open]')
+  assert.match(await detail.innerText(), /仍可使用.*递给/)
+  assert.match(await detail.innerText(), /左镜.*林渡结束持有.*阿旧开始持有/)
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   await open()
