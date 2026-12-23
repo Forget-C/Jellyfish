@@ -11,6 +11,7 @@ from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, R
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.coverage import Selection, check_coverage
 from app.services.story_facts.event_relations import EventLink, check_links
 from app.services.story_facts.events import Event
 
@@ -42,6 +43,32 @@ class EventReport:
         return not (self.issues or self.pending or self.blocked)
 
 
+class CandidateRejected(ValueError):
+    """候选未进入定位，或在当前窗口内定位失败。"""
+
+
+def location_failure(text, rows, window):
+    """同文依次匹配。错序仍独立核对并集，重复标注不参与正文计数。"""
+    left, right = window
+    source = text[left:right]
+    cursors = {}
+    body = []
+    for index, row in enumerate(rows):
+        quote = row.excerpt
+        start = source.find(quote, cursors.get(quote, 0))
+        if start < 0:
+            start = source.find(quote)
+            if start < 0 or source.find(quote, start + 1) >= 0:
+                return f'原文定位拒绝：classifications.{index} 无法唯一定位'
+        cursors[quote] = start + len(quote)
+        body.append(Selection('window', quote, start))
+    result = check_coverage(source, {'window': (0, len(source))}, body, {})
+    if result.body_errors:
+        errors = [f'{kind} [{left + a},{left + b})' for kind, (a, b) in result.body_errors[:8]]
+        return '原文定位拒绝：' + '、'.join(errors)
+    return None
+
+
 class EventReview:
     """先用原文契约定位事件，再独立检查本事件的关系。"""
 
@@ -56,6 +83,7 @@ class EventReview:
         self.deviations = []
         self.base = None
         self.failure = None
+        self.location_error = None
         rows = body.get('classifications') if isinstance(body, dict) else None
         for i, passage in enumerate(rows if isinstance(rows, list) else []):
             if not isinstance(passage, dict):
@@ -88,7 +116,8 @@ class EventReview:
             self.base = validate_reading(SimpleNamespace(text=json.dumps(body)), SourceLookup(basis),
                                          basis, *(window or (0, len(basis.raw_text))), candidate=True)
         except DirectingOutputError:
-            self.base = None
+            if window:
+                self.location_error = location_failure(basis.raw_text, reading.classifications, window)
 
     def receive(self, text: str, finish: str | None) -> EventReport:
         """按同一依据独立核验另一次完整提交，不覆盖已有进度。"""

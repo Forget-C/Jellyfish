@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.contracts.source_analysis import EventParticipant, ObjectRelation
 from app.services.chapters.candidate_book import CandidateBook, Ownership
-from app.services.chapters.event_review import EventReview
+from app.services.chapters.event_review import CandidateRejected, EventReview
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -54,12 +54,13 @@ class EventTools:
         self.owner = Ownership(budget.project_id, 'draft' if budget.is_draft else 'chapter',
                                budget.plan_id, budget.task_id, inputs)
         saved = budget.event_progress or {}
-        self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
+        self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
+        self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()),
+                                  check_coverage=self.enhanced)
         self.book.restore(self.owner, saved.get('commands', ()))
         if saved and saved.get('feedback') is None:
             saved['feedback'] = json.dumps(_progress(self.book.read(self.owner)), ensure_ascii=False)
         self.charge = llm.tool
-        self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
         self.window = left, right
 
     def correction_error(self, call, extras):
@@ -133,6 +134,8 @@ class EventTools:
             """首次提交完整分段与事件，关系和参与者可后补。request 是本次提交唯一编号。"""
             try:
                 return _progress(self.book.submit(self.owner, request, body))
+            except CandidateRejected as error:
+                return {'blocked': str(error)}
             except (PermissionError, ValueError):
                 return {'blocked': '提交冲突、结构或原文覆盖错误，无法可靠定位'}
 
