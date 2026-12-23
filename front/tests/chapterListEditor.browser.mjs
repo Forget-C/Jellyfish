@@ -117,7 +117,7 @@ try {
       if (url.searchParams.get('is_desc') === 'true') matching = [...matching].reverse()
       return respond({ items: matching.slice((pageNumber - 1) * size, pageNumber * size), pagination: { page: pageNumber, page_size: size, total: matching.length, max_page: Math.ceil(matching.length / size) } })
     }
-    if (path.endsWith('/storyboard-drafts')) return respond([])
+    if (path.endsWith('/storyboard-drafts') || path.endsWith('/history')) return respond([])
     if (path.endsWith('/canvases')) return respond({ items: [], pagination: { total: 0, page: 1, max_page: 0 } })
     const chapterRead = path.match(/\/studio\/chapters\/([^/]+)$/)
     if (chapterRead) {
@@ -174,10 +174,10 @@ try {
   await page.getByRole('button', { name: '用户与语言设置' }).click()
   await page.getByRole('menuitem', { name: 'English', exact: true }).click()
   await page.setViewportSize({ width: 375, height: 812 })
-  await page.getByRole('button', { name: '1. 章节 1 · Edit chapter', exact: true }).click()
-  const englishEditor = page.getByRole('dialog', { name: 'Edit chapter · 章节 1' })
+  await page.getByRole('button', { name: '2. 章节 2 · Edit chapter', exact: true }).click()
+  const englishEditor = page.getByRole('dialog', { name: 'Edit chapter · 章节 2' })
   assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter source', exact: true }).inputValue(), '她推开门。')
-  assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter name' }).inputValue(), '章节 1')
+  assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter name' }).inputValue(), '章节 2')
   await narrowEditorSpacing(englishEditor, 'Chapter name')
   await page.route('**/consistency-check/tasks', route => route.fulfill({
     json: { success: true, data: { task_id: 'check90', status: 'queued' } },
@@ -318,7 +318,7 @@ try {
   await addExplanation.click()
   await editor.getByRole('textbox', { name: '解释1内容', exact: true }).fill('尚未复核的背景说明')
   await openCheckReport(editor)
-  await report.getByText('检查结果已过期或为旧版检查，请重新检查后修复', { exact: true }).waitFor()
+  await report.getByText('原文、解释、处理意见或检查规则已变化，请重新检查后修复', { exact: true }).waitFor()
   assert.ok(await report.getByRole('button', { name: '应用修复稿', exact: true }).isDisabled())
   await closeCheckReport()
   await editor.getByRole('button', { name: '重新选段 1', exact: true }).click()
