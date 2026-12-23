@@ -1554,6 +1554,10 @@ async def prepare():
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))
+            if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS") == "facts":
+                from tests.legacy_chapters import legacy_fact_record
+                await db.flush()
+                db.add(legacy_fact_record())
         if legacy_path := os.getenv('CANVAS_TEST_LEGACY_COPY'):
             from app.models.directing import StoryboardDraft
             from app.models.studio_projects import Chapter

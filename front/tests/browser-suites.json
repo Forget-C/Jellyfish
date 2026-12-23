@@ -63,6 +63,7 @@
     "chapter-idea-recovery": { "file": "chapterIdeaRecovery.browser.mjs", "ports": [16122, 17122], "timeoutMs": 180000 },
     "chapter-late-analysis": { "file": "chapterLateAnalysis.browser.mjs", "ports": [16142, 17142], "timeoutMs": 180000 },
     "chapter-legacy-archive": { "file": "chapterLegacyArchive.browser.mjs", "ports": [16135, 17135], "timeoutMs": 180000 },
+    "chapter-legacy-facts": { "file": "chapterLegacyFacts.browser.mjs", "ports": [26252, 26352], "timeoutMs": 180000 },
     "chapter-partial": { "file": "chapterPartial.browser.mjs", "ports": [16120, 17120], "timeoutMs": 180000 },
     "chapter-readonly-tasks": { "file": "chapterReadonlyTasks.browser.mjs", "ports": [16142, 17142], "timeoutMs": 180000 },
     "chapter-receipts": { "file": "chapterReceipts.browser.mjs", "ports": [16138, 17138], "timeoutMs": 180000 },

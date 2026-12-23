@@ -649,6 +649,7 @@
   "比较记录": "Compare record",
   "记录": "Record",
   "有差异": "Changed",
+  "章节保存记录不存在": "Chapter record not found",
   "暂无保存记录": "No saved records",
   "放弃修改并恢复到草稿": "Discard changes and restore to draft",
   "整条恢复到草稿": "Restore entire record to draft",

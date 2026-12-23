@@ -317,3 +317,19 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
         response = save(relation_decisions=[decision])
         assert response.status_code == 409 and '身份查证依据' in response.text
         assert read() == saved
+
+        history = CHAPTER + '/history'
+        selected = client.get(history).raise_for_status().json()['data'][0]
+        assert selected['understanding']['events'] == [action]
+        save(title='改后标题').raise_for_status()
+        edited = read()
+        records = client.get(history).raise_for_status().json()['data']
+        restore = dict(restore_record_id=selected['id'])
+        failed = save(**restore)
+        assert failed.status_code == 409 and '身份查证依据' in failed.text
+        assert read() == edited
+        assert client.get(history).raise_for_status().json()['data'] == records
+        summary(note)
+        save(**restore).raise_for_status()
+        assert read()['understanding']['events'] == [action]
+        assert read()['title'] == saved['title']

@@ -603,3 +603,68 @@ async def test_legacy_identity_without_lookup_summary_survives_unchanged_save(tm
             assert response.status_code == 200, response.text
             assert (await api.get(path + '/history')).json()['data'] == []
             assert (await api.get(path)).json()['data'] == original
+
+
+async def test_restore_legacy_facts_keeps_identity_and_marks_original_passage_for_review(tmp_path):
+    from tests.legacy_chapters import legacy_chapters, legacy_fact_record
+
+    path = CHAPTERS + '/legacy'
+    async with database(tmp_path) as sessions:
+        async with sessions.begin() as db:
+            db.add_all(legacy_chapters('p1'))
+            await db.flush()
+            db.add(legacy_fact_record())
+        async with client_for(sessions) as api:
+            record, = (await api.get(path + '/history')).json()['data']
+            assert not record['understanding'].get('relations')
+            result = await save_chapter(api, path, json={'restore_record_id': record['id']})
+            assert result.status_code == 200, result.text
+            restored = (await api.get(path)).json()['data']
+            for item in (record, restored):
+                assert item['manual_decisions'] == [dict(reason='保留旧名', identity='lin')]
+                state = item['understanding']
+                assert state['identities'][0]['id'] == 'lin'
+                assert not state.get('events') and not state.get('relations')
+                assert {(row['need'], row['excerpt']) for row in state['fact_waits']} == {
+                    ('关系', '林渡递出铜表。'), ('行动', '林渡递出铜表。')}
+            assert (await api.get(path + '/history')).json()['data'][-1] == record
+
+
+@pytest.mark.parametrize('legacy', [True, False])
+async def test_old_task_without_verifiable_input_cannot_supply_draft_facts(tmp_path, legacy):
+    from app.models.task import Task
+
+    path = CHAPTERS + '/ch1'
+    draft_id = str(uuid4())
+    async with database(tmp_path) as sessions:
+        async with sessions.begin() as db:
+            db.add(Task(id='old', kind='chapter_analysis', project_id='p1', tenant_id='default',
+                        initiator_user_id='admin', is_legacy=legacy,
+                        target_type='chapter_draft_analysis', status='succeeded',
+                        result=dict(chapter_id='ch1', draft_id=draft_id, relations=[dict(code='所属')])))
+        async with client_for(sessions) as api:
+            before = (await api.get(path)).json()['data']
+            result = await save_chapter(api, path, json=dict(draft_analysis=dict(task_id='old', draft_id=draft_id)))
+            assert result.status_code == 409
+            assert (await api.get(path)).json()['data'] == before
+            assert (await api.get(path + '/history')).json()['data'] == []
+
+
+async def test_restore_keeps_existing_plan_take_and_media_protection(tmp_path):
+    from tests.directing.test_store import output, setup_story
+
+    path = CHAPTERS + '/ch1'
+    overview = '/api/v1/studio/projects/p1/directing/chapters/ch1/overview'
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        async with sessions.begin() as db:
+            store, _, _, _, prompts = await setup_story(db)
+            await output(db, prompts[0])
+            await store.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)
+        original = (await api.get(overview)).raise_for_status().json()['data']
+        assert original['sequences'][0]['take_count'] == 1
+        (await save_chapter(api, path, json=dict(raw_text='兄弟走出店门。'))).raise_for_status()
+        prior = (await api.get(path + '/history')).raise_for_status().json()['data'][-1]
+        (await save_chapter(api, path, json=dict(restore_record_id=prior['id']))).raise_for_status()
+        assert (await api.get(overview)).raise_for_status().json()['data']['sequences'] == original['sequences']
+        for media in ('image1', 'video1'):
+            assert (await api.delete('/api/v1/studio/files/' + media)).status_code == 409

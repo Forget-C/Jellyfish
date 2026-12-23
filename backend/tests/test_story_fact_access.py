@@ -171,6 +171,21 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                 assert len(receipts) == 7
                 assert (await client.patch(path, json=undo)).status_code == 409
                 assert (await read())["basis_version"] == decided.json()["data"]["basis_version"]
+                selected = (await client.get(path + "/history")).raise_for_status().json()["data"][0]
+                await save_chapter(client, path, json={"title": "改后标题"})
+                edited = await read()
+                assert edited["title"] == "改后标题"
+                restore = dict(restore_record_id=selected["id"])
+                policy.level = ProjectAccess.READ
+                assert (await save_chapter(client, path, json=restore)).status_code == 403
+                assert await read() == edited
+                policy.level = ProjectAccess.OPERATE
+                (await save_chapter(client, path, json=restore)).raise_for_status()
+                restored = await read()
+                assert restored["understanding"]["relations"] == selected["understanding"]["relations"]
+                assert restored["manual_decisions"] == selected["manual_decisions"]
+                assert restored["title"] == selected["title"]
+                assert len(receipts) == 7
             else:
                 assert result["error_code"] == "task_access_denied", result
                 assert (await read()) == before
