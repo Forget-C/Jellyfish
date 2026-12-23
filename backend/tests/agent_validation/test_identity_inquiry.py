@@ -45,6 +45,10 @@ def correct(request):
 @pytest.mark.parametrize('mode', ['new', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
                                   'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation'])
 def test_inquiry(mode):
+    check_inquiry(mode)
+
+
+def check_inquiry(mode, *, mysql=False, handler=provider):
     assert not (BACKEND / '.env').exists()
     raw = '林渡失踪。护士值守。\n黑衣人佩戴编号九。\n编号规则见第2章。'
     note = '编号九的黑衣人就是林渡。'
@@ -73,7 +77,7 @@ def test_inquiry(mode):
 
         replies[1:] = [(without_issue, 'stop')]
     with workload(iter(replies), worker_env=env,
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=handler, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 

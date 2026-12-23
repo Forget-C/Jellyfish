@@ -11,6 +11,9 @@ from app.task_worker import TaskWorker, main
 
 
 calls = 0
+# 首次修正正常外发，后两个申请同时进入最后一轮。
+first_correction = iter([True])
+split_completed = threading.Event()
 contenders = threading.Barrier(2, timeout=10)
 
 
@@ -37,13 +40,24 @@ def interrupt(frame, event, value):
         budget.persist = repeat
 
     if event == 'call' and (
-            (sys.argv[1] == 'shared-requests' and frame.f_code is BudgetedModel.invoke.__code__)
+            (sys.argv[1] == 'shared-retry' and frame.f_code is BudgetedModel.invoke.__code__
+             and not frame.f_locals['identity_round']
+             and frame.f_locals['self'].budget.usage['requests'] > 0)
+            or (sys.argv[1] in ('shared-round', 'shared-split') and frame.f_code is BudgetedModel.invoke.__code__
+             and frame.f_locals['identity_round'] and not next(first_correction, False))
+            or (sys.argv[1] == 'shared-requests' and frame.f_code is BudgetedModel.invoke.__code__)
             or (sys.argv[1] == 'shared-tools' and frame.f_code is BudgetedModel.tool.__code__)):
         budget = frame.f_locals['self'].budget
         with open(os.path.join(os.environ['HOME'], 'arrival'), 'a', encoding='utf8') as log:
             print(budget.operation_root, budget.task_id, file=log)
         contenders.wait()
+        # 另验第二个任务取得最后一轮。第一个任务等另一方回包，不改变授权或计量。
+        if sys.argv[1] == 'shared-split' and budget.usage['corrections']:
+            assert split_completed.wait(15)
     if frame.f_code is BudgetedModel.invoke.__code__ and event == 'return' and value is not None:
+        if sys.argv[1] == 'shared-split' and frame.f_locals['identity_round']:
+            if frame.f_locals['self'].budget.operation_used.get('identity_rounds') == 2:
+                split_completed.set()
         if sys.argv[1] == 'takeover' or (sys.argv[1] == 'edit-takeover' and calls == 2):
             os.kill(os.getpid(), signal.SIGSTOP)
     if (sys.argv[1] == 'edits' and event == 'call' and frame.f_code.co_name == 'authorize'
