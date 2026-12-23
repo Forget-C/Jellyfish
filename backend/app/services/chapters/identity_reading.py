@@ -15,6 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
+from app.services.chapters.identity_groups import resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
@@ -49,10 +50,20 @@ class Candidate(Citation):
     aliases: list[Alias] = []
 
 
+class Comparison(Citation):
+    """序号只用于本次初判。"""
+    left: int = Field(ge=1)
+    right: int = Field(ge=1)
+    basis: Literal['明示同一', '独有连续动作', '明确不同', '同时独立行动',
+                   '共有制服', '同名', '相同职业', '共用物件', '依据不足', '误认', '镜像', '分身', '不同时间']
+    condition: str | None = Field(None, min_length=1)
+
+
 class Roster(BaseModel):
     """一次通读的候选清单。"""
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
+    comparisons: list[Comparison] = []
     empty: list[Citation] = []
     questions: list[Citation] = []
 
@@ -103,6 +114,8 @@ def verify_roster(inputs, spans, roster):
     prior = [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
              and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']]
     questions = [locate(inputs.raw_text, spans, row) for row in roster.questions]
+    if roster.comparisons and not roster.identities:
+        raise ValueError('同异判断缺少身份')
     if not roster.identities:
         if prior or inputs.identities:
             raise ValueError('缺少必要身份')
@@ -130,6 +143,13 @@ def verify_roster(inputs, spans, roster):
                                   reason='仅有代词，缺少独立辨识依据'))
             continue
         rows.append(dict(item, id=str(uuid4()), source='automatic'))
+    pending = []
+    comparisons = [locate(inputs.raw_text, spans, link) for link in roster.comparisons]
+    if comparisons:
+        if len(rows) != len(roster.identities):
+            raise ValueError('同异判断引用未成立的身份')
+        rows, pending = resolve_groups(rows, comparisons, inputs.identities, prior)
+        questions.extend(pending)
     # 仅复用同一出处、同一名称的唯一标识。缺失旧判断不能自动删档。
     for previous in prior:
         matches = [row for row in rows if all(row[k] == previous[k] for k in ('start', 'end', 'name'))]
@@ -139,7 +159,8 @@ def verify_roster(inputs, spans, roster):
     for manual in inputs.identities:
         if not any(row['start'] <= manual['start'] and row['end'] >= manual['end'] for row in rows):
             raise ValueError('作者指定的身份尚未核对')
-    return dict(identities=rows, complete=bool(rows), questions=questions)
+    return dict(identities=rows, complete=bool(rows) and not pending,
+                questions=questions, **({'comparisons': comparisons} if comparisons else {}))
 
 
 def compact_explanations(explanations):
@@ -211,6 +232,7 @@ class Review(BaseModel):
     """禁止漏项、重复认领和引用组外身份。"""
     model_config = ConfigDict(extra='forbid')
     groups: list[Group]
+    comparisons: list[Comparison] = []
 
 
 def message(data):
@@ -220,6 +242,7 @@ def message(data):
 def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     """按实发消息估算，留出身份输出和必要的全局核验；不携带先前对话。"""
     candidates, empty, questions = [], [], []
+    comparisons = []
     budget.source_spans = spans
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
@@ -246,15 +269,18 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         if stop == cursor or remaining['requests'] < 2:
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
-        citations = [*roster.identities, *roster.empty, *roster.questions,
+        citations = [*roster.identities, *roster.comparisons, *roster.empty, *roster.questions,
                      *(r for row in roster.identities for r in (*row.evidence, *row.aliases))]
         if any(not cursor < row.unit <= stop for row in citations):
             raise ValueError('跨段引用')
         local = inputs.model_copy(update=dict(identities=[], prior={}))
-        if roster.identities or (roster.questions and not roster.empty):
+        if roster.comparisons or roster.identities or (roster.questions and not roster.empty):
             verify_roster(local, spans, roster)
         elif sorted(row.unit for row in roster.empty) != list(range(cursor + 1, stop + 1)):
             raise ValueError('缺少分段空清单依据')
+        for link in roster.comparisons:
+            comparisons.append(link.model_copy(update=dict(left=link.left + len(candidates),
+                                                           right=link.right + len(candidates))))
         candidates.extend(roster.identities)
         empty.extend(roster.empty)
         questions.extend(roster.questions)
@@ -267,10 +293,23 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
 
     data = dict(payload, candidates=[r.model_dump(exclude_defaults=True) for r in candidates],
                 empty=[r.model_dump() for r in empty], questions=[r.model_dump() for r in questions])
+    if comparisons:
+        data['comparisons'] = [link.model_dump(exclude_defaults=True) for link in comparisons]
     review = Review.model_validate_json(ask(data))
     if (sorted(i for group in review.groups for i in group.members) != list(range(1, len(candidates) + 1))
             or any(group.primary not in group.members for group in review.groups)):
         raise ValueError('遗漏或重复裁定')
+    comparisons.extend(review.comparisons)
+    if comparisons:
+        # 分段的原有反证不得被全局分组覆盖。只按逐对核验通过的依据统一。
+        order = [i for group in review.groups for i in [group.primary, *(n for n in group.members if n != group.primary)]]
+        index = {n: i for i, n in enumerate(order, 1)}
+        links = [link.model_copy(update=dict(left=index.get(link.left, 0), right=index.get(link.right, 0)))
+                 for link in comparisons]
+        return verify_roster(inputs, spans, Roster(identities=[candidates[i-1] for i in order],
+                                                   questions=questions, comparisons=links))
+    if any(len(group.members) > 2 or (len(group.members) > 1 and inputs.identities) for group in review.groups):
+        raise ValueError('整组或涉及人工身份的合并需要逐对核对')
     chosen = []
     for group in review.groups:
         members = [candidates[i - 1] for i in group.members]

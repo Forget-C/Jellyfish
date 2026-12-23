@@ -95,6 +95,14 @@ def relocate(data, before, after):
             item['references'] = [reference(ref) for ref in row['references']]
         return item
 
+    def comparison(row):
+        item = local_fact(row)
+        for side in ('left', 'right'):
+            item[side] = local_fact(row[side])
+            if item[side].get('needs_review'):
+                item['needs_review'] = True
+        return item
+
     def event(row):
         linked = re.search(r'随后|接着|次日|翌日|之后|此前|紧接|承接|^(他|她|它)', row['excerpt'] + row['story_time'])
         item = move(row, contextual=bool(linked))
@@ -113,6 +121,8 @@ def relocate(data, before, after):
                                           identities=[identity(row) for row in reading['identities']],
                                           questions=[move(row) for row in reading.get('questions', [])],
                                           empty=[move(row) for row in reading.get('empty', [])])
+        if reading.get('comparisons'):
+            result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
     for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
