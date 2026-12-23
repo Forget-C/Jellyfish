@@ -38,10 +38,13 @@ try {
   await field('章节原文').fill(body)
   const advice = field('本次生成建议')
   await advice.fill('保留悬念', { timeout: 3000 })
+  const notice = page.getByText('每次生成都会向模型发送最初创意、当前正文和本次生成建议，可能产生费用。')
+  assert.ok(await notice.isVisible())
   const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
   const inputs = new Map()
   const generate = async (name = '再次生成') => {
     await button(name).waitFor()
+    assert.ok(await notice.isVisible())
     const receipt = page.waitForResponse(r => r.url().endsWith('/text/idea/tasks') && r.request().method() === 'POST')
     await button(name).click()
     const response = await receipt
@@ -154,6 +157,11 @@ try {
   assert.equal(calls.length, 8)
   assert.ok(calls[7].includes('先开锁') && calls[7].includes(updated))
   assert.equal(writes.length, 0)
+  await send(api + '/api/v1/studio/chapters', { id: original.draft_id, project_id: original.project_id, index: 47, title: '夜归' })
+  assert.equal((await send(endpoint, original)).task_id, first)
+  assert.equal((await send(endpoint, inputs.get(retry))).task_id, retry)
+  assert.equal((await post({ ...original, request_id: crypto.randomUUID() })).status(), 409)
+  assert.equal((await send(controls)).source_calls.length, 8)
   console.log('verified', calls.length)
 } finally {
   await cleanup()

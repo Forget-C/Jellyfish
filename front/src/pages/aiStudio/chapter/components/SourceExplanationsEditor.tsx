@@ -60,7 +60,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
       ? matches.find(span => span.start === item.start && span.end === item.end)
       : undefined
     const span = bound || (matches.length === 1 ? matches[0] : undefined)
-    const confirmed = !!version && item.source_version === version && item.policy_version === SOURCE_POLICY_VERSION
+    const confirmed = (!excerpt || !!span) && !!version && item.source_version === version && item.policy_version === SOURCE_POLICY_VERSION
     let location = uiText(excerpt ? '待定位' : '全章')
     if (span) {
       const first = lineNumber(rawText, span.start)

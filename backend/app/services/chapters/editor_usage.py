@@ -39,16 +39,13 @@ class EditorUsage(BaseCallbackHandler):
         if cached is not None:
             self.stage.cached_tokens = (self.stage.cached_tokens or 0) + cached
 
-    def save(self, task):
-        """与当前任务的成功、失败或取消在同一事务中写入。"""
-        if task.id != self.task_id or not self.stage.requests:
-            return
+    def receipt(self, task_id: str, kind: str) -> TaskUsage | None:
+        """只为当前任务返回实际发生的用量。"""
+        if task_id != self.task_id or not self.stage.requests:
+            return None
         elapsed = round((monotonic() - self.started) * 1000)
         self.stage.elapsed_ms = elapsed
-        receipt = TaskUsage(provider=self.provider, model=self.model, elapsed_ms=elapsed,
-                            stages={task.kind: self.stage})
-        task.storyboard_interaction = {**(task.storyboard_interaction or {}), 'usage_plan': task.id,
-                                       'receipt': receipt.model_dump(mode='json')}
+        return TaskUsage(provider=self.provider, model=self.model, elapsed_ms=elapsed, stages={kind: self.stage})
 
 
 active_editor_usage: ContextVar[EditorUsage | None] = ContextVar('editor_usage', default=None)

@@ -71,7 +71,7 @@ async def test_script_worker_preserves_inputs_and_result_or_fails_missing_data(m
                     "source_version": sha256(args["script_text"].encode()).hexdigest(),
                     "explanation_version": sha256(b"[]").hexdigest()}
                 assert len(calls) == 1
-                assert calls[0] == {**args, "explanations": "[]"}
+                assert calls[0] == {**args, "explanations": '{"adopted": [], "review_only": []}'}
     finally:
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()

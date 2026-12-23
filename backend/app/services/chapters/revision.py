@@ -1,6 +1,7 @@
 """从上一次有效位置投影章节判断，定位与语义复核分开处理。"""
 import re
 
+from app.services.chapters.analysis_scope import automatic_classification
 from app.services.story_facts.coverage import Selection, locate_selections
 
 
@@ -72,6 +73,10 @@ def relocate(data, before, after):
     def local_fact(row, field='excerpt'):
         return move(row, field, context=sentence_context)
 
+    def classification(row):
+        # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
+        return local_fact(row) if automatic_classification(row) else move(row)
+
     def mention(row):
         item = local_fact(row)
         if row.get('clues'):
@@ -102,7 +107,7 @@ def relocate(data, before, after):
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
     for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
-                        ('identities', identity), ('classifications', move)]:
+                        ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
     return result

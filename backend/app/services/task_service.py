@@ -199,7 +199,8 @@ class TaskService:
         """清理已解除业务引用的开发库历史任务。"""
         await self.db.execute(delete(Task).where(Task.id.in_(task_ids)))
 
-    async def retry(self, task_id: str, *, request_id: str, reject_active: bool) -> tuple[Task, bool]:
+    async def retry(self, task_id: str, *, request_id: str, reject_active: bool,
+                    agent_request: dict | None = None) -> tuple[Task, bool]:
         """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""
         source = await self._lock(task_id)
         if source is None:
@@ -212,6 +213,8 @@ class TaskService:
             Task.input_snapshot["retry_request_id"].as_string() == request_id,
         ))
         if existing is not None:
+            if agent_request is not None and existing.input_snapshot.get("agent_request") != agent_request:
+                raise HTTPException(409, detail="task_request_conflict")
             if trace_receipt:
                 trace_receipt(existing, True)
             return existing, True
@@ -226,6 +229,8 @@ class TaskService:
                 raise HTTPException(409, detail="task_target_busy")
         snapshot = {key: value for key, value in source.input_snapshot.items() if key != "agent_request_id"}
         snapshot["retry_request_id"] = request_id
+        if agent_request is not None:
+            snapshot.update(agent_request_id=request_id, agent_request=agent_request)
         if snapshot.get('await_clues'):
             status = await self.db.scalar(select(Task.status).where(Task.id == snapshot['clue_task']).with_for_update())
             snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
@@ -822,7 +827,9 @@ class TaskService:
             status = TaskStatus.succeeded
         save_usage(row)
         if editor_usage := active_editor_usage.get():
-            editor_usage.save(row)
+            if receipt := editor_usage.receipt(row.id, row.kind):
+                row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
+                                              'receipt': receipt.model_dump(mode='json')}
         await self._settle_operation_time(row)
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}

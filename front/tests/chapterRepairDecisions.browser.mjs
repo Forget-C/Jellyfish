@@ -26,7 +26,7 @@ try {
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   const button = name => page.getByRole('button', { name, exact: true }).last()
   await button(/灯下 · 编辑章节/).click()
-  const raw = page.getByLabel('章节原文', { exact: true })
+  const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
   const receipt = path => page.waitForResponse(r => r.url().endsWith('/text/' + path + '/tasks') && r.request().method() === 'POST')
   const checking = receipt('consistency-check')
   await button('原文一致性检查').click()
@@ -108,6 +108,8 @@ try {
   await button('将正常表述确认加入解释').click()
   await report.getByText(/检查规则已变化/).waitFor()
   assert.ok(await generate.isDisabled())
+  assert.ok(await button('确认并添加解释').isDisabled())
+  assert.ok(await report.getByLabel('问题5处理意见').isDisabled())
   const path = api + '/api/v1/text/optimization/tasks'
   for (const [patch, status] of [
     [{ script_text: external }, 409],
