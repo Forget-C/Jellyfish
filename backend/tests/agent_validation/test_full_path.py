@@ -114,13 +114,17 @@ def verified_search(request):
     result = feedback(request, 'owner')
     print('补查', result)
     first = feedback(dict(messages=messages[:-4]), 'first')
-    if (first.get('matches') and result.get('status') == '完整'
+    if verified_matches(first, result):
+        return dict(messages=messages[:-2])
+    return None
+
+
+def verified_matches(first, result):
+    return (first.get('matches') and result.get('status') == '完整'
             and [(m['start'], m['end'], m['excerpt']) for m in result['matches']]
             == [(0, 3, '工程师'), (11, 14, '工程师')]
             and all(m.get('reference') and '工程师的眼镜递给阿旧' in m.get('context', '') for m in result['matches'])
-            and result.get('references') == [first['matches'][0]['reference']]):
-        return dict(messages=messages[:-2])
-    return None
+            and result.get('references') == [first['matches'][0]['reference']])
 
 
 def verified_edit(request):

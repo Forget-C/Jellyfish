@@ -34,6 +34,10 @@ class Receipt:
         if (final is False or not self.stage['complete'] or self.stage['remaining']
                 or self.stage.get('lost_relations')):
             return False
+        # 新版关系的结构完整不能替代对归属、持有、保管语义的明确结束判断。
+        if final is None and any(link.kind in ('owns', 'holds', 'keeps')
+                                 for event in self.report.verified.events for link in event.relations):
+            return False
         events = {(row.start, row.end) for row in self.report.verified.events}
         return final is True or all(
             row.category != '剧情正文' or (row.start, row.end) in events

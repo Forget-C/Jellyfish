@@ -29,11 +29,11 @@ def expand(request):
     return []
 
 
-def verified_edit(request):
+def verified_edit(request, **options):
     diagnostic = verified_search(request)
     if not diagnostic or not expand(diagnostic):
         return []
-    return edit(diagnostic, transfer()[1])
+    return edit(diagnostic, transfer()[1], **options)
 
 
 def finish(request):
@@ -48,6 +48,8 @@ def finish(request):
 def f637(cap=8, variant='C', **kwargs):
     rounds = [([search('first', query='工程师', offset=40)], 'tool_calls'),
               (submit, 'tool_calls'), (expand, 'tool_calls'), (verified_edit, 'tool_calls')]
+    if variant == 'E':
+        rounds[-1] = (lambda request: verified_edit(request, final=True), 'tool_calls')
     if variant == 'E' or cap <= 4:
         rounds = rounds[:cap]
         final, delivery = rounds.pop()
