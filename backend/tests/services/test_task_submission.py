@@ -5,9 +5,10 @@ from app.core.tenant_access import TenantAccess
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
+from tests.support.tenant import business_sessions
 from app.core.contracts.generation import GenerationCommand, ResolvedGenerationSnapshot
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model, Provider
@@ -28,7 +29,7 @@ async def test_media_submission_records_project_for_history_filter():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             db.add(Provider(id="provider", provider_key='vidu', name="Vidu", base_url="https://example.invalid", api_key="test"))
@@ -66,12 +67,12 @@ async def test_image_submission_accepts_direct_and_remote_providers(provider_nam
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             db.add(Provider(id="provider", provider_key=provider_name.lower(), name=provider_name, base_url="https://example.invalid",
                             image_base_url="https://images.invalid", api_key="test-secret"))
-            db.add(ExperimentSession(id="session", lab_type="image"))
+            db.add(ExperimentSession(id="session", owner_user_id="admin", lab_type="image"))
             db.add(FileItem(id="input", type="image", name="reference", storage_key="files/input.png"))
             await db.flush()
             model_name = "gpt-image-1" if provider_name == "OpenAI" else "viduq2"

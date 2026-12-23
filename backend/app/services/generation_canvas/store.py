@@ -45,12 +45,11 @@ class SceneCanvasSeed:
     canvas_id: str | None = None
 
 
-def free_canvas_scope(db: AsyncSession):
+def free_canvas_scope(db: TenantAsyncSession):
     """首页和画布列表都在排序前精确匹配创建人，管理员可管理本租户的自由画布。"""
-    if isinstance(db, TenantAsyncSession):
-        principal = db.access.principal
-        if not principal.membership.is_tenant_admin:
-            return (cast(GenerationCanvas.owner_user_id, LargeBinary) == principal.user.user_id.encode(),)
+    principal = db.access.principal
+    if not principal.membership.is_tenant_admin:
+        return (cast(GenerationCanvas.owner_user_id, LargeBinary) == principal.user.user_id.encode(),)
     return ()
 
 

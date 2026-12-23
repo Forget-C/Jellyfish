@@ -11,7 +11,7 @@ from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasCreate
 from app.services.directing.workspace import WorkspaceService
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle, scene_canvas_lifecycle
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 @pytest.mark.asyncio

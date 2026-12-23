@@ -1,9 +1,10 @@
 """任务唯一维护入口的状态、取消、轮询和重复收取约束。"""
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
+from tests.support.tenant import business_sessions
 from app.core.contracts.task import TaskStatus
 from app.models.studio import FileItem
 from app.services.task_service import TaskService
@@ -15,7 +16,7 @@ async def test_cancel_wins_and_terminal_rejects_late_writes():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     published = []
 
     async def deliver(db, task):
@@ -49,7 +50,7 @@ async def test_remote_restart_preserves_handle_and_missing_handle_fails():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     async with sessions() as db:
         service = TaskService(db)
         remote = await service.submit(kind="video_generation", snapshot={}, execution_mode="remote")
@@ -95,7 +96,7 @@ async def test_queued_cancel_and_expiry_never_execute():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     async with sessions() as db:
         service = TaskService(db)
         cancelled = await service.submit(kind="text_chat", snapshot={})
@@ -119,7 +120,7 @@ async def test_delivery_failure_rolls_back_business_write_and_success_delivers_o
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     calls = []
 
     async def broken_delivery(db, task):

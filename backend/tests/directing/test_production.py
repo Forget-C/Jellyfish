@@ -14,7 +14,7 @@ from app.services.directing.production import ProductionService
 from app.services.generation.media_execution import deliver_media
 from app.services.task_service import TaskService
 from tests.directing.samples import design_sample, plan_sample
-from tests.directing.test_store import database, frozen
+from tests.directing.test_store import scoped_database as database, frozen
 
 
 async def prepare(db, design_payload=None, reference_origin=None):

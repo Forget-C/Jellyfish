@@ -51,7 +51,7 @@ def test_upgrade_requires_known_origin_and_preserves_original_records(legacy):
     assert "old" in warnings
     assert "approval_subjects" in warnings
     run(MIGRATE)
-    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None)
+    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None, 0)
     assert db.execute("SELECT * FROM approval_requests").fetchone() == (*approval, "admin")
     assert db.execute("SELECT tenant_id FROM approval_subjects").fetchone() == ("default",)
     with db:

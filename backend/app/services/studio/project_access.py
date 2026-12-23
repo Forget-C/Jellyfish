@@ -32,11 +32,11 @@ async def readable_projects(db: TenantAsyncSession) -> list[str]:
     return [key for key in ids if await allows_project(db, key, "read")]
 
 
-async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock=False) -> Project:
+async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock=False, missing_status: int = 404) -> Project:
     """先按当前范围定位真实项目，拒绝数据库排序规则匹配的其他标识。"""
     project = await db.get(Project, project_id, with_for_update=lock)
     if project is None or project.id != project_id:
-        raise HTTPException(404, "Project not found")
+        raise HTTPException(missing_status, "Project not found")
     if not await allows_project(db, project.id, action):
         raise HTTPException(403, "无权访问此项目")
     return project

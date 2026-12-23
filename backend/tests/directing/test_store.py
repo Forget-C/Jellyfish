@@ -47,12 +47,15 @@ async def database(tmp_path):
 
 async def workbench_sessions(sessions):
     """让直接调用制作服务的用例使用同一正式身份和隔离引擎。"""
-    from app.core.identity import SingleUserIdentityProvider
-    from app.core.permissions import SingleUserPermissionPolicy
-    from app.core.tenant_access import TenantAccess
+    from tests.support.tenant import business_sessions
+    return await business_sessions(sessions.kw["bind"])
 
-    return TenantAccess(await SingleUserIdentityProvider().current(), sessions.kw["bind"],
-                        policy=SingleUserPermissionPolicy()).sessions()
+
+@asynccontextmanager
+async def scoped_database(tmp_path):
+    """服务契约直接使用已绑定主体的会话。路由回归由公开入口完成绑定。"""
+    async with database(tmp_path) as sessions:
+        yield await workbench_sessions(sessions)
 
 
 async def frozen(store, sequence_id, kind, payload):

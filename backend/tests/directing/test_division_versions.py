@@ -11,7 +11,7 @@ from app.models.directing import DivisionCommit, DivisionHead, DivisionVersion
 from app.services.directing.division import DivisionService
 from app.services.directing.store import RevisionConflict
 from tests.directing.test_division import setup_two, save
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 @pytest.mark.asyncio

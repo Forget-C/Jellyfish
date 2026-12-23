@@ -8,7 +8,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
@@ -131,7 +130,7 @@ def _decision_view(request: ApprovalRequest, decision: ApprovalDecision) -> Appr
 class ApprovalService:
     """按可信资源授权读写审批；外层业务事务负责提交或回滚。"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: TenantAsyncSession):
         self.db = db
 
     async def require_initiator(self, request_id: str) -> None:
@@ -287,7 +286,7 @@ class ApprovalService:
     async def _subject_id(self, scope_key: str, object_type: str, object_id: str) -> str:
         """已承接的审批沿用旧标识和原始摘要，新受限申请在本租户内派生标识。"""
         legacy = _hash(scope_key, object_type, object_id)
-        if not isinstance(self.db, TenantAsyncSession) or await self.db.get(ApprovalSubject, legacy):
+        if await self.db.get(ApprovalSubject, legacy):
             return legacy
         return _hash(self.db.access.principal.membership.tenant_id, legacy)
 

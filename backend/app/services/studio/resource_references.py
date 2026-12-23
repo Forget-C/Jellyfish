@@ -100,9 +100,8 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
             scope = f"项目《{project}》" if project is not None else "共享库"
             owners.setdefault(f"{scope} › {title}「{name}」", []).append((project_id, owner_id))
     if owners:
-        from app.core.tenant_access import TenantAsyncSession
         from app.services.studio.project_access import readable_projects
-        if isinstance(db, TenantAsyncSession) and within_project is None:
+        if within_project is None:
             readable = set(await readable_projects(db))
             if any(pid is not None and pid not in readable for ids in owners.values() for pid, _ in ids):
                 raise HTTPException(409, "素材仍被业务使用")

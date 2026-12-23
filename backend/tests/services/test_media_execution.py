@@ -9,7 +9,8 @@ import pytest
 from botocore.exceptions import ClientError
 from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.support.tenant import business_sessions
 
 from app.core import storage
 from app.core.integrations.media_provider import MediaResult
@@ -34,7 +35,7 @@ async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeyp
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     active_transactions = 0
     requests = []
     objects = {}
@@ -120,7 +121,7 @@ async def test_output_history_cursor_includes_all_outputs_and_excludes_deleted()
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
     try:
         async with sessions() as db:
             snapshot = ResolvedGenerationSnapshot.model_validate({
@@ -129,6 +130,9 @@ async def test_output_history_cursor_includes_all_outputs_and_excludes_deleted()
                 "canonical_target": {"kind": "experiment_session", "entity_id": "session"},
             })
             data, target_type, target_id, inputs = split_snapshot(snapshot)
+            from app.models.experiment_sessions import ExperimentSession
+            db.add(ExperimentSession(id="session", owner_user_id="admin", lab_type="image"))
+            await db.flush()
             service = TaskService(db)
             task = await service.submit(kind="image_generation", snapshot=data, target_type=target_type, target_id=target_id)
             await service.claim(task.id, worker_id="worker")
@@ -160,7 +164,7 @@ async def test_existing_storage_object_must_match_output_media_type(monkeypatch)
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await business_sessions(engine)
 
     async def head(**kwargs):
         """模拟稳定输出 key 下存在内容类型错误的对象。"""

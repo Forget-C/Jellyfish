@@ -242,3 +242,17 @@ async def test_mysql_same_number_on_different_parents(engine):
                        compile_prompt(colleague(access), second, key), compile_prompt(access, first, key))
         async with access.session() as db:
             assert (await ProductionService(db, second[0]).workspace(second[1])).prompts == []
+
+
+async def test_unbound_chapter_request_cannot_reuse_or_create_receipts(engine):
+    """旧调用未绑定主体时，不能从正式服务写入或冒领空发起人回执。"""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from app.core.permissions import PermissionUnavailable
+
+    async with shared(engine) as (owner, _):
+        body = await draft(owner, uuid4().hex)
+        async with AsyncSession(engine) as db:
+            with pytest.raises(PermissionUnavailable):
+                await history.create(db, body)
+            await db.rollback()
+        assert (await save(owner, body)).id == body.id

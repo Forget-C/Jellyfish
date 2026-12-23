@@ -3,10 +3,11 @@
 import asyncio
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import update
+from app.models.studio import Project
 
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService, ApprovalSubmission
-from tests.directing.test_store import database
+from tests.directing.test_store import scoped_database as database
 
 
 def authorities():
@@ -90,9 +91,10 @@ async def test_late_independent_review_cannot_authorize_changed_scope(tmp_path, 
         async def load_basis(self, db, request, group_id, *, lock):
             # SQLite 的写锁确保撤权和最后一次授权检查串行。
             if lock:
-                await db.execute(text('UPDATE test_canvas_grant SET revision = revision'))
-            enabled, revision = (await db.execute(text('SELECT enabled, revision FROM test_canvas_grant'))).one()
-            if not enabled:
+                await db.execute(update(Project).where(Project.id == 'grant').values(name=Project.name))
+            grant = await db.get(Project, 'grant', populate_existing=True)
+            revision = grant.name
+            if grant.description != 'enabled':
                 return None
             return AutomaticApprovalBasis(
                 authority_revision=str(revision), actor_id='user', user_request='调整镜头',
@@ -112,8 +114,9 @@ async def test_late_independent_review_cannot_authorize_changed_scope(tmp_path, 
         command = ApprovalSubmission(object_type='proposal', object_id='turn', version='v1',
                                      group_ids=('shot',), snapshot_ref='snapshot-v1')
         async with sessions.begin() as db:
-            await db.execute(text('CREATE TABLE test_canvas_grant (revision INTEGER, enabled INTEGER)'))
-            await db.execute(text('INSERT INTO test_canvas_grant VALUES (1, 1)'))
+            # 以受限会话可读的合成记录承载测试策略的授权版本与开关。
+            db.add(Project(id='grant', name='1', description='enabled', style='realistic'))
+            await db.flush()
             request = await ApprovalService(db).submit(submitter, command, idempotency_key='submit')
         service = AutomaticApprovalService(sessions, Policy(), review)
         pending = asyncio.create_task(service.approve(automatic, request.id, version='v1', group_ids=('shot',)))
@@ -126,10 +129,10 @@ async def test_late_independent_review_cannot_authorize_changed_scope(tmp_path, 
                 assert first_decision and competing.status == 'approved'
             elif changed in {'grant', 'regrant'}:
                 async with sessions.begin() as db:
-                    await db.execute(text('UPDATE test_canvas_grant SET enabled = 0, revision = 2'))
+                    await db.execute(update(Project).where(Project.id == 'grant').values(description='disabled', name='2'))
                 if changed == 'regrant':
                     async with sessions.begin() as db:
-                        await db.execute(text('UPDATE test_canvas_grant SET enabled = 1, revision = 3'))
+                        await db.execute(update(Project).where(Project.id == 'grant').values(description='enabled', name='3'))
             else:
                 async with sessions.begin() as db:
                     approvals = ApprovalService(db)

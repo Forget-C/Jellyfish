@@ -8,8 +8,8 @@ import json
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
@@ -96,8 +96,10 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 class TaskQueries:
     """统一的只读投影；调用方不能通过此对象改变任务状态。"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: TenantAsyncSession):
         """使用当前短查询会话。"""
+        if not isinstance(db, TenantAsyncSession):
+            raise PermissionUnavailable
         self.db = db
 
     async def list(
@@ -132,16 +134,15 @@ class TaskQueries:
             stmt = stmt.where(or_(Task.created_at < created_at,
                                   and_(Task.created_at == created_at, Task.id < task_id)))
         reads = await self._reads(stmt)
-        if reads is not None:
-            stmt = stmt.where(Task.id.in_(reads))
+        stmt = stmt.where(Task.id.in_(reads))
         rows = (await self.db.execute(stmt.order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1))).all()
         sources = await resolve_task_sources(self.db, [
-            row for row in rows[:limit] if not reads or reads[row.id] != TaskRead.LEGACY
+            row for row in rows[:limit] if reads[row.id] != TaskRead.LEGACY
         ])
         items = [TaskListItemRead(
             source=sources.get(row.id),
             **self._status(row, reads).model_dump(), task_kind=row.kind,
-            title=row.title if not reads or reads[row.id] == TaskRead.PRIVATE else row.kind,
+            title=row.title if reads[row.id] == TaskRead.PRIVATE else row.kind,
             target_type=row.target_type, target_id=row.target_id, project_id=row.project_id,
             created_at_ts=timestamp(row.created_at), updated_at_ts=timestamp(row.updated_at),
         ) for row in rows[:limit]]
@@ -152,16 +153,14 @@ class TaskQueries:
         return TaskPageRead(items=items, next_cursor=next_cursor)
 
     async def _reads(self, stmt):
-        """受限会话先核真实目标。过渡中的内部非请求查询沿用原事务。"""
-        if isinstance(self.db, TenantAsyncSession):
-            candidates = stmt.with_only_columns(*TARGET_COLUMNS, maintain_column_froms=True)
-            return await task_reads(self.db, (await self.db.execute(candidates)).unique().all())
-        return None
+        """在分页和投影前按真实目标核实可见范围。"""
+        candidates = stmt.with_only_columns(*TARGET_COLUMNS, maintain_column_froms=True)
+        return await task_reads(self.db, (await self.db.execute(candidates)).unique().all())
 
     @staticmethod
     def _status(row, reads):
         view = status_view(row)
-        if reads and reads[row.id] != TaskRead.PRIVATE:
+        if reads[row.id] != TaskRead.PRIVATE:
             view.retry_of_task_id = None
             view.supported_events = []
         return view
@@ -173,16 +172,15 @@ class TaskQueries:
         if entity_type not in {"actor", "character", "scene", "prop", "costume"}:
             raise HTTPException(status_code=422, detail="Unsupported asset type")
         spec = entity_spec(entity_type)
-        if isinstance(self.db, TenantAsyncSession):
-            asset = await self.db.get(spec.model, entity_id)
-            if asset is None or asset.id != entity_id:
-                raise HTTPException(404, "Asset image not found")
-            try:
-                await require_asset_scope(self.db, asset.project_id, "read")
-            except HTTPException as exc:
-                if exc.status_code not in {403, 404}:
-                    raise
-                raise HTTPException(404, "Asset image not found") from exc
+        asset = await self.db.get(spec.model, entity_id)
+        if asset is None or asset.id != entity_id:
+            raise HTTPException(404, "Asset image not found")
+        try:
+            await require_asset_scope(self.db, asset.project_id, "read")
+        except HTTPException as exc:
+            if exc.status_code not in {403, 404}:
+                raise
+            raise HTTPException(404, "Asset image not found") from exc
         image = await self.db.get(spec.image_model, image_id)
         if image is None or getattr(image, spec.id_field) != entity_id:
             raise HTTPException(status_code=404, detail="Asset image not found")
@@ -196,7 +194,7 @@ class TaskQueries:
         if task is None:
             return None
         reads = await self._reads(select(Task.id).where(Task.id == task.id))
-        if reads is not None and reads.get(task.id) != TaskRead.PRIVATE:
+        if reads.get(task.id) != TaskRead.PRIVATE:
             return None
         snapshot = task.input_snapshot or {}
         audit = snapshot.get("asset_prompt_audit")
@@ -246,19 +244,18 @@ class TaskQueries:
                 and_(Task.created_at == date, Task.id == task_id, TaskOutput.ordinal > ordinal),
             ))
         reads = await self._reads(stmt)
-        if reads is not None:
-            stmt = stmt.where(or_(
-                Task.id.in_([key for key, level in reads.items() if level == TaskRead.PRIVATE]),
-                and_(Task.id.in_([key for key, level in reads.items() if level == TaskRead.SHARED]),
-                     TaskOutput.delivery_status == "published"),
-            ))
+        stmt = stmt.where(or_(
+            Task.id.in_([key for key, level in reads.items() if level == TaskRead.PRIVATE]),
+            and_(Task.id.in_([key for key, level in reads.items() if level == TaskRead.SHARED]),
+                 TaskOutput.delivery_status == "published"),
+        ))
         rows = (await self.db.execute(stmt.order_by(
             Task.created_at.desc(), Task.id.desc(), TaskOutput.ordinal,
         ).limit(limit + 1))).all()
         items = [TaskOutputHistoryRead(
             task_id=output.task_id, ordinal=output.ordinal, file_id=output.file_id, media_type=media_type,
             created_at_ts=timestamp(created_at), delivery_status=output.delivery_status,
-            delivery_reason=output.delivery_reason if not reads or reads[output.task_id] == TaskRead.PRIVATE else None,
+            delivery_reason=output.delivery_reason if reads[output.task_id] == TaskRead.PRIVATE else None,
         ) for output, media_type, created_at in rows[:limit]]
         next_cursor = None
         if len(rows) > limit:
@@ -275,7 +272,7 @@ class TaskQueries:
         """文本和媒体事件可能包含未采用内容，限原发起人。"""
         stmt = select(*_VIEW_COLUMNS, Task.event_cursor).where(Task.id == task_id)
         reads = await self._reads(stmt)
-        if reads is not None and (task_id not in reads or not progress_only and reads[task_id] != TaskRead.PRIVATE):
+        if (task_id not in reads or not progress_only and reads[task_id] != TaskRead.PRIVATE):
             raise HTTPException(404, "Task not found")
         row = (await self.db.execute(stmt)).first()
         if row is None or row.id != task_id:
@@ -318,9 +315,9 @@ class TaskQueries:
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
-        reads = await task_reads(self.db, candidates) if isinstance(self.db, TenantAsyncSession) else None
-        tasks = [row for row in candidates if row.id in task_ids and (reads is None or reads.get(row.id) == TaskRead.PRIVATE)]
-        summaries = [row for row in candidates if row.id in task_ids and reads and reads.get(row.id) in {TaskRead.SHARED, TaskRead.LEGACY}]
+        reads = await task_reads(self.db, candidates)
+        tasks = [row for row in candidates if row.id in task_ids and reads.get(row.id) == TaskRead.PRIVATE]
+        summaries = [row for row in candidates if row.id in task_ids and reads.get(row.id) in {TaskRead.SHARED, TaskRead.LEGACY}]
         private = [row.id for row in tasks]
         shared = [row.id for row in summaries if reads[row.id] == TaskRead.SHARED]
         rows = (await self.db.execute(select(

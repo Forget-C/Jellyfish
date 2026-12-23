@@ -1,35 +1,14 @@
-"""FastAPI 依赖注入。"""
+"""HTTP 与 MCP 共享同一个数据库绑定，不提供无范围的业务会话。"""
 
-from collections.abc import AsyncGenerator
-
-from fastapi import Depends, HTTPException
-from langchain_core.language_models.chat_models import BaseChatModel
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.db import async_session_maker
-from app.services.llm.resolver import build_default_text_llm
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """提供异步数据库会话。"""
-    async with async_session_maker() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
-
-
-async def get_llm(db: AsyncSession = Depends(get_db)) -> BaseChatModel:
-    """提供默认文本 模型的 LangChain 适配器。"""
-    return await build_default_text_llm(db, thinking=True)
-
-async def get_nothinking_llm(db: AsyncSession = Depends(get_db)) -> BaseChatModel:
-    """提供默认文本 模型的 LangChain 适配器，禁用 thinking。"""
-    return await build_default_text_llm(db, thinking=False)
+def get_db() -> AsyncEngine:
+    """仅选择应用配置的引擎。业务事务统一由 get_tenant_db 绑定主体后开启。"""
+    return async_session_maker.kw["bind"]
 
 
 class _ImageHttpRunnable:
