@@ -122,6 +122,9 @@ class RoleChanges(BaseModel):
     """逐身份核对角色差异，保存时携带预览结果的确认值。"""
     edits: dict[str, list[RoleEdit]]
     reassignment: str | None = Field(None, min_length=1, max_length=64, description="原故事角色编号。edits 指定拆分结果、同身份合并目标或原编号的新归属。")
+    project_matches: dict[str, UUID] | None = Field(None, min_length=1, max_length=10,
+        description="已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。")
+    retain_in_chapter: bool = Field(False, description="阻止所选判断按相同依据入图或追加出处。")
     selections: list[str] | None = Field(None, description="核对章内归属时传入预览返回的选择键，空数组仅用于查询。")
     confirmation: str | None = None
 

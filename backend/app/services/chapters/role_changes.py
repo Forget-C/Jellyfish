@@ -6,6 +6,9 @@ import json
 
 from fastapi import HTTPException
 
+from app.schemas.studio.story_identities import StoryDetails
+from app.services.studio.story_identities import ProjectStoryGraph
+
 
 def supported_role(row, roles):
     """阶段需要所属身份下角色的有效引文，揭示限制不能证明阶段。"""
@@ -107,6 +110,8 @@ def apply_roles(update, chapter=None, preview=False):
     changes = update.pop('role_changes', None)
     if not changes:
         return None
+    if changes.get('project_matches') or (changes.get('retain_in_chapter') and not changes.get('selections')):
+        raise HTTPException(422, '请分别核对已保存章节的项目对应和本章确认')
     if update.get('identity_changes'):
         raise HTTPException(422, '请分别核对身份调整与角色编辑')
     state = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
@@ -230,16 +235,55 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
     keys = changes['selections']
     if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or (not preview and not keys):
         raise HTTPException(422, '所选归属或依据无效，请重新核对')
-    token = sha256(json.dumps(keys).encode()).hexdigest()
+    retain = changes.get('retain_in_chapter', False)
+    token = sha256(json.dumps([keys, retain]).encode()).hexdigest()
     if preview:
         existing = assignment_options(chapter.understanding or {}, chapter.raw_text) if chapter else []
         effective = {row['key'] for row in existing}
         for row in options:
             row['effective'] = row['key'] in effective
+            row['retained'] = any(item['key'] == row['key'] for item in state.get('retained', []))
+            if row['kind'] == 'identity':
+                row['project_ids'] = [item['project_identity_id'] for item in state.get('project_matches', [])
+                                      if item['owner'] == row['owner']]
         return dict(reason='确认本章', evidence=options, conflicts=[], confirmation=token, understanding=state)
     if changes.get('confirmation') != token:
         raise HTTPException(409, '所选归属已变化，请重新预览')
     previous = state.get('confirmations', [])
     additions = [dict(available[key], confirmed=True) for key in keys if not available[key]['confirmed']]
+    if retain:
+        retained = {item['key']: item for item in state.get('retained', [])}
+        retained.update({key: available[key] for key in keys})
+        state['retained'] = list(retained.values())
     update['understanding'] = dict(state, confirmations=previous + additions)
+    return None
+
+
+async def match_project(db, update, chapter, preview, readable_project):
+    """仅在章节保存明确指定的对应，绝不通过姓名查找、更新项目或顺带确认。"""
+    changes = update.pop('role_changes')
+    if readable_project != chapter.project_id or update.get('project_id', readable_project) != readable_project:
+        raise HTTPException(403, '无权读取故事资料')
+    if (changes['edits'] or changes.get('selections') is not None or changes.get('retain_in_chapter')
+            or update.get('identity_changes')):
+        raise HTTPException(422, '请单独核对项目对应')
+    state = dict(update.get('understanding', chapter.understanding) or {})
+    options = assignment_options(state, update.get('raw_text', chapter.raw_text))
+    available = {row['key']: row for row in options if row['kind'] == 'identity'}
+    matches = changes['project_matches']
+    previous = state.get('project_matches', [])
+    linked = {row['owner'] for row in previous}
+    if not matches.keys() <= available.keys() or any(available[k]['owner'] in linked for k in matches):
+        raise HTTPException(422, '所选身份无效或已有项目对应')
+    graph = ProjectStoryGraph(db, chapter.project_id)
+    found = await graph.details(StoryDetails(ids=tuple(matches.values())))
+    rows = [dict(available[k], project_identity_id=item.id, project_revision=item.revision)
+            for k, item in zip(matches, found.items)]
+    state['project_matches'] = previous + rows
+    token = sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    if preview:
+        return dict(reason='项目对应', evidence=rows, conflicts=[], confirmation=token, understanding=state)
+    if changes.get('confirmation') != token:
+        raise HTTPException(409, '项目对应已变化，请重新预览')
+    update['understanding'] = state
     return None
