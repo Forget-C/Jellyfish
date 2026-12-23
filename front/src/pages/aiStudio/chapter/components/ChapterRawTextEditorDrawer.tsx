@@ -295,7 +295,7 @@ function ChapterEditor({
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
   const issueLocation = useRef<SourceSpan>()
-  const focusSourceAfterCheck = useRef(false)
+  const focusSourceAfterReplace = useRef(false)
   const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
   const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
   const [confirmCreation, setConfirmCreation] = useState(false)
@@ -828,6 +828,7 @@ function ChapterEditor({
   }
   const pendingCancel = useRef<{ taskId: string; result: Promise<boolean> }>()
   const cancelAnalysis = async () => {
+    if (!canWrite()) return false
     if (!analysis.task || analysis.task.cancelRequested) return true
     const { taskId } = analysis.task
     if (pendingCancel.current?.taskId === taskId) return pendingCancel.current.result
@@ -946,6 +947,17 @@ function ChapterEditor({
     setApplyingRepair(false)
   }, [open, checkOpen, displayedRepair, repairOutdated, chapterId, projectId, draftId, conflict, pending, rawLocked, saving])
 
+  const replaceRawDraft = (text: string) => {
+    focusSourceAfterReplace.current = true
+    // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
+    const input = rawInput.current?.resizableTextArea?.textArea
+    input?.focus({ preventScroll: true })
+    input?.select()
+    if (!input || document.activeElement !== input || !document.execCommand('insertText', false, text)) {
+      editRaw(text)
+    }
+  }
+
   const applyRepair = async () => {
     if (!displayedRepair || displayedRepair.rejected || actionsLoading || repairOutdated
       || conflict || pending || applyingTask.current || !canWrite()) return
@@ -977,7 +989,6 @@ function ChapterEditor({
         || result.source_text !== rawText || result.optimized_script_text !== displayedRepair.text
         || result.review_version !== reviewVersion || result.explanation_version !== explanationVersion
         || result.policy_version !== SOURCE_POLICY_VERSION) throw new Error('invalid_repair')
-      focusSourceAfterCheck.current = true
       setReceipts(old => ({ ...old, repair: undefined }))
       flushSync(() => {
         setRepairPreview(undefined)
@@ -985,13 +996,7 @@ function ChapterEditor({
         switchPane('body')
         setCheckOpen(false)
       })
-      // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
-      const input = rawInput.current?.resizableTextArea?.textArea
-      input?.focus({ preventScroll: true })
-      input?.select()
-      if (!input || document.activeElement !== input || !document.execCommand('insertText', false, displayedRepair.text)) {
-        editRaw(displayedRepair.text)
-      }
+      replaceRawDraft(displayedRepair.text)
     } catch {
       if (applyingTask.current === attempt) setSourceTaskError(uiText("无法核实修复任务，建议未应用"))
     } finally {
@@ -1235,9 +1240,12 @@ function ChapterEditor({
 
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
-    editRaw(condensedText)
-    switchPane('body')
-    setSimplifyOpen(false)
+    flushSync(() => {
+      setUnderstanding(false)
+      switchPane('body')
+      setSimplifyOpen(false)
+    })
+    replaceRawDraft(condensedText)
   }
 
   const sourceTaskRequest = (kind: 'check' | 'repair', input: object) => {
@@ -1293,7 +1301,7 @@ function ChapterEditor({
   }
 
   const handleCancelConsistencyTask = async () => {
-    if (!consistencyTask?.taskId) return
+    if (!canWrite() || !consistencyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: consistencyTask.taskId,
@@ -1362,7 +1370,7 @@ function ChapterEditor({
   }
 
   const handleCancelSimplifyTask = async () => {
-    if (!simplifyTask?.taskId) return
+    if (!canWrite() || !simplifyTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: simplifyTask.taskId,
@@ -1378,7 +1386,7 @@ function ChapterEditor({
   }
 
   const handleCancelOptimizeTask = async () => {
-    if (!optimizeTask?.taskId) return
+    if (!canWrite() || !optimizeTask?.taskId) return
     try {
       await executeTaskCancel({
         taskId: optimizeTask.taskId,
@@ -1797,6 +1805,11 @@ function ChapterEditor({
   }
 
   const restoreResultFocus = (trigger: HTMLButtonElement | null) => {
+    if (focusSourceAfterReplace.current) {
+      focusSourceAfterReplace.current = false
+      rawInput.current?.focus()
+      return
+    }
     const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
     target?.focus({ preventScroll: true })
   }
@@ -1906,7 +1919,7 @@ function ChapterEditor({
             </Space>}
             {(analysis.task ? <Space>
               <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
-              <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+              <Button disabled={!ownership.editable || analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
               {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
                 <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
                   if (!analysis.task || !canWrite()) return
@@ -1939,7 +1952,7 @@ function ChapterEditor({
                 {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}
               </Button>
             </Space>
-            {!checkOpen && consistencyTask && <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+            {!checkOpen && consistencyTask && <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
               {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
             </Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
@@ -1947,7 +1960,7 @@ function ChapterEditor({
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void submitSimplification()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : simplifyCanRunAgain ? uiText("再次发起") : uiText("智能精简")}
             </Button>
-            {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+            {!simplifyOpen && simplifyTask && <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
             {!simplifyOpen && unverifiedSimplify && <Button disabled={actionsLoading}
@@ -2137,15 +2150,10 @@ function ChapterEditor({
             issueLocation.current = undefined
             return
           }
-          if (focusSourceAfterCheck.current) {
-            focusSourceAfterCheck.current = false
-            rawInput.current?.focus()
-            return
-          }
           restoreResultFocus(checkTrigger.current)
         }}
         footer={<div className="chapter-result-actions">
-          {consistencyTask ? <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+          {consistencyTask ? <Button danger disabled={!ownership.editable || consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
             {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
           </Button> : <Popconfirm title={uiText("重查成功后将替换原报告、问题选择、处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
             onConfirm={() => void handleCheckConsistency()}>
@@ -2169,7 +2177,7 @@ function ChapterEditor({
             setViewValid(false)
             setShowRepairPreview(true)
           }}>{uiText(repairPreview && rejectedRepair ? "查看被拒稿" : "查看修复预览")}</Button>}
-          {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
+          {optimizeTask && <Button danger disabled={!ownership.editable || optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
             {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
           </Button>}
           <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
@@ -2310,7 +2318,7 @@ function ChapterEditor({
             setSimplifyResult(undefined)
             setSimplifyOpen(false)
           }}>{uiText("放弃精简结果")}</Button>
-          {simplifyTask ? <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
+          {simplifyTask ? <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
             {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
           </Button> : <Popconfirm title={uiText("重新精简将替换右侧精简内容")} okText={uiText("再次发起")} cancelText={uiText("取消")}
             disabled={!condensedText.trim()} onConfirm={() => void submitSimplification()}>
@@ -2329,6 +2337,8 @@ function ChapterEditor({
         {!rawText.trim() && <p>{uiText("请先输入原文")}</p>}
         {simplifyResult?.summary && <p><strong>{uiText("精简说明")}</strong> <span>{simplifyResult.summary}</span></p>}
         {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
+        {confirmSimplifyReplace && <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("精简结果")}
+          basis={simplifyResult?.source ?? null} current={rawText} result={condensedText} />}
         {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
         <div className="chapter-result-compare">
           <label><span className="chapter-editor-label">{uiText("当前原文")}</span>

@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 
 Span = tuple[int, int]
+_CHECKED = {'checked', 'reused', 'no_additions'}
+_OUTCOMES = _CHECKED | {'unprocessed', 'failed', 'truncated', 'review'}
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,8 @@ class Coverage:
     locations: dict[str, list[Span]] = field(default_factory=dict)
     reference_errors: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
     invalid_rows: dict[int, str] = field(default_factory=dict)
+    outcomes: dict[str, list[Span]] = field(default_factory=dict)
+    checked: list[Span] = field(default_factory=list)
     body_errors: list[tuple[str, Span | None]] = field(default_factory=list)
 
 
@@ -68,19 +72,29 @@ def locate_selections(source: str, units: dict[str, Span],
 
 def check_coverage(source: str, units: dict[str, Span], body: list[Selection],
                    references: dict[str, list[Selection]], *,
+                   outcomes: list[str] | None = None,
                    required: set[str] | None = None) -> Coverage:
     """按给定的原文单元核验判断依据，共享标注不消费正文。
 
+    outcomes 与正文逐行对应，省略时沿用仅提交成功行的约定。只有实际
+    核对、可靠复用及明确无新增进入 checked 并集，其余状态仅保留位置。
     required 由调用方提供，仅检查是否有可定位依据，不判定语义正确性。
     """
     result = Coverage()
     spans = []
     previous = -1
-    for row, item in enumerate(body):
+    if outcomes is None:
+        outcomes = ['checked'] * len(body)
+    for row, (item, state) in enumerate(zip(body, outcomes, strict=True)):
+        if state not in _OUTCOMES:
+            raise ValueError(f'未知正文处理状态：{state}')
         span = _locate(source, units, item)
         if isinstance(span, str):
             result.invalid_rows[row] = span
             result.body_errors.append((span, units.get(item.unit)))
+            continue
+        result.outcomes.setdefault(state, []).append(span)
+        if state not in _CHECKED:
             continue
         if span[0] < previous:
             result.body_errors.append(('out_of_order', span))
@@ -95,6 +109,11 @@ def check_coverage(source: str, units: dict[str, Span], body: list[Selection],
         elif gap := source[cursor:start].strip():
             left = source.index(gap, cursor, start)
             result.body_errors.append(('gap', (left, left + len(gap))))
+        if start < end and end > cursor:
+            if result.checked and start <= cursor:
+                result.checked[-1] = (result.checked[-1][0], end)
+            else:
+                result.checked.append((start, end))
         cursor = max(cursor, end)
 
     for name, selections in references.items():
