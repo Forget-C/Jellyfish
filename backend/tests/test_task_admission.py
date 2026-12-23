@@ -22,13 +22,13 @@ class Policy(ProjectPermissionPolicy):
         return self.level
 
 
-async def setup_idea(access, key):
+async def setup_idea(access, key, *, base_url="http://127.0.0.1"):
     parent = project()
     async with access.session() as db, db.begin():
         provider_id = uuid4().hex
         db.add(parent)
         db.add(Provider(id=provider_id, provider_key="openai", name=provider_id,
-                        base_url="http://127.0.0.1", api_key="local"))
+                        base_url=base_url, api_key="local"))
         await db.flush()
         db.add(Model(id=provider_id, category="text", name="text", provider_id=provider_id))
         await db.flush()

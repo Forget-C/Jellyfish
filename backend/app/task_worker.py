@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
+from copy import copy
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -21,6 +22,10 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.language_models.chat_models import BaseChatModel
 from openai import APIStatusError, APITimeoutError
 from sqlalchemy import func, or_, select
+
+from app.core.identity import IdentityProvider, SingleUserIdentityProvider
+from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
+from app.services.task_claim import TaskClaim, maintain_queue
 
 from app.services.chat.turn_recovery import abandoned
 from app.services.chat.laboratory import recover_turn
@@ -148,10 +153,13 @@ def _tracks_kling_submission(task: Task) -> bool:
 class TaskWorker:
     """部署一个 Worker 调度进程；进程内部按资源类型并发执行，不恢复本地步骤。"""
 
-    def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None):
+    def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None,
+                 identity_provider: IdentityProvider | None = None, policy: PermissionPolicy | None = None):
         """注入数据库和 HTTP 客户端，便于使用真实事务与模拟供应商验证。"""
         self.tracing = None
         self.sessions = sessions
+        self.identity_provider = identity_provider if identity_provider is not None else SingleUserIdentityProvider()
+        self.policy = policy if policy is not None else SingleUserPermissionPolicy()
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
         self.client = client
@@ -174,9 +182,7 @@ class TaskWorker:
             self.client = httpx.AsyncClient(timeout=self.limits.request_seconds,
                 limits=httpx.Limits(max_connections=self.limits.submit + self.limits.poll + self.limits.download))
         try:
-            async with self.sessions() as db:
-                await TaskService(db).interrupt_previous_workers(worker_id=self.worker_id)
-                await db.commit()
+            await maintain_queue(self.sessions, restart=self.worker_id)
             while not self.stopping.is_set():
                 try:
                     await self.tick()
@@ -251,8 +257,9 @@ class TaskWorker:
             await publish_generation_changes(self.sessions)
         except Exception as error:
             logger.warning("canvas assistant generation projection failed: %s", type(error).__name__)
+        await maintain_queue(self.sessions)
         async with self.sessions() as db:
-            await TaskService(db).expire_tasks()
+            engine = db.bind
             remote_count = await db.scalar(select(func.count()).select_from(Task).where(
                 Task.status == "running", Task.execution_mode == "remote", Task.stage != SUBMISSION_UNKNOWN,
             )) or 0
@@ -263,28 +270,24 @@ class TaskWorker:
                     occupied.update(self.text_threads)
                 available = capacity - len(occupied)
                 for _ in range(max(0, available)):
-                    stmt = select(Task).where(Task.status == "queued", Task.stage.not_in(WAITING_TASK_STAGES), Task.kind.in_(kinds),
+                    stmt = select(Task.id, Task.tenant_id, Task.execution_mode).where(
+                        Task.tenant_id.is_not(None), Task.worker_instance_id.is_(None), Task.status == "queued",
+                        Task.stage.not_in(WAITING_TASK_STAGES), Task.kind.in_(kinds),
                         or_(Task.deadline_at.is_(None), Task.deadline_at > utcnow()), Task.cancel_requested_at.is_(None))
                     if occupied:
                         stmt = stmt.where(Task.id.not_in(occupied))
                     if remote_count >= self.limits.remote:
                         stmt = stmt.where(Task.execution_mode == "direct")
-                    task = await db.scalar(stmt.order_by(Task.created_at, Task.id).limit(1).with_for_update(skip_locked=True))
+                    task = (await db.execute(stmt.order_by(Task.created_at, Task.id).limit(1))).one_or_none()
                     if task is None:
                         break
-                    claimed = await TaskService(db).claim(task.id, worker_id=self.worker_id, timeout_seconds=self.limits.execution_seconds)
-                    await db.commit()
-                    if claimed:
-                        if task.execution_mode == "remote":
-                            remote_count += 1
-                        if self.tracing:
-                            from app.observability import execute_task
-                            operation = execute_task(self.tracing, task, self._execute)
-                        else:
-                            operation = self._execute(task.id)
-                        self._start(task.id, phase, operation)
+                    occupied.add(task.id)
+                    if task.execution_mode == "remote":
+                        remote_count += 1
+                    self._start(task.id, phase, self._dispatch(TaskClaim(
+                        engine, task.tenant_id, task.id, self.worker_id, False)))
             available = self.limits.poll - list(self.phases.values()).count("poll")
-            due = list(await db.scalars(select(Task.id).where(
+            due = list(await db.execute(select(Task.id, Task.tenant_id).where(Task.tenant_id.is_not(None),
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
                 or_(
                     (Task.provider_task_id.is_(None) & (Task.stage == SUBMISSION_UNKNOWN)
@@ -298,8 +301,25 @@ class TaskWorker:
                 ),
             ).order_by(Task.next_poll_at, Task.id).limit(max(0, available))))
             await db.commit()
-        for task_id in due:
-            self._start(task_id, "poll", self._poll(task_id))
+        for task_id, tenant_id in due:
+            self._start(task_id, "poll", self._dispatch(TaskClaim(engine, tenant_id, task_id, self.worker_id, True)))
+
+    async def _dispatch(self, claim: TaskClaim) -> None:
+        """每个执行者固定自己的会话工厂。只共享进程容量、线程池和客户端。"""
+        access = await claim.recover(self.identity_provider, self.policy, self.limits.execution_seconds)
+        if access is None:
+            return
+        executor = copy(self)
+        executor.sessions = access.sessions()
+        if claim.poll:
+            await executor._poll(claim.task_id)
+        elif self.tracing:
+            from app.observability import execute_task
+            task = await executor._load(claim.task_id)
+            if task is not None:
+                await execute_task(self.tracing, task, executor._execute)
+        else:
+            await executor._execute(claim.task_id)
 
     async def _recover_chat(self, session_id, turn_id):
         try:
@@ -328,7 +348,7 @@ class TaskWorker:
         """读取最新活动任务并裁决取消，返回脱离数据库会话的任务数据。"""
         async with self.sessions() as db:
             task = await db.get(Task, task_id)
-            if task is None or task.status != TaskStatus.running:
+            if task is None or task.status != TaskStatus.running or task.worker_instance_id != self.worker_id:
                 return None
             if task.cancel_requested_at and not (handle_remote_cancel and task.provider_task_id):
                 await TaskService(db).finish(task_id, cancelled=True)
