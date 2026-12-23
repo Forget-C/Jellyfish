@@ -55,6 +55,9 @@ def move_confirmations(state, before, old, new, text):
 def migrate_links(state, source, target, roles, before, text):
     """角色按标识保留，候选保留各自的证据及不确定原因。"""
     old, new = source['id'], target['id']
+    for item in state.get('project_matches', []):
+        if item['owner'] == old:
+            item['owner'] = new
     for item in state.get('source_mentions', []):
         for candidate in item['candidates']:
             if candidate['target'] == old:

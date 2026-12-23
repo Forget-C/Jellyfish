@@ -9,6 +9,14 @@ import type { RoleEdit } from './RoleEdit';
 export type RoleChanges = {
     edits: Record<string, Array<RoleEdit>>;
     /**
+     * 已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。
+     */
+    project_matches?: (Record<string, string> | null);
+    /**
+     * 阻止所选判断按相同依据入图或追加出处。
+     */
+    retain_in_chapter?: boolean;
+    /**
      * 核对章内归属时传入预览返回的选择键，空数组仅用于查询。
      */
     selections?: (Array<string> | null);

@@ -17,7 +17,7 @@ const mentions = [{ unit: 1, excerpt: '林渡', kind: '姓名', candidates: [
   { target: 0, evidence: { unit: 1, excerpt: '林渡' }, reason: '姓名', uncertainty: '阶段未明' },
 ] }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-merge-', port: 15134, apiPort: 18134,
+  prefix: 'chapter-merge-', port: 15139, apiPort: 18139,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
@@ -47,12 +47,28 @@ try {
   const chapter = response.data
   const saved = await send(studio + '/chapters/' + chapter.id)
   assert.equal(saved.raw_text, raw)
+  const path = studio + '/chapters/' + chapter.id
+  const projectPath = studio + '/projects/canvas-project/story-identities'
+  const projectPeople = []
+  for (const display_name of ['林渡', '老林']) {
+    projectPeople.push(await send(projectPath, {
+      request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name, kind: 'person' },
+    }))
+  }
+  const previewPath = path + '/identity-preview'
+  const options = await send(previewPath, { role_changes: { edits: {}, selections: [] } })
+  const key = options.evidence.find(row => row.kind === 'identity' && row.name === '林渡').key
+  const match = { edits: {}, project_matches: { [key]: projectPeople[0].id } }
+  const { confirmation } = await send(previewPath, { role_changes: match })
+  await send(path, { role_changes: { ...match, confirmation } }, 'PATCH')
   await page.goto(url)
   await button(/时间之门 · 编辑章节/).click()
   await button('故事理解').click()
   await button('故事身份').click()
   await button('确认本章').click()
   const select = name => page.getByRole('dialog', { name: '确认本章' }).getByRole('checkbox', { name })
+  await page.getByText(new RegExp(projectPeople[0].id)).first().waitFor()
+  await page.getByRole('radio', { name: '仅保留本章' }).check()
   await select(/角色.*旅人.*过去/).check()
   await select(/身份.*林渡/).check()
   await button('确认所选到草稿').click()
@@ -62,14 +78,6 @@ try {
   await button(/时间之门 · 编辑章节/).click()
   await button('故事理解').click()
   await button('故事身份').click()
-  const path = studio + '/chapters/' + chapter.id
-  const projectPath = studio + '/projects/canvas-project/story-identities'
-  const projectPeople = []
-  for (const display_name of ['林渡', '老林']) {
-    projectPeople.push(await send(projectPath, {
-      request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name, kind: 'person' },
-    }))
-  }
   const production = studio + '/entities/character/object-browser-character'
   const character = await send(production)
   assert.equal(character.id, 'object-browser-character')
@@ -80,7 +88,7 @@ try {
     await page.getByRole('textbox', { name: '调整理由' }).fill('同一旅人的不同时期')
     await button('预览影响').click()
     const modal = page.getByRole('dialog', { name: '合并身份' })
-    for (const word of ['过去', '未来', '门外', '伸手', '回应', '人工确认', '提及']) {
+    for (const word of ['过去', '未来', '门外', '伸手', '回应', '人工确认', '提及', projectPeople[0].id]) {
       await modal.getByText(new RegExp(word)).first().waitFor()
     }
   }
@@ -108,6 +116,9 @@ try {
     [[old.id], lin.roles[0].id], [[old.id], old.roles[0].id],
   ])
   assert.equal(state.source_mentions[0].candidates[0].target, old.id)
+  assert.deepEqual(state.project_matches.map(r => [r.owner, r.project_identity_id, r.excerpt]),
+    [[old.id, projectPeople[0].id, '林渡']])
+  assert.equal(state.retained.length, 2)
   assert.equal(state.confirmations.length, 2)
   assert.ok(state.confirmations.every(row => row.owner === old.id))
   await page.goto(url)
