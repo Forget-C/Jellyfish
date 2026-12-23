@@ -34,16 +34,16 @@ async def catalog(tmp_path, monkeypatch):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         async with sessions.begin() as db:
-            db.add(Project(id="project", name="项目", style="真人都市"))
+            db.add(Project(tenant_id="default", id="project", name="项目", style="真人都市"))
             db.add_all([
                 Chapter(id="first", project_id="project", index=1, title="第一章"),
                 Chapter(id="second", project_id="project", index=2, title="第二章"),
-                FileItem(id="hero", name="Hero", type="image", storage_key="files/hero.png", tags=["poster"]),
-                FileItem(id="other", name="Other", type="image", storage_key="files/other.png",
-                         thumbnail_key="thumbs/other.webp"),
-                FileItem(id="clip", name="Clip", type="video", storage_key="files/clip.mp4"),
-                FileItem(id="deleted", name="Deleted", type="image", storage_key="files/deleted.png",
-                         thumbnail_key="thumbs/deleted.webp", delete_requested_at=datetime(2026, 1, 1)),
+                FileItem(tenant_id="default", id="hero", name="Hero", type="image", storage_key="files/hero.png", tags=["poster"]),
+                FileItem(tenant_id="default", id="other", name="Other", type="image", storage_key="files/other.png",
+                         thumbnail_key="previews/other.webp"),
+                FileItem(tenant_id="default", id="clip", name="Clip", type="video", storage_key="files/clip.mp4"),
+                FileItem(tenant_id="default", id="deleted", name="Deleted", type="image", storage_key="files/deleted.png",
+                         thumbnail_key="previews/deleted.webp", delete_requested_at=datetime(2026, 1, 1)),
             ])
             await db.flush()
             db.add_all([
@@ -74,7 +74,7 @@ async def test_catalog_preserves_filters_pagination_previews_and_patch(catalog):
     page = response.json()["data"]
     assert page["pagination"] == {"page": 1, "page_size": 1, "total": 3, "max_page": 3}
     assert [(item["id"], item["thumbnail"]) for item in page["items"]] == [
-        ("other", "https://cdn.example/assets/thumbs/other.webp"),
+        ("other", "https://cdn.example/assets/previews/other.webp"),
     ]
     response = await catalog.get("files", params={"q": " Hero ", "file_type": "image"})
     assert [(item["id"], item["thumbnail"]) for item in response.json()["data"]["items"]] == [
@@ -112,7 +112,7 @@ async def test_patch_rolls_back_when_usage_cannot_be_recorded(catalog):
         "name": "Uncommitted",
         "usage": {"project_id": "missing-project", "usage_kind": "asset_image", "source_ref": "slot"},
     })
-    assert response.status_code == 500
+    assert response.status_code == 404
     detail = (await catalog.get("files/hero")).json()["data"]
     assert (detail["name"], detail["usages"]) == ("Hero", [])
 

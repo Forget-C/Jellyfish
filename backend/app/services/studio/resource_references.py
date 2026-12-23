@@ -75,7 +75,7 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
 async def require_no_saved_references(db, match, *, label):
     """Find current owners of the exact saved reference, once per asset even for multiple roles."""
     import json
-    from sqlalchemy import exists, func
+    from sqlalchemy import exists, func, literal
     from app.models.studio import Project
 
     owners = {}
@@ -83,7 +83,7 @@ async def require_no_saved_references(db, match, *, label):
         model = entity_spec(kind).model
         if db.get_bind().dialect.name == "sqlite":
             entries = func.json_each(model.references).table_valued("value")
-            contains = exists(select(1).select_from(entries).where(*(
+            contains = exists(select(literal(1)).select_from(entries).where(*(
                 func.json_extract(entries.c.value, "$." + key) == value for key, value in match.items()
             )).correlate(model))
         else:

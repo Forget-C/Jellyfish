@@ -42,7 +42,7 @@ async def test_upload_and_download_keep_identity_ranges_and_storage_error_respon
         await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as db:
-        db.add(Project(id="files-project", name="文件项目", style="真人都市"))
+        db.add(Project(tenant_id="default", id="files-project", name="文件项目", style="真人都市"))
 
     async def database():
         async with sessions.begin() as db:

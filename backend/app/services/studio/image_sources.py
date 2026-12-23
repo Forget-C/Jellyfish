@@ -6,7 +6,9 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models.studio import FileItem, FileUsage, Project
+from app.models.studio import FileItem, FileUsage
+from app.services.studio.file_access import require_file_project
+from app.services.studio.file_scope import project_private_file_ids
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -47,6 +49,11 @@ async def create_image_source(db, *, entity_type, request):
     """按请求身份幂等创建上传资产或项目导入副本，并在同一事务写入成员。"""
     entity_type = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type)
+    await require_file_project(db, request.project_id, "create")
+    if not request.project_id and not db.access.principal.membership.is_tenant_admin:
+        for image in request.images:
+            await require_available_file(db, file_id=image.file_id, expected_type="image")
+        raise HTTPException(403, "仅租户管理员可创建库资源")
     fingerprint = sha256(json.dumps(request.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
     if previous is not None:
@@ -67,8 +74,6 @@ async def create_image_source(db, *, entity_type, request):
             raise HTTPException(422, "项目上传仅支持角色、场景和道具")
     elif entity_type == "character":
         raise HTTPException(422, "角色上传需要项目")
-    if request.project_id and await db.get(Project, request.project_id) is None:
-        raise HTTPException(404, "项目不存在")
     rows = await source_images(db, source_spec, source.id) if request.source_id else []
     if request.source_id and not rows:
         raise HTTPException(422, "来源没有有效图片")
@@ -76,6 +81,8 @@ async def create_image_source(db, *, entity_type, request):
         for image in request.images:
             try:
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
+                if not request.project_id and await project_private_file_ids(db, [image.file_id]):
+                    raise HTTPException(403, "项目图片需要通过独立入库复制")
                 if request.project_id and not await db.scalar(select(FileUsage.id).where(
                         FileUsage.file_id == image.file_id, FileUsage.project_id == request.project_id).limit(1)):
                     raise HTTPException(422, "上传图片不属于当前项目")

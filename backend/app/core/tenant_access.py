@@ -16,6 +16,7 @@ from app.core.db import Base, engine
 from app.core.tenant_cascade import guard_delete
 from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import Principal
+from app.core.permissions import PermissionPolicy
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
 from app.core.tenant_writes import prepare_write, validate_links
@@ -180,6 +181,7 @@ class TenantAccess:
     principal: Principal
     _engine: AsyncEngine = engine
     _storage: StorageBackend = storage_backend
+    policy: PermissionPolicy | None = None
 
     @property
     def storage(self) -> TenantStorageBackend:
