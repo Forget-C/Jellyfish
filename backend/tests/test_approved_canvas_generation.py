@@ -23,7 +23,7 @@ from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
 from app.services.generation_canvas.runs import canvas_runs
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker, WorkerLimits
-from tests.directing.test_store import database
+from tests.directing.test_store import database, workbench_sessions
 from tests.services.test_task_mysql import isolated_database_url
 
 
@@ -47,12 +47,12 @@ async def generation_sessions(request, tmp_path, monkeypatch):
     if getattr(request, 'param', None) == 'mysql':
         engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
         try:
-            yield async_sessionmaker(engine, expire_on_commit=False)
+            yield await workbench_sessions(async_sessionmaker(engine, expire_on_commit=False))
         finally:
             await engine.dispose()
     else:
         async with database(tmp_path) as sessions:
-            yield sessions
+            yield await workbench_sessions(sessions)
 
 
 async def submit_video_approval(sessions):

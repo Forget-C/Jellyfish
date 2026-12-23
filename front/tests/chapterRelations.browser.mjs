@@ -3,11 +3,10 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const setting = '林渡是甲厂成员兼外聘顾问，另任乙厂技师。甲厂隶属乙厂。林渡管理并控制甲厂拥有的电机，电机位于大门左侧，与仓库相邻。齿轮是电机部件，临时连接大门。名册载明林渡是甲厂外聘顾问。该名册仅列有效聘约。林渡启动电机。'
 await verifyRelations(false, false, false, setting)
+await verifyRelations(false, true)
 await verifyRelations(false, false, true)
 
 for (const family of [false, true]) await verifyRelations(family)
-
-await verifyRelations(false, true)
 
 async function verifyRelations(family, jobs = false, rights = false, settingText) {
   const raw = settingText || (rights ? '2024年1月1日至2024年1月3日工程师与江涛共有眼镜，前者拥有四成并亲递给林渡受托保管至该日。2024年1月2日借用并接过，次日买下生效。' : jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。')
@@ -104,7 +103,12 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await button(name).click()
       const task = (await (await receipt).json()).data.task_id
       await button('取消分析').waitFor({ state: 'hidden' })
-      const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+      const resultUrl = api + '/api/v1/film/tasks/' + task + '/result'
+      let result = await send(resultUrl)
+      for (let i = 0; i < 60 && ['queued', 'running'].includes(result.status); i++) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+        result = await send(resultUrl)
+      }
       assert.equal(result.status, 'succeeded', JSON.stringify(result))
       return result.result
     }
@@ -159,6 +163,37 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await group.getByRole('button', { name: '大门', exact: true }).click()
       assert.equal(await group.getByText('电机 · 位于 · 大门', { exact: true }).count(), 1)
       await group.getByText('大门 · 临时连接 · 齿轮').waitFor()
+      await group.getByRole('button', { name: '林渡', exact: true }).click()
+      const advisors = facts.relations.filter(item => item.qualifiers.position === '外聘顾问')
+      await assert.rejects(send(studio + '/chapters/' + id, { relation_decisions: [
+        { action: '明确排除', reason: '不能拆开', evidence: advisors.slice(0, 1) },
+      ] }, 'PATCH'), /409/)
+      await group.getByText('开场 · 外聘顾问').locator('..').getByText('处理判断').click()
+      await group.getByLabel('处理方式').selectOption('明确排除')
+      await group.getByLabel('决定理由').fill('不纳入当前判断')
+      await button('采用本章决定').click()
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      await open()
+      await button('剧情事实').click()
+      const after = await read()
+      assert.deepEqual(after.manual_decisions.at(-1).evidence, advisors)
+      assert.equal(after.understanding.relations.filter(r => r.decision?.action === '明确排除').length, 2)
+      await group.getByText('处理判断', { exact: true }).first().click()
+      await button('补充原意解释').click()
+      await field('解释1内容').fill('成员不代表受雇')
+      await button('确认此解释').click()
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      const explained = await read()
+      assert.equal(explained.source_explanations[0].text, '成员不代表受雇')
+      assert.equal(explained.source_explanations[0].excerpt, raw.split('。')[0])
+      assert.equal(explained.raw_text, raw)
+      await open()
+      await field('章节原文').fill(raw + '另立聘书。')
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      assert.equal((await read()).raw_text, raw + '另立聘书。')
       return
     }
     if (rights) {
@@ -195,6 +230,37 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await group.getByText('共同有效日期 · 2024-01-02').waitFor()
       await compare.nth(1).check()
       await group.getByText('未证实共同有效日期').waitFor()
+      const decide = async (index, action, reason) => {
+        await group.getByText('处理判断', { exact: true }).nth(index).click({ timeout: 3000 })
+        await group.getByLabel('处理方式').selectOption(action)
+        await group.getByLabel('决定理由').fill(reason)
+        await button('采用本章决定').click()
+      }
+      const patch = change => send(studio + '/chapters/' + id, { relation_decisions: [change] }, 'PATCH')
+      await assert.rejects(patch({ action: '暂缓', reason: '  ', evidence: [record] }), /422/)
+      await assert.rejects(patch({ action: '暂缓', reason: '与现值不符', evidence: [{ ...record, scope: '过去' }] }), /409/)
+      await decide(0, '分期保留', '离职后另聘')
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      await open()
+      await button('剧情事实').click()
+      await group.getByText('人工决定 · 分期保留 · 离职后另聘').waitFor()
+      const saved = await read()
+      assert.equal(saved.raw_text, raw)
+      assert.equal(saved.manual_decisions.at(-1).reason, '离职后另聘')
+      assert.deepEqual(saved.understanding.relations.slice(1), facts.relations.slice(1))
+      await decide(0, '纠正理解', '顾问只在七日受聘')
+      await decide(0, '有意留白', '不交代乙厂细节')
+      await decide(0, '暂缓', '需核对日期')
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      await open()
+      await button('剧情事实').click()
+      const edited = await read()
+      assert.deepEqual(edited.understanding.relations.map(item => item.decision.action),
+        ['分期保留', '纠正理解', '有意留白', '暂缓'])
+      assert.ok(edited.understanding.relations.slice(1).every(item => item.pending_review))
+      await group.getByText('人工决定 · 有意留白 · 不交代乙厂细节').waitFor()
       return
     }
     if (family) {

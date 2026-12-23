@@ -176,6 +176,7 @@ export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLab
 export type { ApiResponse_UndoPreview_ } from './models/ApiResponse_UndoPreview_';
 export type { ApiResponse_UndoReceipt_ } from './models/ApiResponse_UndoReceipt_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
+export type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from './models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
 export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_ChapterRead__NoneType__ } from './models/ApiResponse_Union_ChapterRead__NoneType__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
@@ -373,6 +374,7 @@ export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
 export type { ChapterRecord } from './models/ChapterRecord';
+export type { ChapterRelationDecision } from './models/ChapterRelationDecision';
 export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
 export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
 export type { ChapterSave } from './models/ChapterSave';

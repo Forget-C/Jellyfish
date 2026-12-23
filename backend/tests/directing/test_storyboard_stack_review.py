@@ -41,8 +41,8 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = original
-            db.add(Provider(id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
-            db.add(Provider(id='story-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
+            db.add(Provider(tenant_id="default", id='story-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='story-text', name='text', category='text', provider_id='story-provider'))

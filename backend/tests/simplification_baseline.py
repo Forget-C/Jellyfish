@@ -57,7 +57,7 @@ async def seed(url, port):
         async with async_sessionmaker(engine).begin() as db:
             db.add(
                 Provider(
-                    id="provider",
+                    tenant_id="default", id="provider",
                     provider_key="openai",
                     name="fixture",
                     api_key="synthetic",
@@ -65,12 +65,12 @@ async def seed(url, port):
                 )
             )
             await db.flush()
-            db.add(Project(id="project", name="项目", style="真人都市"))
+            db.add(Project(tenant_id="default", id="project", name="项目", style="真人都市"))
             await db.flush()
             db.add(Chapter(id="chapter", project_id="project", index=1, title="章节", raw_text=""))
             db.add(Model(id="model", provider_id="provider", name="gpt-4o", category="text"))
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id="model"))
+            db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id="model"))
     finally:
         await engine.dispose()
 

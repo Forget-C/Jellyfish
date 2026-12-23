@@ -34,7 +34,7 @@ async def plan(current_state, canvas, command, *, lock_config=False):
         'reused': sorted(reused), 'basis': basis}
 
 
-async def start_node(db, node, basis):
+async def start_node(db, node, basis, *, operation_source):
     """使用已固定的单卡输入创建任务。"""
     from app.core.contracts.generation import GenerationCommand, GenerationTarget, GenerationSubmitRequest
     from app.core.contracts.text_generation import TextChatInput, TextChatMessage
@@ -59,6 +59,6 @@ async def start_node(db, node, basis):
             operation_input=VideoGenerationOperationInput(**basis.video_parameters()), media=compiled.video_media)
     command = GenerationCommand(modality=modality, operation='text_chat' if modality == 'text' else modality + '_generation',
         delivery='async_polling', target=GenerationTarget(kind='canvas_node', entity_id=node.id), request=request)
-    accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, command)
+    accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate(), operation_source=operation_source).submit_async(db, command)
     node.task_id = accepted.task_id
     await db.flush()

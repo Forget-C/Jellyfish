@@ -6,19 +6,21 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from sqlalchemy import Column, Table, TextClause, and_, event, inspect, literal, true
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import ColumnClause
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from app.core.contracts.storage import StorageBackend
 from app.core.db import Base, engine
 from app.core.tenant_cascade import guard_delete
 from app.core.tenant_models import loader_criterion, tenant_criterion
-from app.core.identity import Principal
+from app.core.identity import IdentityProvider, InvalidMembership, MissingIdentity, Principal
+from app.core.permissions import PermissionPolicy
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
-from app.core.tenant_writes import prepare_write, validate_links
+from app.core.tenant_writes import prepare_write, task_identity_column, validate_links
 
 
 class DataAccess(Protocol):
@@ -35,10 +37,10 @@ class DataAccess(Protocol):
 class TenantAsyncSession(AsyncSession):
     """服务可从当前会话取得受限存储和后续短事务工厂。"""
 
-    def __init__(self, access: TenantAccess, bind: AsyncEngine):
+    def __init__(self, access: TenantAccess, bind: AsyncEngine, *, autoflush=False, expire_on_commit=False):
         super().__init__(
-            bind=bind, sync_session_class=TenantSession, principal=access.principal,
-            autoflush=False, expire_on_commit=False,
+            bind=bind, sync_session_class=TenantSession, tenant_id=access.principal.membership.tenant_id,
+            autoflush=autoflush, expire_on_commit=expire_on_commit,
         )
         self._access = access
 
@@ -59,9 +61,11 @@ class TenantAsyncSession(AsyncSession):
 class TenantSession(Session):
     """只在构造时绑定主体，不以可变的 Session.info 或连接池状态选租户。"""
 
-    def __init__(self, *, principal: Principal, **kwargs):
+    def __init__(self, *, tenant_id: str, **kwargs):
         super().__init__(**kwargs)
-        self._principal = principal
+        if not tenant_id or not tenant_id.strip():
+            raise ValueError("缺少租户范围")
+        self._tenant_id = tenant_id
 
     def _reject_legacy_batch(self, *args, **kwargs):
         raise ValueError("受限会话不支持跳过刷新的旧批量接口")
@@ -77,7 +81,7 @@ class TenantSession(Session):
     @property
     def tenant_id(self) -> str:
         """当前会话的固定逻辑范围。"""
-        return self._principal.membership.tenant_id
+        return self._tenant_id
 
 
 def _require_mapped_tables(statement, target=None) -> None:
@@ -108,7 +112,7 @@ def _check_assignments(statement, table):
     for column, value in statement._values.items():
         if not isinstance(column, Column) or table.corresponding_column(column) is None:
             raise ValueError("仅允许更新当前模型")
-        if column.primary_key or column.key == "tenant_id" or column.foreign_keys:
+        if column.primary_key or column.key == "tenant_id" or column.foreign_keys or task_identity_column(column):
             if not isinstance(value, Column) or not value.shares_lineage(column):
                 raise ValueError("不能批量修改标识或关联")
 
@@ -180,12 +184,51 @@ class TenantAccess:
     principal: Principal
     _engine: AsyncEngine = engine
     _storage: StorageBackend = storage_backend
+    policy: PermissionPolicy | None = None
+    execution: tuple[str, str] | None = None
+    identity_provider: IdentityProvider | None = None
+
+    async def verify_member(self) -> None:
+        """延迟工作按原绑定重核，资格变化后不能沿用旧会话或改用其他成员。"""
+        if self.identity_provider is None:
+            raise MissingIdentity
+        current = await self.identity_provider.resolve(
+            tenant_id=self.principal.membership.tenant_id, user_id=self.principal.user.user_id,
+        )
+        if current.user.user_id != self.principal.user.user_id or current.membership != self.principal.membership:
+            raise InvalidMembership
 
     @property
     def storage(self) -> TenantStorageBackend:
         """同一成员对应的受限文件范围。"""
         return TenantStorageBackend(self._storage, self.principal.membership)
 
+    def sessions(self) -> async_sessionmaker[TenantAsyncSession]:
+        """为延迟工作和并行分支保留同一范围及原有 begin() 事务接口。"""
+        return async_sessionmaker(self._engine, class_=TenantAsyncSession, access=self,
+                                  autoflush=False, expire_on_commit=False)
+
     def session(self) -> TenantAsyncSession:
         """与现有业务使用相同的手动刷新和事务约定。"""
         return TenantAsyncSession(self, self._engine)
+
+
+def request_initiator(db: AsyncSession) -> str | None:
+    """保存及制作回执的原用户。过渡期未接入的会话不能认领已有用户的请求。"""
+    if isinstance(db, TenantAsyncSession):
+        return db.access.principal.user.user_id
+    return None
+
+
+async def flush_request(db: AsyncSession, request, conflict: Exception) -> None:
+    """不同父级的请求可同时通过查重。仅转换请求唯一键冲突，整笔业务写入交由调用方回滚。"""
+    db.add(request)
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        detail = str(error.orig)
+        table = request.__tablename__
+        if ("uq_chapter_save_request" in detail or "uq_directing_request" in detail
+                or f"UNIQUE constraint failed: {table}.tenant_id, {table}.request_id" in detail):
+            raise conflict from error
+        raise

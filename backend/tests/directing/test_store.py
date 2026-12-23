@@ -33,16 +33,26 @@ async def database(tmp_path):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         async with sessions.begin() as db:
-            db.add_all([Project(id="p1", name="film", style="真人都市"), Project(id="p2", name="other", style="真人都市")])
+            db.add_all([Project(tenant_id="default", id="p1", name="film", style="真人都市"), Project(tenant_id="default", id="p2", name="other", style="真人都市")])
             await db.flush()
             db.add_all([Chapter(id="ch1", project_id="p1", index=1, title="借钱", raw_text="兄弟在店中交谈"),
                         Chapter(id="ch2", project_id="p2", index=1, title="另一项目")])
-            db.add_all([FileItem(id="image1", type="image", name="空间图", storage_key="files/space.png"),
-                        FileItem(id="video1", type="video", name="试拍", storage_key="files/take.mp4", duration_ms=9000),
-                        FileItem(id="video2", type="video", name="再试拍", storage_key="files/take2.mp4", duration_ms=9000)])
+            db.add_all([FileItem(tenant_id="default", owner_user_id="admin", id="image1", type="image", name="空间图", storage_key="files/space.png"),
+                        FileItem(tenant_id="default", owner_user_id="admin", id="video1", type="video", name="试拍", storage_key="files/take.mp4", duration_ms=9000),
+                        FileItem(tenant_id="default", owner_user_id="admin", id="video2", type="video", name="再试拍", storage_key="files/take2.mp4", duration_ms=9000)])
         yield sessions
     finally:
         await engine.dispose()
+
+
+async def workbench_sessions(sessions):
+    """让直接调用制作服务的用例使用同一正式身份和隔离引擎。"""
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.permissions import SingleUserPermissionPolicy
+    from app.core.tenant_access import TenantAccess
+
+    return TenantAccess(await SingleUserIdentityProvider().current(), sessions.kw["bind"],
+                        policy=SingleUserPermissionPolicy()).sessions()
 
 
 async def frozen(store, sequence_id, kind, payload):
@@ -72,7 +82,7 @@ async def setup_story(db, story="dialogue"):
 
 async def output(db, prompt_id, task_id="task1", file_id="video1"):
     """以明确提示词版本创建已完成任务输出；不调用供应商。"""
-    db.add(Task(id=task_id, kind="video", project_id="p1", status="succeeded", input_snapshot={"prompt_revision_id": prompt_id}))
+    db.add(Task(tenant_id="default", initiator_user_id="admin", operation_source="user", id=task_id, kind="video", project_id="p1", status="succeeded", input_snapshot={"prompt_revision_id": prompt_id}))
     await db.flush()
     db.add(TaskOutput(task_id=task_id, ordinal=0, file_id=file_id))
     await db.flush()

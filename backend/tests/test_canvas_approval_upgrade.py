@@ -37,8 +37,8 @@ def proposal(first_state='applied'):
 
 
 async def execute_upgrade(sessions):
-    async with sessions.begin() as db:
-        await db.run_sync(lambda session: expire_legacy_canvas_approvals(session.connection()))
+    async with sessions.kw['bind'].begin() as connection:
+        await connection.run_sync(expire_legacy_canvas_approvals)
 
 
 @pytest.mark.asyncio
@@ -104,7 +104,8 @@ async def test_upgrade_expires_held_old_proposal_and_preserves_history(generatio
     app.include_router(session_transport_router, prefix=CHAT_SESSIONS)
 
     async def transaction():
-        async with sessions.begin() as db:
+        from sqlalchemy.ext.asyncio import AsyncSession
+        async with AsyncSession(sessions.kw['bind']) as db:
             yield db
 
     app.dependency_overrides[get_db] = transaction

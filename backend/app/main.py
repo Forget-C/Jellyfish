@@ -53,7 +53,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
         code = 500
         message = "Internal server error"
     body = ApiResponse[None](code=code, message=message, data=None, meta=None).model_dump()
-    return JSONResponse(status_code=code, content=body)
+    return JSONResponse(status_code=code, content=body, headers=exc.headers if isinstance(exc, HTTPException) else None)
 
 
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:

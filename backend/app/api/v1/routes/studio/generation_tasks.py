@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import GenerationCommand, GenerationDelivery, GenerationModality, GenerationOperation, GenerationSubmitRequest, GenerationTarget, GenerationTargetKind
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, created_response
 from app.schemas.task import TaskCreatedRead
 from app.services.studio.asset_image_tasks import submit_asset_image_task
@@ -42,7 +42,7 @@ async def submit_actor_image_generation_task(
     actor_id: str,
     slot_id: int,
     body: GenerationSubmitRequest,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
     """绑定演员图片槽位，防止请求体伪造目标或改变图片执行语义。"""
@@ -63,7 +63,7 @@ async def submit_character_image_generation_task(
     character_id: str,
     slot_id: int,
     body: GenerationSubmitRequest,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
     """绑定角色图片槽位，统一交由提交器冻结模型与媒体快照。"""
@@ -85,7 +85,7 @@ async def submit_asset_image_generation_task(
     asset_id: str,
     slot_id: int,
     body: GenerationSubmitRequest,
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     idempotency_key: RequestIdentity = None,
 ) -> ApiResponse[TaskCreatedRead]:
     """绑定道具、场景或服装图片槽位；资产类型仅用于受限路径匹配。"""

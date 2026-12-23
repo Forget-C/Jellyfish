@@ -6,12 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.directing.scene_canvas import SceneCanvasCreate, SceneCanvasesRead
+from app.schemas.canvas_assistant_draft import CanvasDraftSave
 from app.schemas.generation_canvas import CanvasCreate, CanvasModelCapability, CanvasRead, CanvasSummary
 from app.services.generation_canvas.store import CanvasStore
 
 
 class CanvasLifecycle(Protocol):
     """在已授权的项目或自由画布范围内操作，由调用方管理事务。"""
+
+    async def lookup_save(self, canvas_id: str, command: CanvasDraftSave) -> dict | None:
+        """按原命令查询保存结果，不重新发起写入。"""
+        ...
 
     async def ensure_access(self, canvas_id: str) -> None:
         """Check existence, kind and scope without loading the document for use."""

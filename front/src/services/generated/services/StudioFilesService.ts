@@ -121,6 +121,28 @@ export class StudioFilesService {
         });
     }
     /**
+     * 读取文件的登记缩略图
+     * 重新核实原件访问依据，不接受客户端指定派生路径。
+     * @returns binary Successful Response
+     * @throws ApiError
+     */
+    public static fileThumbnailApiApiV1StudioFilesFileIdThumbnailGet({
+        fileId,
+    }: {
+        fileId: string,
+    }): CancelablePromise<Blob> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/{file_id}/thumbnail',
+            path: {
+                'file_id': fileId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * 获取对象存储详情（head_object）
      * @returns ApiResponse_dict_ Successful Response
      * @throws ApiError

@@ -1,0 +1,52 @@
+"""先在租户会话中核对有效来源，再按当前项目权限投影文件和用途。"""
+
+from fastapi import HTTPException
+from sqlalchemy import LargeBinary, cast, or_, select, true
+
+from app.core.permissions import Action
+from app.core.tenant_access import TenantAsyncSession
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.services.studio.entity_specs import entity_spec
+from app.services.studio.project_access import readable_projects, require_project
+
+
+async def require_file_project(
+    db: TenantAsyncSession, project_id: str | None, action: Action, chapter_id: str | None = None,
+) -> None:
+    """挂接前核实真实目标及章节，不能用传入的项目号代替授权。"""
+    if project_id is None:
+        if chapter_id is not None:
+            raise HTTPException(422, "章节缺少项目")
+        return
+    project = await require_project(db, project_id, action)
+    if chapter_id is not None:
+        chapter = await db.get(Chapter, chapter_id)
+        if chapter is None or chapter.project_id != project.id:
+            raise HTTPException(404, "Chapter not found")
+
+
+def visible_file(db: TenantAsyncSession, projects: list[str]):
+    """SQL 层限定有效依据，分页、计数与按编号查询使用相同条件。"""
+    principal = db.access.principal
+    if principal.membership.is_tenant_admin:
+        return true()
+    evidence = [
+        cast(FileItem.owner_user_id, LargeBinary) == bytes(principal.user.user_id, "utf-8"),
+        FileItem.id.in_(select(FileUsage.file_id).where(FileUsage.project_id.in_(projects))),
+        FileItem.id.in_(select(Project.cover_file_id).where(Project.id.in_(projects))),
+    ]
+    for kind in ("actor", "character", "scene", "prop", "costume"):
+        spec = entity_spec(kind)
+        model, image = spec.model, spec.image_model
+        sources = select(image.file_id).join(model, model.id == getattr(image, spec.id_field)).where(
+            or_(model.project_id.is_(None), model.project_id.in_(projects)),
+        )
+        evidence.append(FileItem.id.in_(sources))
+    return or_(*evidence)
+
+
+async def file_condition(db):
+    """受限会话内判断文件能否被取得。"""
+    if not isinstance(db, TenantAsyncSession) or db.access.principal.membership.is_tenant_admin:
+        return true()
+    return visible_file(db, await readable_projects(db))

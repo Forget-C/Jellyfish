@@ -2,9 +2,12 @@
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.api.permissions import get_permission_policy
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.dependencies import get_db
 from app.main import app
 from app.core import storage
@@ -31,7 +34,9 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    policy = get_permission_policy()
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
     async with sessions() as session:
         session.add(Provider(id="test-provider", provider_key='openai', name="OpenAI", base_url="https://example.test/v1", api_key="test-key"))
         await session.flush()
@@ -195,6 +200,23 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             adopted_at_create_images = await client.get(f"/api/v1/studio/entities/{kind}/adopted-at-create/images")
             main = next(image for image in adopted_at_create_images.json()["data"]["items"] if image["is_primary"])
             assert main["file_id"] != copied_file
+            # 项目专属图片不能直接公开。后续共享引用使用另一次独立上传。
+            denied = await client.post(f"/api/v1/studio/entities/{kind}/shared-actor/images", json={"file_id": file_id})
+            assert denied.status_code == 403
+            library_slots = await client.get(f"/api/v1/studio/entities/{kind}/shared-actor/images")
+            library_slot = library_slots.json()["data"]["items"][0]["id"]
+            library_path = "actors/shared-actor" if kind == "actor" else f"assets/{kind}/shared-actor"
+            wrong_media = await client.post(
+                f"/api/v1/studio/generation-tasks/{library_path}/slots/{library_slot}/tasks", json={
+                    "model_id": "test-image-model", "execution_prompt": "库内任务不许直接引用专属图",
+                    "media": {"references": [{"file_id": file_id, "media_kind": "image", "ordinal": 0}]},
+                    "operation_input": {"kind": "image_generation"},
+                })
+            assert wrong_media.status_code == 403, wrong_media.text
+            shared_upload = await client.post("/api/v1/studio/files/upload", files={
+                "file": ("shared.png", b"shared image contents", "image/png"),
+            })
+            file_id = shared_upload.json()["data"]["id"]
             shared_image = await client.post(f"/api/v1/studio/entities/{kind}/shared-actor/images", json={"file_id": file_id})
             assert shared_image.status_code == 201, shared_image.text
             temporary = {**reference, "file_id": file_id, "source_id": "shared-actor", "source_image_id": shared_image.json()["data"]["id"]}
@@ -238,6 +260,10 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 assert converted.json()["data"]["origin"] == "project"
                 rejected = await client.patch(f"/api/v1/studio/entities/actor/{actor_id}", json={"hair": "新发型"})
                 assert rejected.status_code == 403, rejected.text
+                public_upload = await client.post("/api/v1/studio/files/upload", files={
+                    "file": ("public.png", b"actor image contents", "image/png"),
+                })
+                file_id = public_upload.json()["data"]["id"]
                 rejected_image = await client.post(f"/api/v1/studio/entities/actor/{actor_id}/images", json={"file_id": file_id})
                 assert rejected_image.status_code == 201, rejected_image.text
                 converted_images = await client.get(f"/api/v1/studio/entities/actor/{actor_id}/images")
@@ -250,7 +276,7 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 linked = await client.post("/api/v1/studio/project-assets/actor", json={"project_id": "project-a", "asset_id": actor_id})
                 assert linked.status_code == 400, linked.text
                 await client.patch("/api/v1/studio/entities/actor/shared-actor", json={"supplementary_info": "不应继承的演员文字"})
-                role_references = [{"file_id": file_id, "role": "identity", "source_kind": "actor", "source_id": "shared-actor", "source_image_id": shared_image.json()["data"]["id"]}]
+                role_references = [{"file_id": shared_upload.json()["data"]["id"], "role": "identity", "source_kind": "actor", "source_id": "shared-actor", "source_image_id": shared_image.json()["data"]["id"]}]
                 for source_kind in ("costume", "prop"):
                     source_id = f"reference-{source_kind}"
                     source = await client.post(f"/api/v1/studio/entities/{source_kind}", json={

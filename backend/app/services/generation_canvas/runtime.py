@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.contracts.task import OperationSource
 from app.models.generation_canvas import (
     CanvasCurrentOutput, CanvasEvent, CanvasEventHead, CanvasPreview, CanvasResultSet,
     CanvasRun, CanvasRunNode, CanvasRunReceipt, CanvasScopeOccupancy, GenerationCanvas,
@@ -92,7 +93,8 @@ class CanvasRuntime:
             reused_results=prepared['reused'], input=target['compiled'], model=target['basis']['model'],
             diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
-    async def submit(self, canvas_id: str, command: CanvasRunSubmit) -> dict:
+    async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
+                     operation_source: OperationSource = OperationSource.user) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
@@ -147,7 +149,7 @@ class CanvasRuntime:
         for file_id in known_files:
             await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id,
                 chapter_id=None, usage_kind='canvas_run', source_ref=f'{canvas_id}:{node.id}')
-        await start_node(self.db, node, basis)
+        await start_node(self.db, node, basis, operation_source=operation_source)
         await append_event(self.db, head, 'node.updated', node=node, payload={
             'node': CanvasNodeRead.model_validate(node).model_dump(),
             'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),

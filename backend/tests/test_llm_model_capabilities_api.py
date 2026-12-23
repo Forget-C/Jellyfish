@@ -135,7 +135,7 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, m
         async with sessions.begin() as session:
             for name, durations, provider_key in (("legacy", legacy, "kling"), ("custom", custom, "kling"),
                                                   ("other", legacy, "vidu")):
-                session.add(Provider(id=name, name=name, provider_key=provider_key, base_url="https://provider.test"))
+                session.add(Provider(tenant_id="default", id=name, name=name, provider_key=provider_key, base_url="https://provider.test"))
                 session.add(Model(id=name, name="kling-3.0", category="video", provider_id=name, capability_profile={
                     "video_modes": {mode: {"duration_by_resolution": durations, "ratios": ["9:16"], "audio_switch": False}}
                 }))
@@ -197,7 +197,7 @@ async def test_kling_migration_updates_only_known_saved_model_descriptions(tmp_p
             await connection.run_sync(Base.metadata.create_all)
         async with sessions.begin() as session:
             for key, name, category, provider_key, old, _ in models:
-                session.add(Provider(id=key, name=key, provider_key=provider_key, status="active",
+                session.add(Provider(tenant_id="default", id=key, name=key, provider_key=provider_key, status="active",
                                      api_key="test-key", base_url="https://provider.test"))
                 session.add(Model(id=key, name=name, category=category, provider_id=key, description=old,
                                   capability_profile=turbo_capability if key == "turbo" else None))

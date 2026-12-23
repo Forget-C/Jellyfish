@@ -23,6 +23,7 @@ from app.services.directing.store import RevisionConflict
 from app.services.llm.resolver import get_model_by_category
 from app.schemas.task import TaskCreatedRead
 from app.services.directing.storyboard_scope import source_span
+from app.services.task_service import require_task_initiator
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
 
@@ -330,6 +331,7 @@ class SceneObjectService(SceneCanvasService):
         tasks = self._tasks(sequence_id)
         existing = await self.db.scalar(tasks.where(Task.input_snapshot['object_extraction']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.input_snapshot['object_extraction'] != request:
                 raise RevisionConflict('对象提取请求身份已用于另一份内容')
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)

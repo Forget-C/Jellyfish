@@ -201,7 +201,7 @@ class FileMetadataRepository(Protocol):
     async def update(self, file_id: str, changes: FilePatch) -> FileRecord:
         """在持有文件行锁的事务中更新业务字段。"""
 
-    async def add(self, record: FileRecord) -> None:
+    async def add(self, record: FileRecord, *, upload: FileUpload | None = None) -> None:
         """登记已完整存储的文件。"""
 
     async def project_exists(self, project_id: str) -> bool:
@@ -252,8 +252,10 @@ class FileService(Protocol):
     async def upload_file(self, request: FileUpload) -> FileView:
         """上传文件并登记文件身份和可选用途。"""
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
-        """读取指定文件的完整内容或单段字节。"""
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
+        """读取获准的原件或其登记缩略图，支持单段字节。"""
 
     async def list_files(self, query: FileListQuery) -> tuple[list[FileView], int]:
         """查询可见文件，返回当前页和总数。"""

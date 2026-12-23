@@ -58,6 +58,7 @@ def laboratory_analysis_tools(turn):
                     ExperimentMessageDraft(role='task', task_id=receipt.task_id, content='原文精简',
                         payload={'turn_id': turn.turn_id, 'tool_call_id': call_id, 'modality': 'analysis'}),
                 ])
+                await db.flush()  # 受限短事务不自动刷新，发布前须取得消息时间戳。
                 await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
         return {**receipt.model_dump(mode='json'), 'operation': operation}
 

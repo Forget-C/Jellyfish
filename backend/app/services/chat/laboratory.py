@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -353,7 +352,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         if on_accepted:
             on_accepted()
     text = ''
-    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+    sessions = db.access.sessions()
     try:
         covered_turns = ({user.payload['turn_id'] for user, _ in _complete_turns(history)
                           if user.sequence <= compaction['through']} if compaction else set())

@@ -98,6 +98,7 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
     service = ApprovalService(db)
     access = _layout_access(canvas_id)
     try:
+        await service.require_initiator(request_id)
         request = await service.read(access, request_id)
         if (not request.active or request.object_type != 'canvas-layout'
                 or request.snapshot_ref != _layout_basis(result)):

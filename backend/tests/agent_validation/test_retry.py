@@ -1,10 +1,11 @@
+import asyncio
 import json
 from uuid import uuid4
 
 import pytest
 
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, reject_other_creator
 from .handover import inputs, candidate
 from .test_admission import execute
 
@@ -16,7 +17,7 @@ def test_explicit_retry(fault, spare):
     env = {'JELLYFISH_SOURCE_AGENT': '1'}
     if fault == 400:
         env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
-    with workload(iter(replies), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
         client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, expected_basis_version=version)).raise_for_status()
         worker = launch()
@@ -44,6 +45,9 @@ def test_explicit_retry(fault, spare):
                 decision = dict(choice, task_id=original['task_id'], question_id=original['task_id'])
                 assert submit(request_id=retry, decision=decision).status_code == 409
             action['accept_duplicate_charge'] = True
+            asyncio.run(reject_other_creator(database, CHAPTER + '/analysis/tasks',
+                                             followup=dict(action, intent='reanalyze_with_new_budget')))
+            assert len(receipts) == 1
         assert submit(request_id=retry, followup=action, suggestion='替换建议').status_code == 409
         child = execute(client, worker, submit(request_id=retry, followup=action))
         assert all(advice in json.dumps(r['request']['messages'], ensure_ascii=False) for r in receipts)

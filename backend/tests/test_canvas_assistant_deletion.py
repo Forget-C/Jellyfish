@@ -37,7 +37,7 @@ async def test_deleting_canvas_cleans_assistant_state_with_foreign_keys(canvas_c
             CanvasAssistantEvent(canvas_id=canvas_id, cursor=1, source_id='turn', kind='turn.completed', payload={}),
             CanvasAssistantQueuedMessage(canvas_id=canvas_id, request_id='queued', position=1,
                                          state='queued', request_digest='digest', command={}),
-            CanvasAssistantPreview(id='owned-preview', canvas_id=canvas_id, project_id='p' if delete_project else None,
+            CanvasAssistantPreview(tenant_id='default', id='owned-preview', canvas_id=canvas_id, project_id='p' if delete_project else None,
                                    source_id='turn', model_id='canvas-text', basis='basis', draft=False, snapshot={}),
             CanvasAssistantPreview(id='other-preview', canvas_id=other_id, project_id='other',
                                    source_id='turn', model_id='canvas-text', basis='basis', draft=False, snapshot={}),

@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.main import app
 from app.services.studio.entities import StudioEntitiesService
 
@@ -41,7 +41,7 @@ def test_entity_existence_check_returns_success_envelope(client: TestClient, mon
         }
 
     monkeypatch.setattr(StudioEntitiesService, "check_names_existence", _fake_check)
-    app.dependency_overrides[get_db] = _override_db(_FakeDB())
+    app.dependency_overrides[get_tenant_db] = _override_db(_FakeDB())
     try:
         response = client.post(
             "/api/v1/studio/entities/existence-check",
@@ -83,7 +83,7 @@ def test_entity_existence_check_relation_error_returns_api_response(client: Test
         raise HTTPException(status_code=404, detail="project not found")
 
     monkeypatch.setattr(StudioEntitiesService, "check_names_existence", _fake_check)
-    app.dependency_overrides[get_db] = _override_db(_FakeDB())
+    app.dependency_overrides[get_tenant_db] = _override_db(_FakeDB())
     try:
         response = client.post(
             "/api/v1/studio/entities/existence-check",

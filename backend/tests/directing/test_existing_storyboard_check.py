@@ -61,12 +61,12 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
     async with database(tmp_path) as sessions, cutover_client(sessions, monkeypatch) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = original
-            db.add(Provider(id='saved-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='saved-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='saved-image', name='gpt-image-1', category='image', provider_id='saved-provider'))
             db.add(Model(id='saved-text', name='text', category='text', provider_id='saved-provider'))
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id='saved-text'))
+            db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id='saved-text'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         book = await read_data(client, 'GET', chapter)
         scene = await read_data(client, 'POST', chapter + '/sequences', {'title': '已有画布', 'position': 0,

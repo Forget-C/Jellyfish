@@ -185,7 +185,10 @@ async def test_task_api_reads_and_cancels_through_single_service():
     previous = app.dependency_overrides.get(get_db)
     app.dependency_overrides[get_db] = test_db
     try:
-        async with sessions() as db:
+        from app.core.identity import SingleUserIdentityProvider
+        from app.core.tenant_access import TenantAccess
+        access = TenantAccess(await SingleUserIdentityProvider().current(), engine)
+        async with access.session() as db:
             task = await TaskService(db).submit(kind="text_chat", snapshot={})
             await db.commit()
             task_id = task.id

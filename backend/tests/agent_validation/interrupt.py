@@ -92,7 +92,21 @@ def exit_after_job(frame, event, _value):
         sys.setprofile(None)
 
 
+async def resume_without_project():
+    """在测试进程用最新项目资格接管真实检查点。"""
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+    class Withdrawn(ProjectPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            return ProjectAccess.NONE
+
+    await TaskWorker(policy=Withdrawn()).run()
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'withdrawn':
+        asyncio.run(resume_without_project())
+        sys.exit(0)
     if sys.argv[1] in ('takeover', 'late', 'repeat-late', 'edit-takeover'):
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')

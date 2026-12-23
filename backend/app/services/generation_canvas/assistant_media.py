@@ -12,6 +12,7 @@ from app.schemas.canvas_assistant import CanvasAssistantAttachment
 from app.services.generation_canvas.check_media import (
     load_private_image, load_private_video_frame, load_private_video_sequence,
 )
+from app.services.studio.file_access import file_condition
 from app.services.studio.file_usages import upsert_file_usage
 
 
@@ -32,7 +33,7 @@ async def resolve_assistant_media(db, project_id: str | None, file_ids: list[str
     query = select(FileItem).where(
         FileItem.id.in_(file_ids), FileItem.type.in_(('image', 'video')),
         FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
-        FileItem.is_project_cover.is_(False),
+        FileItem.is_project_cover.is_(False), await file_condition(db),
     ).order_by(FileItem.id)
     if project_id is not None:
         query = query.where(select(FileUsage.id).where(

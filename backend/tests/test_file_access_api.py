@@ -1,0 +1,189 @@
+"""通过文件和来源对象公开接口验证共享库中不同可信主体的访问依据。"""
+
+import os
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.api.identity import current_principal
+from app.api.permissions import get_permission_policy
+from app.config import settings
+from app.core.db import Base
+from app.core.identity import Principal, TenantMembership, UserIdentity
+from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+from app.core.tenant_access import TenantAccess
+from app.dependencies import get_db
+from app.main import app
+from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url, require_separate_mysql_database
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+
+class Members(ProjectPermissionPolicy):
+    def __init__(self):
+        self.tenant = uuid4().hex
+        self.user = "owner"
+        self.read = set()
+        self.operate = set()
+
+    def current(self):
+        return Principal(
+            user=UserIdentity(user_id=self.user, display_name=self.user),
+            membership=TenantMembership(tenant_id=self.tenant, is_tenant_admin=self.user == "owner"),
+        )
+
+    async def access_for(self, principal, project_id):
+        if principal.membership.is_tenant_admin or project_id in self.operate:
+            return ProjectAccess.OPERATE
+        return ProjectAccess.READ if project_id in self.read else ProjectAccess.NONE
+
+
+@pytest_asyncio.fixture
+async def api(monkeypatch):
+    if os.getenv("JELLYFISH_TEST_STORAGE") != "1" or urlsplit(
+        settings.s3_endpoint_url or ""
+    ).hostname not in {"127.0.0.1", "localhost", "::1"}:
+        pytest.skip("需要隔离本地测试桶")
+    monkeypatch.setattr(settings, "s3_base_path", "validation/" + uuid4().hex)
+    if os.getenv(TARGET_ENV):
+        url = isolated_mysql_url(os.environ[TARGET_ENV])
+        require_separate_mysql_database(url, allow_dispatched=True)
+    else:
+        url = "sqlite+aiosqlite:///:memory:"
+    engine = create_async_engine(url)
+    members = Members()
+
+    async def database():
+        async with TenantAccess(members.current(), engine, policy=members).session() as db:
+            yield db
+            await db.commit()
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, database)
+    monkeypatch.setitem(app.dependency_overrides, current_principal, members.current)
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: members)
+    try:
+        if engine.name == "sqlite":
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/studio/") as client:
+            yield client, members
+    finally:
+        await engine.dispose()
+
+
+async def upload(client, **fields):
+    return await client.post("files/upload", files={"file": ("same.png", b"sample", "image/png")}, data=fields)
+
+
+async def test_independent_upload_private_even_with_same_name_and_bytes(api):
+    client, members = api
+    members.user = "alice"
+    response = await upload(client)
+    assert response.status_code == 201, response.text
+    key = response.json()["data"]["id"]
+    path = f"files/{key}"
+    assert (await client.get(path + "/download")).content == b"sample"
+    members.user = "ALICE"
+    assert (await client.get(path)).status_code == 404
+    assert (await client.get(path + "/download")).status_code == 404
+    assert (await client.get("files")).json()["data"]["pagination"]["total"] == 0
+    members.tenant = uuid4().hex
+    members.user = "owner"
+    other = (await upload(client)).json()["data"]["id"]
+    assert (await client.get(path)).status_code == 404
+    assert (await client.get(f"files/{other}/download")).content == b"sample"
+
+
+async def create_project(client):
+    key = uuid4().hex
+    response = await client.post("projects", json={"id": key, "name": key, "style": "真人都市"})
+    assert response.status_code == 201, response.text
+    return key
+
+
+async def test_one_authorized_usage_does_not_disclose_others(api):
+    client, members = api
+    first, second = await create_project(client), await create_project(client)
+    response = await upload(client, project_id=first, usage_kind="upload", source_ref="visible")
+    assert response.status_code == 201, response.text
+    path = "files/" + response.json()["data"]["id"]
+    link = {"project_id": second, "usage_kind": "upload", "source_ref": "private"}
+    attached = await client.patch(path, json={"usage": link})
+    assert attached.status_code == 200, attached.text
+    assert len((await client.get(path)).json()["data"]["usages"]) == 2
+    assert (await upload(client, project_id=second, usage_kind="upload")).status_code == 201
+
+    members.user = "reader"
+    members.read = {first}
+    detail = await client.get(path)
+    assert detail.status_code == 200, detail.text
+    assert [row["source_ref"] for row in detail.json()["data"]["usages"]] == ["visible"]
+    assert (await client.get(path + "/download")).content == b"sample"
+    for params in ({}, {"project_id": first}):
+        page = await client.get("files", params=params)
+        assert page.json()["data"]["pagination"]["total"] == 1
+    assert (await client.get("files", params={"project_id": second})).status_code == 403
+    assert (await client.patch(path, json={"usage": link})).status_code == 403
+    assert (await upload(client, project_id=first, usage_kind="upload")).status_code == 403
+    # 切换到第二个有效依据，重复分段请求；最后一条失效时不返回区间信息。
+    members.read = {second}
+    for _ in range(2):
+        part = await client.get(path + "/download", headers={"Range": "bytes=1-3"})
+        assert (part.status_code, part.content) == (206, b"amp")
+        assert part.headers["content-range"] == "bytes 1-3/6"
+        assert "no-store" in part.headers["cache-control"]
+    members.read.clear()
+    for header in ("bytes=1-3", "bytes=100-"):
+        denied = await client.get(path + "/download", headers={"Range": header})
+        assert denied.status_code == 404
+        assert "content-range" not in denied.headers
+    assert (await client.get(path)).status_code == 404
+    assert (await client.get(path + "/download")).status_code == 404
+    assert (await client.get("files")).json()["data"]["pagination"]["total"] == 0
+
+
+async def test_image_source_rechecks_direct_file_and_explicit_parent(api):
+    client, members = api
+    project = await create_project(client)
+    key = (await upload(client, project_id=project, usage_kind="upload")).json()["data"]["id"]
+    endpoint = "entities/scene/image-source"
+
+    def body(**fields):
+        return {"id": uuid4().hex, "name": uuid4().hex, **fields}
+
+    images = [{"file_id": key, "view_angle": "FRONT"}]
+    original = await client.post(endpoint, json=body(images=images, project_id=project))
+    assert original.status_code == 201, original.text
+    other = await create_project(client)
+    source = body(project_id=other, source_id=original.json()["data"]["id"])
+    assert (await client.post(endpoint, json=source)).status_code == 404
+    members.user = "reader"
+    members.read = {project}
+    assert (await client.get(f"files/{key}")).status_code == 200
+    assert (await client.post(endpoint, json=body(images=images))).status_code == 403
+    assert (await client.post(endpoint, json=body(images=images, project_id=other))).status_code == 403
+    members.read.clear()
+    assert (await client.post(endpoint, json=body(images=images))).status_code == 404
+    members.user = "owner"
+    members.tenant = uuid4().hex
+    assert (await client.post(endpoint, json=body(images=images))).status_code == 404
+    assert (await upload(client, project_id=project, usage_kind="upload")).status_code == 404
+
+
+async def test_project_only_upload_does_not_give_permanent_personal_right(api):
+    client, members = api
+    project = await create_project(client)
+    members.user = "editor"
+    members.operate.add(project)
+    linked = await upload(client, project_id=project, usage_kind="upload")
+    assert linked.status_code == 201, linked.text
+    path = "files/" + linked.json()["data"]["id"]
+    independent = "files/" + (await upload(client)).json()["data"]["id"]
+    assert (await client.get(path + "/download")).content == b"sample"
+    members.operate.clear()
+    assert (await client.get(path + "/download")).status_code == 404
+    assert (await client.get(independent + "/download")).content == b"sample"

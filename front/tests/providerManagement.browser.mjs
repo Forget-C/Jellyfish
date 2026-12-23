@@ -42,6 +42,7 @@ try {
     const { pathname, searchParams } = new URL(route.request().url())
     const method = route.request().method()
     const respond = data => route.fulfill({ json: { code: 200, data } })
+    if (pathname.endsWith('/users/me')) return respond({ user_id: 'admin', tenant_id: 'default', display_name: 'Admin', is_tenant_admin: true })
     if (pathname.endsWith('/providers') && method === 'POST') {
       const body = route.request().postDataJSON()
       assert.equal(body.name, '生产')

@@ -17,6 +17,7 @@ type Judgment = {
   evidence?: Citation[]
   identityAnchor?: ReferenceEvidence
   notes?: string[]
+  decision?: string
   pending?: boolean
   comparison?: { before: string; after: string }
 }
@@ -104,7 +105,10 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       ...Object.values(subject.qualifiers), subject.restriction].filter(Boolean).join(' · ')
     const issue = views.length ? '与误认冲突' : subject.review_reason === 'exclusive' ? '排他所有权冲突'
       : subject.review_reason === 'direction' ? '关系方向冲突' : '待语义复核'
-    rows.push({ subject, label, reason, pending: subject.pending_review,
+    const decision = subject.decision
+    const closed = decision && ['有意留白', '明确排除', '纠正理解'].includes(decision.action)
+    rows.push({ subject, label, reason, pending: subject.pending_review && !closed,
+      decision: decision && [uiText('人工决定'), uiText(decision.action), decision.reason].join(' · '),
       comparison: subject.pending_review ? {
         before: views.length ? uiText('误认') + ' · ' + views.map(view => view.excerpt).join('、') : uiText('尚未证实'),
         after: label + ' · ' + uiText(issue),
@@ -127,7 +131,7 @@ export function ReviewNavigation({ target, rows, span, locate, visible, reviewId
   const active = (row: Judgment) => !!span && [row.subject, ...row.evidence ?? []]
     .some(c => !c.needs_review && c.start < span.end && c.end > span.start)
   const pending = (row: Judgment) => row.pending || row.subject.needs_review
-  const entries = rows.filter(row => pending(row) || active(row)).map(row => {
+  const entries = rows.filter(row => pending(row) || active(row) || row.subject === target).map(row => {
     const key = JSON.stringify(row)
     return { row, key, rank: later.includes(key) ? 2 : row.subject === target ? -1 : active(row) ? 0 : 1 }
   }).sort((a, b) => a.rank - b.rank || a.row.subject.start - b.row.subject.start)
@@ -149,6 +153,7 @@ export function ReviewNavigation({ target, rows, span, locate, visible, reviewId
           {row.reason && row.reason.length > 48 && <p>{row.reason}</p>}
           {row.comparison && <TextComparison compact title={row.label} beforeLabel={t('原判')}
             afterLabel={t('本次待核对')} state={row.comparison} />}
+          {row.decision && <p>{row.decision}</p>}
           {row.notes?.map((note, i) => <p key={i}>{t('补充解释')} · {note}</p>)}
           {row.suggestion && <p>{row.suggestion}</p>}
           {link(row.subject)}

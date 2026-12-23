@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
 from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
@@ -23,9 +24,11 @@ from app.core.contracts.file_service import (
     FileUsageRecord, FileUsageUpdate, FileView, GeneratedOutputSource, InvalidFileRange, InvalidGeneratedOutput,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem, FileType
 from app.services.common import get_or_404, entity_not_found
 from app.services.directing import media as directing_media
+from app.services.studio.file_access import file_condition
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.task_service import utcnow
 
@@ -73,6 +76,11 @@ def resolve_download_media_type(filename: str) -> str:
     if ext in {".mkv", ".avi", ".webm"}:
         return f"video/{ext.lstrip('.')}"
     return "application/octet-stream"
+
+
+def thumbnail_url(file_id: str) -> str:
+    """目录与画布仅发布业务地址，读取时重新核实源文件权限。"""
+    return f"/api/v1/studio/files/{file_id}/thumbnail"
 
 
 class StudioFileService:
@@ -153,12 +161,7 @@ class StudioFileService:
             storage_key=key, content_type=request.content_type or resolve_download_media_type(filename),
             size_bytes=request.size,
         )
-        await self._metadata.add(record)
-        if request.project_id and request.usage_kind:
-            await self._metadata.record_usage(
-                file_id, project_id=request.project_id, chapter_id=request.chapter_id,
-                usage_kind=request.usage_kind, source_ref=request.source_ref,
-            )
+        await self._metadata.add(record, upload=request)
         return self._file_view(record)
 
     def _file_view(self, record: FileRecord) -> FileView:
@@ -167,7 +170,7 @@ class StudioFileService:
         thumbnail = ""
         if not deleted:
             if record.thumbnail_key:
-                thumbnail = self._storage.get_file_url(record.thumbnail_key)
+                thumbnail = thumbnail_url(record.id)
             elif record.type == FileType.image:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
         return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height)
@@ -229,15 +232,22 @@ class StudioFileService:
                 on_deleted(item.key)
         return next_cursor
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
         record = await self._require_record(file_id, allow_project_cover=True)
+        key = record.thumbnail_key if thumbnail else record.storage_key
+        if not key:
+            raise FileNotFound("File content not found")
         try:
-            content = await self._storage.download_file(key=record.storage_key)
+            content = await self._storage.download_file(key=key)
         except StoredFileMissing as error:
             raise FileNotFound("File content not found") from error
-        filename = Path(record.storage_key).name or "download"
-        media_type = record.content_type
+        filename = Path(key).name or "download"
+        media_type = resolve_download_media_type(filename) if thumbnail else record.content_type
+        if thumbnail:
+            filename = f"{record.id}{Path(key).suffix}"
         if media_type == "application/octet-stream":
             media_type = resolve_download_media_type(filename)
         if not byte_range:
@@ -305,7 +315,8 @@ class StudioFileService:
 
 def build_file_service(db: AsyncSession) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
-    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend, db.begin)
+    backend = db.access.storage if isinstance(db, TenantAsyncSession) else storage.storage_backend
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db), backend, db.begin)
 
 
 async def upload_file(
@@ -350,7 +361,13 @@ async def require_available_file(
     allow_project_cover: bool = False,
 ) -> FileItem:
     """新增使用关系前锁定文件，与删除登记串行化，拒绝再次使用已删除内容。"""
-    file = await db.get(FileItem, file_id, with_for_update=lock, populate_existing=True)
+    if isinstance(db, TenantAsyncSession):
+        stmt = select(FileItem).where(FileItem.id == file_id, await file_condition(db))
+        if lock:
+            stmt = stmt.with_for_update()
+        file = await db.scalar(stmt.execution_options(populate_existing=True))
+    else:
+        file = await db.get(FileItem, file_id, with_for_update=lock, populate_existing=True)
     from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
     if file is None:
         raise HTTPException(status_code=404, detail=entity_not_found("File"))

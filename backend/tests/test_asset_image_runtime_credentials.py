@@ -49,7 +49,7 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         client._transport.app.include_router(router, prefix="/api/v1/studio/generation-tasks")
         async with sessions.begin() as db:
-            db.add(Provider(id="provider", provider_key="openai", name="Images", api_key="original-key",
+            db.add(Provider(tenant_id="default", id="provider", provider_key="openai", name="Images", api_key="original-key",
                             base_url="https://common.invalid", image_base_url="https://images.invalid"))
             await db.flush()
             db.add(Model(id="model", name="gpt-image-1", category="image", provider_id="provider",
@@ -84,7 +84,7 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
             elif change == "model":
                 model.name = "gpt-image-2"
             elif change == "ownership":
-                db.add(Provider(id="other-provider", provider_key="openai", name="Other", api_key="other-key",
+                db.add(Provider(tenant_id="default", id="other-provider", provider_key="openai", name="Other", api_key="other-key",
                                 base_url="https://common.invalid", image_base_url="https://images.invalid"))
                 await db.flush()
                 model.provider_id = "other-provider"

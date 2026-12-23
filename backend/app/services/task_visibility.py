@@ -1,0 +1,102 @@
+"""任务回查按实际目标授权。共享进度与已发布媒体不授予原输入或事件的读取权。"""
+
+from enum import Enum
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.core.permissions import PermissionResource, PermissionUnavailable
+from app.core.tenant_access import TenantAsyncSession
+from app.models.experiment_sessions import ExperimentSession
+from app.models.generation_canvas import GenerationCanvas
+from app.models.studio import Project
+from app.models.task import Task
+from app.services.studio.asset_task_access import ANALYSIS_TARGETS, SLOT_TARGETS, verified_task_project
+from app.services.task_sources import resolve_task_sources
+
+
+class TaskRead(Enum):
+    """管理核查不允许沿失效关联回跳。"""
+
+    PRIVATE = "private"
+    SHARED = "shared"
+    LEGACY = "legacy"
+
+
+TARGET_COLUMNS = (
+    Task.id, Task.initiator_user_id, Task.project_id, Task.target_type, Task.target_id,
+    select(ExperimentSession.owner_user_id).where(
+        ExperimentSession.id == Task.target_id, Task.target_type == "experiment_session",
+    ).correlate(Task).scalar_subquery().label("session_owner"),
+    Task.is_legacy, Task.created_at, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
+)
+_SHARED = {*SLOT_TARGETS, "directing_chapter", "directing_sequence", "directing_unit", "directing_image",
+           "canvas_node", "canvas_check_report"}
+_SOURCE_REQUIRED = (_SHARED - SLOT_TARGETS.keys()) | {
+    "chapter_analysis", "script_simplification", "consistency_check", "script_optimization",
+    "storyboard_draft", "storyboard_division", "storyboard_objects",
+}
+
+
+async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
+    """重复的项目定位合并，权限仍逐一按任务判断。"""
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    principal = access.principal
+    sources = await resolve_task_sources(db, [r for r in rows if r.target_type in _SOURCE_REQUIRED])
+    projects = {r.project_id for r in rows if r.project_id}
+    existing = {}
+    if projects:
+        existing = dict((await db.execute(select(Project.id, Project.created_at).where(Project.id.in_(projects)))).all())
+    allowed = {}
+    for row in rows:
+        owner = row.initiator_user_id == principal.user.user_id
+        project = row.project_id
+        legacy_admin = row.is_legacy and principal.membership.is_tenant_admin
+        if row.target_type in SLOT_TARGETS or row.target_type in ANALYSIS_TARGETS:
+            try:
+                project = await verified_task_project(db, row.id, project, "read")
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                continue
+            if project and not row.project_id:
+                parent = await db.get(Project, project)
+                if parent and parent.id == project:
+                    existing[project] = parent.created_at
+        elif row.target_type == "experiment_session":
+            if row.session_owner != principal.user.user_id:
+                continue
+        elif row.target_type in _SOURCE_REQUIRED:
+            source = sources.get(row.id)
+            # 本人自由画布删除后仅保留任务摘要和已发布成果，不再导航或返回旧输入。
+            if source and source.kind == "deleted_canvas" and not project and owner and not row.is_legacy:
+                allowed[row.id] = TaskRead.SHARED
+                continue
+            if not source or source.kind in {"deleted_canvas", "project"} or source.project_id != project:
+                if legacy_admin:
+                    allowed[row.id] = TaskRead.LEGACY
+                continue
+            if source.kind == "generation_canvas" and not project:
+                canvas = await db.get(GenerationCanvas, source.canvas_id)
+                if not canvas or canvas.owner_user_id != principal.user.user_id:
+                    continue
+        if project:
+            if project not in existing or existing[project] > row.created_at:
+                if legacy_admin:
+                    allowed[row.id] = TaskRead.LEGACY
+                continue
+            resource = PermissionResource(kind="task", tenant_id=principal.membership.tenant_id,
+                                          project_id=project, resource_id=row.id)
+            if not await access.policy.allows(principal, "read", resource):
+                continue
+        elif row.is_legacy:
+            if legacy_admin:
+                allowed[row.id] = TaskRead.LEGACY
+            continue
+        if owner:
+            allowed[row.id] = TaskRead.PRIVATE
+        elif project and row.target_type in _SHARED:
+            allowed[row.id] = TaskRead.SHARED
+    return allowed

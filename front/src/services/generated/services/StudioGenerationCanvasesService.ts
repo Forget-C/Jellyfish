@@ -34,6 +34,7 @@ import type { ApiResponse_list_CanvasCheckProduct__ } from '../models/ApiRespons
 import type { ApiResponse_list_CanvasCheckReportRead__ } from '../models/ApiResponse_list_CanvasCheckReportRead__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_CanvasSummary__ } from '../models/ApiResponse_PaginatedData_CanvasSummary__';
+import type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
 import type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from '../models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 import type { CanvasAssistantApprovalSetting } from '../models/CanvasAssistantApprovalSetting';
 import type { CanvasAssistantModelSelection } from '../models/CanvasAssistantModelSelection';
@@ -573,6 +574,38 @@ export class StudioGenerationCanvasesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Save Receipt
+     * 只读核对本人原保存命令。空结果表示待核实，不能据此自动重发。
+     * @returns ApiResponse_Union_CanvasDraftSaved__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasSaveReceipt({
+        canvasId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        requestBody: CanvasDraftSave,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_Union_CanvasDraftSaved__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/save-receipt',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
                 422: `Validation Error`,
             },
         });

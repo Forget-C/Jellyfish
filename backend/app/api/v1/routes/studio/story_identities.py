@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
@@ -15,6 +16,7 @@ from app.services.studio import story_merge, story_role_change, story_removal
 from app.schemas.studio.story_role_change import RoleCommand, RolePlan, RolePreview, RoleReceipt
 from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
+from app.services.studio.project_access import allows_story
 from app.services.studio.story_identities import ProjectStoryGraph
 
 router = APIRouter(prefix="/projects/{project_id}/story-identities")
@@ -33,7 +35,7 @@ class StoryAccess:
         return self.project_id if self.read else None
 
 
-async def story_project(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> str:
+async def story_project(request: Request, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> str:
     """章节分析沿用项目资料的读取授权，正式章以数据库中的归属为准。"""
     if "project_id" in request.path_params:
         return request.path_params["project_id"]
@@ -45,13 +47,18 @@ async def story_project(request: Request, db: AsyncSession = Depends(get_db, sco
     return body.get("project_id", "") if isinstance(body, dict) else ""
 
 
-def story_access(project_id: str = Depends(story_project)) -> StoryAccess:
-    """Studio currently runs as a single local editor without per-user accounts."""
-    return StoryAccess(project_id, write=True)
+async def story_access(project_id: str = Depends(story_project),
+                       db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> StoryAccess:
+    """每次按真实项目重查故事资料的授权，旧游标和历史选择不提供资格。"""
+    if not isinstance(project_id, str) or not project_id:
+        return StoryAccess("", read=False)
+    read = await allows_story(db, project_id, "read")
+    write = read and await allows_story(db, project_id, "update")
+    return StoryAccess(project_id, read=read, write=write)
 
 
 def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
-                  db: AsyncSession = Depends(get_db, scope="function")) -> ProjectStoryGraph:
+                  db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ProjectStoryGraph:
     """Verify the route against the server grant before looking up any project data."""
     if access.project_id != project_id or not access.read:
         raise HTTPException(403, "无权读取故事资料")

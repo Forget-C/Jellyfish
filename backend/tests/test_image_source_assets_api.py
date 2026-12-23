@@ -3,6 +3,9 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.api.permissions import get_permission_policy
+from app.core.identity import SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.core.db import Base
 from app.core import storage
 from app.dependencies import get_db
@@ -24,7 +27,9 @@ async def client(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    policy = get_permission_policy()
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
     from app.models.studio import Actor
     async with sessions() as db:
         db.add(Actor(id="converted", name="转化演员", origin="project", source_kind="character", source_id="role"))
@@ -172,7 +177,8 @@ async def test_import_and_publish_copy_only_images(client, kind):
     library_images = (await client.get(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images")).json()["data"]["items"]
     assert library_images[0]["file_id"] not in {file_id, images[0]["file_id"]}
     assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == b"source pixels"
-    assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
+    assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 403
+    assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": library_images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
     assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"description": "禁止"} if kind == "character" else {"supplementary_info": "禁止"})).status_code == 403
     assert (await client.delete(f"/api/v1/studio/entities/{source_kind}/{library['id']}")).status_code == 200
     assert (await client.get(f"/api/v1/studio/entities/{kind}/target")).json()["data"]["library_copy_id"] is None
@@ -272,7 +278,7 @@ async def test_mysql_concurrent_same_upload_request_returns_one_object():
     identity = uuid4().hex
     try:
         async with sessions.begin() as db:
-            db.add(FileItem(id=identity, name="来源并发检查", type="image", storage_key=f"check/{identity}"))
+            db.add(FileItem(tenant_id="default", id=identity, name="来源并发检查", type="image", storage_key=f"check/{identity}"))
         async with client_for(sessions) as http:
             body = {"id": identity, "name": identity, "images": [{"file_id": identity, "view_angle": "LEFT"}]}
             results = await asyncio.gather(*(http.post("/api/v1/studio/entities/actor/image-source", json=body) for _ in range(2)))
