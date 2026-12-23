@@ -272,3 +272,29 @@ def test_only_exclusive_overlapping_ownership_conflicts(share, day, scope, confl
     a, b = read_relations(dict(relations=[first, second]), inputs)
     assert a['qualifiers'] == {'share': share} and not b['qualifiers']
     assert [r.get('review_reason') for r in (a, b)] == ['exclusive' if conflict else None] * 2
+
+
+def test_delegation_does_not_establish_either_partys_title():
+    inputs = chapter('工程师委托林渡保管铜表。')
+    inputs.identities.append(dict(inputs.identities[0], id='e', name='工程师', excerpt='工程师',
+                                  start=0, end=3))
+    claim = dict(LINK, excerpt=inputs.raw_text)
+    custody = dict(claim, code='keeps')
+    kept, = read_relations(dict(relations=[custody]), inputs)
+    assert kept['code'] == 'keeps' and not kept.get('pending_review')
+    for source in ('e', 'p'):
+        first, second = read_relations(dict(relations=[custody, dict(claim, source=source)]), inputs)
+        assert first == kept and second['pending_review']
+
+
+def test_group_title_is_independent_of_management_and_control():
+    inputs = chapter('甲厂拥有仓库，林渡管理仓库，江涛控制铜表。')
+    for name, kind in [('甲厂', 'group'), ('仓库', 'place'), ('江涛', 'person')]:
+        start = inputs.raw_text.index(name)
+        inputs.identities.append(dict(id=name, name=name, excerpt=name, start=start, end=start+2,
+                                      attributes=dict(kind=kind)))
+    claims = [dict(LINK, excerpt=inputs.raw_text, code=code, source=source, target=target)
+              for code, source, target in [('owns', '甲厂', '仓库'), ('manages', 'p', '仓库'),
+                                           ('controls', '江涛', 'w')]]
+    rows = read_relations(dict(relations=claims), inputs)
+    assert [(row['forward'], row['source']) for row in rows] == [('拥有', '甲厂'), ('管理', 'p'), ('控制', '江涛')]
