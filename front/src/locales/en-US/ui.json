@@ -1,4 +1,11 @@
 {
+  "自动身份": "Automatic identities",
+  "全文身份初判": "Initial identities across the chapter",
+  "关闭清单": "Close list",
+  "自动判断，未经人工确认": "Automatic assessment, awaiting human confirmation",
+  "搜索姓名或称谓": "Search name or alias",
+  "筛选适用条件": "Filter by applicable conditions",
+  "仅供候选，当前位置所指待核对": "Candidates only. Check who is meant at this location.",
   "预览已失效。以下归属与引用未采用，请关闭预览并重新核对章节。": "Preview expired. The assignments and references below have not been applied. Close this preview and review the chapter again.",
   "正文或理解已修改": "Source text or interpretation has changed",
   "撤销将还原原有归属和引用，保留后续手改。请重新核对变动处的出处。": "Undo restores earlier assignments and references while keeping later edits. Check the source passages that changed.",
