@@ -327,8 +327,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise
         finally:
             llm.budget.review_plan = {}
-        if direct and receipt and (response.response_metadata.get('finish_reason') not in ('tool_calls', 'stop')
-                                   or (not response.tool_calls and not response.text.strip())):
+        finish_reason = response.response_metadata.get('finish_reason')
+        missing = not response.tool_calls and not response.text.strip()
+        # 已有未决提交时，空回复不能代替复核，也不能抹去独立成果。
+        if receipt and ((direct and (finish_reason not in ('tool_calls', 'stop') or missing))
+                        or (enhanced and receipt.report.issues and finish_reason == 'stop' and missing)):
             raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
         if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
             receipt = events.book.read(events.owner)

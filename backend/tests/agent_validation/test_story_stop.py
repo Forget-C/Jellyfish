@@ -123,3 +123,30 @@ def test_original_silence_requires_verified_scope():
     report = assess(facts, set(facts), **options, pending={'归属': '预算不足'}, stop='预算不足')
     assert report.eligible == {'陈述'} and report.retained == {'归属'}
     assert not report.complete and report.blocked == {'归属': {'归属': '预算不足'}}
+
+
+@pytest.mark.parametrize('delivery,reply,reason', [
+    ('stop', '', '末次回复缺失或截断，尚未完成必要复核'),
+    ('length', '{"done": true', '后续响应截断，请复核未决范围后重试'),
+])
+def test_missing_review(delivery, reply, reason):
+    submit = call('submit_events', request='one', body=transfer()[0])
+    with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
+                 variant='C', candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 delivery=delivery, final_reply=lambda _: reply,
+                 raw_response=reply if delivery == 'stop' else None) as run:
+        assert feedback(run.requests[-1], 'submit_events')['issues']
+        stopped(run, reason, 2)
+
+
+def test_empty_review_keeps_previous_handover():
+    submit = call('submit_events', request='one', body=transfer()[0])
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, prior_answer=complete_transfer(),
+                 variant='C', candidate_requests=8, rounds=[(submit, 'tool_calls')],
+                 final_reply=lambda _: '', raw_response='') as run:
+        result = run.result['result']
+        assert result['applied'] and not result['goal']['complete']
+        assert result['pending_relations'] == [[1, 0, 0]]
+        assert result['deferred_ranges'] == [[8, 22]]
+        assert run.after['manual_decisions'] == run.before['manual_decisions']
+        assert run.after['understanding']['events'] == run.before['understanding']['events']
