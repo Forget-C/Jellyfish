@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   HomeOutlined,
+  BookOutlined,
   UnorderedListOutlined,
   UserOutlined,
   PictureOutlined,
@@ -13,6 +14,7 @@ import type { Chapter } from '../../../../mocks/data'
 export type TabKey =
   | 'dashboard'
   | 'chapters'
+  | 'story'
   | 'actors'
   | 'roles'
   | 'scenes'
@@ -31,6 +33,7 @@ export const projectNavigationGroups: { label: string; items: ProjectNavigationI
   { label: '创作', items: [
     { key: 'dashboard', label: '项目概览', icon: <HomeOutlined /> },
     { key: 'chapters', label: '章节', icon: <UnorderedListOutlined /> },
+    { key: 'story', label: '故事资料', icon: <BookOutlined /> },
   ] },
   { label: '项目资源', items: [
     { key: 'actors', label: '演员', icon: <UserOutlined /> },

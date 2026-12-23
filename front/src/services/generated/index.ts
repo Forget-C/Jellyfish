@@ -136,6 +136,8 @@ export type { ApiResponse_StoryboardBasis_ } from './models/ApiResponse_Storyboa
 export type { ApiResponse_StoryboardDiff_ } from './models/ApiResponse_StoryboardDiff_';
 export type { ApiResponse_StoryboardRetryBasis_ } from './models/ApiResponse_StoryboardRetryBasis_';
 export type { ApiResponse_StoryboardTaskRead_ } from './models/ApiResponse_StoryboardTaskRead_';
+export type { ApiResponse_StoryIdentity_ } from './models/ApiResponse_StoryIdentity_';
+export type { ApiResponse_StoryList_ } from './models/ApiResponse_StoryList_';
 export type { ApiResponse_SyncPreview_ } from './models/ApiResponse_SyncPreview_';
 export type { ApiResponse_SyncReceipt_ } from './models/ApiResponse_SyncReceipt_';
 export type { ApiResponse_TaskCancelRead_ } from './models/ApiResponse_TaskCancelRead_';
@@ -684,8 +686,12 @@ export type { StoryboardTargetedRepair } from './models/StoryboardTargetedRepair
 export type { StoryboardTaskRead } from './models/StoryboardTaskRead';
 export type { StoryboardTaskSummary } from './models/StoryboardTaskSummary';
 export type { StoryboardUserIssue } from './models/StoryboardUserIssue';
+export type { StoryFact } from './models/StoryFact';
 export type { StoryGroupDeletion } from './models/StoryGroupDeletion';
+export type { StoryIdentity } from './models/StoryIdentity';
+export type { StoryList } from './models/StoryList';
 export type { StoryNameEdit } from './models/StoryNameEdit';
+export type { StoryWrite } from './models/StoryWrite';
 export type { StyleOption } from './models/StyleOption';
 export type { SyncPreview } from './models/SyncPreview';
 export type { SyncReceipt } from './models/SyncReceipt';
@@ -768,4 +774,5 @@ export { StudioHomeService } from './services/StudioHomeService';
 export { StudioProjectAssetsService } from './services/StudioProjectAssetsService';
 export { StudioProjectsService } from './services/StudioProjectsService';
 export { StudioPromptsService } from './services/StudioPromptsService';
+export { StudioStoryIdentitiesService } from './services/StudioStoryIdentitiesService';
 export { TextService } from './services/TextService';

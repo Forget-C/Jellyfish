@@ -11,6 +11,7 @@ import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { DEFAULT_TAB, projectTabLabel, projectTabLocation, projectResourceKinds, resolveProjectTab, type TabKey } from './constants'
 import { DashboardTab } from './tabs/DashboardTab'
 import { ChaptersTab } from './tabs/ChaptersTab'
+import { StoryTab } from './tabs/StoryTab'
 import { ProjectResourcesTab, type ProjectResourcePageResult } from './tabs/ProjectResourcesTab'
 import { FilesTab } from './tabs/FilesTab'
 import { SettingsTab } from './tabs/SettingsTab'
@@ -97,6 +98,7 @@ const ProjectWorkbench: FC = () => {
             chapterData={chapterData} />}
 
           {activeTab === 'chapters' && <ChaptersTab />}
+          {activeTab === 'story' && projectId && <StoryTab key={projectId} projectId={projectId} />}
 
           {resourceKind && projectId && <ProjectResourcesTab key={`${projectId}:${resourceKind}`} projectId={projectId}
             kind={resourceKind} resultCache={resourceResults.current} />}
