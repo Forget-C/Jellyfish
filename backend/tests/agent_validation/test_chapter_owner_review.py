@@ -4,13 +4,15 @@ from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import workload
+from tests.simplification_baseline import stop, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 
 
-@pytest.mark.parametrize('historic', [True, False, 'direct', 'tool'])
-def test_blind_reading_before_comparing_ownership(historic):
+@pytest.mark.parametrize('historic, interrupt', [
+    (True, None), (False, None), ('direct', None), ('tool', None), ('tool', 'call-3'), ('tool', 'return-3'),
+])
+def test_blind_reading_before_comparing_ownership(historic, interrupt):
     line = '林渡代为保管工程师的眼镜。'
     thought = '阿旧相信工程师拥有眼镜。'
     raw = line + thought
@@ -37,8 +39,17 @@ def test_blind_reading_before_comparing_ownership(historic):
         followup = {}
 
         def analyze(scope):
-            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            nonlocal worker
+            before = read()
+            if scope == 'story_facts' and interrupt:
+                stop(worker)
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+            if scope == 'story_facts' and interrupt:
+                assert launch(interrupt=interrupt).wait(timeout=45) == 81
+                assert read() == before and len(receipts) == (4 if interrupt == 'call-3' else 5)
+                worker = launch()
+            task = execute(client, worker, accepted)
             followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
             assert task['status'] == 'succeeded', task
             return task['result']
@@ -69,6 +80,8 @@ def test_blind_reading_before_comparing_ownership(historic):
             ])), 'stop')])
             result = analyze('story_facts')
             if historic == 'tool':
+                used = result['budget']['task']['used']
+                assert len(receipts) == 5 and (used['requests'], used['tools'], used['corrections']) == (3, 1, 1)
                 feedback = receipts[-2]['request']['messages'][-1]
                 assert feedback['role'] == 'tool' and 'pending_review' in feedback['content']
             blind = json.loads(receipts[-1]['request']['messages'][-1]['content'])

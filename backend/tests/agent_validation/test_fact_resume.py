@@ -1,0 +1,119 @@
+"""公开剧情事实任务在真实 Worker 进程中断后的回执与恢复。"""
+import json
+from threading import Event
+from uuid import uuid4
+
+import pytest
+
+from tests.simplification_baseline import stop, wait_for, workload
+from .controlled import CHAPTER, provider
+from .test_admission import execute
+from .test_owner_correction import call, feedback
+
+
+@pytest.mark.parametrize('interrupt', [None, 'call-1', 'return-1', 'call-2', 'return-2', 'call-3', 'return-3', 'adopted',
+                                       'unknown', 'cancel', 'withdrawn', 'changed', 'manual'])
+def test_resume_facts(interrupt):
+    text = '阿旧出场。灯亮。门开。'
+
+    def event(word):
+        return dict(start=text.index(word), excerpt=word, action=word, nature='实际发生',
+                    layer='现实', story_time='待定', audience='可见', participants=[])
+
+    replies = [
+        (json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文')])), 'stop'),
+        (json.dumps(dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现',
+                                          attributes=dict(kind='person'))])), 'stop'),
+        (call('submit_facts', body=json.dumps(dict(events=[event('灯亮')]))), 'tool_calls'),
+        (call('search_source', query='门开'), 'tool_calls'),
+        (json.dumps(dict(events=[event('门开')], no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'),
+    ]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        def submit(body):
+            return client.post(CHAPTER + '/analysis/tasks', json=body)
+
+        client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=read()['basis_version'])).raise_for_status()
+        first = launch()
+        followup = {}
+        for scope in ('classification', 'identity_reading'):
+            task = execute(client, first, submit(dict(scope=scope, request_id=str(uuid4()),
+                                                       basis_version=read()['basis_version'], **followup)))
+            assert task['status'] == 'succeeded'
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+        stop(first)
+        before = read()
+        body = dict(scope='story_facts', request_id=str(uuid4()), basis_version=before['basis_version'], **followup)
+        accepted = submit(body)
+        task_id = accepted.raise_for_status().json()['data']['task_id']
+        path = '/api/v1/film/tasks/' + task_id
+        if interrupt in ('unknown', 'cancel'):
+            release = Event()
+            answer, delivery = replies[-1]
+
+            def hold(_):
+                release.wait(30)
+                return answer
+
+            replies[-1] = (hold, delivery)
+            worker = launch()
+            try:
+                wait_for(worker, lambda: len(receipts) == 5)
+                if interrupt == 'unknown':
+                    worker.kill()
+                    worker.wait(timeout=10)
+                    worker = launch()
+                else:
+                    client.post(path + '/cancel', json={}).raise_for_status()
+            finally:
+                release.set()
+            wait_for(worker, lambda: client.get(path + '/status').json()['data']['status'] in {'failed', 'cancelled'})
+            task = client.get(path + '/result').raise_for_status().json()['data']
+            if interrupt == 'unknown':
+                assert task['status'] == 'failed' and '重复计费' in task['error']
+            else:
+                assert task['status'] == 'cancelled'
+            assert submit(body).raise_for_status().json()['data']['task_id'] == task_id
+            retry = submit(dict(body, request_id=str(uuid4()), followup=dict(task_id=task_id, intent='retry')))
+            reason = '重复计费' if interrupt == 'unknown' else '撤回授权'
+            assert retry.status_code == 409 and reason in retry.text, retry.text
+            assert len(receipts) == 5 and read() == before
+            return
+        if interrupt in ('withdrawn', 'manual', 'changed'):
+            assert launch(interrupt='call-3').wait(timeout=45) == 81
+            if interrupt == 'withdrawn':
+                task = execute(client, launch(interrupt='withdrawn'), accepted)
+                assert task['error_code'] == 'task_access_denied', task
+            else:
+                manual = dict(id='old', name='阿旧', excerpt='阿旧', start=0, end=2, mentioned_only=False, source='manual')
+                change = dict(raw_text='灯未亮。') if interrupt == 'changed' else dict(source_identities=[manual])
+                client.patch(CHAPTER, json=dict(expected_basis_version=before['basis_version'], **change)).raise_for_status()
+                before = read()
+                task = execute(client, launch(), accepted)
+                assert task['status'] == 'failed' and '依据' in task['error']
+            assert len(receipts) == 4 and read() == before
+            return
+        if interrupt:
+            adopted = interrupt == 'adopted'
+            assert launch(interrupt=interrupt).wait(timeout=45) == (82 if adopted else 81)
+            assert len(receipts) == (5 if adopted else 2 + int(interrupt[-1]) - int(interrupt.startswith('call')))
+            if not adopted:
+                assert read() == before
+            assert submit(body).raise_for_status().json()['data']['task_id'] == task_id
+        worker = launch()
+        task = execute(client, worker, accepted)
+        assert task['status'] == 'succeeded', task
+        result = task['result']
+        assert result['goal'] == dict(complete=True, adopted_events=[[5, 7], [8, 10]])
+        after = read()
+        assert [row['action'] for row in after['understanding']['events']] == ['灯亮', '门开']
+        assert feedback(receipts[3]['request'], 'submit_facts')['candidates']['events'] == 1
+        assert feedback(receipts[4]['request'], 'search_source')['matches']
+        used = result['budget']['task']['used']
+        assert (used['requests'], used['tools']) == (3, 2)
+        assert execute(client, worker, submit(body))['result'] == result
+        assert submit(dict(body, suggestion='改变判断')).status_code == 409
+        assert len(receipts) == 5 and read() == after
