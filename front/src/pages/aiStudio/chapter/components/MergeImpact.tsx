@@ -11,6 +11,7 @@ type Person = ReferenceEvidence & {
 }
 type Detail = ReferenceEvidence & { owner: string; kind: string; detail: string }
 type Reading = AutomaticReading & {
+  project_matches?: (ReferenceEvidence & { owner: string; project_identity_id: string })[]
   confirmations?: (ReferenceEvidence & { owner: string; name: string })[]
   identity_reading?: { comparisons?: (ReferenceEvidence & { basis: string; reason: string })[] }
 }
@@ -49,6 +50,9 @@ export function MergeImpact({ impact, reading, locate }: {
       }
     }
     for (const item of reading?.confirmations ?? []) if (item.owner === person.id) add(item, t('人工确认'), item.name)
+    for (const item of reading?.project_matches ?? []) {
+      if (item.owner === person.id) add(item, t('项目对应'), item.project_identity_id)
+    }
     const summary = reading?.summaries?.[person.id]
     for (const i of summary?.events ?? []) {
       const event = reading?.events?.[i]
