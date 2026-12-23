@@ -6888,5 +6888,15 @@
   "分别确认": "Confirm individual fields",
   "纠正": "Correct",
   "称谓条件": "Alias conditions",
-  "仅排除此处候选，其他候选仍需核对。": "Exclude this candidate here only. Other candidates still need review."
+  "仅排除此处候选，其他候选仍需核对。": "Exclude this candidate here only. Other candidates still need review.",
+  "旧稿未能承接，原记录仍在本机。": "Could not transfer the draft. The original remains on this device.",
+  "旧稿损坏，只能复制文字": "Damaged draft. Only the text can be copied.",
+  "继续打开章节": "Continue to chapter",
+  "旧稿有未承接的修改": "The older draft contains other changes",
+  "改用旧稿": "Use older draft",
+  "保留当前暂存": "Keep current draft",
+  "选择后只保留所选暂存，不会修改正式章节。取消会保留两份。": "Only the selected draft will be kept. The saved chapter will stay unchanged. Cancel to keep both.",
+  "当前暂存": "Current draft",
+  "旧稿": "Older draft",
+  "查看完整暂存": "View full draft data"
 }
