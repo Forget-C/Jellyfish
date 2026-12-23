@@ -513,7 +513,7 @@ try {
   assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '李哥来到门口，李哥挥手。')
   await rejectExplanation.click()
   await closeCheckReport()
-  await editor.getByText('待复核', { exact: true }).waitFor()
+  await editor.getByText('含义待核对', { exact: true }).waitFor()
   await editor.getByRole('button', { name: /^保\s*存$/ }).click()
   await page.waitForFunction(() => !document.querySelector('.chapter-editor-drawer .ant-btn-loading'))
   assert.ok(writes.at(-1).source_explanations[0].policy_version == null)
