@@ -1,5 +1,9 @@
 """T14、T15 同一任务内按实际送达顺序核对结构化反证。"""
+from dataclasses import replace
+
 import pytest
+
+from app.services.chapters.candidate_book import CandidateBook, Ownership
 
 from .controlled import analyze
 from .handover import inputs
@@ -51,6 +55,10 @@ def test_later_conflict():
         receipt = feedback(run.requests[-1], 'edit_event')
         assert receipt['pending'] == [[1, 0, 0], [1, 0, 3]]
         result = run.result['result']
+        assert result['stages'][0]['ownership_reviews'] == receipt['stage']['ownership_reviews']
+        assert receipt['stage']['ownership_reviews'][0]['evidence'] == [22, 34]
+        assert result['events'][2]['beliefs'] == [dict(character='阿旧', belief='眼镜属于林渡')]
+        assert result['events'][3]['action'] == '林渡澄清眼镜属于工程师'
         assert not result['goal']['complete']
         assert result['pending_relations'] == [[1, 0, 0], [1, 0, 3]]
         assert result['events'] == run.after['understanding']['events']
@@ -75,8 +83,6 @@ def test_evidence_first():
 
 
 def test_review_protection():
-    from dataclasses import replace
-    from app.services.chapters.candidate_book import CandidateBook, Ownership
 
     owner = Ownership('project', 'chapter', 'one', 'task', inputs(True))
     book = CandidateBook(owner)
@@ -95,3 +101,20 @@ def test_review_protection():
     with pytest.raises(PermissionError):
         book.edit(owner, 'protected', event, value, add='ownership_review')
     assert book.read(owner) == receipt
+
+
+def test_duplicate_assertion_cannot_release_previous_owner():
+
+    owner = Ownership('p', 'chapter', 'c', 'task', inputs(True))
+    body = transfer()
+    event = body['classifications'][1]['events'][0]
+    event['participants'].pop()
+    link = event['relations'][0]
+    link['subject'] = 'lin'
+    event['relations'].extend([dict(link, subject='jiu', status='结束'), link.copy()])
+    book = CandidateBook(owner)
+    first = book.submit(owner, 'first', body)
+    ref = next(k for k, path in first.refs.items() if path == (1, 0, 'event'))
+    review = book.edit(owner, 'review', ref, dict(source=2, actor='阿旧', subject='lin',
+                                                target='item', stance='误认'), add='ownership_review')
+    assert review.stage['lost_relations'] == [(1, 0, 0), (1, 0, 3), (1, 0, 4)]

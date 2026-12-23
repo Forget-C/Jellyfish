@@ -53,6 +53,6 @@ def affected_slots(rows, review):
                and row.get('kind') == 'owns' and row.get('target') == review['target']
                and row.get('status') in ('成立', '结束')]
     matched = [k for k in changes if rows[k]['status'] == '成立' and rows[k].get('subject') == review['subject']]
-    if matched and len(changes) == 2 and any(rows[k]['status'] == '结束' for k in changes):
+    if matched and all(k in matched or rows[k]['status'] == '结束' for k in changes):
         return changes
     return matched

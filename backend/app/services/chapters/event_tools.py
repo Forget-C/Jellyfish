@@ -167,6 +167,10 @@ class EventTools:
             self.charge()
             return self._feedback(self.book.read(self.owner))
 
+        if self.enhanced:
+            edit_event.description += (  # pylint: disable=no-member
+                '按事件引用补交拥有关系认知时 add 为 ownership_review，value 含 source（从零计数的证据事件序号）、'
+                'actor（认知者原名）、stance（相信或误认）、subject 和 target（所审事件内拥有者和物的引用）。')
         return [submit_events, edit_event, event_progress]
 
     def finish(self, response):
