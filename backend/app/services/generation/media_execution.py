@@ -239,8 +239,25 @@ async def build_media_input(
 
 
 @asynccontextmanager
+async def _authorized_download(client, output, authorize):
+    """每次重定向都重新核权，沿用 HTTPX 的跳转地址与跨域请求头处理。"""
+    request = client.build_request("GET", output.url, headers=output.headers)
+    for _ in range(client.max_redirects + 1):
+        await authorize()
+        response = await client.send(request, stream=True, follow_redirects=False)
+        try:
+            if response.next_request is None:
+                yield response
+                return
+            request = response.next_request
+        finally:
+            await response.aclose()
+    raise ProviderDataError("provider_output_too_many_redirects")
+
+
+@asynccontextmanager
 async def _open_media_output(
-    client: httpx.AsyncClient, kind: str, output: MediaResult,
+    client: httpx.AsyncClient, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[GeneratedOutputSource]:
     """按需读取供应商内容并同时计算 SHA-256，保留可重读的二进制流。"""
     content_type = "image/png" if kind == "image_generation" else "video/mp4"
@@ -253,7 +270,7 @@ async def _open_media_output(
             digest.update(content)
             size = len(content)
         elif output.url:
-            async with client.stream("GET", output.url, headers=output.headers, follow_redirects=True) as response:
+            async with _authorized_download(client, output, authorize) as response:
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
                 async for chunk in response.aiter_bytes():
@@ -268,13 +285,13 @@ async def _open_media_output(
 
 async def store_media_output(
     sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
-    task_id: str, ordinal: int, kind: str, output: MediaResult,
+    task_id: str, ordinal: int, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
 ) -> None:
     """将供应商内容来源交给文件服务，保持现有任务错误语义。"""
     try:
         async with sessions() as db:
             await build_file_service(db).store_generated_output(
-                task_id, ordinal, kind, lambda: _open_media_output(client, kind, output),
+                task_id, ordinal, kind, lambda: _open_media_output(client, kind, output, authorize), authorize=authorize,
             )
     except InvalidGeneratedOutput as error:
         raise ProviderDataError(str(error)) from error

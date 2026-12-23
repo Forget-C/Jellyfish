@@ -77,9 +77,9 @@ async def test_remote_media_task_recovery_reports_committed_facts(tmp_path, monk
 
         client._transport.app.dependency_overrides[get_db] = scoped_db
         async with sessions.begin() as db:
-            db.add(Provider(id="provider", provider_key="vidu", name="Vidu", api_key="original", base_url="https://common.invalid",
+            db.add(Provider(tenant_id="default", id="provider", provider_key="vidu", name="Vidu", api_key="original", base_url="https://common.invalid",
                             video_base_url="https://videos.invalid"))
-            db.add(ExperimentSession(id="video", lab_type="video"))
+            db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id="video", lab_type="video"))
             await db.flush()
             db.add(Model(id="model", name="viduq3-turbo", category="video", provider_id="provider"))
 

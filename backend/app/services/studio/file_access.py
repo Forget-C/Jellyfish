@@ -1,11 +1,12 @@
 """先在租户会话中核对有效来源，再按当前项目权限投影文件和用途。"""
 
 from fastapi import HTTPException
-from sqlalchemy import LargeBinary, cast, or_, select, true
+from sqlalchemy import LargeBinary, and_, cast, or_, select, true
 
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.models.task import Task, TaskOutput
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.project_access import readable_projects, require_project
 
@@ -30,7 +31,17 @@ def visible_file(db: TenantAsyncSession, projects: list[str]):
     principal = db.access.principal
     if principal.membership.is_tenant_admin:
         return true()
+    # 任务输出在发布前就应受原任务保护。项目素材不能因发起人相同而脱离项目权限。
+    own_outputs = select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
+        Task.target_removed.is_(False),
+        cast(Task.initiator_user_id, LargeBinary) == principal.user.user_id.encode(),
+        or_(Task.project_id.in_(projects), and_(
+            Task.project_id.is_(None), Task.is_legacy.is_(False),
+            Task.target_type.in_(("canvas_node", "experiment_session")),
+        )),
+    )
     evidence = [
+        FileItem.id.in_(own_outputs),
         cast(FileItem.owner_user_id, LargeBinary) == bytes(principal.user.user_id, "utf-8"),
         FileItem.id.in_(select(FileUsage.file_id).where(FileUsage.project_id.in_(projects))),
         FileItem.id.in_(select(Project.cover_file_id).where(Project.id.in_(projects))),

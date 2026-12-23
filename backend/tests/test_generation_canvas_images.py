@@ -147,9 +147,9 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
     await image_card(runtime, 1)
     async with runtime.sessions.begin() as db:
         for name in ('one', 'two', 'three'):
-            key = 'references/' + name
+            key = 'files/references/' + name
             image_storage[key] = (name.encode(), 'image/png', {})
-            db.add(FileItem(id=name, name=name, type='image', storage_key=key, content_type='image/png'))
+            db.add(FileItem(tenant_id='default', id=name, name=name, type='image', storage_key=key, content_type='image/png'))
         await db.flush()
         for name in ('one', 'two', 'three'):
             await upsert_file_usage(db, file_id=name, project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
@@ -235,9 +235,9 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
     async with runtime.sessions.begin() as db:
         (await db.get(Model, runtime.model_id)).capability_profile = profile
         for name in ('one', 'two'):
-            key = 'references/' + name
+            key = 'files/references/' + name
             image_storage[key] = (name.encode(), 'image/png', {})
-            db.add(FileItem(id=name, name=name, type='image', storage_key=key, content_type='image/png'))
+            db.add(FileItem(tenant_id='default', id=name, name=name, type='image', storage_key=key, content_type='image/png'))
         await db.flush()
         for name in ('one', 'two'):
             await upsert_file_usage(db, file_id=name, project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
@@ -301,7 +301,7 @@ async def test_image_precheck_reports_actual_reference_capacity_without_truncati
     from app.services.studio.file_usages import upsert_file_usage
     await image_card(runtime, 1)
     async with runtime.sessions.begin() as db:
-        db.add(FileItem(id='shared-image', name='shared', type='image', storage_key='shared.png', content_type='image/png'))
+        db.add(FileItem(tenant_id='default', id='shared-image', name='shared', type='image', storage_key='files/shared.png', content_type='image/png'))
         await db.flush()
         await upsert_file_usage(db, file_id='shared-image', project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
     runtime.document['cards'] += [{'id': name, 'type': 'content.image', 'file_id': 'shared-image'} for name in ('a', 'b')]
@@ -394,8 +394,8 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
         model = await db.get(Model, runtime.model_id)
         model.name, model.capability_profile = 'kling-v3', None
         if with_reference:
-            image_storage['references/one'] = (b'reference', 'image/png', {})
-            db.add(FileItem(id='one', name='one', type='image', storage_key='references/one', content_type='image/png'))
+            image_storage['files/references/one'] = (b'reference', 'image/png', {})
+            db.add(FileItem(tenant_id='default', id='one', name='one', type='image', storage_key='files/references/one', content_type='image/png'))
             await db.flush()
             await upsert_file_usage(db, file_id='one', project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
     card = runtime.document['cards'][0]
@@ -611,8 +611,8 @@ async def test_image_v2_independent_adoption_freezes_text_and_selected_image_ord
     await image_card(runtime, 1)
     async with runtime.sessions.begin() as db:
         for name in ('a', 'b', 'unused'):
-            image_storage[name] = (name.encode(), 'image/png', {})
-            db.add(FileItem(id=name, name=name, type='image', storage_key=name, content_type='image/png'))
+            image_storage['files/' + name] = (name.encode(), 'image/png', {})
+            db.add(FileItem(tenant_id='default', id=name, name=name, type='image', storage_key='files/' + name, content_type='image/png'))
         await db.flush()
         for name in ('a', 'b', 'unused'):
             await upsert_file_usage(db, file_id=name, project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
@@ -749,3 +749,138 @@ async def test_withdrawn_published_file_keeps_output_identity_and_result_pointer
     after = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['current_outputs']['image'][0]
     assert not after['available'] and after['file_id'] is None
     assert (after['source'], after['result_set_id'], after['basis_current']) == (before['source'], before['result_set_id'], before['basis_current'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+@pytest.mark.parametrize('revoke', ['membership', 'project'])
+async def test_image_revoke_while_downloading_preserves_only_registered_history(runtime, image_storage, revoke):
+    """第 2 张返回前失去资格，第 1 张仍受保护，第 3 张不能取回。"""
+    from app.core.identity import InvalidMembership, SingleUserIdentityProvider, TenantMembership
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+    from app.task_worker import TaskWorker
+
+    class Grant(ProjectPermissionPolicy):
+        level = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.level
+
+    class Membership(SingleUserIdentityProvider):
+        active = True
+
+        async def resolve(self, **binding):
+            if not self.active:
+                raise InvalidMembership
+            user = await super().resolve(**binding)
+            return user.model_copy(update={"membership": TenantMembership(tenant_id="default", is_tenant_admin=False)})
+
+    member = Membership()
+    grant = Grant()
+    downloads = []
+
+    def provider(request):
+        if request.method == 'POST':
+            return httpx.Response(200, json={'data': [{'url': f'https://images.test/{i}'} for i in range(3)]})
+        downloads.append(request.url.path)
+        if request.url.path == '/1':
+            if revoke == 'membership':
+                member.active = False
+            else:
+                grant.level = ProjectAccess.NONE
+        return httpx.Response(200, content=request.url.path.encode(), headers={'content-type': 'image/png'})
+
+    await image_card(runtime)
+    await accept(runtime)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client, identity_provider=member, policy=grant)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            member.active = True
+            grant.level = ProjectAccess.OPERATE
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert downloads == ['/0', '/1']
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['status'] == 'failed' and not node['current_output_updated']
+    assert len(node['outputs']) == 1
+    file_url = '/api/v1/studio/files/' + node['outputs'][0]['file_id']
+    assert (await runtime.client.get(file_url + '/download')).content == b'/0'
+    assert (await runtime.client.delete(file_url)).status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+@pytest.mark.parametrize('withdraw', ['before', 'during', None])
+async def test_independent_author_can_read_own_generated_image(runtime, image_storage, withdraw):
+    """自由画布作者无需管理员资格，仍可再读自己的合法成果。"""
+    from app.api.identity import get_identity_provider
+    from app.api.permissions import get_permission_policy
+    from app.api.v1.routes.studio.files import router
+    from app.core.identity import SingleUserIdentityProvider, TenantMembership
+    from app.task_worker import TaskWorker
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+    class ProjectGrant(ProjectPermissionPolicy):
+        level = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.level if project_id == runtime.project_id else ProjectAccess.NONE
+
+    class Author(SingleUserIdentityProvider):
+        async def current(self):
+            admin = await super().current()
+            member = TenantMembership(tenant_id='default', is_tenant_admin=False)
+            return admin.model_copy(update={'membership': member})
+
+    member, policy = Author(), ProjectGrant()
+    runtime.app.include_router(router, prefix='/files')
+    runtime.app.dependency_overrides[get_identity_provider] = lambda: member
+    runtime.app.dependency_overrides[get_permission_policy] = lambda: policy
+    await image_card(runtime, 1)
+    picture = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5S0AAAAASUVORK5CYII=')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('ref.png', picture, 'image/png')},
+                                         data={'project_id': runtime.project_id})
+    assert uploaded.status_code == 201, uploaded.text
+    doc = runtime.document
+    doc['cards'].append({'id': 'ref', 'type': 'content.image', 'file_id': uploaded.json()['data']['id']})
+    doc['edges'] = [{'id': 'e', 'source_card': 'ref', 'source_port': 'image', 'target_card': 'image', 'target_port': 'image'}]
+    doc['input_order'] = {'image': {'image': ['e']}}
+    doc['cards'][0]['input_bindings'] = [{'id': 'used', 'input_port': 'image', 'source': {
+        'canvas_id': runtime.canvas_id, 'card_id': 'ref', 'port_id': 'image', 'position': 0}}]
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'refs', 'expected_revision': 2, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    await accept(runtime)
+    calls = []
+    if withdraw == 'before':
+        policy.level = ProjectAccess.NONE
+
+    def provider(request):
+        calls.append(request)
+        if withdraw == 'during':
+            policy.level = ProjectAccess.NONE
+        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client, identity_provider=member, policy=policy)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert len(calls) == (0 if withdraw == 'before' else 1)
+    if calls:
+        reference, = json.loads(calls[0].content)['images']
+        assert base64.b64decode(reference['image_url'].split(',', 1)[1]) == picture
+    if withdraw:
+        assert node['status'] == 'failed' and not node['outputs'], node
+        return
+    assert node['status'] == 'succeeded', node
+    file_id = node['outputs'][0]['file_id']
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'x'

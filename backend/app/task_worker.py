@@ -416,6 +416,7 @@ class TaskWorker:
                 async def verify_media():
                     """传输副本和签名可能耗时，每次都按本次用途重读原输入。"""
                     current_access = await verify_execution(self, task)
+                    await restore_media_config(current_access.sessions(), task)
                     async with current_access.session() as current_db:
                         if task.target_type == "directing_unit":
                             await DirectingStore(current_db, task.project_id).validate_task_continuity(task)
@@ -429,8 +430,6 @@ class TaskWorker:
                 inp = await build_media_input(task, snapshot, files, access=access, authorize=verify_media)
                 if await self._load(task_id) is None:
                     return
-                await verify_media()
-                cfg = await restore_media_config(self.sessions, task)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
                     async with self.sessions.begin() as db:
@@ -441,6 +440,8 @@ class TaskWorker:
                         if not await TaskService(db).begin_provider_submission(
                             task_id, worker_id=self.worker_id, lookup_supported=tracks_external_id):
                             return
+                await verify_media()
+                cfg = await restore_media_config(self.sessions, task)
                 provider = bind_media_provider(cfg, client=self.client)
                 result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
                           else await provider.invoke(inp))
@@ -647,6 +648,14 @@ class TaskWorker:
         expected = int((task.input_snapshot.get("operation_input") or {}).get("count", 1))
         if len(outputs) != expected:
             raise ProviderDataError("provider_output_count_mismatch")
+        async def current_inputs(db):
+            # 远端成功只证明生成完成，仍需核实当前可用的输入依据。
+            await load_media_inputs(db, task)
+            return db.access
+
+        async def authorize():
+            await verify_execution(self, task, current_inputs)
+
         async with self.download_slots:
             self.phases[task.id] = "download"
             if task.execution_mode == TaskExecutionMode.direct:
@@ -656,8 +665,9 @@ class TaskWorker:
                 if await self._load(task.id) is None:
                     return
                 access = await verify_execution(self, task)
-                await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal, kind=task.kind, output=output)
-        access = await verify_execution(self, task)
+                await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
+                                         kind=task.kind, output=output, authorize=authorize)
+        access = await verify_execution(self, task, current_inputs)
         async with access.session() as db:
             await TaskService(db).finish(task.id, deliver=deliver_media)
             await db.commit()

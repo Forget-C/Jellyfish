@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.file_service import (
-    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, PendingFileDeletion,
+    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, InvalidGeneratedOutput, PendingFileDeletion,
 )
 from app.core.tenant_access import TenantAsyncSession
 from app.models.directing import CutFrame, Sequence, Take
@@ -22,7 +22,7 @@ from app.services.studio.file_access import file_condition, visible_file
 from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
-from app.services.task_service import TaskService, utcnow
+from app.services.task_service import TaskService
 
 
 FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
@@ -53,9 +53,9 @@ class SqlAlchemyFileMetadataRepository:
         return False, task is not None and task.target_type == "directing_unit"
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
-        """在调用方事务内维护任务输出或登记待回收文件。"""
+        """原执行资格失效时回滚登记，不能误删接管者正在复用的存储对象。"""
         if await TaskService(self._db).add_output(task_id, ordinal=ordinal, file_id=file_id) is None:
-            await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=utcnow()))
+            raise InvalidGeneratedOutput("output_registration_stopped")
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """读取文件身份和状态，可与引用检查、删除操作共享同一行锁。"""

@@ -1,6 +1,6 @@
 """业务文件服务和文件元数据仓储的接口。"""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -187,7 +187,7 @@ class FileMetadataRepository(Protocol):
         """返回是否已经登记输出，以及是否需要测量时长。"""
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
-        """委托任务服务登记已保存文件，不能交付时登记删除请求。"""
+        """委托任务服务登记已保存文件，失去执行资格则回滚当前登记。"""
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """查询文件，必要时取得行锁。"""
@@ -246,6 +246,7 @@ class FileService(Protocol):
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+        *, authorize: Callable[[], Awaitable[None]],
     ) -> None:
         """恢复或保存产物，只有字节缺失时才打开来源。"""
 
