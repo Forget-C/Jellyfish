@@ -11,6 +11,7 @@ from app.models.directing import StoryboardDraft
 
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.studio.story_identities import ProjectStoryGraph
+from app.services.studio.project_access import require_project
 from app.services.chapters.confirmation_review import digest, field_options, review_options, review_question
 
 
@@ -112,17 +113,27 @@ async def plan_choices(db, chapter, readable_project):
     """已有方案按章节和场次展示，不推断与哪个同名角色对应。"""
     if readable_project != chapter.project_id:
         raise HTTPException(403, '无权读取故事资料')
-    drafts = await db.execute(select(StoryboardDraft.name, StoryboardDraft.contexts, StoryboardDraft.candidate_edits)
+    drafts = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.contexts, StoryboardDraft.candidate_edits)
         .where(StoryboardDraft.chapter_id == chapter.id).order_by(StoryboardDraft.id))
     rows = []
-    for name, contexts, batches in drafts:
+    for draft_id, name, contexts, batches in drafts:
         for scene in sorted(set(contexts or {}) | set(batches or {})):
             confirmed = (contexts or {}).get(scene, {}).get('objects', [])
             candidates = (batches or {}).get(scene, {}).get('items', {}).values()
             for obj in [*confirmed, *candidates]:
                 if obj.get('asset_id') or obj.get('image_file_id'):
-                    rows.append(dict(kind='已有方案', plan=name, scene=scene, asset_id=obj.get('asset_id'),
+                    rows.append(dict(kind='已有方案', plan_id=draft_id, plan=name, scene=scene, asset_id=obj.get('asset_id'),
                                      image_file_id=obj.get('image_file_id')))
+    if rows:
+        # 章节与故事资料可读不代表能查看制作选择。独立的正文和历史恢复不需要这些引用。
+        await require_project(db, chapter.project_id, 'read')
+        from app.services.directing.workspace import WorkspaceService
+        ids = {row['asset_id'] for row in rows if row['asset_id']}
+        assets = await WorkspaceService(db, chapter.project_id).assets(asset_ids=ids)
+        # 暂存候选可能只有对象编号与图片。不同类别同号时不能猜测对应关系。
+        references = Counter((asset.id, image) for asset in assets for image in [None, *asset.image_file_ids])
+        if any(references[row['asset_id'], row['image_file_id']] != 1 for row in rows):
+            raise HTTPException(409, '无法核实已有方案的制作参考，请重新核对')
     return rows
 
 

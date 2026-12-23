@@ -330,3 +330,46 @@ async def test_waiting_scene_cannot_be_claimed_by_new_editor(tmp_path, monkeypat
             assert len(result.json()["data"]["runs"]) == 2
             attempts.append(result.json()["data"]["runs"])
         assert attempts[0] == attempts[1]
+
+
+async def test_independent_chapter_revisions_preserve_restricted_production(tmp_path):
+    """原文独立保存、恢复均不修改方案或已交付画布；同步必须重查制作资格。"""
+    from tests.chapter_save import save_chapter
+
+    class ProductionAccess(Team):
+        restricted = False
+
+        async def allows(self, principal, action, resource):
+            if self.restricted and resource.kind == "project":
+                return False
+            return await super().allows(principal, action, resource)
+
+    team = ProductionAccess()
+    chapter = "/api/v1/studio/chapters/ch1"
+    draft = f"{DRAFTS}/{uuid4()}"
+    query = "?project_id=p1"
+    async with database(tmp_path) as sessions, client_for(sessions, overrides=team.overrides()) as client:
+        source = (await client.get(BASE)).raise_for_status().json()["data"]
+        body = dict(stage="configure", revision=0, source_version=source["source_version"],
+                    scenes=[dict(id="one", title="店铺", span=dict(start=0, end=7))])
+        (await client.put(draft + query, json=body)).raise_for_status()
+        canvas = (await client.post(chapter + "/canvases" + query + "&request_id=" + str(uuid4()))).raise_for_status().json()["data"]
+        canvas_path = "/api/v1/studio/generation-canvases/" + canvas["id"] + query
+        plan = (await client.get(draft + query)).raise_for_status().json()["data"]
+        sync = (await client.get(draft + "/sync-preview" + query)).raise_for_status().json()["data"]
+        team.restricted = True
+        for url in (draft, draft + "/sync-preview", chapter + "/canvases"):
+            assert (await client.get(url + query)).status_code == 403
+        assert (await client.get(canvas_path)).status_code == 403
+        command = dict(request_id=str(uuid4()), version=sync["version"], choices={})
+        assert (await client.post(draft + "/sync" + query, json=command)).status_code == 403
+        change = {"raw_text": "兄弟离开店铺"}
+        preview = (await client.post(chapter + "/identity-preview", json=change)).raise_for_status()
+        assert preview.json()["data"]["evidence"] == []
+        (await save_chapter(client, chapter, json=change)).raise_for_status()
+        original = (await client.get(chapter + "/history")).json()["data"][-1]
+        restored = await save_chapter(client, chapter, json={"restore_record_id": original["id"]})
+        assert restored.raise_for_status().json()["data"]["raw_text"] == "兄弟在店中交谈"
+        team.restricted = False
+        assert (await client.get(draft + query)).json()["data"] == plan
+        assert (await client.get(canvas_path)).json()["data"]["document"] == canvas["document"]
