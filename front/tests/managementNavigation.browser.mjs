@@ -31,6 +31,7 @@ try {
   await page.route('**/api/**', route => {
     const { pathname } = new URL(route.request().url())
     const respond = data => route.fulfill({ json: { success: true, data } })
+    if (pathname.endsWith('/users/me')) return respond({ user_id: 'admin', tenant_id: 'default', display_name: 'Admin', is_tenant_admin: true })
     if (pathname === '/api/agents') return route.fulfill({ json: [agent] })
     if (pathname === '/api/agents/agent1') return route.fulfill({ json: agent })
     if (pathname === '/api/v1/studio/files') return respond(list([]))

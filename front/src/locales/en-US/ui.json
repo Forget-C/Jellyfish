@@ -4278,6 +4278,7 @@
   "模型状态": "Model status",
   "模型状态摘要": "Model status summary",
   "模型生成": "Generation models",
+  "仅限租户管理员管理模型和供应商": "Only tenant administrators can manage models and providers.",
   "模型管理": "Model management",
   "模型能力尚未核实，暂不能新建连接": "Model capabilities have not been verified. Connections are unavailable.",
   "模型能力尚未核实": "Model capabilities have not been verified.",

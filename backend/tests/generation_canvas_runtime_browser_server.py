@@ -1429,7 +1429,17 @@ async def lifespan(_app):
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.
-    worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
+    def create_worker():
+        options = {}
+        if os.getenv("CHAPTER_IDENTITY_TEST"):
+            from app.api.identity import get_identity_provider
+            from app.api.permissions import get_permission_policy
+            options.update(identity_provider=_app.dependency_overrides[get_identity_provider](),
+                           policy=_app.dependency_overrides[get_permission_policy]())
+        return TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None,
+                          **options)
+
+    worker = create_worker()
     # 在真实回执事务提交后、同步线程拿回响应前注入退出，浏览器只通过公开任务结果验收。
     from sqlalchemy import event
     from sqlalchemy.orm import Session
@@ -1466,7 +1476,7 @@ async def lifespan(_app):
                     job.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
-                worker = TaskWorker(sessions, client=client)
+                worker = create_worker()
                 async with sessions.begin() as db:
                     await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
                 control['restarts'] = control.get('restarts', 0) + 1

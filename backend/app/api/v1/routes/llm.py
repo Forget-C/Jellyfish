@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.contracts.model_capabilities import (
     ModelCapabilityVerificationRead,
@@ -13,7 +12,8 @@ from app.core.contracts.model_capabilities import (
 )
 
 from app.services.llm.provider_test_call import resolve_test_config, submit_test_call
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
 from app.models.llm import ModelCategoryKey
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, success_response
 from app.schemas.llm import (
@@ -43,7 +43,7 @@ from app.services.llm.manage import (
     delete_model as delete_model_service,
     delete_provider as delete_provider_service,
     get_model as get_model_service,
-    get_model_settings as get_model_settings_service,
+    read_model_settings,
     get_provider as get_provider_service,
     get_image_generation_options as get_image_generation_options_service,
     get_local_media_model_defaults as get_local_media_model_defaults_service,
@@ -68,6 +68,13 @@ DEFAULT_PAGE_SIZE = 10
 MAX_PAGE_SIZE = 100
 
 
+async def _admin_db(db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> TenantAsyncSession:
+    """配置和验证可能使用已有密钥，须先核实当前租户管理员资格。"""
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅限租户管理员管理模型和供应商")
+    return db
+
+
 # ---------- Provider ----------
 
 
@@ -77,7 +84,7 @@ MAX_PAGE_SIZE = 100
     summary="列出模型供应商（分页）",
 )
 async def list_providers(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
     order: str | None = Query(None, description="排序字段：name, created_at, updated_at"),
     is_desc: bool = Query(False, description="是否倒序"),
@@ -97,6 +104,7 @@ async def list_providers(
 
 @router.get(
     "/providers/supported",
+    dependencies=[Depends(_admin_db, scope="function")],
     response_model=ApiResponse[list[ProviderSupportedRead]],
     summary="列出系统支持的供应商能力",
 )
@@ -114,7 +122,7 @@ async def list_supported_providers(
 )
 async def get_provider_model_catalog(
     provider_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderModelCatalogRead]:
     """由后端使用 Provider 密钥刷新目录，避免向浏览器暴露密钥。"""
     data = await get_provider_model_catalog_service(db, provider_id=provider_id)
@@ -130,7 +138,7 @@ async def get_local_media_model_defaults(
     provider_id: str,
     category: Literal["image", "video"],
     name: str = Query(..., min_length=1, max_length=255),
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[MediaModelDefaultsRead]:
     data = await get_local_media_model_defaults_service(
         db, provider_id=provider_id, name=name.strip(), category=ModelCategoryKey(category),
@@ -140,7 +148,7 @@ async def get_local_media_model_defaults(
 
 @router.post("/providers/{provider_id}/test-call", response_model=ApiResponse[ProviderTestResult],
              summary="发起一次可能产生费用的供应商测试调用")
-async def test_provider_call(provider_id: str, body: ProviderTestCall, db: AsyncSession = Depends(get_db)):
+async def test_provider_call(provider_id: str, body: ProviderTestCall, db: TenantAsyncSession = Depends(_admin_db, scope="function")):
     provider = await get_provider_service(db, provider_id=provider_id)
     cfg = resolve_test_config(provider, body)
     await db.rollback()  # 只读事务在付费网络请求前结束。
@@ -155,7 +163,7 @@ async def test_provider_call(provider_id: str, body: ProviderTestCall, db: Async
 async def import_provider_models(
     provider_id: str,
     body: ProviderModelImportRequest,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderModelImportResult]:
     """批量写入用户选中的目录模型，并返回创建与跳过项。"""
     data = await import_provider_models_service(db, provider_id=provider_id, candidates=body.models)
@@ -168,7 +176,7 @@ async def import_provider_models(
     summary="获取当前默认图片模型的关键帧规格选项",
 )
 async def get_image_generation_options(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ImageGenerationOptionsRead]:
     data = await get_image_generation_options_service(db)
     return success_response(data)
@@ -181,7 +189,7 @@ async def get_image_generation_options(
 )
 async def get_video_generation_options(
     model_id: str | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[VideoGenerationOptionsRead]:
     data = await get_video_generation_options_service(db, model_id=model_id)
     return success_response(data)
@@ -195,7 +203,7 @@ async def get_video_generation_options(
 )
 async def create_provider(
     body: ProviderCreate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderRead]:
     provider = await create_provider_service(db, body=body)
     return created_response(ProviderRead.model_validate(provider))
@@ -208,7 +216,7 @@ async def create_provider(
 )
 async def get_provider_credentials(
     provider_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderCredentialsRead]:
     """仅在编辑供应商时按需返回密钥，避免列表和普通详情接口泄露凭据。"""
     provider = await get_provider_service(db, provider_id=provider_id)
@@ -224,7 +232,7 @@ async def get_provider_credentials(
 )
 async def get_provider(
     provider_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderRead]:
     provider = await get_provider_service(db, provider_id=provider_id)
     return success_response(ProviderRead.model_validate(provider))
@@ -238,7 +246,7 @@ async def get_provider(
 async def update_provider(
     provider_id: str,
     body: ProviderUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ProviderRead]:
     provider = await update_provider_service(db, provider_id=provider_id, body=body)
     return success_response(ProviderRead.model_validate(provider))
@@ -252,7 +260,7 @@ async def update_provider(
 )
 async def delete_provider(
     provider_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[None]:
     await delete_provider_service(db, provider_id=provider_id)
     return empty_response()
@@ -267,7 +275,7 @@ async def delete_provider(
     summary="列出模型（分页）",
 )
 async def list_models(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     provider_id: str | None = Query(None, description="按供应商过滤"),
     category: ModelCategoryKey | None = Query(None, description="按模型类别过滤"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
@@ -297,7 +305,7 @@ async def list_models(
 )
 async def create_model(
     body: ModelCreate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ModelRead]:
     model = await create_model_service(db, body=body)
     return created_response(await read_model(db, model))
@@ -310,7 +318,7 @@ async def create_model(
 )
 async def get_model(
     model_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ModelRead]:
     model = await get_model_service(db, model_id=model_id)
     return success_response(await read_model(db, model))
@@ -322,9 +330,20 @@ async def get_model(
     summary="读取模型能力验证历史",
 )
 async def get_model_capability_verifications(
-    model_id: str, db: AsyncSession = Depends(get_db), current_tool_only: bool = False,
+    model_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"), current_tool_only: bool = False,
 ) -> ApiResponse[list[ModelCapabilityVerificationRead]]:
-    return success_response(await list_verifications(db, await get_model_service(db, model_id=model_id), current_tool_only=current_tool_only))
+    admin = db.access.principal.membership.is_tenant_admin
+    if not admin and not current_tool_only:
+        raise HTTPException(403, "仅限租户管理员查看验证历史")
+    model = await get_model_service(db, model_id=model_id)
+    if not admin:
+        # 分镜准入要区分未验证和明确失败，但不需要接入地址或凭据所在的配置。
+        await read_model(db, model)
+    checks = await list_verifications(db, model, current_tool_only=current_tool_only)
+    if not admin:
+        for check in checks:
+            check.id = check.provider_id = check.provider_name = check.endpoint = ""
+    return success_response(checks)
 
 
 @router.post(
@@ -333,7 +352,7 @@ async def get_model_capability_verifications(
     summary="验证已保存模型的单项能力",
 )
 async def verify_model_capability(
-    model_id: str, body: ModelCapabilityVerificationRequest, db: AsyncSession = Depends(get_db),
+    model_id: str, body: ModelCapabilityVerificationRequest, db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ModelCapabilityVerificationRead]:
     model = await get_model_service(db, model_id=model_id)
     return success_response(await verify_capability(db, model, body.capability))
@@ -347,7 +366,7 @@ async def verify_model_capability(
 async def update_model(
     model_id: str,
     body: ModelUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ModelRead]:
     model = await update_model_service(db, model_id=model_id, body=body)
     return success_response(await read_model(db, model))
@@ -361,7 +380,7 @@ async def update_model(
 )
 async def delete_model(
     model_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[None]:
     await delete_model_service(db, model_id=model_id)
     return empty_response()
@@ -376,10 +395,9 @@ async def delete_model(
     summary="获取模型全局设置（单例）",
 )
 async def get_model_settings(
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ModelSettingsRead]:
-    settings = await get_model_settings_service(db)
-    return success_response(ModelSettingsRead.model_validate(settings))
+    return success_response(await read_model_settings(db))
 
 
 @router.put(
@@ -389,7 +407,7 @@ async def get_model_settings(
 )
 async def update_model_settings(
     body: ModelSettingsUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(_admin_db, scope="function"),
 ) -> ApiResponse[ModelSettingsRead]:
     settings = await update_model_settings_service(db, body=body)
     return success_response(ModelSettingsRead.model_validate(settings))

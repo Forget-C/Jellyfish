@@ -24,9 +24,12 @@
 
 ## 管理入口
 
+- 模型与供应商接口使用同一租户会话。管理页、凭据、配置、目录刷新、调用测试、验证及完整历史、型号增删改和默认值更新限当前租户管理员。供应商配置名称在同一租户、同一供应商类型内唯一，模型换绑时新旧配置必须同属当前租户。
+- 普通成员在创作中可查未停用的模型、能力和默认项。模型列表和详情清空接入配置标识、参数、说明与创建人。分镜准入通过 `current_tool_only=true` 读取当前接入的最新明确结论，隐藏记录与配置标识、配置名和地址。生成仍须通过实际业务操作的授权检查。
+
 - 默认模型仍仅通过 `LLM Model Settings` 接口维护（`/api/v1/llm/model-settings`），管理 UI 通过“模型”页的“默认模型”按钮打开“全局默认模型”弹窗。
 - 模型页按文本、图片、视频和画布验收展示可选模型，并可独立更新各类别的默认模型；这不会修改模型实体本身。
-- “运行设置”页仅维护 API 超时与日志级别，避免将全局运行参数混入单个模型配置。
+- “运行设置”页保存本租户 API 超时与原有日志级别字段。该字段不改变部署进程的系统日志配置。
 
 ## 模型能力
 
@@ -51,7 +54,7 @@
 - Vidu 是当前内置的图片、视频供应商，稳定 key 为 `vidu`，默认 Base URL 为 `https://api.vidu.cn`。
 - 图片模型通过 `POST /ent/v2/reference2image` 创建异步任务；视频模型依据输入自动选择文本、单图、首尾帧或多参考图视频端点。
 - 两类任务均通过 `GET /ent/v2/tasks/{task_id}/creations` 轮询结果。成功响应中的 `creations[*].url` 会立即进入既有的图片/视频资产持久化流程，因为 Vidu 返回的结果 URL 有有效期。
-- Vidu 使用 `Authorization: Token <API Key>`；Provider 列表和普通详情接口不会回显 `api_key` / `api_secret`。模型管理的编辑弹窗按需调用 `GET /api/v1/llm/providers/{provider_id}/credentials` 回填凭据。部署时应限制该接口的访问范围。
+- Vidu 使用 `Authorization: Token <API Key>`；Provider 列表和普通详情接口不会回显 `api_key` / `api_secret`。模型管理的编辑弹窗按需调用 `GET /api/v1/llm/providers/{provider_id}/credentials` 回填凭据。接口核实管理员资格和当前租户内的配置归属。
 
 ## 可灵图片与视频模型
 

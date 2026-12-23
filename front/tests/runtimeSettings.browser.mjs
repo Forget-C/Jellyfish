@@ -27,6 +27,7 @@ try {
   await page.route('**/api/**', async route => {
     const { pathname } = new URL(route.request().url())
     const respond = data => route.fulfill({ json: { code: 200, data } })
+    if (pathname.endsWith('/users/me')) return respond({ user_id: 'admin', tenant_id: 'default', display_name: 'Admin', is_tenant_admin: true })
     if (pathname.endsWith('/model-settings')) {
       if (route.request().method() === 'PUT') {
         saveCount += 1
