@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from app.services.story_facts.coverage import Selection, Span
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
-from app.services.structured_script.locations import ScriptLocation, locate_script_sources
+from app.services.structured_script.locations import (
+    ScriptLocation, authorized_ranges, locate_script_sources,
+)
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,7 @@ class ScriptRow:
     scene_order: int | None
     indent: int
     issue: str | None = None
+    break_before: bool = False
 
 
 def _heading_fields(heading, item):
@@ -71,9 +74,10 @@ def _content(item):
         fields = {k: Selection(item.unit, v, speech.start(k))
                   for k, v in speech.groupdict().items() if v}
         cue = re.match(r'(（[^）]+）|\([^)]+\))\s*(.*)', speech['dialogue'])
-        if cue and 'performance' not in fields:
+        if cue:
+            key = 'inline_performance' if 'performance' in fields else 'performance'
             start = speech.start('dialogue')
-            fields['performance'] = Selection(item.unit, cue[1], start)
+            fields[key] = Selection(item.unit, cue[1], start)
             fields.pop('dialogue')
             if cue[2]:
                 fields['dialogue'] = Selection(item.unit, cue[2], start + cue.start(2))
@@ -117,7 +121,7 @@ def _parse(item, heading, columns):
     table = _table(_cells(item), columns)
     if table:
         return table
-    # 仅替换标记后的等宽逗号以复用场镜语境判定，证据仍取原稿。
+    # 将整行逗号替换为等宽分隔符以复用场镜语境判定，证据仍取原稿。
     if not heading and re.match(r'\s*(?:场次?|镜头?)\s*\d+[A-Za-z]?[，,]', item.quote):
         heading = next(iter(source_structure(item.quote.replace('，', '|').replace(',', '|'))), None)
     if heading and heading.marker:
@@ -127,15 +131,7 @@ def _parse(item, heading, columns):
 
 def _lines(source, allowed):
     """部分获准的行只交付片段，未获准的行打断上下级关系。"""
-    ranges = []
-    for a, b in sorted((a, b) for a, b in allowed if isinstance(a, int) and isinstance(b, int)
-                       and not isinstance(a, bool) and not isinstance(b, bool)):
-        if not 0 <= a < b <= len(source):
-            continue
-        if ranges and a <= ranges[-1][1]:
-            ranges[-1] = (ranges[-1][0], max(b, ranges[-1][1]))
-        else:
-            ranges.append((a, b))
+    ranges = authorized_ranges(source, allowed)
     lines = []
     for key, (start, end) in source_units(source).items():
         fragments = [(max(a, start), min(b, end)) for a, b in ranges if a < end and b > start]
@@ -153,20 +149,27 @@ def script_structure(source: str, *, allowed: list[Span]) -> list[ScriptRow]:
     parent_indent, parent_kind, speaker = 0, None, None
     scene = columns = None
     order = 0
+    numbered_label = False
+    gap = False
     for line in located:
         if line.issue or line.span != units[line.evidence.unit]:
             scene = columns = parent_kind = speaker = None
+            gap = True
             if not line.issue:
-                rows.append((line, {}, 'unknown', None, None, 0, 'partial_line'))
+                rows.append((line, {}, 'unknown', None, None, 0, 'partial_line', gap))
             continue
         item = line.evidence
         indent = len(item.quote) - len(item.quote.lstrip())
         kind, fields, issue, columns = _parse(item, headings.get(item.unit), columns)
-        if kind == 'scene':
+        # 紧随独立场号的场头标签补充同一场，保留两行各自的原处。
+        if numbered_label and not gap and not columns and set(fields) == {'heading'}:
+            kind = 'heading'
+        elif kind == 'scene':
             scene = item.unit
             order += 1
         elif kind == 'separator':
             scene = None
+        numbered_label = not columns and set(fields) == {'scene_number'}
         if kind == 'speaker':
             parent_indent, parent_kind, speaker = indent, 'dialogue', fields.get('speaker')
         elif kind in ('action', 'dialogue', 'screen_text'):
@@ -184,7 +187,8 @@ def script_structure(source: str, *, allowed: list[Span]) -> list[ScriptRow]:
             issue = None
         else:
             parent_kind = speaker = None
-        rows.append((line, fields, kind, scene, order if scene else None, indent, issue))
+        rows.append((line, fields, kind, scene, order if scene else None, indent, issue, gap))
+        gap = False
     evidence = [v for _, fields, *_ in rows for v in fields.values()]
     values = iter(locate_script_sources(source, evidence, allowed=allowed))
     return [ScriptRow(line, {key: next(values) for key in fields}, *rest)

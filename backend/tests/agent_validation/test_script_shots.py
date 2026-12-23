@@ -1,5 +1,6 @@
 """合成逐镜稿的字段与适用范围。"""
 
+from app.services.structured_script.mapping import map_script
 from app.services.structured_script.shots import script_shots
 from app.services.structured_script.structure import script_structure
 
@@ -74,3 +75,26 @@ def test_ordinary_script_and_ambiguous_interlude_keep_their_original_lines():
     _, _, action, _ = parse('场1\n镜01\n动作：退场\n镜02')
     assert action.shot_id is None and action.row.issue == 'uncertain_shot'
     assert action.row.fields['action'].evidence.quote == '退场'
+
+
+def test_unavailable_row_interrupts_shot_table_and_interlude():
+    def across_gap(first, last):
+        source = first + '\n隐藏\n' + last
+        return script_shots(script_structure(
+            source, allowed=[(0, len(first)), (source.index(last), len(source))]))
+
+    assert across_gap('镜01', '  动作：起身')[1].shot_id is None
+    assert across_gap('镜号|动作', '镜01|4 秒')[1].row.fields['duration'].evidence.quote == '4 秒'
+    assert across_gap('镜01', '动作：起身\n镜02')[1].row.issue is None
+
+
+def test_inline_requirement_keeps_comma_qualifier():
+    shot, = parse('镜01，近景，要求：跟拍，不得露脸')
+    assert shot.row.fields['requirement'].evidence.quote == '跟拍，不得露脸'
+
+
+def test_unknown_or_duplicate_shot_cells_keep_line_for_review():
+    rows = [item.row for item in parse('镜01｜4秒｜门打开\n镜02，4 秒，8 秒\n镜03｜近景｜4秒')]
+    mapped = map_script(rows)
+    assert [entry.sources for entry in mapped.entries if entry.destination == 'review'] == [
+        (rows[0].line,), (rows[1].line,)]

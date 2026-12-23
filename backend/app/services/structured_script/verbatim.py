@@ -1,5 +1,6 @@
 """对照转换前的直接映射，逐字段核验候选。"""
 
+from collections import Counter
 from dataclasses import dataclass
 
 from app.services.story_facts.source_units import source_units
@@ -39,10 +40,13 @@ def check_verbatim(source: str, direct: ScriptMapping, candidate: ScriptMapping)
     for entry in candidate.entries:
         if entry.target_id not in targets:
             by_source.setdefault(entry.sources, []).append(entry)
+    # 目标更名后仅在两侧均唯一时按出处配对，避免共享说话人被重复核实。
+    unmatched = Counter(item.sources for item in direct.entries if item.target_id not in entries)
     matched = set()
     for item in direct.entries:
         entry = entries.get(item.target_id)
-        if not entry and len(matches := by_source.get(item.sources, [])) == 1:
+        matches = by_source.get(item.sources, [])
+        if not entry and len(matches) == 1 and unmatched[item.sources] == 1:
             entry = matches[0]
         if entry:
             matched.add(entry.target_id)
@@ -54,6 +58,9 @@ def check_verbatim(source: str, direct: ScriptMapping, candidate: ScriptMapping)
         value = source[slice(*span)]
         if not item.method:
             unverified.append(FieldCheck(item.field, value, entry, item, item.destination))
+            continue
+        if not entry and matches:
+            unverified.append(FieldCheck(item.field, value, None, item, 'ambiguous'))
             continue
         if entry and any(s.issue or not s.span for s in entry.sources):
             unverified.append(FieldCheck(item.field, value, entry, item, 'unlocated'))

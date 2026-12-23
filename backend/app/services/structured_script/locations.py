@@ -46,7 +46,8 @@ def _project(before, source, original):
     return span, None if quote_context(source, *span) == expected else 'context_changed'
 
 
-def _authorized_ranges(source, allowed):
+def authorized_ranges(source: str, allowed: list[Span]) -> list[Span]:
+    """仅合并有效的相邻或重叠授权区间。"""
     scope = []
     valid = ((a, b) for a, b in allowed if _coordinate(a) and _coordinate(b))
     for left, right in sorted(valid):
@@ -72,7 +73,7 @@ def locate_script_sources(source: str, evidence: list[Selection | str], *,
     starts = [a for a, _ in units.values()]
     ends = [b for _, b in units.values()]
     old_units = units if before == source else source_units(before)
-    scope = _authorized_ranges(source, allowed)
+    scope = authorized_ranges(source, allowed)
     results = []
     for item in evidence:
         original = _resolve(before, old_units, item)

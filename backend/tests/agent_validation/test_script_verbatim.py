@@ -100,3 +100,16 @@ def test_inference_cannot_hide_changed_measurement_or_qualifier():
     assert [(x.original, x.entry.text) for x in report.differences] == [
         ('搬走3箱', '搬走3袋'), ('至少 4 秒', '4 秒')]
     assert [x.reason for x in report.unverified] == ['inference']
+
+
+def test_merged_speaker_cannot_confirm_two_targets_by_shared_origin():
+    source = '甲：走\n  快走'
+    original = direct(source)
+    speakers = [item.target_id for item in original.entries if item.field == 'speaker']
+    candidate = original.convert(speakers, target_id='merged', scene_id=None, field='speaker',
+                                 text='甲', destination='merged', method='format', reason='合并说话人')
+    report = check_verbatim(source, original, candidate)
+    assert [check.original for check in report.preserved] == ['走', '快走']
+    assert not report.differences
+    assert [check.baseline.target_id for check in report.unverified if check.baseline] == speakers
+    assert [check.entry.target_id for check in report.unverified if check.entry] == ['merged']

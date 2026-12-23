@@ -89,3 +89,17 @@ def test_inline_performance_and_shared_line_coverage():
                             {k: [v.evidence] for k, v in row.fields.items()})
     assert not result.body_errors and not result.reference_errors
     assert result.checked == [(0, 9)]
+
+
+def test_adjacent_scene_labels_share_one_boundary():
+    rows = parse('场号：1\n场头：夜\n动作：敲门\n场号：1\n场头：夜')
+    assert [row.scene_order for row in rows] == [1, 1, 1, 2, 2]
+    assert rows[0].scene_id == rows[1].scene_id == rows[2].scene_id
+    assert rows[1].fields['heading'].evidence.quote == '夜'
+
+
+def test_both_performance_cues_stay_outside_dialogue():
+    row, = parse('甲（低声）：（停顿）走！')
+    assert row.fields['dialogue'].evidence.quote == '走！'
+    assert row.fields['performance'].span == (1, 5)
+    assert row.fields['inline_performance'].span == (6, 10)

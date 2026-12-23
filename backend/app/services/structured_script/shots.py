@@ -32,8 +32,17 @@ def _details(row):
     fields = row.fields.copy()
     if 'camera' in fields and re.fullmatch(_DETAILS['movement'], fields['camera'].evidence.quote):
         fields['movement'] = fields.pop('camera')
-    for cell in re.finditer(r'[^，,|｜\t]+', line.evidence.quote):
-        value = cell[0].strip()
+    # 要求内的逗号可能连接后续限制，只有硬分列符才能结束该字段。
+    cells = r'\s*(?:拍摄|镜头)?要求[:：][^|｜\t]+|[^，,|｜\t]+'
+    issue = row.issue
+    number = fields['shot_number'].evidence
+    end = number.offset + len(number.quote)
+    if line.evidence.quote.lstrip(' |｜\t').startswith('第'):
+        end = line.evidence.quote.index('镜', end) + 1
+    for cell in re.compile(cells).finditer(line.evidence.quote, end):
+        value = cell[0].strip().lstrip('：:').lstrip()
+        if not value:
+            continue
         for key, pattern in _DETAILS.items():
             if match := re.fullmatch(pattern, value):
                 offset = cell.start() + cell[0].index(value)
@@ -42,9 +51,15 @@ def _details(row):
                     value = match['body']
                 start = line.span[0] + offset
                 item = Selection(line.evidence.unit, value, offset)
-                fields.setdefault(key, ScriptLocation(item, (start, start + len(value)), line.units))
+                span = start, start + len(value)
+                if key in fields and fields[key].span != span:
+                    issue = 'duplicate_detail'
+                else:
+                    fields[key] = ScriptLocation(item, span, line.units)
                 break
-    return replace(row, fields=fields)
+        else:
+            issue = 'unknown_detail'
+    return replace(row, fields=fields, issue=issue)
 
 
 def _scene_range(value, scenes):
@@ -85,9 +100,9 @@ def _interludes(rows):
     previous = None
     pending = set()
     for index, row in enumerate(rows):
-        if row.kind in ('scene', 'separator', 'table_header') or row.issue == 'partial_line':
+        if row.break_before or row.kind in ('scene', 'separator', 'table_header'):
             previous = None
-        elif row.kind == 'shot':
+        if row.kind == 'shot':
             if previous is not None and rows[previous].scene_id == row.scene_id:
                 pending.update(range(previous + 1, index))
             previous = index
@@ -103,6 +118,9 @@ def script_shots(rows: list[ScriptRow]) -> list[ShotLine]:
     in_table = False
     pending = _interludes(rows)
     for index, row in enumerate(rows):
+        if row.break_before:
+            parent = None
+            in_table = False
         in_table = row.kind == 'table_header' or (in_table and bool(
             re.search(r'[|｜\t]', row.line.evidence.quote.strip())))
         if row.kind == 'shot':
