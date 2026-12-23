@@ -165,6 +165,26 @@ def test_action_requires_current_source_identity_and_exact_mention():
             assert read()['understanding']['events'] == [
                 dict(current['events'][0], accounts=[dict(account, end=raw.index(camera) - 1)])]
 
+        clue = dict(reason='同姓待辨', candidates=[second], impact='谁在看', counter='周宁')
+        problem = dict(wait, need='行动', clue=clue)
+        before = read()['understanding']
+        for change in [dict(counter='不存在'), dict(counter=None), dict(candidates=['unknown']),
+                       dict(candidates=[second, second]), dict(impact=' ')]:
+            replies.append((json.dumps(dict(waits=[dict(problem, clue=dict(clue, **change))])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding'] == before
+        linked = dict(start=0, excerpt=line, source=first, target=second, code='partner', scope='本次',
+                      event_links=[dict(start=0, excerpt=line, action='看向', source_start=0, target_start=4)])
+        for body in [dict(waits=[problem], events=[original]), dict(events=[original], relations=[linked])]:
+            replies.append((json.dumps(body), 'stop'))
+            response = analyze('story_facts')
+            assert response['status'] == 'succeeded'
+            assert not response['result'].get('events')
+            assert not response['result'].get('relations')
+            assert not json.loads(receipts[-1]['request']['messages'][-1]['content'])['resolved_waits']
+            assert read()['understanding']['events'] == before['events']
+            assert read()['understanding']['fact_waits'][0]['clue']['counter'] == '周宁'
+
 
 def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_delivery():
     raw = '林渡把钥匙交给江涛，小陈把眼镜交给阿旧。'

@@ -137,7 +137,8 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
         <Button onClick={() => setPreview(undefined)}>{uiText('取消预览')}</Button>
       </Space>
     </div>}
-    <ReviewNavigation visible={tab === '待核对'} rows={checks} span={span} locate={locate} />
+    <ReviewNavigation visible={tab === '待核对'} rows={checks} span={span} locate={locate}
+      reviewIdentity={anchor => { setTab('故事身份'); locate(anchor) }} />
     {tab === '待核对' && <ReviewReferences key={JSON.stringify([raw, identityActions.disabled, !!identityActions.draft])} empty={!checks.some(row => row.pending || row.subject.needs_review)} {...{ span, raw, identities, reading, locate, onIdentities }}
       disabled={disabled || identityActions.disabled || !!identityActions.draft} />}
     {tab === '故事身份' && <IdentityChanges locate={locate} identities={identities} reading={reading} actions={identityActions} />}

@@ -12,6 +12,7 @@ type Judgment = {
   reason?: string
   suggestion?: string
   evidence?: Citation[]
+  identityAnchor?: ReferenceEvidence
   pending?: boolean
 }
 
@@ -41,6 +42,16 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
       }
     }
   }
+  for (const subject of reading.fact_waits ?? []) {
+    const clue = subject.clue
+    if (!clue) continue
+    const candidates = clue.candidates.map(id => names.find(row => row.id === id)?.name ?? uiText('身份失效'))
+    rows.push({ subject, pending: true, label: uiText('身份线索') + ' · ' + subject.anchor.excerpt,
+      reason: [subject.reason, uiText(subject.need), clue.impact].join(' · '),
+      suggestion: [candidates.length ? uiText('候选') + ' · ' + candidates.join('、') : '',
+        clue.counter && uiText('反证') + ' · ' + clue.counter].filter(Boolean).join(' · '),
+      identityAnchor: subject.anchor })
+  }
   for (const subject of reading.source_mentions ?? []) {
     const question = subject.question
     rows.push({ subject, label: uiText(question?.kind ?? subject.kind), reason: question?.impact,
@@ -60,7 +71,8 @@ export function reviewIndex(reading: AutomaticReading, identities: SourceIdentit
   return rows
 }
 
-export function ReviewNavigation({ rows, span, locate, visible }: {
+export function ReviewNavigation({ rows, span, locate, visible, reviewIdentity }: {
+  reviewIdentity: (anchor: SourceSpan) => void
   visible: boolean; rows: Judgment[]; span?: SourceSpan; locate: (span: SourceSpan) => void
 }) {
   const t = useUiText()
@@ -91,6 +103,9 @@ export function ReviewNavigation({ rows, span, locate, visible }: {
           {row.reason && row.reason.length > 48 && <p>{row.reason}</p>}
           {row.suggestion && <p>{row.suggestion}</p>}
           {link(row.subject)}
+          {row.identityAnchor && !row.subject.needs_review &&
+            <Button type="link" onClick={() => row.identityAnchor && reviewIdentity(row.identityAnchor)}>
+              {t('返回故事身份')}</Button>}
           {row.evidence?.map((quote, i) => <span key={i}>{link(quote)}</span>)}
           {queue && <Button type="link" aria-label={t(rank === 2 ? "继续核对" : "暂缓")} onClick={() => setLater(rank === 2 ? later.filter(id => id !== key) : [...later, key])}>
             {t(rank === 2 ? '继续核对' : '暂缓')}</Button>}

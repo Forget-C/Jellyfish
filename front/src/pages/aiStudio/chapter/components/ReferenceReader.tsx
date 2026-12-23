@@ -11,7 +11,9 @@ import { useUiText } from '../../../../uiText'
 type Citation = ReferenceEvidence & { group?: number; purpose?: string; condition?: string }
 type Target = { identity?: SourceIdentity; reference: SourceReference & { withdrawn_evidence?: Citation[]; role_id?: string | null; role?: string; explanation_ids?: string[]; candidates?: string[] } }
 export type AutomaticReading = EvidenceReading & MentionReading & {
-  fact_waits?: (ReferenceEvidence & { reason: string; status: string; need: string })[]
+  fact_waits?: (ReferenceEvidence & { reason: string; status: string; need: string; anchor: ReferenceEvidence
+    clue?: { candidates: string[]; impact: string; counter?: string }
+   })[]
   relations?: ChapterRelation[]
   story_roles?: RoleDraft['groups']
   identity_reading?: IdentityReading

@@ -14,7 +14,7 @@ from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
-    Anchor, check_reference, declared_wait, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
+    Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
@@ -285,12 +285,13 @@ def read_facts(llm, inputs):
             raise ValueError('返回格式错误')
         waits = []
         events = [event for item in body.get('events', []) if (event := _event(inputs, item, waits))]
-        _check_time_links(events)
         for item in body.get('waits', []):
             wait = declared_wait(inputs, item)
             if wait not in waits:
                 waits.append(wait)
         relations = read_relations(body, inputs, waits, events=[event.model_dump() for event in events])
+        defer_identity_clues(inputs, resolved, waits, events, relations)
+        _check_time_links(events)
         empty = body.get('no_additions', [])
         if not events and not relations and not waits and not empty:
             raise ValueError('未提供剧情事实')
@@ -331,18 +332,19 @@ def read_facts(llm, inputs):
 
 
 def _includes_participants(previous, proposed):
-    """同一处同一参与者只能补充，不可用本轮漏交撤掉既有特征或状态。"""
+    """补交可改变顺序，不可撤掉已有参与者的作用、特征或状态。"""
     def identity(person):
         return {k: v for k, v in person.items() if k not in ('features', 'states')}
 
-    return len(previous) == len(proposed) and all(
-        identity(old) == identity(new) and all(
+    def includes(old, new):
+        return identity(old) == identity(new) and all(
             value in new.get(field, []) for field in ('states', 'features') for value in old.get(field, []))
-        for old, new in zip(previous, proposed))
+
+    return all(any(includes(old, new) for new in proposed) for old in previous)
 
 
-def _merge_event_evidence(events, candidate):
-    """只合并行动、出处、角色、时间等完全相同的判断，保留之前取得的独立叙述和因果。"""
+def _merge_event(events, candidate):
+    """只允许同一行动补全有据参与者、叙述或因果，不撤回或改写已有作用。"""
     def occurrence(event):
         return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants')}
 
@@ -350,14 +352,13 @@ def _merge_event_evidence(events, candidate):
     for index, event in enumerate(events):
         if occurrence(event) != key:
             continue
-        old = event.get('participants', [])
-        new = candidate.get('participants', [])
+        old, new = event['participants'], candidate['participants']
+        adopted = not _includes_participants(new, old)
+        if adopted and not _includes_participants(old, new):
+            continue
         combined = dict(event)
-        if old != new:
-            if _includes_participants(old, new):
-                combined['participants'] = new
-            elif not _includes_participants(new, old):
-                continue
+        if adopted:
+            combined['participants'] = new
         for field in ('accounts', 'causes'):
             entries = list(event.get(field, []))
             for entry in candidate.get(field, []):
@@ -366,8 +367,8 @@ def _merge_event_evidence(events, candidate):
             if entries:
                 combined[field] = entries
         events[index] = combined
-        return True
-    return False
+        return adopted
+    return None
 
 
 def merge_facts(current, result):
@@ -377,7 +378,9 @@ def merge_facts(current, result):
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
         for row in result.get(key, []):
-            if key == 'events' and _merge_event_evidence(items, row):
+            if key == 'events' and (added := _merge_event(items, row)) is not None:
+                if added:
+                    result['adopted_events'].append([row['start'], row['end']])
                 continue
             if row not in items:
                 items.append(row)
