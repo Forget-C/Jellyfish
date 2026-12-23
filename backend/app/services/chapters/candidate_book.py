@@ -8,7 +8,7 @@ from uuid import uuid4
 from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
 from app.services.chapters.analysis_scope import gaps
 from app.services.chapters.dependencies import review_dependencies
-from app.services.chapters.event_review import EventReport, EventReview, endpoint_names
+from app.services.chapters.event_review import EventReport, CandidateRejected, EventReview, endpoint_names
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,8 @@ class Receipt:
 class CandidateBook:
     """由任务执行循环串行使用，不持有正式写入能力。"""
 
-    def __init__(self, owner: Ownership, *, window=None, issued=()):
+    def __init__(self, owner: Ownership, *, window=None, issued=(), check_coverage=False):
+        self._check_coverage = check_coverage
         self._window = tuple(window or (0, len(owner.basis.raw_text)))
         if not 0 <= self._window[0] < self._window[1] <= len(owner.basis.raw_text):
             raise PermissionError('候选不可用')
@@ -171,6 +172,14 @@ class CandidateBook:
                 self._compare_relations(stage, self._current)
             else:
                 stage['resolved_relations'] = []
+        if self._check_coverage:
+            # 剧情正文按段核对事件出处。结构与说明不要求行动。
+            sources = {(e.start, e.end) for e in report.verified.events}
+            missing = [[r.start, r.end] for r in rows
+                       if r.category == '剧情正文' and (r.start, r.end) not in sources]
+            if missing:
+                stage['missing_actions'] = missing
+                stage['complete'] = False
         stage['gains'] = []
         for problem in missing_endpoints(report):
             if problem not in self._diagnosed:
@@ -203,6 +212,8 @@ class CandidateBook:
         if self._current:
             raise PermissionError('候选不可用')
         review = EventReview(owner.basis, body, window=self._window)
+        if self._check_coverage and (review.failure or review.location_error):
+            raise CandidateRejected(review.failure or review.location_error)
         if not review.base:
             raise PermissionError('候选不可用')
         for key, event in zip(review.links, review.events, strict=True):
