@@ -6,6 +6,7 @@ import json
 from fastapi import HTTPException
 
 from app.services.chapters.identity_merge import merge_conflicts, migrate_links
+from app.services.chapters.identity_split import split, position, anchor
 from app.services.chapters.role_changes import assignment_options
 from app.services.chapters.source_lookup import summarize
 
@@ -64,14 +65,6 @@ def remap_references(state, source, target):
     return conflicts
 
 
-def position(row):
-    return row['start'], row['end']
-
-
-def anchor(row):
-    return {key: row[key] for key in ('start', 'end', 'excerpt')}
-
-
 def resolve(state, key):
     """首次人工调整自动发现的身份时保留该提及为身份出处。"""
     people = [*state.setdefault('identities', []), *state.get('identity_reading', {}).get('identities', [])]
@@ -86,45 +79,6 @@ def resolve(state, key):
             state['identities'].append(item)
             return item
     return None
-
-
-def split(state, source, target, move):
-    """保留主出处，将指定的其他提及独立建档。排除继承，人工指向按明确选择保留。"""
-    old = source['id']
-    mentions = [m for m in state.get('mentions', []) if m['identity_id'] == old]
-    origins = [*source.get('aliases', []), *mentions]
-    moved = {position(row) for row in move}
-    if (not move or len(moved) != len(move) or position(source) in moved
-            or any(anchor(row) not in [anchor(item) for item in origins] for row in move)):
-        raise HTTPException(422, '请选择该身份主出处以外的有效提及')
-    item = dict(**anchor(move[0]), id=target, name=move[0]['excerpt'], source='manual',
-                mentioned_only=source['mentioned_only'])
-    for alias in list(source.get('aliases', [])):
-        if position(alias) in moved:
-            source['aliases'].remove(alias)
-            if position(alias) != position(item) or alias.get('conditions'):
-                item.setdefault('aliases', []).append(alias)
-    known_positions = {position(row) for row in [source, *origins]}
-    for owner in [*state['identities'], state]:
-        for ref in list(owner.get('references', [])):
-            if old in ref.get('excluded', []):
-                ref['excluded'].append(target)
-            if old not in ref.get('targets', [owner.get('id')]):
-                continue
-            supports = {position(row) for row in ref.get('evidence', [])}
-            known = known_positions & supports
-            if known and known <= moved:
-                if 'targets' in ref:
-                    ref['targets'] = [target if key == old else key for key in ref['targets']]
-                if owner is source:
-                    source['references'].remove(ref)
-                    item.setdefault('references', []).append(ref)
-            elif owner is state and (not known or known & moved):
-                ref['targets'].remove(old)
-                ref.update(certainty='有倾向' if ref['targets'] else '未知', needs_review=True,
-                           scope='成员', concealed=False)
-    state['identities'].append(item)
-    return moved
 
 
 def assign_origins(state, source, target, moved):
@@ -178,8 +132,6 @@ def apply_changes(update, chapter=None, preview=False):
         old, new = change['source'], change['target']
         source, target = resolve(state, old), resolve(state, new)
         move = change.get('move')
-        if source and source['source'] == 'automatic' and move:
-            raise HTTPException(422, '请先核对自动身份拆分范围')
         if source and target and source['source'] != target['source']:
             raise HTTPException(422, '请分别核对人工身份与自动清单的归属')
         if not source or source == target or bool(target) == bool(move):
@@ -190,7 +142,7 @@ def apply_changes(update, chapter=None, preview=False):
                 raise HTTPException(422, '身份出处需要重新核对')
         decision = dict(**change, evidence=evidence)
         if move:
-            moved = split(state, source, new, move)
+            moved = split(state, source, decision, text)
             assign_origins(state, old, new, moved)
             conflicts = []
         else:

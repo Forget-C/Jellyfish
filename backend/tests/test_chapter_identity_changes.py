@@ -120,3 +120,24 @@ async def test_merge_must_not_erase_independently_confirmed_participants(tmp_pat
         impact = (await api.post(PREVIEW, json=draft)).json()['data']
         assert not impact['confirmation']
         assert impact['conflicts'][0]['reference']['excerpt'] == '中'
+
+
+async def test_split_moves_stage_and_suspends_ambiguous_manual_action(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        alias = dict(start=1, end=2, excerpt='弟')
+        ref = dict(start=5, end=6, excerpt='交', reason='两人都可能')
+        edits = {'a': [dict(alias, id='stage', name='少年', scope='童年', reason='称呼')]}
+        roles = dict(edits=edits)
+        draft = dict(source_identities=[dict(A, aliases=[alias], references=[ref])], role_changes=roles)
+        roles['confirmation'] = (await api.post(PREVIEW, json=draft)).json()['data']['confirmation']
+        assert (await save_chapter(api, PATH, json=draft)).is_success
+        change = dict(source='a', target='b', move=[alias], reason='两人同场')
+        request = dict(identity_changes=[change])
+        preview = (await api.post(PREVIEW, json=request)).json()['data']
+        assert list(preview['understanding']['story_roles']) == ['b']
+        change['confirmation'] = preview['confirmation']
+        assert (await save_chapter(api, PATH, json=request)).is_success
+        saved = (await api.get(PATH)).json()['data']
+        pending, = saved['source_identities'][0]['references']
+        assert pending['targets'] == [] and pending['certainty'] == '未知' and pending['needs_review']
+        assert saved['manual_decisions'][-1]['evidence'][0]['references'] == [ref]
