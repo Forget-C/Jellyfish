@@ -148,12 +148,13 @@ async def build_text_chat_model(
     *,
     model_id: str,
     thinking: bool = False,
+    authorize=None,
     configure: Callable[[dict[str, Any]], None] | None = None,
 ) -> BaseChatModel:
     """为需要 LangChain 的调用方绑定显式选择的文本模型。"""
     model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=model_id)
     provider = await get_provider_by_model_or_id(db, model)
-    return build_provider_agent_model(provider=provider, model=model, thinking=thinking, configure=configure)
+    return build_provider_agent_model(provider=provider, model=model, thinking=thinking, authorize=authorize, configure=configure)
 
 
 async def build_laboratory_chat(

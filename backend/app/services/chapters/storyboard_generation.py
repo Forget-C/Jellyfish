@@ -751,14 +751,14 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
 
 
 class StopGeneration(Contract):
-    """单场取消携带任务身份，批量停止仅取消尚未开工的场次。"""
+    """单场取消携带任务身份，停止后续只收回本人的等待授权。"""
 
     revision: int
     task_id: Identity | None
 
 
 async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, body: StopGeneration) -> DraftRead:
-    """按草稿、任务顺序加锁，防止把已经开始执行的任务当作排队项取消。"""
+    """按草稿、任务顺序加锁。已有任务即使仍在排队也必须单独取消。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.revision != body.revision or row.stage != 'configure':
         raise HTTPException(409, '请核对当前场次划分')
@@ -769,13 +769,18 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
             raise HTTPException(409, '请核对当前场次任务')
         await service.request_cancel(body.task_id)
     else:
-        row.waiting_authorizations = []
-        queued = list(await db.scalars(select(Task).where(
-            Task.id.in_(tasks.values()), Task.status == 'queued').order_by(Task.id).with_for_update()))
-        for task in queued:
-            await service.request_cancel(task.id)
-        removed = {task.id for task in queued if not task.input_snapshot.get('chapter_fallback')}
-        row.task_ids = {key: value for key, value in tasks.items() if value not in removed}
+        owners = row.receipt_initiators or {}
+        user = request_initiator(db)
+        waiting = row.waiting_by_scene
+        if not waiting:
+            return await progress(db, row, project_id)
+        remaining = {
+            scene_id: snapshot for scene_id, snapshot in waiting.items()
+            if not user or owners.get(f"waiting:{scene_id}") != user
+        }
+        if len(remaining) == len(waiting):
+            raise HTTPException(409, '当前等待授权不属于该用户')
+        row.waiting_authorizations = remaining
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)

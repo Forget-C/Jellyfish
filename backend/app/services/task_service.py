@@ -851,7 +851,17 @@ class TaskService:
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         row = await self._lock(task_id)
-        if row is None or row.status in TERMINAL_TASK_STATUSES:
+        if row is None:
+            return None
+        if isinstance(self.db, TenantAsyncSession):
+            from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+
+            # 共享进度、历史管理核查和项目只读均不授予取消原操作的资格。
+            target = (await self.db.execute(select(*TARGET_COLUMNS).where(Task.id == row.id))).one()
+            if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
+                raise HTTPException(404, "Task not found")
+            await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        if row.status in TERMINAL_TASK_STATUSES:
             return row
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
