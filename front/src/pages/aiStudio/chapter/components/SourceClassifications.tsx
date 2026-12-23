@@ -162,7 +162,9 @@ export function SourceClassifications({ relationActions, factReceipt, checks, cl
       {[...affected].map(([key, quote]) => <Button key={key} type="link" onClick={() => locate(quote)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{uiText('待核对')} · {quote.excerpt}</Button>)}
     </div>}
-    {tab === '剧情事实' && <ChapterStoryFacts factActions={relationActions} receipt={factReceipt} review={review} {...{ identities, reading, raw, span, locate }} />}
+    {tab === '剧情事实' && <ChapterStoryFacts
+      notes={new Map(checks.flatMap(check => check.notes?.length ? [[check.subject, check.notes] as const] : []))}
+      factActions={relationActions} receipt={factReceipt} review={review} {...{ identities, reading, raw, span, locate }} />}
     {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))

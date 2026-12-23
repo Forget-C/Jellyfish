@@ -235,6 +235,7 @@ type ChapterEditorProps = {
   sourceTask?: string
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
+  onReadDenied?: () => void
   onReviewCanvases?: () => void
   onCreate?: (chapter: ChapterRead, enter: boolean, continued: boolean) => void
 }
@@ -314,7 +315,7 @@ function ChapterWindow(props: ChapterWindowProps) {
 }
 
 function ChapterEditor({
-  open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
+  open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases, onReadDenied,
   prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted,
 }: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons }) {
   // 只读窗口在原表单卸载前取快照。尚未采用的理由仅供本窗口核对，不进入暂存或下一次编辑。
@@ -377,9 +378,14 @@ function ChapterEditor({
         if (recordId !== undefined && !data?.some(item => item.id === recordId)) setHistoryError(true)
         else setRecords(data ?? [])
       })
-      .catch(() => { if (active) setHistoryError(true) })
+      .catch(error => {
+        if (!active) return
+        // 读取历史与正文共享本章读取权。拒绝后不可退回旧快照，网络错误仍允许重查。
+        if (onReadDenied && error instanceof ApiError && [401, 403, 404].includes(error.status)) onReadDenied()
+        else setHistoryError(true)
+      })
     return () => { active = false }
-  }, [historyOpen, chapterId, recordId])
+  }, [historyOpen, chapterId, recordId, onReadDenied])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)

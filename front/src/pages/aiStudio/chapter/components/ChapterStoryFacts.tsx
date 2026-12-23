@@ -41,11 +41,12 @@ function citation(person: Participant, identities: SourceIdentity[], reading?: A
   const [row] = rows
   if (row.needs_review || (row.certainty && row.certainty !== '已确定')
     || row.targets?.length !== 1 || row.targets[0] !== person.identity_id) return undefined
-  return { ...row, origin: row.origin ?? (manual.length ? '人工决定' : '模型推断') }
+  return { row, ...row, origin: row.origin ?? (manual.length ? '人工决定' : '模型推断') }
 }
 
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
-export function ChapterStoryFacts({ factActions, receipt, review, identities, reading, raw, span, locate }: {
+export function ChapterStoryFacts({ notes, factActions, receipt, review, identities, reading, raw, span, locate }: {
+  notes: Map<ReferenceEvidence, string[]>
   factActions: RelationActions
   receipt?: FactReceipt
   review: (row: ReferenceEvidence) => void
@@ -238,6 +239,8 @@ export function ChapterStoryFacts({ factActions, receipt, review, identities, re
           </div>)}
           {reference && <div>{[uiText(reference.origin), reference.origin === '模型推断' && uiText('间接支持'),
             reference.origin === '原文明示' && uiText('直接支持'), reference.reason].filter(Boolean).join(' · ')}</div>}
+          {reference && notes.get(reference.row)?.map((note, k) =>
+            <div key={k}>{uiText('补充解释')} · {note}</div>)}
           {sources.map((item, k) => <div key={k}>
             {item.group && uiText('依据组 {{group}}', { group: item.group }) + ' · '}
             {item.purpose && uiText(item.purpose) + ' · '}

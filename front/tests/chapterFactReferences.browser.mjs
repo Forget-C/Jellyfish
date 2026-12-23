@@ -176,6 +176,11 @@ try {
   assert.deepEqual(saved.understanding.fact_waits.slice(0, 6), first.fact_waits.slice(1, 7))
   assert.equal(saved.understanding.fact_waits.length, 7)
   assert.match(saved.understanding.fact_waits.at(-1).reason, /仍需独立关系依据/)
+  await open()
+  await button('剧情事实').click()
+  const result = page.getByRole('complementary', { name: '理解结果' })
+  await result.getByText('补充解释 · 两个人都在屋里', { exact: true }).waitFor()
+  assert.doesNotMatch(await result.innerText(), /窗外下雨/)
   const change = { source: first.events[2].participants[0].identity_id, target: 'other',
     move: [{ start: raw.indexOf('林工'), end: raw.indexOf('林工') + 2, excerpt: '林工' }], reason: '林工另有其人' }
   const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })

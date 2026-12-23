@@ -15,7 +15,7 @@ from tests.test_task_admission import Policy
 from tests.test_task_worker_access import drain
 
 
-@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove"])
+@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
     monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
@@ -24,8 +24,11 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
 
     class DeliveryPolicy(Policy):
         checks = 0
+        deny_story = False
 
         async def allows(self, principal, action, resource):
+            if self.deny_story and resource.kind == "story":
+                return False
             if change.startswith("temporary") and action == "execute" and len(receipts) == 5:
                 # 权限服务间歇不可用，恢复期间只重查资格，不能重发模型请求。
                 self.checks += 1
@@ -36,7 +39,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             return await super().allows(principal, action, resource)
 
     policy = DeliveryPolicy()
-    raw = "林渡拥有眼镜。"
+    raw = "林渡擦拭眼镜。" if change == "clue" else "林渡拥有眼镜。"
     cases = [
         (json.dumps({"classifications": [{"excerpt": raw, "category": "剧情正文"}]}), "stop"),
         (
@@ -83,9 +86,37 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                     .json()["data"]
                 )
 
+            if change == "clue":
+                from tests.agent_validation.test_identity_clues import lookup
+
+                note = "林渡此前是钟表匠。"
+                cases.insert(1, lookup(dict(name="林渡", project=True, summary_index=2)))
+                body = dict(id=str(uuid4()), project_id=(await read())["project_id"],
+                            index=2, title="前情", summary=note, raw_text="独立资料")
+                (await client.post("/api/v1/studio/chapters", json=body)).raise_for_status()
             assert (await analyze("classification"))["status"] == "succeeded"
             people = (await analyze("identity_reading"))["result"]["identity_reading"]["identities"]
             ids = {i["name"]: i["id"] for i in people}
+            if change == "clue":
+                assert note in receipts[-1]["request"]["messages"][-1]["content"]
+                event = dict(start=0, excerpt=raw, action="擦拭", nature="实际发生", layer="现实",
+                             story_time="待定", audience="可见", participants=[
+                                 dict(start=0, excerpt="林渡", role="主体", identity_id=ids["林渡"]),
+                                 dict(start=4, excerpt="眼镜", role="物件", identity_id=ids["眼镜"])])
+                cases.append((json.dumps(dict(events=[event])), "stop"))
+                assert (await analyze("story_facts"))["status"] == "succeeded"
+                (await save_chapter(client, path, json={})).raise_for_status()
+                monkeypatch.setitem(client._transport.app.dependency_overrides, get_permission_policy, lambda: policy)
+                route = path + "/fact-use?use=saved&event=0&purpose=action"
+                saved = (await client.get(route)).raise_for_status().json()["data"]
+                assert saved["action"] == "擦拭" and saved["revision"]
+                policy.deny_story = True
+                denied = await client.get(route)
+                assert denied.status_code == 403 and "林渡" not in denied.text and "钟表匠" not in denied.text
+                policy.deny_story = False
+                assert (await client.get(route)).raise_for_status().json()["data"] == saved
+                assert len(receipts) == 4
+                return
             claim = dict(
                 start=0, excerpt=raw, code="owns", source=ids["林渡"], target=ids["眼镜"], scope="现实"
             )

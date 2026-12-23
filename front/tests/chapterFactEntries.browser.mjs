@@ -167,6 +167,31 @@ try {
     await button('故事身份').click()
     await select('甲厂')
     await group.getByText(/人工决定.*纠正理解.*任职限于名录发布日/).waitFor()
+    if (index === 0) {
+      const lookup = chapter + '/fact-use?use=saved&event=0&purpose=action'
+      const source = await send(lookup)
+      assert.equal(source.revision, history[0].id)
+      assert.equal(source.sources[0].excerpt, line)
+      // 同一主体失去项目读取权。读取历史必须同时撤下此前已打开的判断。
+      await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+      const blocked = page.waitForResponse(r => r.url().endsWith('/' + id + '/history'))
+      await button('版本历史').click()
+      assert.equal((await blocked).status(), 403)
+      await page.getByText('当前无法读取本章，恢复权限后请重新打开。').waitFor()
+      const denied = await page.request.get(lookup)
+      assert.equal(denied.status(), 403)
+      assert.doesNotMatch(await denied.text(), /林渡|阿旧|眼镜/)
+      assert.equal(await field.count(), 0)
+      assert.doesNotMatch(await page.locator('body').innerText(), /林渡|阿旧|眼镜|甲厂|名录发布日/)
+      await send(controls, { subject: ['default', 'admin'] })
+      assert.deepEqual(await send(lookup), source)
+      await open()
+      await button('故事理解').click()
+      await button('故事身份').click()
+      await select('甲厂')
+      await group.getByText(/人工决定.*纠正理解.*任职限于名录发布日/).waitFor()
+      assert.deepEqual(await send(chapter + '/history'), history)
+    }
     await send(controls, { subject: ['default', 'other'], denied_projects: ['canvas-project'] })
     for (const [resource, status] of [[chapter, 403], [chapter + '/history', 403],
       [api + '/api/v1/film/tasks/' + tasks.at(-1) + '/result', 404]]) {
