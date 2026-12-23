@@ -61,8 +61,16 @@ async def _answer_card_feedback(db, task, command):
     if receipt := _feedback_receipt(task, submitted):
         return receipt
     card = await _feedback_card(db, task, scope, command, failed=failed)
+    async def authorize():
+        # 解释请求独立于后续决定，发送前重读同一张卡，不跨网络持有事务。
+        current = await storyboard_session(db, task_id)
+        await require_task_access(db, project_id, task_id=task_id)
+        require_task_initiator(db, current)
+        if await _feedback_card(db, current, scope, command, failed=failed) != card:
+            raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
+
     result = await interpret_storyboard_feedback(db, task.input_snapshot['model_execution_basis'],
-                                                 card, command.opinion) if command.opinion else None
+                                                 card, command.opinion, authorize) if command.opinion else None
     scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
     task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
     await require_task_access(db, task.project_id, task_id=task.id)

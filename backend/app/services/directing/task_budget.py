@@ -524,6 +524,15 @@ class ChapterBudget(ExecutionBudget):
         finally:
             self.stage['elapsed_ms'] += round((monotonic() - started) * 1000)
 
+    async def unsent(self):
+        """发送前确认拦截，只释放这一笔预留，不冲销早先实收和未知请求。"""
+        self.usage['input'] -= self.estimate
+        self.usage['requests'] -= 1
+        self.stage['requests'] -= 1
+        self.stage['unavailable'] -= 1
+        if self.persist:
+            await self.persist(False)
+
     def finish_request(self, response, estimate):
         """流式接口未返回用量时沿用预留和输出估算。"""
         usage = getattr(response, 'usage_metadata', None) or {}

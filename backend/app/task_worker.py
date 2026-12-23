@@ -86,7 +86,8 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
+from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
+from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -377,6 +378,7 @@ class TaskWorker:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
                         async def verify():
+                            await verify_execution(self, task)
                             async with self.sessions() as db:
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_agent:
@@ -399,7 +401,7 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
-                cfg = await restore_media_config(self.sessions, task)
+                await restore_media_config(self.sessions, task)
                 async with self.sessions() as db:
                     snapshot, files = await load_media_inputs(db, task)
                 inp = await build_media_input(task, snapshot, files)
@@ -408,6 +410,15 @@ class TaskWorker:
                 if task.target_type == "directing_unit":
                     async with self.sessions() as db:
                         await DirectingStore(db, task.project_id).validate_task_continuity(task)
+                access = await verify_execution(self, task)
+                async with access.session() as db:
+                    actual, current_files = await load_media_inputs(db, task)
+                    if actual != snapshot or any(
+                        (current_files[key].storage_key, current_files[key].content_hash) != (file.storage_key, file.content_hash)
+                        for key, file in files.items()
+                    ):
+                        raise DispatchDenied("task_basis_changed", "原始素材已变化")
+                cfg = await restore_media_config(self.sessions, task)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
                     async with self.sessions.begin() as db:
@@ -452,6 +463,8 @@ class TaskWorker:
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
+        except DispatchDenied as error:
+            await self._fail(task_id, error.code, str(error))
         except SourceQuestion as error:
             async with self.sessions.begin() as db:
                 await TaskService(db).pause_source(task_id, self.worker_id, error.args[0])
@@ -681,6 +694,7 @@ class TaskWorker:
                 cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
                 if cfg.provider_key != task.input_snapshot.get("provider_key"):
                     raise ProviderDataError("provider_route_changed")
+                basis = freeze_model_execution(model, provider, cfg)
                 params, model_name, profile = dict(model.params or {}), task.input_snapshot["model_name"], model.capability_profile
             params.update(model=model_name, api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
@@ -701,7 +715,8 @@ class TaskWorker:
             capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
                 profile or {},
             ), operation="chat").features
-            llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
+            llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
+                                       authorize=text_dispatch(self, task, basis, cfg, budget), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)
@@ -1709,7 +1724,8 @@ class TaskWorker:
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
             frozen.capability_profile or {},
         ), operation="chat").features
-        return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results, **params)
+        return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
+                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config), **params)
 
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""

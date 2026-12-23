@@ -196,3 +196,26 @@ async def test_parallel_threads_keep_each_original_tenant(engine, monkeypatch, l
         assert (await client.get(first + "/status")).json()["data"]["status"] == "succeeded"
         assert (await client.get(other + "/status")).status_code == 404
         assert len(loopback[1]) == 2
+
+
+async def test_membership_lost_after_claim_prevents_first_request(engine, monkeypatch, loopback):
+    """领取时资格有效，开始实际外发前原成员已失效。"""
+    class Departed(Members):
+        async def resolve(self, **binding):
+            if not self.members:
+                raise InvalidMembership
+            member = await super().resolve(**binding)
+            self.members.clear()
+            return member
+
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        policy = Policy()
+        path = await enqueue(client, replace(a, policy=policy), monkeypatch, loopback[0])
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False), identity_provider=Departed(a), policy=policy)
+        try:
+            await drain(worker)
+            assert not loopback[1]
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["error_code"] == "task_access_denied"
+        finally:
+            worker.text_pool.shutdown()
