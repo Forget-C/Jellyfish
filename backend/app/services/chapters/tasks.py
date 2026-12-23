@@ -266,7 +266,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
     decision: SourceDecision | None = None
-    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
@@ -290,6 +290,10 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
+    if body.scope == 'story_facts':
+        from app.services.chapters.story_analysis import fact_basis
+        inputs.prior = fact_basis(chapter.understanding or {})
+    inputs.facts_only = body.scope == 'story_facts'
     inputs.references_only = body.scope == 'references'
     if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
         from app.services.chapters.reference_reading import previous_references
@@ -316,9 +320,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                 and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            if (original.authorized != inputs.authorized or original.classification_only != inputs.classification_only
-                    or original.references_only != inputs.references_only
-                    or original.identity_only != inputs.identity_only or original.clue_project != inputs.clue_project):
+            keys = ('authorized', 'classification_only', 'references_only', 'facts_only', 'identity_only', 'clue_project')
+            if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
                 raise HTTPException(409, '重试不能改变本次生成建议')
@@ -328,7 +331,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
-                                      title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代'}.get(body.scope, '重新分析'))
+                                      title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
 
 
 class DraftAnalysisRequest(TaskRetryRequest):
@@ -337,7 +340,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     project_id: str
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
-    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references'] = 'first'
+    scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
     draft_id: UUID
@@ -368,6 +371,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     from app.services.chapters.analysis_scope import authorized_ranges
     inputs = basis(draft, chapter)
     inputs.authorized = authorized_ranges(draft, body)
+    inputs.facts_only = body.scope == 'story_facts'
     inputs.references_only = body.scope == 'references'
     if inputs.references_only and chapter and chapter.raw_text == inputs.raw_text:
         from app.services.chapters.reference_reading import previous_references
@@ -385,6 +389,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     inputs.suggestion = body.suggestion
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
     target = sha256(str(owner).encode()).hexdigest()
+    previous = None
     if body.previous_task_id:
         previous = await db.get(Task, body.previous_task_id)
         if (not previous or previous.target_type != 'chapter_draft_analysis' or previous.target_id != target
@@ -398,9 +403,19 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
+    if inputs.facts_only:
+        from app.services.chapters.story_analysis import fact_basis
+        if previous:
+            if previous.result.get('classifications') != inputs.classifications:
+                raise HTTPException(409, '草稿分类已变化，请重新核对')
+            inputs.prior = fact_basis(previous.result)
+        elif chapter and chapter.raw_text == inputs.raw_text and basis(chapter).explanations == inputs.explanations:
+            inputs.prior = fact_basis(chapter.understanding or {})
+        else:
+            inputs.prior = {}
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
         request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
         metadata=owner, reject_active=True,
-        title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代'}.get(body.scope, '重新分析'))
+        title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))

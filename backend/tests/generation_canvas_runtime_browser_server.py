@@ -154,6 +154,18 @@ class ControlledModel:
                     sleep(.03)
             if (fixture := os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
+            if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
+                payload = json.loads(messages[1].content)
+                if 'source_mentions' in payload:
+                    facts = json.loads(fixture)
+                    ids = [row['id'] for row in payload['identities']]
+                    for row in facts.get('relations', []):
+                        for key in ('source', 'target'):
+                            row[key] = ids[row[key]]
+                    for event in facts.get('events', []):
+                        for participant in event['participants']:
+                            participant['identity_id'] = ids[participant['identity_id']]
+                    return AIMessage(content=json.dumps(facts), response_metadata={'finish_reason': 'stop'})
             if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:

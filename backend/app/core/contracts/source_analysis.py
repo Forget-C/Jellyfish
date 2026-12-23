@@ -31,6 +31,7 @@ class SourceDecision(BaseModel):
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
+    facts_only: bool = Field(default=False, exclude_if=lambda value: not value)
     references_only: bool = Field(default=False, exclude_if=lambda value: not value)
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
     classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -110,6 +111,14 @@ class StoryEvent(BaseModel):
         return self
 
 
+class LocatedParticipant(EventParticipant):
+    """专项行动同时保留身份及该次出现的准确位置。"""
+    identity_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    start: int | None = Field(None, exclude_if=lambda value: value is None)
+    end: int | None = Field(None, exclude_if=lambda value: value is None)
+    excerpt: str | None = Field(None, exclude_if=lambda value: value is None)
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -117,6 +126,7 @@ class LocatedEvent(StoryEvent):
     end: int
     excerpt: str
     is_fact: bool
+    participants: list[LocatedParticipant] = []
 
 
 class IdentityClue(BaseModel):
