@@ -1994,7 +1994,7 @@ function ChapterEditor({
                 </p>)}
               </div>
             }><Button>{uiText('分析设置')}</Button></Popover>}
-            {reading?.identity_reading && <IdentityRoster reading={reading.identity_reading} />}
+            {reading?.identity_reading && <IdentityRoster reading={reading.identity_reading} locate={selectInRaw} />}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>

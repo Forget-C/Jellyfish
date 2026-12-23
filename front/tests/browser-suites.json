@@ -13,6 +13,7 @@
     "chapter-entry": { "file": "chapterEntry.browser.mjs", "ports": [16102, 17102], "timeoutMs": 180000 },
     "chapter-explanation-review": { "file": "chapterExplanationReview.browser.mjs", "ports": [16117, 17117], "timeoutMs": 180000 },
     "chapter-formal-source": { "file": "chapterFormalSource.browser.mjs", "ports": [16137, 17137], "timeoutMs": 180000 },
+    "chapter-independent-objects": { "file": "chapterIndependentObjects.browser.mjs", "ports": [15111, 18111], "timeoutMs": 180000 },
     "chapter-identity-reading": { "file": "chapterIdentityReading.browser.mjs", "ports": [15110, 18110], "timeoutMs": 180000 },
     "chapter-history-review": { "file": "chapterHistoryReview.browser.mjs", "ports": [16141, 17141], "timeoutMs": 180000 },
     "chapter-idea": { "file": "chapterIdea.browser.mjs", "ports": [16118, 17118], "timeoutMs": 180000 },

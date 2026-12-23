@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
+from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
@@ -33,6 +34,7 @@ class Candidate(Citation):
     """建立身份须有名称与共用类型。"""
     name: str = Field(min_length=1)
     attributes: dict
+    evidence: list[Citation] = []
 
 
 class Roster(BaseModel):
@@ -40,6 +42,7 @@ class Roster(BaseModel):
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
     empty: list[Citation] = []
+    questions: list[Citation] = []
 
 
 def locate(text, spans, row):
@@ -81,10 +84,16 @@ def verify_roster(inputs, spans, roster):
     """空清单逐单元说明，人工指定的必要身份不可用空结论覆盖。"""
     prior = [row for row in inputs.prior.get('identity_reading', []) if not row.get('needs_review')
              and covered(row, inputs.authorized) and inputs.raw_text[row['start']:row['end']] == row['excerpt']]
+    questions = [locate(inputs.raw_text, spans, row) for row in roster.questions]
     if not roster.identities:
-        if prior or inputs.identities or sorted(row.unit for row in roster.empty) != list(range(1, len(spans) + 1)):
+        if prior or inputs.identities:
+            raise ValueError('缺少必要身份')
+        if questions and not roster.empty:
+            return dict(identities=[], complete=False, questions=questions)
+        if sorted(row.unit for row in roster.empty) != list(range(1, len(spans) + 1)):
             raise ValueError('缺少必要身份或无对象依据')
-        return dict(identities=[], complete=True, empty=[locate(inputs.raw_text, spans, row) for row in roster.empty])
+        return dict(identities=[], complete=not questions, questions=questions,
+                    empty=[locate(inputs.raw_text, spans, row) for row in roster.empty])
     if roster.empty:
         raise ValueError('身份与空清单不能同时提交')
     rows = []
@@ -92,7 +101,14 @@ def verify_roster(inputs, spans, roster):
         if (set(row.attributes) & {'aliases', 'display_name'}
                 or validate(dict(row.attributes, display_name=row.name)).errors):
             raise ValueError('身份属性不符')
-        rows.append(dict(locate(inputs.raw_text, spans, row), id=str(uuid4()), source='automatic'))
+        item = locate(inputs.raw_text, spans, row)
+        item['evidence'] = [locate(inputs.raw_text, spans, cite) for cite in row.evidence]
+        # 孤立代词即使被起了描述性名称，也只能留下原文疑问。
+        if all(cite.excerpt.strip('。！？!?，,、.「」“” ') in PRONOUNS for cite in [row, *row.evidence]):
+            questions.append(dict(unit=row.unit, excerpt=row.excerpt, start=item['start'], end=item['end'],
+                                  reason='仅有代词，缺少独立辨识依据'))
+            continue
+        rows.append(dict(item, id=str(uuid4()), source='automatic'))
     # 仅复用同一出处、同一名称的唯一标识。缺失旧判断不能自动删档。
     for previous in prior:
         matches = [row for row in rows if all(row[k] == previous[k] for k in ('start', 'end', 'name'))]
@@ -102,7 +118,7 @@ def verify_roster(inputs, spans, roster):
     for manual in inputs.identities:
         if not any(row['start'] <= manual['start'] and row['end'] >= manual['end'] for row in rows):
             raise ValueError('作者指定的身份尚未核对')
-    return dict(identities=rows, complete=True)
+    return dict(identities=rows, complete=bool(rows), questions=questions)
 
 
 def read_identities(llm, inputs):
