@@ -203,3 +203,108 @@ async def test_invalidated_source_excluded_from_reused_history(canvas_client, lo
     assert second.event['type'] == 'turn.completed'
     assert len(receipts) == 2
     assert '旧证据' not in str(receipts[1]['request'])
+
+
+@pytest.mark.parametrize('loss', ['before', 'reply', 'retry', 'retry_allowed', 'none'])
+async def test_automatic_review_requires_live_authority(canvas_client, local_agent, loss):
+    """公开预演与独立审看之间、审看回包与签发之间均须保有原成员资格。"""
+    from tests.chat_events import canvas_chat_action_url
+
+    identity, receipts, cases, url = local_agent
+    path, body = await prepare(canvas_client, url)
+    draft = body['context']['draft']
+    draft['cards'] = [{'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
+        {'kind': 'text', 'id': 'first', 'text': '快速推近'},
+    ]}}]
+    saved = await canvas_client.put(path, json={'request_id': 'save', 'document': draft, 'expected_revision': 0})
+    revision = saved.json()['data']['revision']
+    await canvas_client.patch(path + '/assistant/approval', json={'approval_mode': 'automatic'})
+    body['context'].update(scope='selection', card_ids=['target'], revision=revision)
+    body.update(text='把这张卡的推近放慢')
+    change = {'card_id': 'target', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'first'}, 'text': '缓慢推近'}
+    args = {'groups': [{'title': '字段', 'changes': [{'kind': 'edit_field', 'change': change}]}]}
+
+    def approve(_request):
+        identity.valid = loss != 'reply'
+        return '{"decision":"approve","reason":"符合原要求"}'
+
+    cases.extend([(read('context'), 'tool_calls'), ([{'id': 'edit', 'type': 'function', 'function': {
+        'name': 'preview_canvas_changes', 'arguments': json.dumps(args),
+    }}], 'tool_calls'), ('修改建议已准备', 'stop'), (approve, 'stop')])
+    turn = await observe_canvas_turn(canvas_client, path, json=body)
+    assert turn.detail['automatic_approval']
+    if loss.startswith('retry'):
+        async with canvas_client.canvas_sessions.begin() as db:
+            model = await db.get(Model, 'canvas-text')
+            model.params = {'use_responses_api': True, 'max_retries': 1}
+
+        def unavailable(_request):
+            identity.valid = loss != 'retry'
+            return 'unavailable'
+
+        cases[-1:] = [(unavailable, 503), ('stop retrying', 400)]
+    identity.valid = loss != 'before'
+    response = await canvas_client.post(canvas_chat_action_url(path, '/proposals/specialist'), json={
+        'action': 'approve', 'approval_mode': 'automatic', 'decision_id': 'auto', 'expected_revision': revision,
+    })
+    identity.valid = True
+    assert len(receipts) == {'before': 3, 'retry_allowed': 5}.get(loss, 4)
+    if loss.startswith('retry'):
+        assert 'input' in receipts[-1]['request']
+    if loss != 'before':
+        assert not receipts[-1]['request'].get('tools')
+        assert '独立的画布审批复核员' in str(receipts[-1]['request'])
+    assert 'only-loopback' not in str(receipts)
+    assert response.status_code == (200 if loss in ('none', 'retry_allowed') else 403), response.text
+    after = (await canvas_client.get(path)).json()['data']
+    assert after['revision'] == revision + (loss == 'none')
+
+
+async def test_final_reply_loses_membership_before_publication(canvas_client, local_agent):
+    """最后一次回复迟到时，原轮次不能继续发布或获得新的执行授权。"""
+    identity, receipts, cases, url = local_agent
+    path, body = await prepare(canvas_client, url)
+
+    def revoke(_request):
+        identity.valid = False
+        return '不得发布的迟到内容'
+
+    cases.extend([(read('context'), 'tool_calls'), (revoke, 'stop')])
+    chat = canvas_chat_url(path)
+    assert (await canvas_client.post(chat + '/turns', json=body)).status_code == 202
+    await identity.restore_for_replay()
+    event = await wait_for_chat_event(canvas_client, chat, body['request_id'], 'turn.interrupted', 'turn.completed')
+    assert len(receipts) == 2
+    assert event['type'] == 'turn.interrupted'
+    assert '不得发布的迟到内容' not in str(event)
+
+
+@pytest.mark.parametrize('revoke_at', [1, 2, None])
+async def test_preview_repair_rechecks_each_attempt(canvas_client, local_agent, revoke_at):
+    """同一预演最多三次。回包时失去成员资格不能继续自动修正。"""
+    identity, receipts, cases, url = local_agent
+    path, body = await prepare(canvas_client, url)
+    async with canvas_client.canvas_sessions.begin() as db:
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
+    body['text'] = '把镜头设计写入画布'
+
+    def invalid(_request):
+        identity.valid = len(receipts) != revoke_at
+        change = {'card_id': 'missing', 'target': {'kind': 'card_text'}, 'text': f'俯拍 {len(receipts)}'}
+        return json.dumps({'reply': '俯拍街道', 'groups': [
+            {'title': '镜头说明', 'changes': [{'kind': 'edit_field', 'change': change}]},
+        ]}, ensure_ascii=False)
+
+    cases.extend([(invalid, 'stop')] * 3)
+    chat = canvas_chat_url(path)
+    assert (await canvas_client.post(chat + '/turns', json=body)).status_code == 202
+    if revoke_at:
+        await identity.restore_for_replay()
+    event = await wait_for_chat_event(canvas_client, chat, body['request_id'], 'turn.interrupted', 'turn.completed')
+    assert len(receipts) == (revoke_at or 3)
+    assert event['type'] == ('turn.interrupted' if revoke_at else 'turn.completed')
+    for used, receipt in enumerate(receipts[1:], start=1):
+        prompt = receipt['request']['messages'][-1]['content']
+        feedback = json.loads(prompt.split('工具回执：', 1)[1])
+        assert feedback['preview_attempts'][0]['remaining'] == 3 - used

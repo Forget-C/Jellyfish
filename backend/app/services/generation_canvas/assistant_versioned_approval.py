@@ -29,6 +29,8 @@ from app.services.generation_canvas.approval_upgrade import expired_approval, re
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, execute_assistant_edit_request
 from app.services.generation_canvas.check_repairs import record_repair
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
+from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
+from app.services.studio.project_access import require_project
 from app.services.generation_canvas.assistant_auto_review import canvas_approval_reviewer
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_confirmation_receipts import (
@@ -141,17 +143,26 @@ def _effects(group: CanvasEditGroupPreview) -> tuple[ApprovalEffect, ...]:
 
 
 class _CanvasAutomaticPolicy:
-    def __init__(self, project_id: str | None, canvas_id: str, source_id: str):
-        self.project_id, self.canvas_id, self.source_id = project_id, canvas_id, source_id
+    def __init__(self, guard: CanvasAgentAccess, source_id: str):
+        self.guard = guard
+        self.project_id, self.canvas_id, self.source_id = guard.project_id, guard.canvas_id, source_id
 
     async def load_basis(self, db, request, group_id, *, lock):
-        canvas = await CanvasStore(db, self.project_id).get(self.canvas_id, lock=lock)
+        store = CanvasStore(db, self.project_id)
+        canvas = await store.get(self.canvas_id, lock=lock)
+        await ApprovalService(db).require_initiator(request.id)
+        if self.project_id:
+            await require_project(db, self.project_id, 'update')
+        await self.guard.verify()
         session = await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=lock, populate_existing=True)
         turn = await db.get(CanvasAssistantTurn, (self.canvas_id, self.source_id), with_for_update=lock,
                             populate_existing=True)
         if (not session or session.approval_mode != 'automatic' or not turn or turn.stopped or turn.instructions
                 or turn.canvas_references or not turn.context or turn.context.get('check_issue') or not turn.proposal or
                 (turn.approval_requests or {}).get('edit') != request.id):
+            return None
+        history, _, _ = await reusable_history(store, [turn])
+        if not history:
             return None
         document = CanvasDocument.model_validate(canvas.document)
         access = canvas_operator_access(self.canvas_id)
@@ -216,11 +227,28 @@ def _http_error(error: ApprovalError):
 async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     canvas_id, source_id, model_id = turn.canvas_id, turn.request_id, turn.model_id
     await db.rollback()
-    service = AutomaticApprovalService(
-        sessions, _CanvasAutomaticPolicy(project_id, canvas_id, source_id), canvas_approval_reviewer(sessions, model_id),
-    )
-    returns = await service.approve(canvas_operator_access(canvas_id, source='automatic'), request.id,
-                                    version=request.version, group_ids=groups)
+    guard = CanvasAgentAccess(db.access, project_id, canvas_id, None, (), ())
+    policy = _CanvasAutomaticPolicy(guard, source_id)
+    access = canvas_operator_access(canvas_id, source='automatic')
+
+    async def validate(current_db, evidence):
+        """每次实际外发前复查本组是否仍待决定，且没有新决定改变审看依据。"""
+        approvals = ApprovalService(current_db)
+        current = await approvals.read(access, request.id)
+        if (not current.active or current.version != evidence.version
+                or current.group_states.get(evidence.group_id) != 'pending'
+                or await approvals.list_decisions(access, request.id) != evidence.previous_decisions):
+            raise HTTPException(409, '审批状态已变化')
+        basis = await policy.load_basis(current_db, current, evidence.group_id, lock=False)
+        if not basis or basis.evidence != evidence.evidence:
+            raise HTTPException(409, '审批依据已变化')
+        return basis.authority_revision
+
+    reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)
+    service = AutomaticApprovalService(sessions, policy, reviewer)
+    returns = await service.approve(access, request.id, version=request.version, group_ids=groups)
+    # 复核器会把发送失败转为人工确认。失权时不得借这个兜底结果继续写入对话。
+    await guard.verify()
     choices = [(result.decision, CanvasAssistantIndependentReview(status='approved', reviewer_model_id=model_id,
                 reason=result.reason)) for result in returns if result.decision is not None]
     if choices:

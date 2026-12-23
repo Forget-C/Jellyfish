@@ -256,6 +256,7 @@ class CanvasAssistant:
 
         summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
 
+        await access.verify()
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
@@ -1088,6 +1089,7 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
+                await access.verify()
                 return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for,
                                                   preview_scope=pause.preview_scope, candidates=pause.candidates)
             except (HTTPException, TimeoutError) as error:
@@ -1106,6 +1108,7 @@ class CanvasAssistant:
                     return await self._interrupt_reply(canvas_id, command, token, model_id, error, budget)
             async def finalize(*, allow_generation: bool):
                 nonlocal context
+                await access.verify()
                 locked_canvas = await self.store.get(canvas_id, lock=True)
                 session = await self._lock_session(canvas_id)
                 if session.pending_token != token:
@@ -1944,6 +1947,8 @@ class CanvasAssistant:
                 return reply, list(used_skills.values()), None
             if checkpoint and (question := text_candidate_question(reply, uuid4().hex)):
                 raise question
+            if checkpoint:
+                await checkpoint.access.verify()
             parsed = await model_adapter.text_reply(raw_reply)
             reply = parsed.reply
             observation = parsed.model_dump(mode='json', include={'canvas_page', 'compiled_input', 'approval_query'},
@@ -1968,6 +1973,8 @@ class CanvasAssistant:
                         synthesis = state['messages'][-1].text.strip()
                         if synthesis and not reply_envelope(synthesis).startswith('{'):
                             reply = synthesis
+                    except HTTPException:
+                        raise
                     except Exception as error:
                         logger.info('Canvas assistant tool observation synthesis ended: %s', type(error).__name__)
             if parsed.preview is not None:
@@ -2010,6 +2017,8 @@ class CanvasAssistant:
                         break
                     if on_phase:
                         await on_phase('validating_proposal')
+                    if checkpoint:
+                        await checkpoint.access.verify()
                     parsed = await model_adapter.text_reply(raw_candidate)
                     if parsed.reply and parsed.reply != INVALID_COMMAND:
                         reply = '\n\n'.join(dict.fromkeys(filter(None, (reply, parsed.reply))))
@@ -2020,6 +2029,8 @@ class CanvasAssistant:
                     _use_validated_preview(edit_draft, parsed.preview)
                     if checkpoint:
                         await checkpoint.save_canvas_preview(parsed.preview)
+                except HTTPException:
+                    raise
                 except Exception as error:
                     logger.info('Canvas assistant repair ended: %s', type(error).__name__)
                     break
@@ -2043,9 +2054,13 @@ class CanvasAssistant:
             try:
                 async with budget.timeout():
                     written = await writer.ainvoke({'messages': [*messages, AIMessage(content=reply), recovery]})
+            except HTTPException:
+                raise
             except Exception as error:
                 logger.info('Canvas segment preview recovery ended: %s', type(error).__name__)
                 written = None
+            if checkpoint:
+                await checkpoint.access.verify()
             if preview := await model_adapter.preview_planned_videos(written['messages'][-1].text if written else ''):
                 _use_validated_preview(edit_draft, preview)
                 if checkpoint:

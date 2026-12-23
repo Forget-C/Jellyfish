@@ -231,6 +231,8 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
+        if "reply" in changes or "finished_task" in changes:
+            await self.access.verify()
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
             if session is None or session.pending_token != self._token:
