@@ -24,7 +24,8 @@ from app.core.contracts.file_service import (
     FileUsageRecord, FileUsageUpdate, FileView, GeneratedOutputSource, InvalidFileRange, InvalidGeneratedOutput,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
-from app.core.tenant_access import TenantAsyncSession
+from app.core.tenant_access import TenantAsyncSession, TenantSession
+from app.core.tenant_storage import TenantStorageBackend
 from app.models.studio import FileItem, FileType
 from app.services.common import get_or_404, entity_not_found
 from app.services.directing import media as directing_media
@@ -191,7 +192,7 @@ class StudioFileService:
         ids = await self._metadata.upload_retention_ids(record.id, project_id)
         if not ids:
             raise FileNotFound("Upload retention not found")
-        await self._metadata.require_unreferenced(record, ignored_usage_ids=ids)
+        await self._metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
         await self._metadata.remove_upload_retention(ids)
 
     async def cleanup_once(self, *, after_id: str, limit: int) -> str:
@@ -315,7 +316,11 @@ class StudioFileService:
 
 def build_file_service(db: AsyncSession) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
-    backend = db.access.storage if isinstance(db, TenantAsyncSession) else storage.storage_backend
+    backend = storage.storage_backend
+    if isinstance(db, TenantAsyncSession):
+        backend = db.access.storage
+    elif isinstance(db.sync_session, TenantSession):
+        backend = TenantStorageBackend(backend, db.sync_session)
     return StudioFileService(SqlAlchemyFileMetadataRepository(db), backend, db.begin)
 
 

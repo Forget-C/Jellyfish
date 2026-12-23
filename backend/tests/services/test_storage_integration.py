@@ -11,7 +11,7 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.test_generation_canvas_runs import runtime
 from tests.test_kling_canvas_recovery import upload_reference, tick, submit
@@ -20,7 +20,8 @@ from app.core.permissions import SingleUserPermissionPolicy, ProjectAccess
 from app.config import settings
 from app.core import storage
 from app.core.contracts.storage import StorageFailure
-from app.core.identity import TenantMembership
+from app.core.identity import TenantMembership, SingleUserIdentityProvider
+from app.core.tenant_access import TenantAccess
 from app.core.tenant_storage import TenantStorageBackend
 from app.core.db import Base
 from app.core.integrations.media_provider import MediaResult
@@ -147,7 +148,9 @@ async def test_real_storage_output_history_and_deletion(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(
+        await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy(),
+    ).sessions()
     keys = ["files/probe-a.txt", "files/probe-b.txt"]
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5S0AAAAASUVORK5CYII=")
     try:

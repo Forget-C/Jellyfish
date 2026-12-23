@@ -7,12 +7,14 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.identity import current_principal
 from app.api.permissions import get_permission_policy
 from app.config import settings
 from app.core.db import Base
+from app.core.contracts.storage import StoredFileMissing
+from app.services.file_cleanup import FileCleaner
 from app.core.identity import Principal, TenantMembership, UserIdentity
 from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
 from app.core.tenant_access import TenantAccess
@@ -27,6 +29,7 @@ class Members(ProjectPermissionPolicy):
     def __init__(self):
         self.tenant = uuid4().hex
         self.user = "owner"
+        self.hidden = set()
         self.read = set()
         self.operate = set()
 
@@ -37,6 +40,8 @@ class Members(ProjectPermissionPolicy):
         )
 
     async def access_for(self, principal, project_id):
+        if project_id in self.hidden:
+            return ProjectAccess.NONE
         if principal.membership.is_tenant_admin or project_id in self.operate:
             return ProjectAccess.OPERATE
         return ProjectAccess.READ if project_id in self.read else ProjectAccess.NONE
@@ -56,6 +61,7 @@ async def api(monkeypatch):
         url = "sqlite+aiosqlite:///:memory:"
     engine = create_async_engine(url)
     members = Members()
+    members.engine = engine
 
     async def database():
         async with TenantAccess(members.current(), engine, policy=members).session() as db:
@@ -187,3 +193,63 @@ async def test_project_only_upload_does_not_give_permanent_personal_right(api):
     members.operate.clear()
     assert (await client.get(path + "/download")).status_code == 404
     assert (await client.get(independent + "/download")).content == b"sample"
+
+
+async def test_release_only_the_authorized_project_and_protect_other_references(api):
+    client, members = api
+    first, second = await create_project(client), await create_project(client)
+    key = (await upload(client, project_id=first, usage_kind="generation_upload")).json()["data"]["id"]
+    path = "files/" + key
+    release = path + "/upload-retention"
+    link = {"project_id": second, "usage_kind": "generation_upload"}
+    assert (await client.patch(path, json={"usage": link})).status_code == 200
+    owner = uuid4().hex
+    scene = "entities/scene/" + owner
+    created = await client.post("entities/scene", json={"id": owner, "name": owner, "project_id": second})
+    assert created.status_code == 201, created.text
+    refs = [{"role": "design", "file_id": key}]
+    saved = await client.patch(scene, json={"references": refs})
+    assert saved.status_code == 200, saved.text
+
+    members.user = "editor"
+    members.read = {first}
+    assert (await client.delete(release, params={"project_id": first})).status_code == 403
+    members.operate = {first}
+    assert (await client.patch(path, json={"name": "other"})).status_code == 403
+    assert (await client.delete(path)).status_code == 403
+    removed = await client.delete(release, params={"project_id": first})
+    assert owner not in removed.text and second not in removed.text
+    assert removed.status_code == 200, removed.text
+    assert (await client.get(path + "/download")).status_code == 404
+    members.read = {second}
+    assert (await client.get(path + "/download")).content == b"sample"
+    assert [row["project_id"] for row in (await client.get(path)).json()["data"]["usages"]] == [second]
+
+    members.user = "owner"
+    assert (await client.patch(path, json={"name": "shared"})).status_code == 200
+    members.hidden.add(second)
+    denied = await client.delete(path)
+    assert denied.status_code == 409
+    assert owner not in denied.text and second not in denied.text
+    members.hidden.clear()
+    assert (await client.delete(release, params={"project_id": second})).status_code == 409
+    assert (await client.patch(scene, json={"references": []})).status_code == 200
+    assert (await client.delete(release, params={"project_id": second})).status_code == 200
+    assert (await client.delete(path)).status_code == 200
+    assert (await client.get(path + "/download")).status_code == 410
+    assert (await client.patch(path, json={"usage": link})).status_code == 410
+
+
+async def test_worker_removes_only_authorized_bytes(api):
+    client, members = api
+    key = (await upload(client)).json()["data"]["id"]
+    tenant = TenantAccess(members.current(), members.engine).storage
+    name = f"files/{key}.png"
+    assert await tenant.download_file(key=name) == b"sample"
+    assert (await client.delete("files/" + key)).status_code == 200
+    members.tenant = uuid4().hex
+    other = "files/" + (await upload(client)).json()["data"]["id"]
+    await FileCleaner(async_sessionmaker(members.engine)).run_once()
+    assert (await client.get(other + "/download")).content == b"sample"
+    with pytest.raises(StoredFileMissing):
+        await tenant.get_file_info(key=name)

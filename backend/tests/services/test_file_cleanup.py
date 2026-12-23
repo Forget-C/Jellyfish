@@ -72,9 +72,9 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
     try:
         async with sessions() as db:
             db.add_all([
-                FileItem(id="a", name="a", type="image", storage_key="files/a", delete_requested_at=utcnow()),
-                FileItem(id="b", name="b", type="image", storage_key="files/b", thumbnail_key="files/thumb-b", delete_requested_at=utcnow()),
-                FileItem(id="saved", name="saved", type="image", storage_key="files/saved", thumbnail_key="files/thumb-saved"),
+                FileItem(tenant_id="default", id="a", name="a", type="image", storage_key="files/a", delete_requested_at=utcnow()),
+                FileItem(tenant_id="default", id="b", name="b", type="image", storage_key="files/b", thumbnail_key="files/thumb-b", delete_requested_at=utcnow()),
+                FileItem(tenant_id="default", id="saved", name="saved", type="image", storage_key="files/saved", thumbnail_key="files/thumb-saved"),
             ])
             active = await TaskService(db).submit(kind="video_generation", execution_mode="remote", snapshot={})
             await TaskService(db).claim(active.id, worker_id="worker")
@@ -243,7 +243,7 @@ async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete
     monkeypatch.setattr(storage, "list_files_page", list_page)
     try:
         async with sessions.begin() as db:
-            db.add(FileItem(id="requested", name="requested", type="image",
+            db.add(FileItem(tenant_id="default", id="requested", name="requested", type="image",
                             storage_key="files/requested", delete_requested_at=utcnow()))
         await FileCleaner(sessions).run_once()
         assert deleted == ["files/requested"]

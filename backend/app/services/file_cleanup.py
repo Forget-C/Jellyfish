@@ -7,9 +7,13 @@ import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from sqlalchemy import LargeBinary, cast, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.engine import URL, make_url
 
 from app.config import settings
+from app.core.tenant_access import TenantSession
+from app.models.studio import FileItem
 from app.services.studio.files import build_file_service
 
 ORPHAN_AUDIT_LOGGER = "app.services.file_cleanup.audit"
@@ -38,15 +42,32 @@ class FileCleaner:
         self.sessions = sessions
         self.worker_id = worker_id
         self.batch_size = batch_size
-        self.delete_cursor = ""
+        self.delete_cursors: dict[str, str] = {}
         self.prefix = "files/"
         self.object_cursor = None
 
     async def run_once(self) -> None:
         """失败删除保留标记供后续轮次重试，不阻塞其他文件。"""
+        # 跨租户只发现已批准删除的范围，字节清理和记账均在原租户内进行。
+        async with self.sessions() as db:
+            engine = db.bind
+            pending = select(FileItem.tenant_id, cast(FileItem.tenant_id, LargeBinary).label("exact_tenant")).where(
+                FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+                FileItem.tenant_id.is_not(None),
+            ).distinct()
+            tenants = list(await db.scalars(pending))
+        for tenant_id in tenants:
+            async with AsyncSession(engine, sync_session_class=TenantSession, tenant_id=tenant_id) as db:
+                cursor = await build_file_service(db).cleanup_once(
+                    after_id=self.delete_cursors.get(tenant_id, ""), limit=self.batch_size,
+                )
+                if cursor:
+                    self.delete_cursors[tenant_id] = cursor
+                else:
+                    self.delete_cursors.pop(tenant_id, None)
+
         async with self.sessions() as db:
             files = build_file_service(db)
-            self.delete_cursor = await files.cleanup_once(after_id=self.delete_cursor, limit=self.batch_size)
             configured_scope = settings.s3_orphan_cleanup_scope
             bind = getattr(self.sessions, "kw", {}).get("bind")
             database = getattr(bind, "url", None)

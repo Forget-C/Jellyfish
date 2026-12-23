@@ -13,7 +13,9 @@ from app.core.contracts.file_service import (
     FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUpload, FileUsageRecord, PendingFileDeletion,
 )
 from app.core.tenant_access import TenantAsyncSession
-from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
+from app.models.directing import CutFrame, Sequence, Take
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.services.studio.entity_specs import entity_spec
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
 from app.services.studio.file_access import file_condition, visible_file
@@ -147,33 +149,61 @@ class SqlAlchemyFileMetadataRepository:
         )
 
     async def require_unreferenced(
-        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+        self, record: FileRecord, *, project_id: str | None = None, ignored_usage_ids: tuple[int, ...] = (),
     ) -> None:
         """历史任务引用不阻止删除字节，保护活动任务和实际业务引用。"""
         from app.services.studio.resource_references import require_no_saved_references
 
         try:
-            await require_no_saved_references(self._db, {"file_id": record.id}, label=f"图片「{record.name}」")
+            await require_no_saved_references(
+                self._db, {"file_id": record.id}, label=f"图片「{record.name}」", within_project=project_id,
+            )
         except HTTPException as error:
             if error.status_code != 409:
                 raise
             raise FileConflict(error.detail) from error
-        for model in (FileUsage, ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage):
-            conditions = [model.file_id == record.id]
-            if model is FileUsage:
-                if ignored_usage_ids:
-                    conditions.append(FileUsage.id.not_in(ignored_usage_ids))
-                if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
-                    upload_origin = select(FileItem.id).where(
-                        FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
-                    ).exists()
-                    conditions.append(~upload_origin)
-            if await self._db.scalar(select(select(model.file_id).where(*conditions).exists())):
+        usage = select(FileUsage.id).where(FileUsage.file_id == record.id)
+        if project_id is not None:
+            usage = usage.where(FileUsage.project_id == project_id, FileUsage.id.not_in(ignored_usage_ids))
+        if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
+            upload_origin = select(FileItem.id).where(
+                FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
+            ).exists()
+            usage = usage.where(~upload_origin)
+        if await self._db.scalar(usage.limit(1)) is not None:
+            raise FileConflict("素材仍被业务使用")
+
+        for kind in ("actor", "character", "scene", "prop", "costume"):
+            spec = entity_spec(kind)
+            image = spec.image_model
+            refs = select(image.id).where(image.file_id == record.id)
+            if project_id is not None:
+                refs = refs.join(spec.model, spec.model.id == getattr(image, spec.id_field)).where(
+                    spec.model.project_id == project_id,
+                )
+            if await self._db.scalar(refs.limit(1)) is not None:
                 raise FileConflict("素材仍被业务使用")
+
+        # 固定记录不能只依赖可解除的目录关系。保留真实场次、章节和封面引用。
+        covers = select(Project.id).where(Project.cover_file_id == record.id)
+        if project_id is not None:
+            covers = covers.where(Project.id == project_id)
+        if await self._db.scalar(covers.limit(1)) is not None:
+            raise FileConflict("请在项目设置中管理封面")
+        for model in (Take, CutFrame):
+            fixed = select(model.id).where(model.file_id == record.id)
+            if project_id is not None:
+                fixed = fixed.join(Sequence, Sequence.id == model.sequence_id).join(
+                    Chapter, Chapter.id == Sequence.chapter_id,
+                ).where(Chapter.project_id == project_id)
+            if await self._db.scalar(fixed.limit(1)) is not None:
+                raise FileConflict("素材仍被固定记录使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
                 relation.file_id == record.id, Task.status.in_(["queued", "running"]),
             ).limit(1)
+            if project_id is not None:
+                active = active.where(Task.project_id == project_id)
             if await self._db.scalar(active) is not None:
                 raise FileConflict("素材仍被活动任务使用")
 

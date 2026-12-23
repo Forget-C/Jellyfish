@@ -223,7 +223,7 @@ async def update_file_meta(
     "/{file_id}",
     response_model=ApiResponse[None],
     summary="申请删除文件",
-    responses={409: {"model": ApiResponse[None], "description": "文件仍在使用，长期参考冲突列出使用对象和解除方法"}},
+    responses={409: {"model": ApiResponse[None], "description": "文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法"}},
 )
 async def delete_file_api(
     file_id: str,
@@ -240,13 +240,13 @@ async def delete_file_api(
 
 @router.delete(
     "/{file_id}/upload-retention", response_model=ApiResponse[None],
-    responses={409: {"model": ApiResponse[None], "description": "仍有其他用途，长期参考冲突列出使用对象和解除方法"}},
+    responses={409: {"model": ApiResponse[None], "description": "本项目仍有其他用途，长期参考冲突列出使用对象和解除方法"}},
     operation_id="release_upload_retention", summary="显式清理画布上传保留关系",
 )
 async def release_upload_retention_api(
     file_id: str, project_id: str = Query(...), db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """仅清理指定项目的上传保留；有其他使用者时拒绝，不删除文件字节。"""
+    """仅清理指定项目的上传保留。本项目仍有实际使用时拒绝，保留原件及其他项目的用途。"""
     await require_file_project(db, project_id, "delete")
     try:
         await build_file_service(db).release_upload_retention(file_id, project_id)

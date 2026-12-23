@@ -1,10 +1,18 @@
 """限定 StorageBackend 的逻辑目录，保留单用户部署的既有对象位置。"""
 
 from dataclasses import dataclass, replace
-from typing import BinaryIO
+from typing import BinaryIO, Protocol
 
 from app.core.contracts.storage import StorageBackend, StorageFailure, StorageFileInfo
-from app.core.identity import TenantMembership
+
+
+class StorageScope(Protocol):
+    """用户成员或受限维护会话提供目录归属，不为维护任务构造用户。"""
+
+    @property
+    def tenant_id(self) -> str:
+        """当前租户的稳定标识。"""
+
 
 
 _LEGACY_DIRECTORIES = ("files/", "generated/", "previews/")
@@ -12,7 +20,7 @@ _DELIVERY_DIRECTORIES = ("provider-references/v1/sha256/",)
 _INTERNAL_DIRECTORIES = (*_LEGACY_DIRECTORIES, "cache/", "temporary/")
 
 
-def scoped_key(membership: TenantMembership, key: str, *, delivery: bool = False, listing: bool = False) -> str:
+def scoped_key(membership: StorageScope, key: str, *, delivery: bool = False, listing: bool = False) -> str:
     """仅存储适配层使用，按可信成员解析内部或交付目录。"""
     allowed = _DELIVERY_DIRECTORIES if delivery else _INTERNAL_DIRECTORIES
     path = key.removesuffix("/") if listing else key
@@ -35,7 +43,7 @@ class TenantStorageBackend:
     """由访问层绑定可信成员。对象读写仍需调用方核实业务权限。"""
 
     _backend: StorageBackend
-    _membership: TenantMembership
+    _membership: StorageScope
     delivery: bool = False
 
     def _key(self, key: str, *, listing: bool = False) -> str:

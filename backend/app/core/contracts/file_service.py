@@ -214,9 +214,9 @@ class FileMetadataRepository(Protocol):
         """在文件登记事务中委托业务服务记录用途。"""
 
     async def require_unreferenced(
-        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+        self, record: FileRecord, *, project_id: str | None = None, ignored_usage_ids: tuple[int, ...] = (),
     ) -> None:
-        """保持现有业务引用检查，可略过本次明确要释放的上传保留。"""
+        """移除只检查本项目的其他引用；永久删除检查租户内全部引用。"""
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """登记已通过引用检查的删除请求。"""
