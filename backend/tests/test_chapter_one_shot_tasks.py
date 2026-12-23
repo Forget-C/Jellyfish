@@ -2259,8 +2259,10 @@ async def test_retain_unknown_without_confirming_an_identity(chapter_task_client
 
 
 @pytest.mark.asyncio
-async def test_role_reassignment_requires_effective_owners_and_exact_preview(chapter_task_client):
-    client, _ = chapter_task_client
+async def test_role_reassignment_requires_effective_owners_and_exact_preview(chapter_task_client, monkeypatch):
+    from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+
+    client, sessions = chapter_task_client
     path = client.chapter_path
     people = [dict(id=name, name=name, start=i, end=i+1, excerpt=name, source='manual', mentioned_only=False)
               for i, name in enumerate('甲乙')]
@@ -2284,6 +2286,15 @@ async def test_role_reassignment_requires_effective_owners_and_exact_preview(cha
         return (await client.get(path)).json()['data']['understanding']['story_roles']
 
     await apply('甲', [young, old])
+    change = dict(edits={'甲': [young]}, reassignment='o')
+    preview = await client.post(path + '/identity-preview', json=dict(role_changes=change))
+    change['confirmation'] = preview.json()['data']['confirmation']
+    async with cutover_client(sessions, monkeypatch, include_app=True) as (limited, app):
+        app.dependency_overrides[story_access] = lambda: StoryAccess('project', read=False)
+        denied = await save_chapter(limited, path, json=dict(role_changes=change))
+        assert denied.status_code == 403, denied.text
+    stale = await save_chapter(client, path, json=dict(role_changes=dict(change, edits={'乙': [old]})))
+    assert stale.status_code == 409, stale.text
     groups = await apply('甲', [young], 'o')
     assert [r['id'] for r in groups['甲']['roles']] == ['y']
     await apply('甲', [young], 'o', invalid=True)

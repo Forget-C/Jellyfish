@@ -141,6 +141,9 @@ class ControlledModel:
                 key = 'simplify'
             return AIMessage(content=json.dumps(json.loads(fixture)[key], ensure_ascii=False))
         if os.getenv('CANVAS_BROWSER_ANALYSIS'):
+            # 联验同章已有方案时，分镜对象提取仍使用独立的受控对象响应。
+            if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
+                return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
             if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
                 deadline = monotonic() + 40

@@ -5,6 +5,9 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.models.directing import StoryboardDraft
 
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -82,8 +85,7 @@ def migrate_actions(state, source, edits):
         matches = [r['id'] for r in rows if ref.get('targets') == [target]
                    and supported_role(dict(ref, role_id=r['id']), [r])]
         ref['role_id'] = matches[0] if len(matches) == 1 else None
-    if state.get('confirmations'):
-        state['confirmations'] = [row for row in state['confirmations'] if row.get('role_id') not in changed]
+
 
 
 def related_facts(state, affected):
@@ -105,7 +107,25 @@ def related_facts(state, affected):
     return rows
 
 
-def apply_roles(update, chapter=None, preview=False):
+async def plan_choices(db, chapter, readable_project):
+    """已有方案按章节和场次展示，不推断与哪个同名角色对应。"""
+    if readable_project != chapter.project_id:
+        raise HTTPException(403, '无权读取故事资料')
+    drafts = await db.execute(select(StoryboardDraft.name, StoryboardDraft.contexts, StoryboardDraft.candidate_edits)
+        .where(StoryboardDraft.chapter_id == chapter.id).order_by(StoryboardDraft.id))
+    rows = []
+    for name, contexts, batches in drafts:
+        for scene in sorted(set(contexts or {}) | set(batches or {})):
+            confirmed = (contexts or {}).get(scene, {}).get('objects', [])
+            candidates = (batches or {}).get(scene, {}).get('items', {}).values()
+            for obj in [*confirmed, *candidates]:
+                if obj.get('asset_id') or obj.get('image_file_id'):
+                    rows.append(dict(kind='已有方案', plan=name, scene=scene, asset_id=obj.get('asset_id'),
+                                     image_file_id=obj.get('image_file_id')))
+    return rows
+
+
+def apply_roles(update, chapter=None, preview=False, choices=()):
     """预览和保存按同一份身份、原句和角色差异计算，拒绝跨身份覆盖。"""
     changes = update.pop('role_changes', None)
     if not changes:
@@ -116,17 +136,14 @@ def apply_roles(update, chapter=None, preview=False):
         raise HTTPException(422, '请分别核对身份调整与角色编辑')
     state = dict(update.get('understanding', chapter.understanding if chapter else None) or {})
     text = update.get('raw_text', chapter.raw_text if chapter else '')
-    people = [*state.get('identities', []), *state.get('identity_reading', {}).get('identities', [])]
     source = changes.get('reassignment')
-    if source and (changes.get('selections') is not None or changes.get('project_matches') is not None
-                   or changes.get('retain_in_chapter')):
-        raise HTTPException(422, '请分别核对角色调整与本章确认')
     if changes.get('selections') is not None:
-        if changes['edits']:
+        if changes['edits'] or source:
             raise HTTPException(422, '请分别核对角色调整与本章确认')
         return confirm_assignments(update, changes, state, chapter, text, preview)
     if not changes['edits']:
         raise HTTPException(422, '角色编辑不能为空')
+    basis = [text, changes['edits'], source, state, choices]
     state = deepcopy(state)
     groups = state.setdefault('story_roles', {})
     people = [*state.get('identities', []), *state.get('identity_reading', {}).get('identities', [])]
@@ -136,7 +153,6 @@ def apply_roles(update, chapter=None, preview=False):
     if len(owners) != len(live):
         raise HTTPException(422, '角色归属重复，请先核对')
     affected = set(changes['edits'])
-    basis = [text, changes['edits'], source, deepcopy(state)]
     if source:
         affected.add(reassign(state, people, owners, source, changes['edits'], text))
     for key, edits in changes['edits'].items():
@@ -169,9 +185,14 @@ def apply_roles(update, chapter=None, preview=False):
         if key in affected:
             group = groups[key]
             group['links'] = role_links(state, person, group['roles'])
+    if source and state.get('confirmations'):
+        valid = {row['key'] for row in assignment_options(state, text)}
+        state['confirmations'] = [row for row in state['confirmations']
+                                  if row.get('role_id') != source or row['key'] in valid]
     token = sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
     if preview:
-        return dict(reason='故事角色', evidence=related_facts(state, affected), conflicts=[], confirmation=token, understanding=state)
+        return dict(reason='故事角色', evidence=[*related_facts(state, affected), *choices],
+                    conflicts=[], confirmation=token, understanding=state)
     if changes.get('confirmation') != token:
         raise HTTPException(409, '角色或关联已变化，请重新预览')
     update['understanding'] = state
@@ -265,7 +286,7 @@ async def match_project(db, update, chapter, preview, readable_project):
     if readable_project != chapter.project_id or update.get('project_id', readable_project) != readable_project:
         raise HTTPException(403, '无权读取故事资料')
     if (changes['edits'] or changes.get('selections') is not None or changes.get('retain_in_chapter')
-            or update.get('identity_changes')):
+            or changes.get('reassignment') or update.get('identity_changes')):
         raise HTTPException(422, '请单独核对项目对应')
     state = dict(update.get('understanding', chapter.understanding) or {})
     options = assignment_options(state, update.get('raw_text', chapter.raw_text))
