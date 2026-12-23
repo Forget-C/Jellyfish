@@ -1614,6 +1614,16 @@ function ChapterEditor({
       restore.source_explanations, restore.understanding?.identities ?? []])
     : !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
   const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
+  // 跨设备核对与历史比较均展示待保存的归属和影响，预览凭据不属于人工决定。
+  const localChange = identityDraft?.change ?? roleDraft?.changes
+  const localDecisions = (restore ?? base)?.manual_decisions
+  const comparedDecisions = localChange
+    ? [...(localDecisions ?? []), { ...localChange, confirmation: undefined }]
+    : localDecisions
+  const comparedIdentities = identityDraft?.impact.understanding.identities ?? identities
+  const comparedReading = identityDraft?.impact.understanding ?? (roleDraft
+    ? { ...(restore ?? base)?.understanding, story_roles: roleDraft.groups }
+    : (restore ?? base)?.understanding)
   const reviewReading = reading ?? (!restore && !rawChanged && !classificationsChanged
     && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
     && retainsReferenceBasis(savedIdentities, identities, false) ? base?.understanding : undefined)
@@ -1824,8 +1834,30 @@ function ChapterEditor({
     finally { setSaving(false) }
   }
   // 仅在用户核对后采用新基线。正文按整份选择，不自动合并段落。
-  const resolveConflict = async (latest: ChapterRead, keep: boolean) => {
-    if (!canWrite()) return
+  const [checkingConflict, setCheckingConflict] = useState(false)
+  const resolveConflict = async (latest: ChapterRead, keep: boolean, discardAdjustment = false) => {
+    if (!canWrite() || !chapterId || checkingConflict) return
+    // 对照期间可能再次改稿，不能用过时的选择清理本机决定。
+    setCheckingConflict(true)
+    try {
+      const current = await readLatest(chapterId)
+      if (!canWrite() || currentText.current !== input) return
+      if (current.basis_version !== latest.basis_version) {
+        setConflict(current)
+        setSaveError(uiText("正式章节已更新，请先核对差异。"))
+        return
+      }
+    } catch (cause) {
+      setSaveError(apiErrorMessage(cause))
+      return
+    } finally {
+      setCheckingConflict(false)
+    }
+    if (discardAdjustment) {
+      setRoleDraft(undefined)
+      setIdentityDraft(undefined)
+      setAdjustmentSource(undefined)
+    }
     if (!keep) {
       if (!await stopDraftAnalysis() || !canWrite()) return
       setDecisions({}); setIntent({})
@@ -2008,10 +2040,10 @@ function ChapterEditor({
               [uiText("章节原文"), rawText, conflict.raw_text, base?.raw_text],
               [uiText("精简内容"), condensedText, conflict.condensed_text, base?.condensed_text],
               [uiText("补充解释"), explanations, conflict.source_explanations ?? [], base?.source_explanations ?? []],
-              [uiText("故事身份"), identities, conflict.source_identities ?? [], base?.source_identities ?? []],
+              [uiText("故事身份"), comparedIdentities, conflict.source_identities ?? [], base?.source_identities ?? []],
               [uiText("选段分类"), classifications, conflict.source_classifications ?? [], base?.source_classifications ?? []],
-              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding, base?.understanding],
-              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions, base?.manual_decisions],
+              [uiText("原文理解"), comparedReading, conflict.understanding, base?.understanding],
+              [uiText("人工决定"), comparedDecisions, conflict.manual_decisions, base?.manual_decisions],
             ] as const).map(([name, mine, theirs, original]) => {
               const display = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2)
               if (display(mine) === display(theirs) && display(original) === display(theirs)) return null
@@ -2026,8 +2058,11 @@ function ChapterEditor({
             })}
           </details>
           <Space wrap>
-            <Button disabled={!ownership.editable} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
-            <Button disabled={!ownership.editable} onClick={() => resolveConflict(conflict, false)}>{uiText("放弃本地修改并使用最新内容")}</Button>
+            <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
+            {localChange && <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true, true)}>
+              {uiText("放弃待保存调整并保留其他修改")}
+            </Button>}
+            <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, false)}>{uiText("放弃本地修改并使用最新内容")}</Button>
           </Space>
         </>} />}
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
@@ -2622,12 +2657,10 @@ function ChapterEditor({
             ...locateHistory ? [] : [[uiText("章节原文"), rawText, selected.raw_text] as const],
             [uiText("精简内容"), condensedText, selected.condensed_text],
             [uiText("补充解释"), explanations, selected.source_explanations],
-            [uiText("故事身份"), identities, selected.understanding?.identities ?? []],
+            [uiText("故事身份"), comparedIdentities, selected.understanding?.identities ?? []],
             [uiText("选段分类"), classifications, selected.understanding?.classifications ?? []],
-            [uiText("原文理解"), identityDraft?.impact.understanding ?? revision?.reading ?? reading, selected.understanding],
-            [uiText("人工决定"), identityDraft
-              ? [...((restore ?? base)?.manual_decisions ?? []), { ...identityDraft.change, confirmation: undefined }]
-              : (restore ?? base)?.manual_decisions, selected.manual_decisions],
+            [uiText("原文理解"), localChange ? comparedReading : revision?.reading ?? reading, selected.understanding],
+            [uiText("人工决定"), comparedDecisions, selected.manual_decisions],
           ] as const).map(([name, mine, theirs]) => (
             <section key={name}>
               <strong>{name}</strong>
