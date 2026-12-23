@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import aliased
+
+from app.core.tenant_access import request_initiator
 
 from app.services.chapters.explanations import explanation_basis
 from app.core.contracts.directing.common import Source
@@ -182,9 +183,8 @@ class DivisionService(WorkspaceService):
         if draft.exited_sequence_ids:
             revision_ids = select(DirectingRevision.id).where(DirectingRevision.sequence_id.in_(draft.exited_sequence_ids))
             # 正常契约要求场内引用；仍检查持久化索引，防止历史或导入引用被静默悬空。
-            owner = aliased(Sequence)
-            dependents = select(DirectingRevision).join(owner, owner.id == DirectingRevision.sequence_id).where(
-                owner.is_current.is_(True), owner.id.not_in(draft.exited_sequence_ids),
+            dependents = select(DirectingRevision).join(Sequence, Sequence.id == DirectingRevision.sequence_id).where(
+                Sequence.is_current.is_(True), Sequence.id.not_in(draft.exited_sequence_ids),
                 DirectingRevision.id.in_(select(RevisionDependency.revision_id).where(RevisionDependency.dependency_id.in_(revision_ids))) |
                 DirectingRevision.id.in_(select(CutTakeReference.revision_id).join(Take, Take.id == CutTakeReference.take_id)
                     .where(Take.sequence_id.in_(draft.exited_sequence_ids))))
@@ -256,7 +256,9 @@ class DivisionService(WorkspaceService):
         """响应丢失先查回执；章节锁使查询等待同章在途提交完成。"""
         await self._lock_chapter(chapter_id)
         receipt = await self.db.get(DivisionCommit, (chapter_id, request_id), populate_existing=True, with_for_update=True)
-        return DivisionSaved.model_validate(receipt.response) if receipt else None
+        if not receipt or receipt.initiator_user_id != request_initiator(self.db) or receipt.request_id != request_id:
+            return None
+        return DivisionSaved.model_validate(receipt.response)
 
     async def save_division(self, chapter_id: str, body: DivisionSave) -> DivisionSaved:
         """最终方案一次写入；同请求回放回执，任何中间失败回滚整个保存点。"""
@@ -264,7 +266,7 @@ class DivisionService(WorkspaceService):
         request_hash = digest(body.model_dump(mode='json'))
         receipt = await self.db.get(DivisionCommit, (chapter_id, body.request_id), populate_existing=True, with_for_update=True)
         if receipt:
-            if receipt.request_hash != request_hash:
+            if receipt.initiator_user_id != request_initiator(self.db) or receipt.request_hash != request_hash:
                 raise RevisionConflict('提交身份已用于另一份划分，不能复用')
             return DivisionSaved.model_validate(receipt.response)
         chapter = await self._source_chapter(chapter, body.draft)
@@ -325,6 +327,7 @@ class DivisionService(WorkspaceService):
             result = DivisionSaved(request_id=body.request_id, chapter=saved_chapter,
                 created_sequence_ids=created, impacts=preview.impacts)
             self.db.add(DivisionCommit(chapter_id=chapter_id, request_id=body.request_id, request_hash=request_hash,
+                                       initiator_user_id=request_initiator(self.db),
                                        response=result.model_dump(mode='json')))
             await self.db.flush()
         return result

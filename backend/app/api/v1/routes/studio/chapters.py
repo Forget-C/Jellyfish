@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 from app.api.tenant import get_tenant_db
+from app.api.workbench import workbench_db
+from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.project_access import readable_projects, require_chapter, require_project
+from app.services.studio.project_access import allows_chapter, readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
@@ -270,15 +272,18 @@ async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str
     return empty_response()
 
 
-async def editing_db(x_storyboard_window: UUID | None = Header(default=None),
-                     db: AsyncSession = Depends(get_db, scope='function')) -> AsyncSession:
-    """把当前请求的窗口身份交给持有草稿行锁的写入服务。"""
-    db.info['storyboard_window'] = x_storyboard_window.hex if x_storyboard_window else None
-    return db
+def editing_db(action: Action):
+    """把已核权的窗口身份交给持有草稿行锁的写入服务。"""
+    async def window(x_storyboard_window: UUID | None = Header(default=None),
+                     db: TenantAsyncSession = Depends(workbench_db(action, detail=True), scope="function")) -> TenantAsyncSession:
+        db.info['storyboard_window'] = x_storyboard_window.hex if x_storyboard_window else None
+        return db
+
+    return window
 
 
 async def model_retry_db(x_storyboard_model: str | None = Header(default=None, max_length=64),
-                         db: AsyncSession = Depends(editing_db)) -> AsyncSession:
+                         db: TenantAsyncSession = Depends(editing_db("execute"), scope="function")) -> TenantAsyncSession:
     """换模确认只传递给当前请求，不写进草稿或默认设置。"""
     db.info['storyboard_model'] = x_storyboard_model
     return db
@@ -287,16 +292,22 @@ async def model_retry_db(x_storyboard_model: str | None = Header(default=None, m
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/editor', operation_id='storyboard_editor')
 async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.EditorCommand,
                             x_storyboard_window: UUID = Header(),
-                            db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.EditorAccess]:
-    """检查、接管或释放单份分镜草稿的编辑权，不改变业务修订。"""
-    return success_response(await storyboard_generation.editor_access(
-        db, project_id, chapter_id, draft_id, x_storyboard_window, body))
+                            db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[storyboards.EditorAccess]:
+    """核对窗口可只读。打开、接管和释放均改变编辑状态。"""
+    checking = body.action == "check"
+    chapter = await require_chapter(db, chapter_id, "read" if checking else "update", lock=not checking)
+    if chapter.project_id != project_id:
+        raise HTTPException(404, "未找到该章节")
+    result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, x_storyboard_window, body)
+    if checking and result.editable and not await allows_chapter(db, chapter, "update"):
+        result.editable = False
+    return success_response(result)
 
 
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/candidate-edits', operation_id='save_storyboard_candidate_edits')
 async def save_storyboard_candidate_edits(chapter_id: str, project_id: str, draft_id: UUID,
                                           body: storyboard_candidates.CandidateSave,
-                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                          db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """仅暂存指定候选的核对选择与编辑，不提前采用。"""
     return success_response(await storyboard_generation.save_candidates(db, project_id, chapter_id, draft_id, body))
 
@@ -304,21 +315,21 @@ async def save_storyboard_candidate_edits(chapter_id: str, project_id: str, draf
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/temporary-edits', operation_id='save_storyboard_temporary_edits')
 async def save_storyboard_temporary_edits(chapter_id: str, project_id: str, draft_id: UUID,
                                          body: storyboards.TemporarySave,
-                                         db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.TemporaryInputs]:
+                                         db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.TemporaryInputs]:
     """只保存未提交的意见和镜头描述。"""
     return success_response(await storyboard_generation.save_temporary_edits(db, project_id, chapter_id, draft_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/abandonment', operation_id='storyboard_abandonment')
 async def storyboard_abandonment(chapter_id: str, project_id: str, draft_id: UUID,
-                                 db: AsyncSession = Depends(editing_db)) -> ApiResponse[Abandonment]:
+                                 db: AsyncSession = Depends(editing_db("read"), scope="function")) -> ApiResponse[Abandonment]:
     """核对将要放弃的成果和在途任务。"""
     return success_response(await abandonment(db, project_id, chapter_id, draft_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/abandonment', operation_id='abandon_storyboard')
 async def abandon_storyboard(chapter_id: str, project_id: str, draft_id: UUID, body: Abandonment,
-                             db: AsyncSession = Depends(editing_db)) -> ApiResponse[None]:
+                             db: AsyncSession = Depends(editing_db("delete"), scope="function")) -> ApiResponse[None]:
     """放弃创建并取消本草稿后续任务。"""
     await abandonment(db, project_id, chapter_id, draft_id, body)
     return empty_response()
@@ -326,7 +337,7 @@ async def abandon_storyboard(chapter_id: str, project_id: str, draft_id: UUID, b
 
 @router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/name', operation_id='storyboard_draft_rename')
 async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID, body: CanvasRename,
-                                  db: AsyncSession = Depends(editing_db)) -> ApiResponse[None]:
+                                  db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[None]:
     """在列表重命名本次未交付方案。"""
     await storyboard_generation.rename_draft(db, project_id, chapter_id, draft_id, body.name.strip(), body.expected_revision)
     return empty_response()
@@ -334,21 +345,21 @@ async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UU
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/sync', operation_id='sync_storyboard_understanding')
 async def sync_storyboard_understanding(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboard_sync.SyncRequest, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboard_sync.SyncReceipt]:
+        body: storyboard_sync.SyncRequest, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboard_sync.SyncReceipt]:
     """正文一致时按已核对的冲突决定采用最新正式理解。"""
     return success_response(await storyboard_sync.synchronize(db, project_id, chapter_id, draft_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/sync-preview', operation_id='storyboard_sync_preview')
 async def storyboard_sync_preview(chapter_id: str, project_id: str, draft_id: UUID,
-                                  db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_sync.SyncPreview]:
+                                  db: AsyncSession = Depends(workbench_db("update", detail=True), scope="function")) -> ApiResponse[storyboard_sync.SyncPreview]:
     """预览本方案同步正式章节依据的影响。"""
     return success_response(await storyboard_sync.preview(db, project_id, chapter_id, draft_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='storyboard_draft')
 async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
-                           db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboards.DraftRead]:
+                           db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """读取同章指定的独立分镜草稿。"""
     return success_response(await storyboard_generation.get_progress(db, project_id, chapter_id, draft_id))
 
@@ -356,7 +367,7 @@ async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/revise', operation_id='revise_chapter_storyboard')
 async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                     body: storyboard_generation.CandidateRevision,
-                                    db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                    db: AsyncSession = Depends(editing_db("execute"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """修订本次分镜候选，重新检查受影响的场次。"""
     return success_response(await storyboard_generation.revise(db, project_id, chapter_id, draft_id, body))
 
@@ -364,7 +375,7 @@ async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/stop', operation_id='stop_chapter_storyboard')
 async def stop_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                   body: storyboard_generation.StopGeneration,
-                                  db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                  db: AsyncSession = Depends(editing_db("cancel"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """停止后续生成或请求取消单场任务。"""
     return success_response(await storyboard_generation.stop(db, project_id, chapter_id, draft_id, body))
 
@@ -372,35 +383,35 @@ async def stop_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UU
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,
-                                      db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
+                                      db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """为已确认的场次启动可恢复的分镜任务。"""
     return success_response(await storyboard_generation.generate(db, project_id, chapter_id, draft_id, body))
 
 
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='save_storyboard_division')
 async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
-                                   db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                   db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """保存划分进度或确认本次划分。"""
     return success_response(await storyboard_generation.save_division(db, project_id, chapter_id, draft_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts', operation_id='list_storyboard_drafts')
 async def list_storyboard_drafts(chapter_id: str, project_id: str,
-                                 db: AsyncSession = Depends(get_db)) -> ApiResponse[list[storyboards.StoryboardDraftSummary]]:
+                                 db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[list[storyboards.StoryboardDraftSummary]]:
     """按项目和章节返回创建中条目。"""
     return success_response(await storyboards.list_drafts(db, project_id, chapter_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/answer', operation_id='answer_chapter_storyboard')
 async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID, task_id: str, body: StoryboardAnswer,
-                                    db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                    db: AsyncSession = Depends(editing_db("execute"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """答复当前场次问题并继续执行。"""
     return success_response(await storyboard_generation.answer(db, project_id, chapter_id, draft_id, task_id, body))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/review', operation_id='confirm_storyboard_review')
 async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
-        candidate: str, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        candidate: str, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """确认当前场次警告。"""
     return success_response(await storyboard_generation.confirm_review(
         db, project_id, chapter_id, draft_id, task_id, candidate))
@@ -409,7 +420,7 @@ async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/delivery-check', operation_id='check_chapter_delivery')
 async def check_chapter_delivery(chapter_id: str, project_id: str, draft_id: UUID,
                                  body: storyboard_delivery.DeliveryRequest,
-                                 db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+                                 db: AsyncSession = Depends(editing_db("read"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """只核实原交付请求，返回草稿进度或首次保存结果。"""
     return success_response(await storyboard_delivery.check_delivery(db, project_id, chapter_id, draft_id, body))
 
@@ -417,21 +428,21 @@ async def check_chapter_delivery(chapter_id: str, project_id: str, draft_id: UUI
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
-                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved | None]:
+                                     db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[CanvasSaved | None]:
     """确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。"""
     return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
 async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboards.DivisionEdit, db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[TaskCreatedRead]:
     """受理本次草稿的智能划分。"""
     return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='storyboard_division_analysis')
 async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[draft_analysis.DivisionAnalysis | None]:
+        db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[draft_analysis.DivisionAnalysis | None]:
     """恢复本次划分任务及建议。"""
     return success_response(await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id))
 
@@ -439,7 +450,7 @@ async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_i
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/source-explanations', operation_id='sync_storyboard_explanations')
 async def sync_storyboard_explanations(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_generation.ExplanationSync,
-        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """在正文相同的情况下采用已核对的原文补充解释。"""
     return success_response(await storyboard_generation.sync_explanations(db, project_id, chapter_id, draft_id, body))
 
@@ -447,7 +458,7 @@ async def sync_storyboard_explanations(chapter_id: str, project_id: str, draft_i
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/context', operation_id='save_storyboard_context')
 async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.SceneContextEdit,
-        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """确认本场拍摄解释、对象与模型。"""
     return success_response(await storyboard_generation.save_context(db, project_id, chapter_id, draft_id, body))
 
@@ -455,14 +466,14 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/video-model', operation_id='apply_storyboard_video_model')
 async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.BatchVideoModel,
-        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """设置指定场次的目标视频模型，或批量应用到勾选场次。"""
     return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_note_analysis')
 async def storyboard_note_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_context.DraftAnalysis]:
+        db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[storyboard_context.DraftAnalysis]:
     """读取当前草稿的拍摄分析。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     return success_response(await storyboard_context.latest_analysis(db, project_id, storyboards.read_draft(row)))
@@ -470,7 +481,7 @@ async def storyboard_note_analysis(chapter_id: str, project_id: str, draft_id: U
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='analyze_storyboard_notes')
 async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
-        revision: int, db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
+        revision: int, db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[TaskCreatedRead]:
     """分析本草稿采用的整章原文。"""
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage != 'configure' or row.revision != revision:
@@ -481,7 +492,7 @@ async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: U
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction', operation_id='extract_storyboard_notes')
 async def extract_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
         body: storyboard_note_extraction.ExtractionSelection,
-        db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
+        db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[TaskCreatedRead]:
     """按指定说明单独提炼拍摄解释。"""
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     return success_response(await storyboard_note_extraction.submit_extraction(
@@ -490,7 +501,7 @@ async def extract_storyboard_notes(chapter_id: str, project_id: str, draft_id: U
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/note-extraction', operation_id='storyboard_note_extraction_preview')
 async def storyboard_note_extraction_preview(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_note_extraction.ExtractionPreview]:
+        db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[storyboard_note_extraction.ExtractionPreview]:
     """读取同一修订的新增拍摄解释候选。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     return success_response(await storyboard_note_extraction.extraction_preview(
@@ -499,7 +510,7 @@ async def storyboard_note_extraction_preview(chapter_id: str, project_id: str, d
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='storyboard_object_options')
 async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_objects.ObjectOptions]:
+        db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[storyboard_objects.ObjectOptions]:
     """读取真实场次的提取状态和备选参考。"""
     return success_response(await storyboard_generation.object_options(db, project_id, chapter_id, draft_id, scene_id))
 
@@ -507,7 +518,7 @@ async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
 async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
         discard_candidate_revision: int | None = Query(default=None, ge=0),
-        db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[TaskCreatedRead]:
+        db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[TaskCreatedRead]:
     """提取当前场次的对象候选。"""
     return success_response(await storyboard_generation.extract_objects(
         db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
@@ -515,7 +526,7 @@ async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id:
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/undo-organization', operation_id='undo_storyboard_organization')
 async def undo_storyboard_organization(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboard_undo.UndoOrganization, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        body: storyboard_undo.UndoOrganization, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """仅恢复最近一次实际改变当前草稿的手动整理。 """
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     await storyboard_undo.restore(db, project_id, row, body)
@@ -524,7 +535,7 @@ async def undo_storyboard_organization(chapter_id: str, project_id: str, draft_i
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/resolve-duplicate', operation_id='resolve_storyboard_duplicate')
 async def resolve_storyboard_duplicate(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboard_duplicates.DuplicateChoice, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        body: storyboard_duplicates.DuplicateChoice, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """对已核对的同场重复成员一次性保存处置。 """
     row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
     await storyboard_duplicates.resolve(db, project_id, row, body)
@@ -533,7 +544,7 @@ async def resolve_storyboard_duplicate(chapter_id: str, project_id: str, draft_i
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization', operation_id='organize_storyboard_objects')
 async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboard_generation.OrganizationRequest, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        body: storyboard_generation.OrganizationRequest, db: AsyncSession = Depends(editing_db("execute"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """只整理当前成员，不触发场次提取。 """
     return success_response(await storyboard_generation.organize(db, project_id, chapter_id, draft_id, body))
 
@@ -541,7 +552,7 @@ async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
              operation_id='retry_storyboard_object_organization')
 async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
-                                               db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
+                                               db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """仅重试失败的对象整理，不重新提取对象。"""
     return success_response(await storyboard_generation.retry_organization(db, project_id, chapter_id, draft_id, task_id))
 
@@ -549,28 +560,28 @@ async def retry_storyboard_object_organization(chapter_id: str, project_id: str,
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
 async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draft_id: UUID,
                                           body: storyboard_objects.ObjectBatch,
-                                          db: AsyncSession = Depends(model_retry_db)) -> ApiResponse[storyboards.DraftRead]:
+                                          db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """按选定的场次分别提取对象，不替换已采用的对象。"""
     return success_response(await storyboard_generation.extract_batch(db, project_id, chapter_id, draft_id, body))
 
 
 @router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/story-names/{story_id}', operation_id='rename_storyboard_identity')
 async def rename_storyboard_identity(chapter_id: str, project_id: str, draft_id: UUID, story_id: str,
-        body: storyboard_generation.StoryNameEdit, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        body: storyboard_generation.StoryNameEdit, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """只修改已确认的故事身份名称，保留本场称呼和分镜依据。"""
     return success_response(await storyboard_generation.rename_identity(db, project_id, chapter_id, draft_id, story_id, body))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='storyboard_cross_scene_objects')
 async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_identity.CrossSceneOverview]:
+        db: AsyncSession = Depends(workbench_db("read", detail=True), scope="function")) -> ApiResponse[storyboard_identity.CrossSceneOverview]:
     """核对本方案全部场次的对象和参考。"""
     return success_response(await storyboard_generation.cross_scene_objects(db, project_id, chapter_id, draft_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='adopt_cross_scene_objects')
 async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+        body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db("update"), scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """原子保存本批正式修改和采用决定。回执丢失时可按原修订和决定重试，后续修订会使回执失效。"""
     return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))
 

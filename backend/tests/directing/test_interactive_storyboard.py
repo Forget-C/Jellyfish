@@ -49,7 +49,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add(Provider(id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider'))
 
@@ -281,7 +281,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
-            db.add(Provider(id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             model = Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider')
             if scenario == 'oversized_read':

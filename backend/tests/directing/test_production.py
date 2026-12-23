@@ -17,7 +17,7 @@ from tests.directing.test_store import database, frozen
 
 async def prepare(db, design_payload=None, reference_origin=None):
     """明确拆为单镜试拍，供应商配置只供离线提交验证。"""
-    db.add(Provider(id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
+    db.add(Provider(tenant_id="default", id="provider1", provider_key='openai', name="OpenAI", base_url="https://example.invalid/v1", api_key="test-only", status="active"))
     await db.flush()
     db.add(Model(id="model1", name="sora-test", category="video", provider_id="provider1", params={}))
     await db.flush()

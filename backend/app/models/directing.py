@@ -50,6 +50,7 @@ class ChapterShootingExplanation(Base, TimestampMixin):
     raw_text: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     preparation: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    last_initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     last_request_id: Mapped[str | None] = mapped_column(String(64))
     last_request_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True).with_variant(DATETIME(fsp=6), 'mysql'),
@@ -63,6 +64,7 @@ class DivisionCommit(Base, TimestampMixin):
 
     chapter_id: Mapped[str] = mapped_column(ForeignKey("chapters.id", ondelete="RESTRICT"), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     response: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
 
@@ -315,6 +317,7 @@ class StoryboardDraft(Base, TimestampMixin):
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
     waiting_authorizations: Mapped[dict[str, dict[str, Any]] | list[str] | None] = mapped_column(JSON)
+    receipt_initiators: Mapped[dict[str, str] | None] = mapped_column(JSON)
     authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
     adopted_understanding: Mapped[dict | None] = mapped_column(JSON)
     source_explanations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)

@@ -52,7 +52,7 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK
-from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService, require_task_initiator
 
 
 class SceneStoryboardService(SceneObjectService):
@@ -99,6 +99,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(query.where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.input_snapshot['storyboard_request'] != request:
                 raise RevisionConflict('检查请求身份已用于另一份内容')
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
@@ -368,6 +369,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != failed.id or existing.input_snapshot.get('production_retry_request') != request:
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -387,6 +389,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, failed.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != failed.id or existing.input_snapshot.get('review_retry_request') != request:
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -419,6 +422,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, task.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != task.id or existing.input_snapshot.get('review_retry_request') != body.model_dump(mode='json'):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -445,6 +449,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._scene_tasks(sequence_id, task.kind).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.retry_of_task_id != task.id or existing.input_snapshot.get('review_retry_request') != body.model_dump(mode='json'):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -536,6 +541,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             if existing.input_snapshot['storyboard_request'] != request or existing.input_snapshot.get('production_plan_source') != task_id:
                 raise RevisionConflict('制作分段请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
@@ -614,6 +620,7 @@ class SceneStoryboardService(SceneObjectService):
         existing = await self.db.scalar(self._storyboards(sequence_id).where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
+            require_task_initiator(self.db, existing)
             snapshot = existing.input_snapshot
             legacy_unlinked = (existing.retry_of_task_id is None and failed and body.interactive
                                and (regenerate or body.use_saved_objects))

@@ -39,7 +39,7 @@ async def test_storyboard_retry_confirms_current_basis_and_recovers_same_canvas(
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
-            db.add(Provider(id='retry-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='retry-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='retry-text', name='重试文本模型', category='text', provider_id='retry-provider'))
 
@@ -138,7 +138,7 @@ async def test_interactive_retry_replays_pre_lineage_receipt(tmp_path, legacy_op
     """An archived receipt without lineage still matches the exact admitted request and canvas."""
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
-            db.add(Provider(id='archive-provider', provider_key='openai', name='archive', base_url='https://story.test/v1', api_key='test'))
+            db.add(Provider(tenant_id="default", id='archive-provider', provider_key='openai', name='archive', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='archive-model', name='重试文本模型', category='text', provider_id='archive-provider'))
 

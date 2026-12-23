@@ -27,7 +27,7 @@ async def test_worker_unknown_receipt_stops_even_a_different_stage(tmp_path):
     with budget.offline_httpx('81', timeout):
         async with database(tmp_path) as sessions, client_for(sessions) as client, httpx.AsyncClient() as external:
             async with sessions.begin() as db:
-                db.add(Provider(id='text', provider_key='openai', name='text',
+                db.add(Provider(tenant_id="default", id='text', provider_key='openai', name='text',
                                 base_url='https://story.test/v1', api_key='fixture'))
                 await db.flush()
                 db.add(Model(id='model', name='gpt-4.1', category='text', provider_id='text',
