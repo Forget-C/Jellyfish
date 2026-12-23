@@ -20,3 +20,4 @@
 - 故事 51、52。初见戴着、摘下、明确未戴、重新戴上、仍戴着分别记录，点摘下返回原词，空档不补状态。故事 78、79。重开按八点至十一点分别选中正文查看正常、花屏、黑屏和破碎，左手持钥匙与随后右手开门之间未增加换手。改稿前移同步定位状态引文。
 - T10、T11 的时点、结束和重建对照复用 S06a 的六种变化。后端 `tests/agent_validation/test_{chapter_story_facts,story_periods,handover_periods,story_events,event_review,event_relations}.py` 40 项通过，含跨分类状态出处、未知变化和捏造时间拒绝，原成果保留。类型检查通过，Pylint 10.00/10。
 - 变化类型和内容由受控提供方给定，仅验证结构、引用、采用和重读，未验证真实模型的语义判断。此处不推算多项关系的共同有效期。
+- 合入 13 的 c10595097 后重跑 chapterStates、chapterDeliveries 两项 Chrome 场景通过。重开后按林渡筛选仅显示其七条状态，不混入显示屏记录。后端 `test_{chapter_story_facts,story_periods,handover_periods,multiple_actions,story_events,chapter_relations,reference_use}.py` 共 60 项通过，类型检查通过，Pylint 10.00/10。

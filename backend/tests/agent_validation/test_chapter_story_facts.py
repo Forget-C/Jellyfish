@@ -139,3 +139,60 @@ def test_action_requires_current_source_identity_and_exact_mention():
             replies.append((json.dumps(dict(events=[dict(event, participants=people)])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding'] == current
+
+
+def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_delivery():
+    raw = '林渡把钥匙交给江涛，小陈把眼镜交给阿旧。'
+    names = ('林渡', '钥匙', '江涛', '小陈', '眼镜', '阿旧')
+    replies = [(json.dumps(value), 'stop') for value in (
+        dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
+        dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
+                              attributes=dict(kind='object' if name in ('钥匙', '眼镜') else 'person'))
+                         for name in names]))]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, _, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+
+        def analyze(scope):
+            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            return task
+
+        assert analyze('classification')['status'] == 'succeeded'
+        roster = analyze('identity_reading')['result']['identity_reading']['identities']
+        ids = {person['name']: person['id'] for person in roster}
+
+        def delivery(start, giver, item, target):
+            return dict(start=start, excerpt=raw[start:start + 9], action='交给', nature='实际发生', layer='现实',
+                        story_time='待定', audience='可见', participants=[
+                            dict(start=raw.index(name), excerpt=name, identity_id=ids[name], role=role)
+                            for name, role in [(target, '接收方'), (item, '被递交物'), (giver, '递交者')]])
+
+        first = delivery(0, '林渡', '钥匙', '江涛')
+        second = delivery(10, '小陈', '眼镜', '阿旧')
+        replies.append((json.dumps(dict(events=[first])), 'stop'))
+        assert analyze('story_facts')['status'] == 'succeeded'
+        saved = read()['understanding']['events']
+        assert [row['excerpt'] for row in saved] == ['林渡把钥匙交给江涛']
+        followup['fact_target'] = dict(mode='full')
+        for index, wrong, location in [(0, '江涛', '[17,19)'), (1, '钥匙', '[13,15)')]:
+            participant = second['participants'][index]
+            original = participant['identity_id']
+            participant['identity_id'] = ids[wrong]
+            replies.append((json.dumps(dict(events=[second, first])), 'stop'))
+            task = analyze('story_facts')
+            assert task['status'] == 'failed' and location in task['error'], task
+            assert read()['understanding']['events'] == saved
+            participant['identity_id'] = original
+
+        mixed = dict(first, excerpt=raw, participants=first['participants'] + second['participants'])
+        replies.append((json.dumps(dict(events=[mixed])), 'stop'))
+        task = analyze('story_facts')
+        assert task['status'] == 'failed' and '分别记录' in task['error'], task
+        assert read()['understanding']['events'] == saved

@@ -14,6 +14,7 @@ from app.services.chapters.fact_references import (
     Anchor, check_reference, declared_wait, fact_chapter, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.events import Event
 
 
 def fact_basis(data):
@@ -56,7 +57,7 @@ def _participant(chapter, item, span, waits):
             waits.append(wait)
         return None
     if targets != {candidate.identity_id}:
-        raise ValueError('所指尚未确定或不匹配')
+        raise DirectingOutputError(f"事件 [{span[0]},{span[1]}) 的参与者 [{row['start']},{row['end']}) 与此处所指不符")
     person = next(p for p in identities if p['id'] == candidate.identity_id)
     # 只采用本次指代明确支持的故事角色，不从作用或身份名称推测阶段。
     if not use.concealed and person.get('roles'):
@@ -112,6 +113,19 @@ def _details(inputs, item, span):
     return details
 
 
+def _check_delivery(start, end, action, participants):
+    """只核对明确列出去向的交接。未知接收方的递出仍可独立成立。"""
+    people = {f"{p['start']}:{p['end']}": dict(roles=[p['role'], *p['additional_roles']])
+              for p in participants}
+    roles = {role for person in people.values() for role in person['roles']}
+    if {'被递交物', '接收方'} <= roles:
+        event = Event(event_id=f'{start}:{end}', action=action, participants=people)
+        try:
+            event.delivery_targets()
+        except ValueError as error:
+            raise DirectingOutputError(f'事件 [{start},{end}) {error}') from error
+
+
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
             'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
@@ -136,6 +150,7 @@ def _event(inputs, item, waits):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     if len({(p['start'], p['end']) for p in participants}) != len(participants):
         raise ValueError('同处参与者的多种作用须合并提交')
+    _check_delivery(start, end, item['action'], participants)
     return LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 
@@ -198,6 +213,8 @@ def read_facts(llm, inputs):
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target,
                               fact_waits=waits, settled_waits=settled)
+    except DirectingOutputError:
+        raise
     except (KeyError, TypeError, ValueError) as error:
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 

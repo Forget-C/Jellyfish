@@ -1,4 +1,5 @@
-import { Button } from 'antd'
+import { Button, Select } from 'antd'
+import { useState } from 'react'
 import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sameSpan } from '../../directing/sourceSelection'
@@ -31,12 +32,13 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
   reading?: AutomaticReading | null; raw: string; span?: SourceSpan; locate: (source: SourceSpan) => void
 }) {
   const uiText = useUiText()
+  const [selected, select] = useState<string>()
   const text = Array.from(raw)
   const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
     && item.start < item.end && item.end <= text.length && text.slice(item.start, item.end).join('') === item.excerpt
   const overlaps = (item: SourceSpan) => !span || item.start < span.end && span.start < item.end
   // 各引用分别命中，不能把最早与最晚引用之间的间隔算作依据。
-  const rows = (reading?.events ?? []).map(row => {
+  const actions = (reading?.events ?? []).map(row => {
     const current = valid(row)
     const participants = row.participants.map(person => {
       const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
@@ -53,7 +55,22 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     || row.time_links?.some(item => valid(item) && overlaps(item))
     || row.accounts?.some(item => valid(item) && overlaps(item))
     || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))
+  // 以章内身份聚合，同名对象仍能凭各自的提及位置区分。
+  const options = new Map<string, string>()
+  for (const { participants } of actions) {
+    for (const { person, active } of participants) {
+      if (active && person.identity_id && !options.has(person.identity_id)) {
+        options.set(person.identity_id, person.name + ' · ' + (person.start + 1) + '–' + person.end)
+      }
+    }
+  }
+  const currentId = selected && options.has(selected) ? selected : undefined
+  const rows = currentId ? actions.filter(({ participants }) =>
+    participants.some(({ person, active }) => active && person.identity_id === currentId)) : actions
   return <>
+    {!!options.size && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
+      aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
+      value={currentId} onChange={select} options={Array.from(options, ([value, label]) => ({ value, label }))} />}
     {span && <strong>{uiText('所选原文的行动')}</strong>}
     {!rows.length && <p>{uiText('暂无对应行动')}</p>}
     {reading?.fact_waits?.filter(overlaps).map((row, i) =>
