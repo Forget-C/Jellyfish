@@ -575,8 +575,11 @@ class BudgetedModel:
             searches.append(dict(args=args, result=json.dumps(result, ensure_ascii=False)))
             # 触限后无法再外发工具结果，回执只列新增和复用位置，不公开原文或执行引用。
             reused = [evidence.references[key] for key in result.get('references', [])]
+            matches = result.get('matches', [])
+            if reference:
+                reused, matches = matches, []
             self.budget.usage.setdefault('search_ranges', []).append(dict(
-                matches=[[row['start'], row['end']] for row in result.get('matches', [])],
+                matches=[[row['start'], row['end']] for row in matches],
                 reused=[[row['start'], row['end']] for row in reused]))
             self.budget.usage.setdefault('search_results', []).append(result['status'])
             asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
