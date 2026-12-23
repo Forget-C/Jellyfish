@@ -29,7 +29,7 @@ async function verify(stance, later = false) {
     cognition: { ...quote('林渡拥有眼镜'), stance, when, scope: '现实', basis: quote(stance) },
   }]
   const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
-  const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
     env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later ? identities.slice(1) : identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
@@ -204,6 +204,20 @@ async function verify(stance, later = false) {
         assert.equal(invalid.status(), status)
       }
       assert.deepEqual(await history(), previous)
+      // 同一账号、两个浏览器存储区，针对同一认知另作判断。
+      const context = await browser.newContext()
+      context.setDefaultTimeout(15000)
+      await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+      const other = await context.newPage()
+      const control = (tab, name) => tab.getByRole('button', { name, exact: true })
+      await other.goto(url + '&edit=' + id)
+      await control(other, '故事理解').click()
+      await control(other, '剧情事实').click()
+      await other.getByText('处理认知', { exact: true }).click()
+      await other.getByLabel('决定理由').fill('异端确认阿旧相信')
+      await control(other, '采用本章决定').click()
+      const title = other.getByRole('textbox', { name: '章节名称', exact: true })
+      await title.fill('保留本机标题')
       const accepted = saving()
       await button('保存').click()
       const response = await accepted
@@ -227,6 +241,66 @@ async function verify(stance, later = false) {
       await button('剧情事实').click()
       await page.getByText(/人工决定.*纠正理解.*只说明阿旧相信/).waitFor()
       assert.deepEqual((await read()).understanding, latest.understanding)
+      const rejected = other.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await control(other, '保存').click()
+      assert.equal((await rejected).status(), 409)
+      await other.getByText('查看差异', { exact: true }).click()
+      const compare = side => other.getByRole('region', { name: '人工决定', exact: true })
+        .getByRole('textbox', { name: side, exact: true }).textContent()
+      assert.match(await compare('本地'), /异端确认阿旧相信/)
+      assert.match(await compare('最新'), /只说明阿旧相信/)
+      await control(other, '放弃待保存调整并保留其他修改').click({ timeout: 3000 })
+      await control(other, '撤回全部待保存事实决定').waitFor({ state: 'hidden' })
+      assert.equal(await title.inputValue(), '保留本机标题')
+      await control(other, '保存').click()
+      await other.getByText('章节已保存').waitFor()
+      assert.deepEqual((await read()).manual_decisions, latest.manual_decisions)
+      await other.reload()
+      await control(other, '故事理解').click()
+      await control(other, '剧情事实').click()
+      const next = await context.newPage()
+      await next.goto(other.url())
+      await control(next, '接管编辑').waitFor()
+      const records = await history()
+      await other.getByText('处理判断', { exact: true }).click()
+      await other.getByLabel('决定理由').fill('同日明示归属')
+      await control(other, '采用本章决定').click()
+      await other.getByText('处理事件', { exact: true }).click()
+      const reason = other.getByLabel('决定理由')
+      await reason.fill('尚未采用的事件解释')
+      // 服务端已写入，先交接编辑权，后送达原窗口回执。
+      const committed = Promise.withResolvers()
+      const release = Promise.withResolvers()
+      await other.route('**/chapters/' + id, async route => {
+        if (route.request().method() !== 'PATCH') return route.continue()
+        const response = await route.fetch()
+        committed.resolve(response)
+        await release.promise
+        await route.fulfill({ response })
+      })
+      const late = other.waitForResponse(r => r.request().method() === 'PATCH')
+      const nextTitle = next.getByRole('textbox', { name: '章节名称', exact: true })
+      try {
+        await control(other, '保存').click()
+        assert.equal((await committed.promise).status(), 200)
+        await title.fill('接管前续写')
+        const receipt = next.waitForResponse(r => r.url().includes('/chapters/' + id + '/receipts/'))
+        await control(next, '接管编辑').click()
+        await control(other, '接管编辑').waitFor()
+        assert.equal((await (await receipt).json()).data.manual_decisions.at(-1).reason, '同日明示归属')
+        await next.waitForFunction(() => document.querySelector('input[aria-label="章节名称"]')?.value === '接管前续写')
+        await nextTitle.fill('接管后续写')
+      } finally { release.resolve() }
+      assert.ok((await late).ok())
+      await next.reload()
+      await next.waitForFunction(() => document.querySelector('input[aria-label="章节名称"]')?.value === '接管后续写')
+      assert.equal((await history()).length, records.length + 1)
+      assert.equal(await control(other, '放弃草稿').count(), 0)
+      assert.equal(await title.inputValue(), '接管前续写')
+      assert.equal(await reason.inputValue({ timeout: 3000 }), '尚未采用的事件解释')
+      assert.equal(await reason.isEditable(), false)
+      assert.equal(await control(other, '撤回待保存决定').count(), 0)
+      assert.ok(await control(other, '保存').isDisabled())
       return
     }
     assert.equal(understanding.events[0].cognition.truth, false)

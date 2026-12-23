@@ -2,6 +2,7 @@ import { FactScope, factModes } from './FactScope'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { loadCurrentUser, useCurrentUser } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
+import type { UnsubmittedReasons } from './RelationDecision'
 import type { FactReceipt } from './ChapterStoryFacts'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
@@ -287,6 +288,7 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
+  const [unsubmitted] = useState<UnsubmittedReasons>(() => new Map())
   const [takeoverReceipt, setTakeoverReceipt] = useState<CreationReceipt>()
   const { prefix, projectId, chapterId, draftKey } = props
   const verifyTakeover = useCallback(async () => {
@@ -308,13 +310,15 @@ function ChapterWindow(props: ChapterWindowProps) {
   }, [prefix, projectId, chapterId, draftKey])
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
-  return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
+  return <ChapterEditor key={String(ownership.editable)} unsubmitted={unsubmitted} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
 }
 
 function ChapterEditor({
   open, onClose, chapterId, projectId, sourceTask, onSaved, onCreate, onReviewCanvases,
-  prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt,
-}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt }) {
+  prefix, simplifySessionKey, draftKey, setDraftKey, ownership, takeoverReceipt, unsubmitted,
+}: ChapterWindowProps & { ownership: CanvasEditOwnership; takeoverReceipt?: CreationReceipt; unsubmitted: UnsubmittedReasons }) {
+  // 只读窗口在原表单卸载前取快照。尚未采用的理由仅供本窗口核对，不进入暂存或下一次编辑。
+  const [heldReasons] = useState(() => ownership.editable ? [] : [...unsubmitted.entries()])
   const uiText = useUiText()
   const creating = !!onCreate
   const [{ local, available, warning }] = useState(() => {
@@ -2049,6 +2053,7 @@ function ChapterEditor({
       setCheckingConflict(false)
     }
     if (discardAdjustment) {
+      setRelationDrafts([])
       setRoleDraft(undefined)
       setIdentityDraft(undefined)
       setAdjustmentSource(undefined)
@@ -2237,6 +2242,9 @@ function ChapterEditor({
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
           ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
+          description={heldReasons.map(([id, note]) => <label key={id}>{note.label}
+            <Input.TextArea aria-label={uiText('决定理由')} readOnly value={note.reason} />
+          </label>)}
           action={ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
@@ -2275,7 +2283,7 @@ function ChapterEditor({
           </details>
           <Space wrap>
             <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
-            {localChange && <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true, true)}>
+            {(localChange || relationDrafts.length > 0) && <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, true, true)}>
               {uiText("放弃待保存调整并保留其他修改")}
             </Button>}
             <Button disabled={actionsLoading || checkingConflict} onClick={() => resolveConflict(conflict, false)}>{uiText("放弃本地修改并使用最新内容")}</Button>
@@ -2566,7 +2574,7 @@ function ChapterEditor({
               onClick={() => setRelationDrafts([])}>{uiText('撤回全部待保存事实决定')}</Button>}
             {understanding && <SourceClassifications
               relationActions={{
-                drafts: relationDrafts,
+                unsubmitted, drafts: relationDrafts,
                 stage: next => { if (canWrite()) setRelationDrafts(next) },
                 disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!roleDraft || !!pending || previewRevision,
                 explain: row => { if (canWrite()) { setUnderstanding(false); addExplanation(row) } },

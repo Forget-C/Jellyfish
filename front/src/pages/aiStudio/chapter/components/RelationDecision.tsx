@@ -1,12 +1,15 @@
 import { Button, Input, Space } from 'antd'
-import { useState } from 'react'
+import { useId, useLayoutEffect, useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import type { ChapterRelationDecision, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import type { EvidenceReading } from './IdentityEvidence'
 import type { ChapterRelation } from './ChapterRelations'
 
+export type UnsubmittedReasons = Map<string, { label: string; reason: string }>
+
 export type RelationActions = {
+  unsubmitted: UnsubmittedReasons
   drafts: ChapterRelationDecision[]
   stage: (changes: ChapterRelationDecision[]) => void
   explain: (span: SourceSpan) => void
@@ -34,6 +37,13 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
   const saved = props.subject ? props.evidence[0].judgments?.[props.subject] : undefined
   const draft = actions.drafts.find(change => change.subject === subject && JSON.stringify(change.evidence) === JSON.stringify(evidence))
   const decision = saved ?? relation?.decision ?? draft
+  const id = useId()
+  const unsubmitted = actions.unsubmitted
+  useLayoutEffect(() => {
+    if (decision || !reason) return
+    unsubmitted.set(id, { label: [label, t(action)].join(' · '), reason })
+    return () => { unsubmitted.delete(id) }
+  }, [id, unsubmitted, decision, reason, action, label, t])
   const pending = saved?.pending_review || relation?.pending_review
   const paused = pending || !['确认当前判断', '分期保留', '补充适用限制'].includes(action)
   const restriction = action === '补充适用限制'
@@ -49,13 +59,13 @@ export function RelationDecision(props: ({ subject: Subject; evidence: [Event] }
     <summary>{t(subject ? eventSubjects[subject] : '处理判断')}</summary>
     {opened && <>
       <Space wrap>
-        <label>{t('处理方式')} <select value={action} onChange={e => choose(e.target.value as typeof action)}>
+        <label>{t('处理方式')} <select disabled={actions.disabled} value={action} onChange={e => choose(e.target.value as typeof action)}>
           {['确认当前判断', '分期保留', ...(relation ? ['补充适用限制', '核实不存在并移除'] : []), '纠正理解', '有意留白', '暂缓', '明确排除'].map(value =>
             <option key={value} value={value} disabled={value === '分期保留' && !relation?.period}>{t(value)}</option>)}
         </select></label>
         <Button size="small" disabled={actions.disabled} onClick={() => actions.explain(row)}>{t('补充原意解释')}</Button>
       </Space>
-      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} value={reason}
+      <Input.TextArea aria-label={t(restriction ? action : '决定理由')} maxLength={1000} readOnly={actions.disabled} value={reason}
         placeholder={t(restriction ? '在原有限制上追加，不解除原限制' : action === '纠正理解' ? '填写纠正后的理解及理由' : '决定理由')} onChange={e => describe(e.target.value)} />
       <TextComparison compact title={t('人工决定')} beforeLabel={t('原判')} afterLabel={t('本次待核对')}
         state={{ before: [label, relation?.scope, ...Object.values(relation?.qualifiers ?? {}), relation?.period?.when, relation?.period?.until,
