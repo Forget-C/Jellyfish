@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
-from app.core.contracts.source_analysis import SourceDecision
+from app.core.contracts.source_analysis import FactTarget, SourceDecision
 from app.core.contracts.task import TaskStatus
 from app.models.llm import ModelSettings
 from app.models.studio import Chapter, Project
@@ -266,6 +266,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
     decision: SourceDecision | None = None
+    fact_target: FactTarget | None = None
     scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
@@ -279,6 +280,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if body.fact_target and body.scope != 'story_facts':
+        raise HTTPException(422, '仅剧情事实可指定事实目标')
     if body.decision:
         if any((body.suggestion, body.scope != 'first', body.spans, body.basis_version, body.interactive, body.followup)):
             raise HTTPException(422, '答复不能改变授权范围')
@@ -309,7 +312,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
     if inputs.facts_only:
-        require_fact_sources(inputs)
+        require_fact_sources(inputs, body.fact_target)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
     if first_done or retry:
@@ -322,7 +325,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                 and (parent.storyboard_interaction or {}).get('partial_basis_version') == version):
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            keys = ('authorized', 'classification_only', 'references_only', 'facts_only', 'identity_only', 'clue_project')
+            keys = ('authorized', 'classification_only', 'references_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
@@ -336,15 +339,24 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                                       title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
 
 
-def require_fact_sources(inputs):
+def require_fact_sources(inputs, target):
     """不替用户追加分类或身份任务。缺上游时在受理前说明原因。"""
+    inputs.fact_target = target
+    if target and target.span:
+        span = target.span
+        if span.end > len(inputs.raw_text) or not inputs.raw_text[span.start:span.end].strip():
+            raise HTTPException(422, '事实目标超出本稿或没有内容')
+
     def valid(row):
         return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
 
     if not any(valid(row) and not row.get('question') and row['category'] in ('剧情正文', '背景设定')
                for row in inputs.classifications):
         raise HTTPException(422, '请先核对剧情事实所需的内容分类')
-    if not any(map(valid, [*inputs.identities, *inputs.prior.get('identity_reading', [])])):
+    identities = [*inputs.identities, *inputs.prior.get('identity_reading', [])]
+    if target and target.identity_id and not any(valid(row) and row['id'] == target.identity_id for row in identities):
+        raise HTTPException(422, '补查对象不属于本稿或需要复核')
+    if not any(map(valid, identities)):
         raise HTTPException(422, '请先核对剧情事实所需的故事身份')
 
 
@@ -354,6 +366,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     project_id: str
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
+    fact_target: FactTarget | None = None
     scope: Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
@@ -378,6 +391,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         raise HTTPException(404, '章节不存在')
     notes = [row.model_dump() for row in body.source_explanations]
     validate_explanations(notes, body.raw_text)
+    if body.fact_target and body.scope != 'story_facts':
+        raise HTTPException(422, '仅剧情事实可指定事实目标')
     draft = Chapter(raw_text=body.raw_text, source_explanations=notes,
                     understanding={'classifications': [row.model_dump() for row in body.source_classifications],
                                    'identities': [row.model_dump() for row in body.source_identities]},
@@ -427,7 +442,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
             inputs.prior = fact_basis(chapter.understanding or {})
         else:
             inputs.prior = {}
-        require_fact_sources(inputs)
+        require_fact_sources(inputs, body.fact_target)
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,

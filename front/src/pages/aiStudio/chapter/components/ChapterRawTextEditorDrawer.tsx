@@ -1,3 +1,4 @@
+import { FactScope, factModes } from './FactScope'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
@@ -873,7 +874,7 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -2012,7 +2013,13 @@ function ChapterEditor({
         }}>
         <p>{uiText('建议只用于查证，不能覆盖人工决定。若有冲突，请返回修改建议或决定。继续分析可能产生费用。')}</p>
         <div style={{ maxHeight: '45dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
-          <strong>{chapterTitle} · {reviewAnalysis?.spans?.length
+          <strong>{chapterTitle} · {reviewAnalysis?.fact_target ? <>
+            {uiText(factModes[reviewAnalysis.fact_target.mode])}
+            {reviewAnalysis.fact_target.span && ` · ${reviewAnalysis.fact_target.span.start + 1}–${reviewAnalysis.fact_target.span.end}`}
+            {reviewAnalysis.fact_target.identity_id && [...identities, ...(reading?.identity_reading?.identities ?? [])]
+              .filter(row => row.id === reviewAnalysis.fact_target?.identity_id)
+              .map(row => ` · ${row.name} · ${row.start + 1}–${row.end}`)}
+          </> : reviewAnalysis?.spans?.length
             ? reviewAnalysis.spans.map(row => `${row.start + 1}–${row.end}`).join('、') : uiText('全章')}</strong>
           <p>{uiText('本次生成建议')} · {analysisSuggestion}</p>
           {identities.map(person => <p key={person.id}>
@@ -2144,11 +2151,11 @@ function ChapterEditor({
                   || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
-                <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
-                  || !ownership.editable || !rawText.trim() || !classifications.length
-                  || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
-                  onClick={() => submitAnalysis({ scope: 'story_facts' })}>{uiText('分析剧情事实')}</Button>
-                <p>{uiText('使用当前分类、故事身份和逐处指代核对行动与关系。')}</p>
+                <FactScope span={selectedRaw?.span} people={[...identities, ...(reading?.identity_reading?.identities ?? [])]}
+                  hasFacts={!!(reading?.events?.length || reading?.relations?.length)}
+                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
+                    || !ownership.editable || !rawText.trim() || !classifications.length}
+                  submit={fact_target => submitAnalysis({ scope: 'story_facts', fact_target })} />
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}

@@ -10,7 +10,7 @@ from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_references import (
-    check_reference, declared_wait, fact_chapter, merge_waits, resolved_waits, wait_for,
+    check_reference, declared_wait, fact_chapter, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 
@@ -75,10 +75,12 @@ def read_facts(llm, inputs):
     """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
     inputs.identities = reading_identities(inputs)
     _, _, ask = reading_agent(llm, inputs, 'story-facts')
+    resolved = list(resolved_waits(inputs))
     reply = ask(dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
                      identities=inputs.identities, references=inputs.prior.get('references', []),
                      source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
-                     resolved_waits=list(resolved_waits(inputs)), suggestion=inputs.suggestion))
+                     fact_target=inputs.fact_target.model_dump() if inputs.fact_target else None,
+                     resolved_waits=resolved, suggestion=inputs.suggestion))
     try:
         body = json.loads(reply)
         if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits'}:
@@ -89,10 +91,33 @@ def read_facts(llm, inputs):
             wait = declared_wait(inputs, item)
             if wait not in waits:
                 waits.append(wait)
-        relations = read_relations(body, inputs)
+        relations = read_relations(body, inputs, waits)
         if not events and not relations and not waits:
             raise ValueError('未提供剧情事实')
-        return AnalysisResult(classifications=[], events=events, relations=relations, fact_waits=waits)
+        if any(not in_scope(inputs, row) for row in waits):
+            raise ValueError('待辨项超出事实目标')
+        target = inputs.fact_target
+        if target and target.identity_id:
+            if (any(target.identity_id not in {p.get('identity_id') for p in event.model_dump()['participants']}
+                    for event in events)
+                    or any(target.identity_id not in (row['source'], row['target']) for row in relations)):
+                raise ValueError('超出对象范围')
+        if target and target.span:
+            spans = [(target.span.start, target.span.end)]
+            if any(not covered(row, spans) for row in [*(event.model_dump() for event in events), *relations]):
+                raise ValueError('超出事实目标')
+        settled = []
+        for row in resolved:
+            if row['need'] != '关系':
+                continue
+            _, targets = check_reference(fact_chapter(inputs), row['anchor'], row['need'])
+            if any(link['start'] == row['start'] and link['end'] == row['end']
+                   and targets.intersection((link['source'], link['target'])) for link in relations):
+                settled.append(row)
+            else:
+                waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
+        return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target,
+                              fact_waits=waits, settled_waits=settled)
     except (KeyError, TypeError, ValueError) as error:
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 

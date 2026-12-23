@@ -427,6 +427,7 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
+    snapshot.pop('fact_target', None)
     snapshot.pop('clue_project', None)
     if chapter is None or chapter.project_id != task.project_id:
         return False

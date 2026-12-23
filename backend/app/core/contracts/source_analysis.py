@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pydantic.json_schema import SkipJsonSchema
 
+from app.core.contracts.directing.workspace import SourceSpan
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
@@ -28,9 +29,26 @@ class SourceDecision(BaseModel):
     answer: str | None = Field(None, min_length=1, max_length=500)
 
 
+class FactTarget(BaseModel):
+    """读取本稿背景不改变事实写入目标。更新使用创作者指定的变化段。"""
+    model_config = ConfigDict(extra='forbid')
+    mode: Literal['first', 'full', 'selection', 'update', 'handoff', 'object']
+    span: SourceSpan | None = Field(None, exclude_if=lambda value: value is None)
+    identity_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def check_target(self):
+        """局部补查缺少明确目标时禁止回退到全章。"""
+        if ((self.mode in ('selection', 'update', 'handoff')) != (self.span is not None)
+                or (self.mode == 'object') != (self.identity_id is not None)):
+            raise ValueError('请核对剧情事实分析目标')
+        return self
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
+    fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     facts_only: bool = Field(default=False, exclude_if=lambda value: not value)
     references_only: bool = Field(default=False, exclude_if=lambda value: not value)
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -309,6 +327,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_progress: dict | None = Field(None, exclude_if=lambda value: value is None)
     mention_issues: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -320,6 +339,7 @@ class AnalysisResult(BaseModel):
     features: list[LocatedFeature] = []
     relations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_relations: list[tuple[int, int, int]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    settled_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     fact_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_events: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     stages: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)

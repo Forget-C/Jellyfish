@@ -62,11 +62,30 @@ def declared_wait(inputs, item):
     return wait_for(span, dependency.need, use)
 
 
+def in_scope(inputs, wait):
+    """指定对象时仅允许该处实际指向或列作候选的对象，不凭同句出现放行。"""
+    target = inputs.fact_target
+    if not target:
+        return True
+    if target.span and not covered(wait, [(target.span.start, target.span.end)]):
+        return False
+    if not target.identity_id:
+        return True
+    anchor = wait['anchor']
+    use, targets = check_reference(fact_chapter(inputs), anchor, '行动')
+    if use.status == '依赖未决':
+        for row in inputs.prior.get('references', []):
+            if not row.get('needs_review') and all(row[key] == anchor[key] for key in ('start', 'end', 'excerpt')):
+                targets.update(row['targets'])
+                targets.update(row.get('candidates', []))
+    return target.identity_id in targets
+
+
 def resolved_waits(inputs):
     """仅提示已有所指足以补做的位置。实际采用对应事实后才移除缺口。"""
     chapter = fact_chapter(inputs)
     for row in inputs.prior.get('fact_waits', []):
-        if (row.get('needs_review') or not covered(row, inputs.authorized)
+        if (row.get('needs_review') or not covered(row, inputs.authorized) or not in_scope(inputs, row)
                 or inputs.raw_text[row['start']:row['end']] != row['excerpt']):
             continue
         _, targets = check_reference(chapter, row['anchor'], row['need'])
@@ -81,6 +100,7 @@ def merge_waits(current, result):
         anchors = {(p['start'], p['end']) for p in event['participants'] if 'start' in p}
         rows = [row for row in rows if row['need'] != '行动' or row['start'] != event['start']
                 or row['end'] != event['end'] or (row['anchor']['start'], row['anchor']['end']) not in anchors]
+    rows = [row for row in rows if row not in result.get('settled_waits', [])]
     for item in result.get('fact_waits', []):
         rows = [row for row in rows if any(row[k] != item[k] for k in ('start', 'end', 'anchor', 'need'))]
         rows.append(item)

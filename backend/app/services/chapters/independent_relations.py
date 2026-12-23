@@ -2,6 +2,7 @@
 from app.core.contracts.chapter_relations import RelationClaim
 from app.core.story_relations import Endpoint, relations
 from app.services.chapters.analysis_scope import covered
+from app.services.chapters.fact_references import fact_chapter, wait_for
 from app.services.chapters.reference_use import reference_use
 from app.services.story_facts.relations import chapter_relation
 
@@ -12,8 +13,8 @@ def _endpoints(inputs, span):
         return (not row.get('needs_review') and covered(row, inputs.authorized)
                 and inputs.raw_text[row['start']:row['end']] == row['excerpt'])
 
-    chapter = dict(raw_text=inputs.raw_text, source_identities=inputs.identities,
-                   understanding={key: inputs.prior.get(key, []) for key in ('references', 'source_mentions')})
+    chapter = fact_chapter(inputs)
+    unresolved = {}
     rows = [*inputs.prior.get('references', []),
             *(row for person in inputs.identities for row in person.get('references', []))]
     references = set()
@@ -25,6 +26,9 @@ def _endpoints(inputs, span):
         use = reference_use(chapter, row, '身份')
         if use.status == '可用' and len(use.targets) == 1 and all(map(valid, use.evidence)):
             references.update(use.targets)
+        elif use.status == '依赖未决' and not row.get('needs_review'):
+            for key in [*row.get('targets', []), *row.get('candidates', [])]:
+                unresolved.setdefault(key, []).append(use)
     endpoints = {}
     for item in inputs.identities:
         if not valid(item) or not all(map(valid, item.get('evidence', []))):
@@ -34,7 +38,7 @@ def _endpoints(inputs, span):
                                     and (row['start'], row['end']) not in annotated
                                     for row in [item, *item.get('aliases', [])]):
             endpoints[key] = Endpoint(key, item.get('attributes', {}).get('kind'))
-    return endpoints
+    return endpoints, unresolved
 
 
 def _review_reason(link, claim):
@@ -62,7 +66,7 @@ def _coarse_duplicate(row, other):
             and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
 
 
-def read_relations(body, inputs):
+def read_relations(body, inputs, waits=None):
     """按共用定义统一方向，保留不同出处与适用范围。"""
     rows = []
     if not isinstance(body.get('relations', []), list):
@@ -77,8 +81,17 @@ def read_relations(body, inputs):
                            and inputs.raw_text[row['start']:row['end']] == row['excerpt']
                            for row in inputs.classifications)):
             raise ValueError('请核对关系的原文及分类')
-        endpoints = _endpoints(inputs, (claim.start, end))
-        if not {claim.source, claim.target} <= endpoints.keys():
+        endpoints, unresolved = _endpoints(inputs, (claim.start, end))
+        missing = {claim.source, claim.target} - endpoints.keys()
+        if missing and waits is not None and missing <= unresolved.keys():
+            # 同处多位备选只留下一个待辨位置，不存入猜测的关系或方向。
+            for key in sorted(missing):
+                for use in unresolved[key]:
+                    wait = wait_for(dict(quote, excerpt=claim.excerpt), '关系', use)
+                    if wait not in waits:
+                        waits.append(wait)
+            continue
+        if missing:
             raise ValueError('请核对关系两端的故事身份与逐处所指')
         link = chapter_relation(claim.code, endpoints[claim.source], endpoints[claim.target],
                                 basis=claim.basis or "story", reverse=claim.reverse, qualifiers=claim.qualifiers)
