@@ -69,6 +69,19 @@ def replay(basis, body, policy, blind, stance, *, risk=True):
     ('今天林渡已买下眼镜。', '误认', True),
 ])
 def test_audit(policy, context, stance, risk, blind):
+    basis, body = variant(context, stance)
+    event, thought = [row['events'][0] for row in body['classifications'][1:3]]
+    run = replay(basis, body, policy, blind, stance, risk=risk)
+    result = run.result['result']
+    assert len(run.requests) == (4 if policy == 'R2' or policy == 'R1' and risk else 2)
+    assert result['events'] == run.after['understanding']['events']
+    assert result['events'][2]['beliefs'] == thought['beliefs']
+    blocked = thought['story_time'] == '现在' and (len(run.requests) == 2 or stance == '误认')
+    assert result['goal']['complete'] != blocked
+    assert result['events'][1].get('relations', []) == event['relations'][int(blocked):]
+
+
+def variant(context, stance):
     basis, body = sample()
     rows = body['classifications']
     event = rows[1]['events'][0]
@@ -86,11 +99,4 @@ def test_audit(policy, context, stance, risk, blind):
         thought['story_time'] = '昨天'
     rows[3] = passage(context, context)
     basis.raw_text = ''.join(row['excerpt'] for row in rows)
-    run = replay(basis, body, policy, blind, stance, risk=risk)
-    result = run.result['result']
-    assert len(run.requests) == (4 if policy == 'R2' or policy == 'R1' and risk else 2)
-    assert result['events'] == run.after['understanding']['events']
-    assert result['events'][2]['beliefs'] == thought['beliefs']
-    blocked = thought['story_time'] == '现在' and (len(run.requests) == 2 or stance == '误认')
-    assert result['goal']['complete'] != blocked
-    assert result['events'][1].get('relations', []) == event['relations'][int(blocked):]
+    return basis, body
