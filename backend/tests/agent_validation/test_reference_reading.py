@@ -164,3 +164,41 @@ def test_group_cannot_target_a_known_person_but_independent_action_survives():
         assert payload['identities'][0]['attributes']['kind'] == 'person'
         assert [row['excerpt'] for row in read()['understanding']['references']] == ['他']
         assert task['result']['reference_progress']['issues'][0]['excerpt'] == '那一队'
+
+
+def test_counterevidence_does_not_replace_manual_target_or_exclusion():
+    from app.services.chapters.reference_use import reference_use
+
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡进门，周宁扶住林先生。另一位站着。林渡签字。'
+    direct = dict(start=raw.index('林先生'), end=raw.index('林先生') + 3, excerpt='林先生',
+                  targets=['lin'], excluded=['zhou'], reason='作者已核对')
+    people = [dict(id=key, name=name, excerpt=name, start=raw.index(name), end=raw.index(name) + 2,
+                   source='manual', mentioned_only=False) for key, name in [('lin', '林渡'), ('zhou', '周宁')]]
+    people[0]['references'] = [direct]
+    mention = dict(unit=1, excerpt='林先生', kind='称谓',
+                   candidates=[dict(target='lin', reason='同姓', uncertainty='另一位也在场',
+                                    evidence=dict(unit=1, excerpt='林渡进门'))],
+                   question=dict(kind='新反证', impact='被扶者未明', suggestion='核对两人',
+                                 counterevidence=[dict(unit=1, excerpt='另一位站着')]))
+    ref = dict(excerpt='林先生', targets=['zhou'], role='客体', reason='候选冲突',
+               certainty='已确定', evidence=['周宁扶住林先生'])
+    independent = dict(ref, excerpt='林渡签字', role='主体', targets=['lin'], evidence=['林渡进门'], reason='署名')
+    reply = dict(mentions=[mention], references=[ref, independent])
+    with workload(iter([(json.dumps(reply), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=people,
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        task = execute(client, launch(), client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version'])))
+        assert task['status'] == 'succeeded' and task['result']['applied'], task
+        assert len(receipts) == 1
+        assert json.loads(receipts[0]['request']['messages'][-1]['content'])['identities'][0]['references'] == [direct]
+        saved = read()
+        assert saved['source_identities'][0]['references'] == [direct]
+        linked, = saved['understanding']['references']
+        assert reference_use(saved, linked, '身份').targets == ('lin',)
+        assert reference_use(saved, direct, '身份').status == '依赖未决'
