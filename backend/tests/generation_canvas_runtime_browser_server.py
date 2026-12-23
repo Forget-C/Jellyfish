@@ -1224,6 +1224,8 @@ async def set_control(body: dict = Body(...)):
         control['membership_invalid'] = body.get('membership_invalid', False)
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
+    if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
+        control['denied_production_project'] = body['denied_production_project']
     if body.get('disconnect'):
         control['disconnect_epoch'] += 1
     if 'reject_canvas_receipts' in body and not database_url:
@@ -1571,14 +1573,14 @@ async def prepare():
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
             db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))
             db.add(Character(id='object-browser-character', project_id=project_id, name='已有角色', style='真人都市'))
-            db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
+            db.add(FileItem(tenant_id='default', owner_user_id='admin', id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
                             content_type='image/png'))
             await db.flush()
             db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image',
                                   is_primary=os.environ.get('CANVAS_TEST_CONTEXT') == '1'))
             if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
                 db.add(Character(id='costume-character', project_id=project_id, name='换装参考', style='真人都市'))
-                db.add(FileItem(id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
+                db.add(FileItem(tenant_id='default', owner_user_id='admin', id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
                                 content_type='image/png'))
                 await db.flush()
                 db.add(CharacterImage(character_id='costume-character', file_id='costume-image', is_primary=True))
@@ -1675,6 +1677,8 @@ if __name__ == '__main__':
 
         class StoryPolicy(SingleUserPermissionPolicy):
             async def allows(self, principal, action, resource):
+                if resource.kind == 'project' and resource.project_id == control.get('denied_production_project'):
+                    return False
                 if resource.kind == 'story' and resource.project_id == control.get('denied_story_project'):
                     return False
                 return await super().allows(principal, action, resource)

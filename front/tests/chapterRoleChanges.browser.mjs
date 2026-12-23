@@ -19,7 +19,7 @@ const references = ['伸手', '回应', '转身'].map((excerpt, i) => ({
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-role-references-', port: 15136, apiPort: 18136,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { STORY_ACCESS_TEST: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
@@ -97,11 +97,13 @@ try {
   }
   const objects = await cross()
   const [object] = objects.items
-  await send(draft + '/candidate-edits' + query, { revision: objects.revision, changes: {
+  const selectImage = async selected => send(draft + '/candidate-edits' + query, { revision: (await cross()).revision, changes: {
     a: { task_id: object.task_id, items: { [object.candidate.id]: {
-      story_id: object.candidate.id, reference_changed: true, asset_id: character.id, image_file_id: 'object-browser-image',
+      story_id: object.candidate.id, reference_changed: true,
+      asset_id: selected ? character.id : null, image_file_id: selected ? 'object-browser-image' : null,
     } } },
   } }, 'PUT')
+  await selectImage(true)
   const plan = (await cross()).items
   assert.match(JSON.stringify(plan), /object-browser-image/)
   const before = await send(path)
@@ -130,7 +132,23 @@ try {
     }
   }
   await open()
+  const request = page.waitForResponse(response => response.url().endsWith('/identity-preview') && response.ok())
   await merge()
+  const preview = await request
+  const change = preview.request().postDataJSON()
+  const mergeToken = (await preview.json()).data.confirmation
+  const setProduction = denied => send(api + '/test/runtime-controls', { denied_production_project: denied ? 'canvas-project' : '' })
+  await setProduction(true)
+  const denied = await page.request.post(previewPath, { data: change })
+  assert.equal(denied.status(), 403)
+  assert.doesNotMatch(await denied.text(), /object-browser-character|object-browser-image/)
+  const update = { role_changes: { ...change.role_changes, confirmation: mergeToken }, expected_basis_version: before.basis_version }
+  assert.equal((await page.request.patch(path, { data: update })).status(), 403)
+  assert.deepEqual((await send(path)).understanding, before.understanding)
+  await setProduction(false)
+  await selectImage(false)
+  assert.equal((await page.request.patch(path, { data: update })).status(), 409)
+  await selectImage(true)
   await button('取消预览').click()
   assert.deepEqual((await send(path)).understanding, before.understanding)
   await merge()

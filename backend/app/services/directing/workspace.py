@@ -230,16 +230,17 @@ class WorkspaceService(DirectingStore):
         return ExtractedFrame(file_id=result.id, source=Source(kind="file", reference=take.id, version="1",
             file_id=file.id, media_range={"source_in_ms": at_ms, "source_out_ms": at_ms + 1}))
 
-    async def assets(self, *, main_only=False):
-        """列出当前项目直接拥有的对象，供场次工作单显式选择。"""
+    async def assets(self, *, main_only=False, asset_ids: set[str] | None = None):
+        """列出当前项目直接拥有的对象，核对已有选择时仅加载对应编号。"""
         from app.core.contracts.directing.workspace import AssetSummary
         from app.models.studio import Character, Scene, Prop
         from app.services.directing.object_assets import reference_images
 
         result = []
-        queries = [(kind, select(model).where(model.project_id == self.project_id))
-                   for kind, model in [('character', Character), ('scene', Scene), ('prop', Prop)]]
-        for kind, query in queries:
+        for kind, model in [('character', Character), ('scene', Scene), ('prop', Prop)]:
+            query = select(model).where(model.project_id == self.project_id)
+            if asset_ids is not None:
+                query = query.where(model.id.in_(asset_ids))
             rows = list(await self.db.scalars(query))
             grouped = await reference_images(self.db, kind, [row.id for row in rows], main_only=main_only)
             for row in rows:

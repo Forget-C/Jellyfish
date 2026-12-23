@@ -15,7 +15,7 @@ from app.api.tenant import get_tenant_db
 from app.api.workbench import workbench_db
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.project_access import allows_chapter, readable_projects, require_chapter, require_project
+from app.services.studio.project_access import allows_chapter, allows_project, readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
@@ -314,10 +314,12 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
     chapter = await require_chapter(db, chapter_id, "read" if checking else "update", lock=not checking)
     if chapter.project_id != project_id:
         raise HTTPException(404, "未找到该章节")
+    await require_project(db, chapter.project_id, "read" if checking else "update")
     window = _editor_window(db, x_storyboard_window)
     result = await storyboard_generation.editor_access(db, project_id, chapter_id, draft_id, window, body)
-    if checking and result.editable and not await allows_chapter(db, chapter, "update"):
-        result.editable = False
+    if checking and result.editable:
+        result.editable = (await allows_chapter(db, chapter, "update")
+                           and await allows_project(db, chapter.project_id, "update"))
     return success_response(result)
 
 

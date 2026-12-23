@@ -8,7 +8,8 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter, Project
 
 
-async def _allows(db: TenantAsyncSession, project_id: str | None, action: Action) -> bool:
+async def allows_project(db: TenantAsyncSession, project_id: str | None, action: Action) -> bool:
+    """已有项目仅传本租户内已核实的真实归属；创建资格传空。"""
     access = db.access
     if access.policy is None:
         raise PermissionUnavailable
@@ -21,14 +22,14 @@ async def _allows(db: TenantAsyncSession, project_id: str | None, action: Action
 
 async def require_project_creation(db: TenantAsyncSession) -> None:
     """创建项目与已有项目操作分别授权。"""
-    if not await _allows(db, None, "create"):
+    if not await allows_project(db, None, "create"):
         raise HTTPException(403, "无权新建项目")
 
 
 async def readable_projects(db: TenantAsyncSession) -> list[str]:
     """只取当前租户的项目标识；权限服务暂不可用时中断，不能推断为有权。"""
     ids = await db.scalars(select(Project.id))
-    return [key for key in ids if await _allows(db, key, "read")]
+    return [key for key in ids if await allows_project(db, key, "read")]
 
 
 async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock=False) -> Project:
@@ -36,7 +37,7 @@ async def require_project(db: TenantAsyncSession, project_id: str, action: Actio
     project = await db.get(Project, project_id, with_for_update=lock)
     if project is None or project.id != project_id:
         raise HTTPException(404, "Project not found")
-    if not await _allows(db, project.id, action):
+    if not await allows_project(db, project.id, action):
         raise HTTPException(403, "无权访问此项目")
     return project
 
