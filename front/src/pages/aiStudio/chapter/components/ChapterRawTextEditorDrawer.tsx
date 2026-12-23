@@ -273,7 +273,7 @@ function ChapterEditor({
   }, [historyOpen, chapterId, recordId])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
-  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean } | undefined>(creating && local?.condensed ? {} : undefined)
+  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const simplifySessionKey = chapterId ? `jellyfish:simplification:${projectId}:${chapterId}` : undefined
@@ -635,7 +635,7 @@ function ChapterEditor({
       readErrorMessage: uiText("读取智能精简结果失败"),
       failedFallbackMessage: uiText("智能精简失败"),
       onSucceeded: (resultValue, data) => {
-        const result = resultValue as { simplified_script_text?: unknown } | null
+        const result = resultValue as { simplified_script_text?: unknown; simplification_summary?: unknown } | null
         const simplified = typeof result?.simplified_script_text === 'string' ? result.simplified_script_text.trim() : ''
         if (!simplified) {
           message.error(uiText("智能精简失败：未返回有效内容"))
@@ -646,8 +646,9 @@ function ChapterEditor({
         appliedSimplify.current = true
         setCondensedText(simplified)
         const version = data.metadata?.source_version
-        setSimplifyResult(source !== null ? { source } : typeof version === 'string'
-          ? { sourceVersion: version } : { resumed: true })
+        const summary = typeof result?.simplification_summary === 'string' ? result.simplification_summary.trim() : undefined
+        setSimplifyResult(source !== null ? { source, summary } : typeof version === 'string'
+          ? { sourceVersion: version, summary } : { resumed: true, summary })
         message.success(uiText("智能精简完成"))
       },
       onFailed: (errorMessage) => {
@@ -1054,7 +1055,10 @@ function ChapterEditor({
         if (saved.simplify.pending) {
           simplifyInput.current = { taskId, source: saved.simplify.source }
           trackSimplifyTaskData(data)
-        } else setSimplifyResult({ source: saved.simplify.source })
+        } else if (success) {
+          const summary = data.result?.simplification_summary
+          setSimplifyResult({ source: saved.simplify.source, summary: typeof summary === 'string' ? summary.trim() : undefined })
+        }
         if (directed && success) setSimplifyOpen(true)
       } else if (directed && success && data.operation_key === 'chapter_idea') {
         if (local?.ideaWork?.candidates?.some(candidate => candidate.taskId === taskId)) setTargetCandidate(taskId)
@@ -1899,7 +1903,7 @@ function ChapterEditor({
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
                 {uiText("上次检查")} <time dateTime={new Date(lastCheckAt * 1000).toISOString()}>{checkTime().format(lastCheckAt * 1000)}</time>
               </span>}
-              {!hasCheckResult && !rawText.trim() && <span>{uiText("请先输入原文")}</span>}
+              {!rawText.trim() && <span>{uiText("请先输入原文")}</span>}
               <Button ref={checkTrigger} icon={<ReloadOutlined aria-hidden />} loading={consistencyBusy}
                 disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
                 onClick={() => {
@@ -2287,6 +2291,8 @@ function ChapterEditor({
           </Popconfirm>
         </div>}
       >
+        {!rawText.trim() && <p>{uiText("请先输入原文")}</p>}
+        {simplifyResult?.summary && <p><strong>{uiText("精简说明")}</strong> <span>{simplifyResult.summary}</span></p>}
         {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
         {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
         <div className="chapter-result-compare">
