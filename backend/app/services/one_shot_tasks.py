@@ -72,11 +72,18 @@ async def create_one_shot_task(
     """在同一个业务锁内确认没有回执、准备好输入后创建任务。"""
     payload = operation.input_type.model_validate(inputs.model_dump()).model_dump(mode="json")
     if reject_active:
-        active = await db.scalar(select(Task).where(
+        # 仅独立专项可重叠。检查全部在途任务，避免已有一对任务时又受理同专项。
+        other = None
+        if operation.key == 'chapter_analysis' and request_payload:
+            # 在途操作不能派生共享累计用量的修订，两个独立操作各自明确授权。
+            if (request_payload.get('followup') or {}).get('intent') == 'reanalyze_with_new_budget':
+                other = {'classification': 'identity_reading', 'identity_reading': 'classification'}.get(
+                    request_payload.get('scope'))
+        active = await db.scalars(select(Task).where(
             Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key,
             Task.status.in_((TaskStatus.queued, TaskStatus.running)),
-        ).limit(1))
-        if active is not None:
+        ))
+        if any(not other or row.input_snapshot.get('agent_request', {}).get('scope') != other for row in active):
             raise HTTPException(409, detail="task_target_busy")
 
     if target_type in ('storyboard_note_extraction', 'storyboard_notes'):

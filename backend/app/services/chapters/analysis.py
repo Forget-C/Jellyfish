@@ -4,6 +4,7 @@ import json
 from typing import get_args
 
 from fastapi import HTTPException
+from sqlalchemy import update
 
 from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, ClassificationReading, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
@@ -13,7 +14,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceClassification, Sour
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.history import propagate_uncertainty, validate_targets
 from app.services.chapters.source_lookup import summarize
-from app.services.chapters.analysis_scope import covered, gaps, restrict, retain
+from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain
 from app.services.chapters.analysis_segments import read_source
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
@@ -420,14 +421,19 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
-    if snapshot.pop('identity_only', False) and snapshot.get('prior'):
-        prior = snapshot.pop('prior')
-        if chapter is None or prior.get('identity_reading') != (chapter.understanding or {}).get('identity_reading', {}).get('identities', []):
+    if chapter is None or chapter.project_id != task.project_id:
+        return False
+    current = basis(chapter).model_dump(mode='json')
+    if snapshot.pop('identity_only', False):
+        # 自动分类不决定身份阅读许可。正文、人工排除和已知身份仍须完全匹配。
+        for data in (snapshot, current):
+            data['classifications'] = [row for row in data['classifications'] if not automatic_classification(row)]
+        prior = snapshot.pop('prior', {})
+        if prior.get('identity_reading', []) != (chapter.understanding or {}).get('identity_reading', {}).get('identities', []):
             return False
     snapshot.pop('suggestion', None)
     snapshot.pop('classification_only', None)
-    return (chapter is not None and chapter.project_id == task.project_id
-            and basis(chapter).model_dump(mode='json') == snapshot)
+    return current == snapshot
 
 
 async def verify_analysis_basis(db, task):
@@ -523,16 +529,22 @@ async def deliver_analysis(db, task, result):
     if task.target_type == "chapter_draft_analysis":
         inputs = task.input_snapshot['agent_input']
         result.update(task.input_snapshot['task_public_metadata'])
-        if inputs.get('identity_only'):
-            result['classifications'] = inputs['classifications']
-            return
         if previous_id := task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
             previous = await db.get(Task, previous_id)
             kept = dict(previous.result)
-            if not inputs.get('classification_only'):
+            # 只接续同份分类和人工许可下的另一专项，不覆盖本轮结果。
+            if kept.get('classifications') == inputs['classifications']:
+                if inputs.get('classification_only') and kept.get('identity_reading'):
+                    result['identity_reading'] = kept['identity_reading']
+                if inputs.get('identity_only') and kept.get('classification_progress'):
+                    result['classification_progress'] = kept['classification_progress']
+            if not inputs.get('classification_only') and not inputs.get('identity_only'):
                 merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
             for key in ('mentions', 'events', 'references', 'features'):
                 result[key] = kept.get(key, [])
+        if inputs.get('identity_only'):
+            result['classifications'] = inputs['classifications']
+            return
         # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
         indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
         _record_goal(inputs, result)
@@ -545,7 +557,10 @@ async def deliver_analysis(db, task, result):
             result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
         result['classifications'] = rows
         return
-    chapter = await db.get(Chapter, task.target_id, with_for_update=True)
+    if db.bind.dialect.name == 'sqlite':
+        # SQLite 忽略 FOR UPDATE，先取得写锁，防止同时交付时整份理解互相覆盖。
+        await db.execute(update(Chapter).where(Chapter.id == task.target_id).values(updated_at=Chapter.updated_at))
+    chapter = await db.get(Chapter, task.target_id, with_for_update=True, populate_existing=True)
     spans = classification_ranges(task.input_snapshot['agent_input'], result)
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False

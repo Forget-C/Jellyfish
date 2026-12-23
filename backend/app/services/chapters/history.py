@@ -236,9 +236,11 @@ async def adopt_draft_analysis(db, values, chapter=None):
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
-    if inputs.get('identity_only'):
-        values['understanding'] = {**(current or {}), 'identity_reading': task.result['identity_reading']}
-        return
+    if reading := task.result.get('identity_reading'):
+        current = {**(current or {}), 'identity_reading': reading}
+        if inputs.get('identity_only') and not task.result.get('classification_progress'):
+            values['understanding'] = current
+            return
     values['understanding'] = {**(current or {}), 'analyzed': True}
     if any(gaps(inputs['raw_text'], task.result['classifications'], [[0, len(inputs['raw_text'])]])):
         values['understanding']['needs_update'] = True
