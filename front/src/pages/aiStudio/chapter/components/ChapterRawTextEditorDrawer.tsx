@@ -324,6 +324,7 @@ function ChapterEditor({
   useLayoutEffect(() => {
     if (!drawerBody || !textFields) return
     const frame = drawerBody.parentElement
+    let previousTop: number | undefined
     const fitTextToDrawer = () => {
       const gutter = `${drawerBody.offsetWidth - drawerBody.clientWidth}px`
       if (frame && frame.style.getPropertyValue('--chapter-scrollbar-width') !== gutter) {
@@ -340,11 +341,17 @@ function ChapterEditor({
       const cardPadding = card ? parseFloat(getComputedStyle(card).paddingBottom) : 0
       // Measure in the drawer's content coordinates so scrolling does not resize the editor.
       const fieldTop = field.getBoundingClientRect().top - drawerBody.getBoundingClientRect().top + drawerBody.scrollTop
+      // A late candidate can expand the controls above an active writing session.
+      const writing = fromIdea && field.contains(document.activeElement)
+      const shift = writing && previousTop !== undefined ? fieldTop - previousTop : 0
+      previousTop = fieldTop
       const budget = drawerBody.clientHeight - bottomPadding - fieldTop - statsSpace - bottomGap - cardPadding
+        + (writing ? drawerBody.scrollTop + shift : 0)
       const cap = `${Math.max(0, Math.floor(budget))}px`
       if (textFields.style.getPropertyValue('--chapter-text-budget') !== cap) {
         textFields.style.setProperty('--chapter-text-budget', cap)
       }
+      if (shift) drawerBody.scrollTop += shift
     }
     let nextFrame = 0
     const observer = new ResizeObserver(() => {
@@ -361,7 +368,7 @@ function ChapterEditor({
       cancelAnimationFrame(nextFrame)
       observer.disconnect()
     }
-  }, [drawerBody, textFields, pane, understanding])
+  }, [drawerBody, textFields, pane, understanding, fromIdea])
   const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
   const switchPane = (nextPane: EditorPane) => {
