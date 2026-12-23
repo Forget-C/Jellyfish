@@ -116,4 +116,6 @@ try {
   const saved = await read('/history')
   assert.ok((await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version, restore_record_id: before[0].id } })).ok())
   assert.deepEqual(await read('/history'), saved)
+  assert.deepEqual(await readCanvas(), original)
+  assert.equal(await calls(), 1)
 } finally { await cleanup() }
