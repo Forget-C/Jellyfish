@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.contracts.source_analysis import ReferenceReading
+from app.services.chapters.reference_use import reference_use
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
@@ -69,6 +70,13 @@ def test_disclosure(case):
         assert rows == task['result']['references']
         assert [row['start'] for row in rows] == [RAW.index(ref['excerpt']) for ref in refs]
         anonymous, unknown, blank, secret = rows
+        def use(ref, need):
+            return reference_use(saved, {key: ref[key] for key in ('start', 'end', 'excerpt')}, need)
+
+        assert use(anonymous, '唯一主体').targets == ('a',)
+        assert use(unknown, '保留留白').status == '依赖未决'
+        assert use(blank, '保留留白').status == '可用'
+        assert use(secret, '身份').evidence[-1]['purpose'] == '暂不揭示'
         assert anonymous['targets'] == ['a']
         assert unknown['candidates'] == ['a', 'b'] and not unknown['targets'] and unknown['reason'] == '没看清'
         assert blank['certainty'] == '有意留白' and blank['evidence'][0]['excerpt'] == BLANK['evidence'][0]
