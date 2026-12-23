@@ -24,3 +24,8 @@
 - 独立 MySQL 浏览器逐库用 `CANVAS_BROWSER_DATABASE_URL` 指向临时库，`CANVAS_TEST_PYTHON` 指向本票 Python，依次执行 `node front/tests/chapterConflicts.browser.mjs`、`node front/tests/chapterConcurrency.mysql.mjs` 和 `node front/tests/chapterLateAnalysis.browser.mjs`，3 项通过。双连接同等写锁、旧回执重放、丢失响应恢复与迟到接管已核，限实际发生的交错。
 - 后端以 `python -m pytest --noconftest --collect-only -q tests/agent_validation/test_mysql*.py` 收集 61 个唯一节点。每节点新建空库，指定测试 URL，依次用 `python -m pytest --noconftest -q -rsf --tb=short` 加节点名运行。逐份核对清单与结果 61/61，含 49 的 8 个、50 的 20 个。回执不明保留占用，429 未实报的实际用量仍未知。上述容器已退出并清理。
 - 52 在同版取得 40 个不同布局组合。41 首次第二次实收为空，端口释放后 15154/18154 独立复验通过，未改脚本逻辑，保留时序疑点。另保留普通后端 5 项解释测试失败、前端单测 2 项失败和 lint 15 项既有问题。其余同版批次与审查后最终验收待补。核对矩阵编号、行数、190 个链接和 git diff --check。
+
+### 审查后分批复验
+
+- `b6cc3d18e` 隔离树，沿用合成样本与回环环境。backend 运行 `python -m pytest --noconftest -q -rsf --tb=short tests/agent_validation/test_{reference*,downstream_questions,source_mentions,reading_cost,chapter*,source_revision,dependencies,rework}.py` 共 131 通过，含直接疑问及依赖修正、明确解释前后两组。另跑 `python -m pytest -q -rsf --tb=short tests/test_chapter*.py`，144 通过，25 项需 MySQL 跳过。
+- 依初验独立空库方式重跑 49、50 两组，逐节点 8/8、20/20。其他 MySQL 沿用 `2e6fbe34f`，详见矩阵。Node 24 临时副本只替换绝对导入与端口，15154～15156、18154～18156，chapterUnderstandingJourney、chapterDownstreamQuestions、chapterCounterevidence 三脚本均通过。51 额外反例按相同标准由 4/8 修正至 8/8。保留初验失败和真实权限、恢复缺口，第 3 项仍不勾选。第 1 项待全量批次归并。
