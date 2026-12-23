@@ -5,18 +5,20 @@ for (const stance of ['误认', '相信']) {
   await verify(stance)
 }
 
-async function verify(stance) {
+await verify('误认', true)
+
+async function verify(stance, later = false) {
   const believed = stance === '相信'
   const proof = '2024年1月1日眼镜归林渡所有。'
   const view = '2024年1月1日阿旧' + stance + '林渡拥有眼镜。'
-  const raw = view + (believed ? proof : '')
+  const raw = view + (believed || later ? proof : '')
   const identities = ['林渡', '眼镜', '阿旧'].map((name, index) => ({
     unit: 1, name, excerpt: ['林渡拥有','拥有眼镜','阿旧' + stance][index], attributes: { kind: index === 1 ? 'object' : 'person' }, reason: '直接出现',
   }))
   const references = identities.map(({ name }, index) => ({
     excerpt: name, occurrence: 1, role: '行动者', targets: [index], certainty: '已确定', reason: '原名', evidence: [identities[index].excerpt],
   }))
-  if (believed) references.push(...references.slice(0, 2).map(row => ({ ...row, occurrence: 2 })))
+  if (believed || later) references.push(...references.slice(0, 2).map(row => ({ ...row, occurrence: 2 })))
   const quote = excerpt => ({ start: raw.indexOf(excerpt), excerpt })
   const when = '2024年1月1日'
   const events = [{
@@ -26,13 +28,13 @@ async function verify(stance) {
     })),
     cognition: { ...quote('林渡拥有眼镜'), stance, when, scope: '现实', basis: quote(stance) },
   }]
-  const relations = [{ ...quote(believed ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
+  const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
     env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
-      CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
-      CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ relations }),
+      CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify(later ? { relations } : { events }),
+      CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify(later ? { events, relations } : { relations }),
       CANVAS_BROWSER_OWNER_REVIEW: JSON.stringify({ findings: [
         { claim: relations[0], kind: '客观归属', reason: '叙述者明确确认同日归属', counter: [] },
       ] }),
@@ -76,6 +78,36 @@ async function verify(stance) {
     await button('自动身份 ' + identities.length).waitFor()
     await analyze('逐处指代')
     const thought = await analyze('分析剧情事实')
+    if (later) {
+      await button('剧情事实').click()
+      const group = page.getByRole('region', { name: '对象关系' })
+      assert.equal(thought.relations[0].pending_review, undefined)
+      await group.getByText('处理判断', { exact: true }).click()
+      await group.getByLabel('决定理由').fill('以同日归属为准')
+      await button('采用本章决定').click()
+      await button('保存').click()
+      await page.getByText('章节已保存').waitFor()
+      const before = await read()
+      await open()
+      await analyze('分析剧情事实')
+      const after = await read()
+      assert.deepEqual(after.manual_decisions, before.manual_decisions)
+      assert.equal(after.understanding.relations.length, 1)
+      const [row] = after.understanding.relations
+      assert.deepEqual(row.decision, { action: '确认当前判断', reason: '以同日归属为准' })
+      assert.equal(row.pending_review, true)
+      assert.equal(row.review_reason, 'mistaken_ownership')
+      await button('剧情事实').click()
+      await group.getByText('与误认冲突').waitFor()
+      await send(studio + '/chapters/' + id, { title: '他处已核对归属' }, 'PATCH')
+      await button('撤销分析结果').click()
+      await page.getByText('他处已更新 · 待核对').waitFor()
+      await page.getByText('查看差异', { exact: true }).click()
+      await page.getByText('他处已核对归属', { exact: true }).first().waitFor()
+      await button('放弃本地修改并使用最新内容').click()
+      assert.deepEqual((await read()).understanding.relations, [row])
+      return
+    }
     assert.equal(thought.goal.complete, false)
     if (!believed) assert.equal(thought.stages[0].questions[0].need, '核实真实归属')
     assert.equal((await read()).understanding.relations?.length ?? 0, 0)

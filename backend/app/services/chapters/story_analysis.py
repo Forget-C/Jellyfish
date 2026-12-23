@@ -11,7 +11,7 @@ from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
-from app.services.chapters.independent_relations import read_relations
+from app.services.chapters.independent_relations import read_relations, review_ownership
 from app.services.chapters.ownership_evidence import restore_owner
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
@@ -499,6 +499,19 @@ def _merge_event(events, candidate):
     return None
 
 
+def _decided_relation(items, candidate):
+    """以身份、范围和原文定位，不用呈现文案或复核状态区分人工判过的同一条依据。"""
+    fields = ('code', 'source', 'target', 'scope', 'restriction', 'qualifiers', 'period')
+    for row in items:
+        if not row.get('decision') or any(row.get(k) != candidate.get(k) for k in fields):
+            continue
+        if row.get('basis', 'story') != candidate.get('basis', 'story'):
+            continue
+        if all(row.get(k) == candidate.get(k) for k in ('start', 'end', 'excerpt', 'joint_sources', 'event_links')):
+            return True
+    return False
+
+
 def merge_facts(current, result):
     """仅追加本次独立判断，遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
@@ -510,6 +523,8 @@ def merge_facts(current, result):
                 if added:
                     result['adopted_events'].append([row['start'], row['end']])
                 continue
+            if key == 'relations' and _decided_relation(items, row):
+                continue
             if row not in items:
                 items.append(row)
                 if key == 'events':
@@ -517,6 +532,9 @@ def merge_facts(current, result):
         if items:
             # 重查补齐早先漏掉的关系时，章节与本轮回执都按原文顺序展示。
             if key == 'relations':
+                # 新增认知可能只交付事件。复核人工原判的用途，不能更改决定或撤销前的快照。
+                items = [dict(row) if row.get('decision') else row for row in items]
+                review_ownership([row for row in items if row.get('decision')], current.get('events', []))
                 items.sort(key=lambda item: item['start'])
             current[key] = items
     if result.get('stages'):

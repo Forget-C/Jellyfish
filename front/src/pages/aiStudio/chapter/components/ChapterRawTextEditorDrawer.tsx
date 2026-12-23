@@ -638,7 +638,7 @@ function ChapterEditor({
   // 一次编辑只保留最后一项操作，暂存只写入当前结果。
   const [undoChange, setUndoChange] = useState<
     | { kind: 'references'; raw: string; before: SourceIdentity[]; after: SourceIdentity[] }
-    | { kind: 'classification' | 'analysis'; raw: string; before: SourceClassification[]; after: SourceClassification[] }
+    | { kind: 'classification' | 'analysis'; facts?: { taskId: string; requestId: string }; raw: string; before: SourceClassification[]; after: SourceClassification[] }
   >()
   const [savedIdentities, setSavedIdentities] = useState<SourceIdentity[]>([])
   const [savedClassifications, setSavedClassifications] = useState<SourceClassification[]>([])
@@ -913,7 +913,8 @@ function ChapterEditor({
               return
             }
             setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress, facts })
-            setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [] })
+            setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [],
+              facts: facts && { taskId, requestId: crypto.randomUUID() } })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
           },
@@ -2318,7 +2319,7 @@ function ChapterEditor({
               {uiText("功能说明")}
             </Button>
             <span role="status">{saveStatus}</span>
-            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={() => {
+            {understanding && undoChange && <Button disabled={actionsLoading || analysisBusy || !!conflict || !!pending} onClick={async () => {
               if (!canWrite()) return
               if (undoChange.kind === 'classification') {
                 // 仅核对并还原本次改动的分类，保留其他条目的新增、删除和手改。
@@ -2334,6 +2335,36 @@ function ChapterEditor({
                 if (rawText !== undoChange.raw || !sameClassifications(classifications, undoChange.after)) {
                   message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
                   return
+                }
+                if (undoChange.facts) {
+                  if (!chapterId || !base || !readingMatches || restore || relationDrafts.length || identityDraft || roleDraft) {
+                    message.warning(uiText('依据或人工决定已有修改，请先核对后再撤销。'))
+                    return
+                  }
+                  setSaving(true)
+                  try {
+                    const { data } = await StudioChaptersService.updateChapterApiV1StudioChaptersChapterIdPatch({
+                      chapterId, requestBody: { expected_basis_version: base.basis_version,
+                        request_id: undoChange.facts.requestId, undo_fact_task_id: undoChange.facts.taskId },
+                    })
+                    if (!data || !canWrite()) return
+                    setBase(data)
+                    setProgress(undefined)
+                  } catch (cause) {
+                    if (cause instanceof ApiError && cause.status === 409) {
+                      try {
+                        const latest = await readLatest(chapterId)
+                        if (canWrite()) setConflict(latest)
+                      } catch (error) {
+                        message.warning(apiErrorMessage(error))
+                        return
+                      }
+                    }
+                    message.warning(apiErrorMessage(cause))
+                    return
+                  } finally {
+                    setSaving(false)
+                  }
                 }
                 setDraftReading(undefined)
                 setClassifications(undoChange.before)

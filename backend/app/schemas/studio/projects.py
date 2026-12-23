@@ -203,6 +203,8 @@ class ChapterUpdate(BaseModel):
 class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
+    undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
+                                          description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
 
 
 class ChapterRead(ChapterBase):
