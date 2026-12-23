@@ -92,7 +92,7 @@ async function check(creating = false) {
   assert.equal(submitted.script_text, source)
   const preview = report.getByRole('region', { name: '灯下 · 原文异常修复预览' })
   if (interrupted) {
-    const calls = creating ? 4 : 2
+    const calls = initialCalls + 2
     const base = api + '/api/v1/film/tasks/' + task
     const deadline = Date.now() + 15000
     while ((await send(controls)).source_calls.length < calls && Date.now() < deadline) await page.waitForTimeout(50)
@@ -121,8 +121,9 @@ async function check(creating = false) {
     assert.equal(await preview.count(), 0)
     assert.equal(await intent.inputValue(), '指车尾')
     assert.equal(await raw.inputValue(), source)
-    assert.equal((await send(chapter)).raw_text, original)
+    assert.deepEqual(await send(chapter), formal)
     assert.deepEqual(await send(chapter + '/history'), history)
+    assert.equal((await send(chapters)).pagination.total, count)
     assert.equal((await send(controls)).source_calls.length, calls)
     return
   }
@@ -132,9 +133,12 @@ async function check(creating = false) {
     assert.equal(failed.status, 'failed')
     assert.ok(!JSON.stringify(failed).includes('不可展示原始输出'))
     assert.equal(await preview.count(), 0)
-    assert.equal((await send(chapter)).raw_text, source)
+    assert.equal(await raw.inputValue(), source)
+    assert.equal(await intent.inputValue(), '指车尾')
+    assert.deepEqual(await send(chapter), formal)
     assert.deepEqual(await send(chapter + '/history'), history)
-    assert.equal((await send(controls)).source_calls.length, 2)
+    assert.equal((await send(chapters)).pagination.total, count)
+    assert.equal((await send(controls)).source_calls.length, initialCalls + 2)
     return
   }
   await preview.waitFor({ timeout: 15000 })
@@ -159,7 +163,8 @@ async function check(creating = false) {
     const headers = { 'request-id': submitted.request_id }
     for (const options of [
       { params, headers: { 'request-id': 'wrong' } },
-      { params: { ...params, chapter_id: 'other' }, headers },
+      { params: { ...params, [creating ? 'draft_id' : 'chapter_id']: 'other' }, headers },
+      { params: { project_id: 'canvas-project', ...(creating ? { chapter_id: 'review' } : { draft_id: 'other' }) }, headers },
       { params: { ...params, project_id: 'other' }, headers },
     ]) assert.equal((await page.request.get(url, options)).status(), 404)
     const comparison = (await (await page.request.get(url, { params, headers })).json()).data
@@ -486,8 +491,8 @@ async function check(creating = false) {
 }
 try {
   await check()
-  if (!incomplete && !process.argv.includes('--layouts')) await check(true)
-  if (replay) await check('idea')
+  if (!process.argv.includes('--layouts')) await check(true)
+  if (replay || interrupted || incomplete) await check('idea')
 } finally {
   await cleanup()
 }

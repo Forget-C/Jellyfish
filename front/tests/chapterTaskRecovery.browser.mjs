@@ -54,7 +54,8 @@ try {
   await page.keyboard.press('ControlOrMeta+a')
   const position = () => raw.evaluate(input => [
     document.activeElement === input, input.selectionStart, input.selectionEnd, input.scrollTop,
-    input.closest('.ant-drawer-body')?.scrollTop,
+    // 候选区展开时外层会补偿滚动，核对正文在屏幕上的实际位置。
+    Math.round(input.getBoundingClientRect().top),
   ])
   const before = await position()
   assert.deepEqual(before.slice(0, 3), [true, 0, body.length])
