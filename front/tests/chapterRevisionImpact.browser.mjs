@@ -64,6 +64,7 @@ try {
     await page.getByRole('checkbox', { name: '选择分类' }).first().check()
     await page.getByLabel('批量更改类别').click()
     await page.getByText('拍摄要求', { exact: true }).last().click()
+    await button('提交批量调整').click()
   }
   const undo = button('撤销批量分类')
   const question = page.getByRole('textbox', { name: '分类疑问' }).first()
