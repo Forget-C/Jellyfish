@@ -11,6 +11,7 @@ import { AliasContext } from './StoryAliases'
 import { statements, type Definitions } from './StoryAttributes'
 
 const fields: Record<string, string> = {
+  position: '职务', start_year: '剧情开始年', end_year: '剧情结束年', condition: '叙事条件',
   identity: '身份成立', display_name: '显示名称', kind: '类型', semantic: '关系', term: '原始称呼', kinship_type: '亲属细节', scope: '适用范围',
 }
 const blank = (): DecisionRef => ({ kind: 'identity', request_id: '' })

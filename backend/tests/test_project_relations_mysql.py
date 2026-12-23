@@ -81,3 +81,38 @@ async def test_edit_and_rollback(studio):
     assert (await client.post(path, json=change)).json()['data'] == first
     for key in ('source_id', 'target_id'):
         assert (await client.get(path + '/' + change[key])).json()['data']['items'] == [updated]
+
+
+async def test_organization_periods(studio):
+    client, _ = studio
+    path, change = await setup_relation(client)
+    change.pop('term')
+    change.pop('kinship_type')
+    change.update(semantic='employed', position='外聘工程师', evidence='聘用书', start_year=1, end_year=2)
+    for patch in [{'semantic': 'member'}, {'semantic': 'subordinate'}, {'term': '哥哥'},
+                  {'start_year': 3}, {'end_year': False}, {'position': '  '}]:
+        assert (await client.post(path, json={**change, **patch})).status_code == 422
+    async def query(**filters):
+        return await client.post(path + '/query', json={'identity': change['target_id'], **filters})
+
+    receipts = []
+    for patch in [{}, {'start_year': 4, 'end_year': 6, 'position': '主任', 'evidence': '复聘书'},
+                  {'start_year': 2, 'end_year': None, 'condition': '梦境'},
+                  {'semantic': 'member', 'position': None}]:
+        payload = {**change, **patch, 'request_id': str(uuid4())}
+        receipts.append((await client.post(path, json=payload)).raise_for_status().json()['data'])
+    evidence = path.replace('story-relations', 'story-evidence/relation/') + receipts[0]['id']
+    facts = (await client.get(evidence)).raise_for_status().json()['data']['items']
+    assert {'position': '外聘工程师', 'start_year': '1', 'end_year': '2'}.items() <= {
+        fact['field']: fact['value'] for fact in facts}.items()
+    assert len((await query(category='organization')).json()['data']['items']) == 4
+    assert not (await query(category='kinship', semantic='employed')).json()['data']['items']
+    for year, expected in [(2, ['match', 'disjoint', 'match']), (3, ['disjoint', 'disjoint', 'unknown']),
+                           (5, ['disjoint', 'match', 'unknown'])]:
+        result = (await query(semantic='employed', year_from=year, year_to=year)).json()['data']
+        assert result['time_status'] == dict(zip([r['id'] for r in receipts[:3]], expected))
+        assert len(result['items']) == 3
+    assert (await query(year_from=3, year_to=2)).status_code == 422
+    assert (await query(year_from=3)).status_code == 422
+    page = (await query(year_from=1, year_to=1, limit=1)).json()['data']
+    assert (await query(year_from=2, year_to=2, limit=1, cursor=page['next_cursor'])).status_code == 409

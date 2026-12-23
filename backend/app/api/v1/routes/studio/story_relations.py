@@ -16,7 +16,7 @@ async def direct_relations(identity: UUID, graph: ProjectStoryGraph = Depends(pr
     return success_response(await graph.relations(identity))
 
 
-@router.post("", operation_id="saveStoryRelation", summary="提交项目亲属设定")
+@router.post("", operation_id="saveStoryRelation", summary="提交项目关系设定")
 async def save_relation(change: RelationWrite, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryRelation]:
     return success_response(await graph.save_relation(change))
 

@@ -8,6 +8,8 @@
 export type DirectQuery = {
     identity: string;
     cursor?: (string | null);
+    year_from?: (number | null);
+    year_to?: (number | null);
     peer?: (string | null);
     category?: (string | null);
     semantic?: (string | null);

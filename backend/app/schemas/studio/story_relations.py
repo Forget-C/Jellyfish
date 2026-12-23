@@ -1,4 +1,4 @@
-"""Confirmed project kinship settings and direct reads."""
+"""Confirmed project relation settings and direct reads."""
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,13 +9,23 @@ from app.core.story_relations import relations
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
 
-class Kinship(BaseModel):
+Semantic = Literal["older_sibling", "parent", "sibling", "spouse", "relative", "unspecified_kin",
+                   "member", "employed", "subordinate"]
+Category = Literal["kinship", "organization"]
+Year = Annotated[int, Field(ge=-999999, le=999999)]
+
+
+class RelationSetting(BaseModel):
     """An explicit setting is required independently of the original term."""
 
     model_config = ConfigDict(extra="forbid")
     source_id: UUID
     target_id: UUID
-    semantic: Literal["older_sibling", "parent", "sibling", "spouse", "relative", "unspecified_kin"]
+    semantic: Semantic
+    position: Text | None = None
+    condition: Text | None = None
+    start_year: Year | None = Field(None, strict=True)
+    end_year: Year | None = Field(None, strict=True)
     term: Text | None = None
     kinship_type: Text | None = None
     scope: Text
@@ -24,20 +34,20 @@ class Kinship(BaseModel):
     request_id: UUID
 
 
-class RelationWrite(Kinship):
+class RelationWrite(RelationSetting):
     """Create a relation or edit a specific revision."""
 
     relation_id: UUID | None = None
     expected_revision: int = Field(strict=True, ge=0)
 
 
-class StoryRelation(Kinship):
+class StoryRelation(RelationSetting):
     """One independent creator decision supports this relation and its qualifiers."""
 
     project_id: str
     id: UUID
     revision: int
-    category: Literal["kinship"] = "kinship"
+    category: Category
     symmetric: bool
 
 
@@ -45,6 +55,7 @@ class DirectRelations(BaseModel):
     """Current facts visible from this identity."""
 
     items: list[StoryRelation]
+    time_status: dict[str, Literal["match", "disjoint", "unknown"]]
     roles: dict[str, list[str]]
     names: dict[str, str]
     status: Literal["complete", "no_match", "more", "limited"]
@@ -58,6 +69,8 @@ class DirectQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     identity: UUID
     cursor: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,3}-[0-9a-f]{64}$")
+    year_from: Year | None = Field(None, strict=True)
+    year_to: Year | None = Field(None, strict=True)
     peer: UUID | None = None
     category: Text | None = None
     semantic: Text | None = None
@@ -67,6 +80,9 @@ class DirectQuery(BaseModel):
 
     @model_validator(mode="after")
     def declared_filters(self):
+        if (self.year_from is None) != (self.year_to is None) or (
+                self.year_from is not None and self.year_from > self.year_to):
+            raise ValueError("请填写完整且顺序正确的剧情年份范围")
         catalog = relations()
         if self.category and self.category not in {item.category for item in catalog.values()}:
             raise ValueError("未知关系类型")

@@ -8,6 +8,7 @@ import type { StoryRelation } from './StoryRelation';
  */
 export type DirectRelations = {
     items: Array<StoryRelation>;
+    time_status: Record<string, 'match' | 'disjoint' | 'unknown'>;
     roles: Record<string, Array<string>>;
     names: Record<string, string>;
     status: 'complete' | 'no_match' | 'more' | 'limited';

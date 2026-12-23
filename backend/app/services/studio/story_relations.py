@@ -29,7 +29,12 @@ _TERMS = _ELDER | {"弟弟", "妹妹", "爸爸", "妈妈", "叔叔", "阿姨", "
 
 
 async def _validate(db: AsyncSession, project: str, change: RelationWrite):
-    if (not change.confirmed_setting or change.evidence == change.term
+    category = relations()[change.semantic].category
+    if not change.confirmed_setting:
+        raise HTTPException(422, "请确认关系设定")
+    if change.start_year is not None and change.end_year is not None and change.start_year > change.end_year:
+        raise HTTPException(422, "剧情结束年份早于开始年份")
+    if category == "kinship" and (change.evidence == change.term
             or change.evidence.casefold().strip("。.!！") in _TERMS):
         raise HTTPException(422, "请独立确认亲属关系，不能只凭称呼建立关系")
     if change.source_id == change.target_id:
@@ -38,12 +43,12 @@ async def _validate(db: AsyncSession, project: str, change: RelationWrite):
         raise HTTPException(422, "年长手足称呼与关系含义不符，请核对")
     source = await _endpoint(db, project, change.source_id)
     target = await _endpoint(db, project, change.target_id)
-    qualifiers = change.model_dump(include={"term", "kinship_type"}, exclude_none=True)
+    qualifiers = change.model_dump(include={"term", "kinship_type", "position"}, exclude_none=True)
     try:
-        assessment = assess(change.semantic, source, target, category="kinship", qualifiers=qualifiers,
+        assessment = assess(change.semantic, source, target, category=category, qualifiers=qualifiers,
                             reusable=True, evidenced=True, approved=True)
     except ValueError as exc:
-        raise HTTPException(422, "请补充具体亲属类别，或选择亲属未细分") from exc
+        raise HTTPException(422, "请核对关系限定，职务仅用于任职，其他明确亲属需填写亲属细节") from exc
     if assessment.scope != "project":
         raise HTTPException(422, "该关系不适用于项目")
 
@@ -75,7 +80,7 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
     if revision != change.expected_revision:
         raise HTTPException(409, "关系已变化，请重新核对")
     receipt = StoryRelation(**values, project_id=project, id=change.relation_id or uuid4(),
-                            symmetric=definition.symmetric, revision=change.expected_revision + 1)
+                            category=definition.category, symmetric=definition.symmetric, revision=change.expected_revision + 1)
     db.add(Decision(project_id=project, request_id=str(receipt.request_id), relation_id=str(receipt.id),
                     source_id=str(receipt.source_id), target_id=str(receipt.target_id),
                     revision=receipt.revision, receipt=receipt.model_dump(mode="json")))

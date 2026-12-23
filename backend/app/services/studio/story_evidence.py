@@ -23,8 +23,9 @@ async def _facts(graph, kind, subject_id):
         facts = [StoryFact.model_validate(item) for item in row["facts"]]
     else:
         facts = [StoryFact(id=str(uuid5(UUID(row["request_id"]), field)), field=field,
-                           value=row[field], decision_id=row["request_id"])
-                 for field in ("semantic", "term", "kinship_type", "scope") if row.get(field)]
+                           value=str(row[field]), decision_id=row["request_id"])
+                 for field in ("semantic", "term", "kinship_type", "scope", "position", "start_year", "end_year", "condition")
+                 if row.get(field) is not None]
     return [EvidenceFact(**fact.model_dump(), scope=row.get("scope", "项目设定"), groups=[
         EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=key)
                                                    for key in [fact.decision_id, *fact.sources]])

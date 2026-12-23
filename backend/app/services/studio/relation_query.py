@@ -10,7 +10,7 @@ from sqlalchemy.orm import aliased
 from app.core.story_relations import relations
 from app.models import Project, StoryDecision
 from app.models import StoryRelationDecision as Decision
-from app.schemas.studio.story_relations import DirectRelations, DirectQuery
+from app.schemas.studio.story_relations import DirectRelations, DirectQuery, StoryRelation
 from app.services.studio.story_search import cursor
 
 
@@ -63,6 +63,18 @@ def matching(project: str, request: DirectQuery):
     return query
 
 
+def _overlap(item: StoryRelation, start: int, end: int):
+    """Each known endpoint is evidence. Never extend an unknown boundary indefinitely."""
+    left, right = item.start_year, item.end_year
+    if (left is not None and left > end) or (right is not None and right < start):
+        return "disjoint"
+    if left is not None and right is not None:
+        return "match"
+    if any(year is not None and start <= year <= end for year in (left, right)):
+        return "match"
+    return "unknown"
+
+
 async def direct(db, project, request, identities, access):
     """Limit matching edges over the whole traversal, with one lookahead."""
     keys = {str(request.identity)}
@@ -93,5 +105,10 @@ async def direct(db, project, request, identities, access):
     names = {row["id"]: row["attributes"]["display_name"] for row in people}
     if names.keys() != keys:
         raise HTTPException(404, "找不到本项目的关系端点")
-    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category == "kinship"}
-    return DirectRelations(items=rows, names=names, roles=roles, status=status, basis=basis, next_cursor=continuation)
+    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "organization")}
+    items = [StoryRelation.model_validate(row) for row in rows]
+    times = {}
+    if request.year_from is not None:
+        times = {str(item.id): _overlap(item, request.year_from, request.year_to) for item in items}
+    return DirectRelations(items=items, names=names, roles=roles, status=status, time_status=times,
+                           basis=basis, next_cursor=continuation)

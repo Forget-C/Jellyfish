@@ -9,6 +9,15 @@ import {
 } from '../../../../../services/generated'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
+const organization: Record<string, string> = { member: '成员', employed: '任职', subordinate: '组织隶属' }
+const statuses = { match: '明确匹配', disjoint: '不重叠', unknown: '时间依据不足' }
+function savedQuery(key: string, identity: string): DirectQuery {
+  try {
+    const { semantic, category, direction, year_from, year_to } = JSON.parse(sessionStorage.getItem(key) || '{}')
+    return { identity, semantic, category, direction, year_from, year_to, limit: 5 }
+  } catch { return { identity, limit: 5 } }
+}
+
 export function StoryRelations({ current, identities: visible }: { current: StoryIdentity; identities: StoryIdentity[] }) {
   const t = useUiText()
   const { id, project_id: projectId } = current
@@ -17,7 +26,12 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState<DirectQuery>({ identity: id, limit: 5 })
+  const storage = 'story-relations:' + projectId + ':' + id
+  const [query, setQuery] = useState(() => savedQuery(storage, id))
+  const [start, setStart] = useState(query.year_from ?? null)
+  const [end, setEnd] = useState(query.year_to ?? null)
+  const validRange = start === null && end === null ||
+    start !== null && end !== null && start <= end && [start, end].every(year => Number.isInteger(year) && Math.abs(year) <= 999999)
   const [readError, setReadError] = useState('')
   const [loading, setLoading] = useState(true)
   const [receipt, setReceipt] = useState<StoryRelation>()
@@ -32,8 +46,9 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     void request.then(({ data }) => {
       if (!active) return
       if (!data) throw new Error()
+      try { sessionStorage.setItem(storage, JSON.stringify(query)) } catch { /* Storage may be disabled. */ }
       setResult(old => query.cursor && old && old.basis === data.basis
-        ? { ...data, items: [...old.items, ...data.items], names: { ...old.names, ...data.names } }
+        ? { ...data, time_status: { ...old.time_status, ...data.time_status }, items: [...old.items, ...data.items], names: { ...old.names, ...data.names } }
         : data)
     }).catch(reason => {
       if (!active) return
@@ -43,7 +58,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       if (status === 403 || status === 404) setResult(undefined)
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false; request.cancel() }
-  }, [projectId, query])
+  }, [projectId, query, storage])
 
   // The identity list may be filtered to the current person. Page the picker
   // independently and retain the selected endpoint across page changes.
@@ -61,14 +76,15 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   const [picked, setPicked] = useState<StoryIdentity>()
   const identities = [current, ...visible, ...(page?.items ?? []), ...(picked ? [picked] : [])]
 
-  function open(item?: StoryRelation) {
+  function open(item?: StoryRelation, semantic: RelationWrite['semantic'] = 'unspecified_kin') {
     setReceipt(item)
     setPicked(undefined)
     setCursor(undefined)
     setDirty(false)
     setError('')
     setDraft({ request_id: crypto.randomUUID(), expected_revision: item?.revision ?? 0, relation_id: item?.id,
-      source_id: item?.source_id ?? id, target_id: item?.target_id ?? '', semantic: item?.semantic ?? 'unspecified_kin',
+      source_id: item?.source_id ?? id, target_id: item?.target_id ?? '', semantic: item?.semantic ?? semantic,
+      position: item?.position, start_year: item?.start_year, end_year: item?.end_year, condition: item?.condition,
       term: item?.term, kinship_type: item?.kinship_type, scope: item?.scope ?? '', evidence: item?.evidence ?? '',
       confirmed_setting: false })
   }
@@ -92,7 +108,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       return false
     } finally { setBusy(false) }
   }
-  const transition = useWorkspaceDraft({ name: t('亲属关系'), dirty, busy, save, discard: () => {
+  const transition = useWorkspaceDraft({ name: t('故事关系'), dirty, busy, save, discard: () => {
     setDraft(undefined)
     setDirty(false)
   } })
@@ -107,21 +123,24 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   const retained = identities.find(item => item.id === draft?.[other])
   if (retained && !choices.some(item => item.id === retained.id)) choices.unshift(retained)
   const roles = draft ? result.roles[draft.semantic] : []
+  const org = draft && !!organization[draft.semantic]
   const unusual = identities.some(item => [draft?.source_id, draft?.target_id].includes(item.id) &&
-    item.attributes.kind && !['person', 'creature'].includes(String(item.attributes.kind)))
+    item.attributes.kind && !(org && (item.id === draft?.target_id || draft?.semantic === 'subordinate')
+      ? ['group'] : ['person', 'creature']).includes(String(item.attributes.kind)))
   return <fieldset className="story-relations" disabled={busy}>
-    <strong>{t('亲属关系')}</strong>
+    <strong>{t('故事关系')}</strong>
     {!draft && error && <Alert type="error" message={error} />}
     <label>{t('关系类型')}<select aria-label={t('关系类型')} value={query.category ?? ''}
       onChange={e => filter({ category: e.target.value || null })}>
       <option value="">{t('全部类型')}</option>
+      <option value="organization">{t('组织关系')}</option>
       <option value="kinship">{t('亲属')}</option>
     </select></label>
     <label>{t('具体含义')}<select aria-label={t('具体含义')} value={query.semantic ?? ''}
       onChange={e => filter({ semantic: e.target.value || null })}>
       <option value="">{t('全部含义')}</option>
       {Object.entries(result.roles).map(([key, [left, right]]) =>
-        <option key={key} value={key}>{left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
+        <option key={key} value={key}>{organization[key] ? t(organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
     </select></label>
     <label>{t('关系方向')}<select aria-label={t('关系方向')} value={query.direction ?? 'both'}
       onChange={e => filter({ direction: e.target.value as DirectQuery['direction'] })}>
@@ -129,8 +148,18 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       <option value="forward">{t('正向')}</option>
       <option value="reverse">{t('反向')}</option>
     </select></label>
+    <div className="story-alias">
+      <label>{t('查询起年')}<Input type="number" value={start ?? ''}
+        onChange={e => setStart(e.target.value ? Number(e.target.value) : null)} /></label>
+      <label>{t('查询止年')}<Input type="number" value={end ?? ''}
+        onChange={e => setEnd(e.target.value ? Number(e.target.value) : null)} /></label>
+    </div>
+    {!validRange && <small>{t('请填写完整且顺序正确的剧情年份范围')}</small>}
+    <Button disabled={!validRange} onClick={() => filter({ year_from: start, year_to: end })}>{t('查询关系')}</Button>
     {retry}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
+    <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
+    <small title={result.basis}>{t('读取依据')} · {result.basis.slice(0, 12)}</small>
     <small aria-live="polite">{result.status === 'no_match' ? t('没有匹配的关系')
       : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
       : t('已查到 {{count}} 条关系', { count: result.items.length })}</small>
@@ -139,12 +168,18 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       const peer = forward ? item.target_id : item.source_id
       return <button key={item.id} type="button" className="story-source" onClick={() => transition(() => open(item))}>
         {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
+        {item.position && ' · ' + item.position}
+        {item.condition && ' · ' + item.condition}
+        {(item.start_year != null || item.end_year != null || query.year_from != null) &&
+          ' · ' + (item.start_year ?? '?') + ' – ' + (item.end_year ?? '?')}
+        {result.time_status[item.id] && ' · ' + t(statuses[result.time_status[item.id]])}
       </button>
     })}
     {result.next_cursor && <Button onClick={() => filter({ cursor: result.next_cursor })}>{t('更多关系')}</Button>}
     {result.status === 'limited' && <Alert type="warning" message={t('已达关系读取上限，结果不完整，请缩小筛选范围')} />}
     </>}
     <Button onClick={() => transition(() => open())}>{t('新建亲属关系')}</Button>
+    <Button onClick={() => transition(() => open(undefined, 'employed'))}>{t('新建组织关系')}</Button>
     {draft && <>
       {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} />}
       {receipt && <small>{t('人工设定 · 已确认 · 依据有效')} · {receipt.id} · {receipt.request_id}</small>}
@@ -162,10 +197,10 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       {page?.previous_cursor && <Button onClick={() => setCursor(page.previous_cursor)}>{t('上一页')}</Button>}
       {page?.next_cursor && <Button onClick={() => setCursor(page.next_cursor)}>{t('下一页')}</Button>}
       {page?.status === 'limited' && <Alert type="warning" message={t('已达读取上限，结果不完整')} />}
-      <label>{t('亲属关系')}<select aria-label={t('亲属关系')} value={draft.semantic}
-        onChange={event => edit({ semantic: event.target.value as RelationWrite['semantic'] })}>
-        {Object.entries(result.roles).map(([key, [left, right]]) =>
-          <option key={key} value={key}>{left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
+      <label>{t(org ? '组织关系' : '亲属关系')}<select aria-label={t(org ? '组织关系' : '亲属关系')} value={draft.semantic}
+        onChange={event => edit({ semantic: event.target.value as RelationWrite['semantic'], position: null })}>
+        {Object.entries(result.roles).filter(([key]) => !!organization[key] === org).map(([key, [left, right]]) =>
+          <option key={key} value={key}>{organization[key] ? t(organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
       </select></label>
       {draft[other] && <div aria-live="polite">
         <div>{reading(draft.source_id, draft.target_id, roles[0])}</div>
@@ -175,14 +210,27 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
         {t('交换端点')}
       </Button>
       {unusual && <Alert type="warning" message={t('此类型组合少见，请核对设定')} />}
-      <small>{t('只记录确定的亲属关系。仅有称呼不能确立亲属关系，亲等未知时选择亲属未细分。')}</small>
-      <label>{t('原始称呼')}<Input maxLength={255} value={draft.term ?? ''} onChange={e => edit({ term: e.target.value || null })} /></label>
-      <label>{t('亲属细节')}<Input maxLength={255} value={draft.kinship_type ?? ''} placeholder={t('如收养、继亲')}
-        onChange={e => edit({ kinship_type: e.target.value || null })} /></label>
+      {draft.semantic === 'employed' && <label>{t('职务')}<Input maxLength={255} value={draft.position ?? ''}
+        onChange={e => edit({ position: e.target.value || null })} /></label>}
+      {!org && <>
+        <small>{t('只记录确定的亲属关系。仅有称呼不能确立亲属关系，亲等未知时选择亲属未细分。')}</small>
+        <label>{t('原始称呼')}<Input maxLength={255} value={draft.term ?? ''} onChange={e => edit({ term: e.target.value || null })} /></label>
+        <label>{t('亲属细节')}<Input maxLength={255} value={draft.kinship_type ?? ''} placeholder={t('如收养、继亲')}
+          onChange={e => edit({ kinship_type: e.target.value || null })} /></label>
+      </>}
+      <small>{t('剧情年份含首尾，未知留空。')}{draft.semantic === 'employed' && t('再次任职请新建关系。')}</small>
+      <div className="story-alias">
+        <label>{t('剧情开始年')}<Input type="number" value={draft.start_year ?? ''}
+          onChange={e => edit({ start_year: e.target.value ? Number(e.target.value) : null })} /></label>
+        <label>{t('剧情结束年')}<Input type="number" value={draft.end_year ?? ''}
+          onChange={e => edit({ end_year: e.target.value ? Number(e.target.value) : null })} /></label>
+      </div>
+      <label>{t('叙事条件')}<Input maxLength={255} value={draft.condition ?? ''}
+        onChange={e => edit({ condition: e.target.value || null })} /></label>
       <label>{t('适用范围')}<Input maxLength={255} value={draft.scope} onChange={e => edit({ scope: e.target.value })} /></label>
       <label>{t('独立设定依据')}<Input.TextArea aria-label={t('独立设定依据')} maxLength={255} value={draft.evidence} onChange={e => edit({ evidence: e.target.value })} /></label>
       <Checkbox checked={draft.confirmed_setting} onChange={e => edit({ confirmed_setting: e.target.checked })}>
-        {t('确认独立亲属设定')}
+        {t(org ? '确认独立组织设定' : '确认独立亲属设定')}
       </Checkbox>
       {error && <Alert type="error" message={error} />}
       <Button type="primary" disabled={!draft.confirmed_setting || !draft[other] || !draft.scope.trim() || !draft.evidence.trim()}

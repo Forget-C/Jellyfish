@@ -35,7 +35,7 @@ export class StudioStoryRelationsService {
         });
     }
     /**
-     * 提交项目亲属设定
+     * 提交项目关系设定
      * @returns ApiResponse_StoryRelation_ Successful Response
      * @throws ApiError
      */

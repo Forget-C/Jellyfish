@@ -8,7 +8,11 @@
 export type StoryRelation = {
     source_id: string;
     target_id: string;
-    semantic: 'older_sibling' | 'parent' | 'sibling' | 'spouse' | 'relative' | 'unspecified_kin';
+    semantic: 'older_sibling' | 'parent' | 'sibling' | 'spouse' | 'relative' | 'unspecified_kin' | 'member' | 'employed' | 'subordinate';
+    position?: (string | null);
+    condition?: (string | null);
+    start_year?: (number | null);
+    end_year?: (number | null);
     term?: (string | null);
     kinship_type?: (string | null);
     scope: string;
@@ -18,6 +22,6 @@ export type StoryRelation = {
     project_id: string;
     id: string;
     revision: number;
-    category?: string;
+    category: 'kinship' | 'organization';
     symmetric: boolean;
 };
