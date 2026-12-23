@@ -24,7 +24,9 @@ export type IdentityReading = {
 
 type Quote = SourceSpan & { excerpt: string; needs_review?: boolean }
 export type MentionReading = {
-  source_mentions?: (Quote & { kind: string; candidates: {
+  source_mentions?: (Quote & { kind: string; question?: {
+    kind: string; impact: string; suggestion: string; counterevidence: Quote[]
+  }; candidates: {
     target: string; evidence: Quote; reason: string; uncertainty: string
   }[] })[]
   mention_issues?: { unit: number; excerpt: string; issue: string }[]
@@ -43,6 +45,12 @@ function MentionList({ data, people, locate, person }: MentionProps & { person?:
     return <section key={item.start + '-' + item.end}>
       {t(item.kind)} {link(item)} {item.needs_review ? t('待更新') :
         t('第 {{start}}–{{end}} 字', { start: item.start + 1, end: item.end })} · {t('待核对')}
+      {item.question && <>
+        <p>{t(item.question.kind)} · {item.question.impact}</p>
+        <p>{t('反证')} {item.question.counterevidence.map((quote, i) =>
+          <span key={i}>{link(quote)} {quote.needs_review && t('待更新')}</span>)}</p>
+        <p>{t('处理建议')} · {item.question.suggestion}</p>
+      </>}
       {candidates.map((c, i) => <p key={i}>
         {people.find(p => !p.needs_review && p.id === c.target)?.name ?? t('待更新')}
         {link(c.evidence)} {c.evidence.needs_review && t('待更新')} · {c.reason} · {c.uncertainty}
@@ -58,7 +66,9 @@ export function MentionReader({ data, people, locate }: MentionProps) {
   if (!data.source_mentions?.length && !data.mention_issues?.length) return null
   return <>
     <Button onClick={() => setOpen(true)}>{t('原文提及')} {data.source_mentions?.length ?? 0}</Button>
-    <Modal title={t('原文提及')} open={open} onCancel={() => setOpen(false)} footer={null}
+    <Modal title={t('原文提及')} open={open} onCancel={() => setOpen(false)}
+      footer={data.source_mentions?.some(item => item.question)
+        ? <Button onClick={() => setOpen(false)}>{t('暂缓')}</Button> : null}
       afterClose={() => { if (target) locate(target); setTarget(undefined) }}>
       <p>{t('仅供候选，当前位置所指待核对')}</p>
       <MentionList data={data} people={people} locate={span => { setTarget(span); setOpen(false) }} />

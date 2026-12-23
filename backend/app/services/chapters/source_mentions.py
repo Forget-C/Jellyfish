@@ -9,7 +9,8 @@ def locate_mentions(text, ranges, mentions, ids, previous=()):
     """逐处核对候选依据。候选失效不抹掉表达，重复分析只更新实际返回的位置。"""
     units = dict(enumerate(source_units(text), 1))
     items = [item for item in mentions if item.excerpt not in PRONOUNS]
-    quotes = [quote for item in items for quote in [item, *(c.evidence for c in item.candidates)]]
+    quotes = [quote for item in items for quote in [
+        item, *(c.evidence for c in item.candidates), *(item.question.counterevidence if item.question else [])]]
     selections = [Selection(units.get(q.unit, ''), q.excerpt, occurrence=q.occurrence) for q in quotes]
     checked = check_citations(text, {'quotes': selections}, readable=ranges)
     positions = iter(checked.parts['quotes'])
@@ -32,6 +33,14 @@ def locate_mentions(text, ranges, mentions, ids, previous=()):
                 issues.append(dict(unit=item.unit, excerpt=item.excerpt, issue='unknown_identity'))
             elif evidence:
                 candidates.append(dict(candidate.model_dump(), evidence=evidence))
+        if item.question:
+            counter = [position(q) for q in item.question.counterevidence]
+            if location:
+                location['question'] = dict(item.question.model_dump(), counterevidence=[q for q in counter if q])
+                if not all(counter):
+                    location['needs_review'] = True
         if location:
-            rows[location['start'], location['end']] = dict(location, kind=item.kind, candidates=candidates)
+            key = location['start'], location['end']
+            if item.question or not rows.get(key, {}).get('question'):
+                rows[key] = dict(location, kind=item.kind, candidates=candidates)
     return [rows[key] for key in sorted(rows)], issues
