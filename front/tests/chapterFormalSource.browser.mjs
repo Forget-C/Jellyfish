@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -18,8 +19,17 @@ try {
   const path = studio + '/chapters/formal'
   const records = () => send(path + '/history')
   const features = chapter => chapter.understanding.summaries.doctor.features
+  const version = createHash('sha256').update(raw).digest('hex')
+  const basis = { source_version: version, policy_version: 2 }
   await send(studio + '/chapters', {
     id: 'formal', project_id: 'canvas-project', index: 98, title: '值班', raw_text: raw,
+    source_explanations: [
+      { ...basis, id: 'setting', text: '背景是医院夜班。' },
+      { ...basis, id: 'identity', excerpt: '医生', start: 6, end: 8, text: '医生就是林渡。' },
+      { ...basis, id: 'stale', source_version: '', excerpt: '林渡', text: '旧稿曾用替身。' },
+    ],
+    source_classifications: [{ id: 'mask', excerpt: passages[0], start: 0, end: 6,
+      category: '剧情正文', exclude: ['分镜设计'] }],
     source_identities: [{ id: 'doctor', name: '林渡', start: 0, end: 2, excerpt: '林渡', source: 'manual',
       mentioned_only: false, aliases: [{ start: 6, end: 8, excerpt: '医生' }] }],
   })
@@ -28,16 +38,37 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   await button(/值班 · 编辑章节/).click()
   await button('分析设置').click({ timeout: 6000 })
-  await page.getByRole('textbox', { name: '本次生成建议', exact: true }).fill('核对医生的面具')
+  const advice = page.getByRole('textbox', { name: '本次生成建议', exact: true })
+  await page.getByText(/待复核，未采用.*林渡.*旧稿曾用替身/).waitFor({ timeout: 3000 })
+  await advice.fill('拆成两个人，把第一句用于分镜设计。')
+  await button('分析设置').click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('分析原文').press('Enter')
+  const review = page.getByRole('dialog', { name: '核对建议与人工决定' })
+  await review.getByText(/林渡.*医生/).first().waitFor({ timeout: 3000 })
+  await review.getByText(/林渡戴面具。.*排除.*分镜设计/).waitFor()
+  await button('返回编辑').press('Enter')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls?.length ?? 0, 0)
+  await button('分析设置').click()
+  await advice.fill('核对医生的面具')
   await button('分析设置').click()
   const accepted = page.waitForResponse(r => r.url().endsWith('/formal/analysis/tasks'))
   await button('分析原文').click()
+  await button('保留人工决定并分析').click()
   const task = (await (await accepted).json()).data.task_id
   await page.getByText('待核对 0', { exact: true }).waitFor()
   assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/status')).status, 'succeeded')
   const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
   assert.equal(controls.analysis_calls.length, 1)
-  assert.equal(JSON.parse(controls.analysis_calls[0]).raw_text, raw)
+  const actual = JSON.parse(controls.analysis_calls[0])
+  assert.equal(actual.raw_text, raw)
+  assert.deepEqual(actual.explanations.map(row => row.text), ['背景是医院夜班。', '医生就是林渡。'])
+  assert.ok(!controls.analysis_calls[0].includes('旧稿曾用替身'))
+  assert.deepEqual(actual.classifications[0].exclude, ['分镜设计'])
+  assert.equal(actual.identities[0].name, '林渡')
+  assert.ok(actual.identities[0].aliases.includes('医生'))
+  assert.deepEqual((await send(path)).source_classifications[0].exclude, ['分镜设计'])
   assert.equal(JSON.parse(controls.analysis_calls[0]).suggestion, '核对医生的面具')
   assert.deepEqual(features(await send(path)), { 戴面具: [0, 1] })
   assert.deepEqual(await records(), initial)

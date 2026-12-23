@@ -811,7 +811,19 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  const submitAnalysis = async (options?: Pick<SourceAnalysisRequest, "scope" | "spans">) => {
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
+  const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
+  const submitAnalysis = (options: AnalysisOptions = {}) => {
+    // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
+    if (analysisSuggestion.trim() && (identities.length || base?.manual_decisions?.length
+      || explanations.some(note => note.kind !== 'normal' && note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION)
+      || classifications.some(row => !row.id.startsWith('auto-') || row.exclude?.length))) {
+      setReviewAnalysis(options)
+      return
+    }
+    void startAnalysis(options)
+  }
+  const startAnalysis = async (options: AnalysisOptions) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
@@ -821,9 +833,9 @@ function ChapterEditor({
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
       const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, suggestion: analysisSuggestion, ...options, basis_version: options && base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
-          previous_task_id: options && options.scope !== 'full' ? receipt?.task_id : undefined,
+          previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
           request_id, ...options, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
@@ -1836,6 +1848,31 @@ function ChapterEditor({
 
   return (
     <>
+      <Modal open={!!reviewAnalysis} title={uiText('核对建议与人工决定')} zIndex={2200}
+        cancelText={uiText('返回编辑')} okText={uiText('保留人工决定并分析')}
+        onCancel={() => setReviewAnalysis(undefined)}
+        onOk={() => {
+          if (!reviewAnalysis) return
+          setReviewAnalysis(undefined)
+          void startAnalysis(reviewAnalysis)
+        }}>
+        <p>{uiText('建议只用于查证，不能覆盖人工决定。若有冲突，请返回修改建议或决定。继续分析可能产生费用。')}</p>
+        <div style={{ maxHeight: '45dvh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+          <strong>{chapterTitle} · {reviewAnalysis?.spans?.length
+            ? reviewAnalysis.spans.map(row => `${row.start + 1}–${row.end}`).join('、') : uiText('全章')}</strong>
+          <p>{uiText('本次生成建议')} · {analysisSuggestion}</p>
+          {identities.map(person => <p key={person.id}>
+            {[person.name, ...person.aliases?.map(alias => alias.excerpt) ?? []].join(' · ')}
+          </p>)}
+          {base?.manual_decisions?.map((decision, index) => <p key={index}>{decision.reason}</p>)}
+          {explanations.filter(note => note.kind !== 'normal' && note.source_version === rawVersion
+            && note.policy_version === SOURCE_POLICY_VERSION).map(note => <p key={note.id}>{note.excerpt} · {note.text}</p>)}
+          {classifications.filter(row => !row.id.startsWith('auto-') || row.exclude?.length).map(row =>
+            <p key={row.id}>{row.excerpt} · {uiText(row.category)}
+              {!!row.exclude?.length && <> · {uiText('排除用途')} · {row.exclude.map(item => uiText(item)).join('、')}</>}
+            </p>)}
+        </div>
+      </Modal>
       <ResourceEditorFrame id={drawerId} open={open} drawer className="chapter-editor-drawer" onBodyReady={setDrawerBody}
         title={creating ? uiText("新建章节") : savedTitle ? uiText("编辑章节 · {{savedTitle}}", { savedTitle }) : uiText("编辑章节")}
         titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
