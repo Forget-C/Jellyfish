@@ -298,3 +298,14 @@ def test_group_title_is_independent_of_management_and_control():
                                            ('controls', '江涛', 'w')]]
     rows = read_relations(dict(relations=claims), inputs)
     assert [(row['forward'], row['source']) for row in rows] == [('拥有', '甲厂'), ('管理', 'p'), ('控制', '江涛')]
+
+
+def test_background_setting_can_support_relation_unless_fact_use_explicitly_excluded():
+    inputs = chapter()
+    inputs.classifications[0]['category'] = '背景设定'
+    detail = dict(start=2, end=4, excerpt='拥有', category='背景设定', exclude=['分镜设计'])
+    inputs.classifications.append(detail)
+    assert read_relations(dict(relations=[LINK]), inputs)[0]['code'] == 'owns'
+    detail['exclude'].append('剧情事实')
+    with pytest.raises(ValueError, match='关系的原文及分类'):
+        read_relations(dict(relations=[LINK]), inputs)

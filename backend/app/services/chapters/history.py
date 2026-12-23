@@ -345,6 +345,11 @@ def review_references(chapter, update, understanding):
         return {key: value for key, value in row.items()
                 if key not in ('references', 'start', 'end', 'source_version') and value}
 
+    def reference_basis(row):
+        # 单独调整剧情事实的读写用途，不改变同处代词的身份依据。
+        return meaning({key: [use for use in value if use != '剧情事实'] if key in ('keep', 'exclude') else value
+                        for key, value in row.items()})
+
     changed = {key for key, row in old.items() if key not in current or meaning(current[key]) != meaning(row)}
     # 有明确依赖清单时按解释身份核对；旧判断仍按原文覆盖范围保守复核。
     notes = {}
@@ -355,7 +360,8 @@ def review_references(chapter, update, understanding):
         previous = {row['id']: row for row in getattr(chapter, key) or []}
         submitted = {row['id']: row for row in update[key] or []}
         for name in previous.keys() | submitted.keys():
-            if meaning(previous.get(name, {})) != meaning(submitted.get(name, {})):
+            compare = reference_basis if key == 'source_classifications' else meaning
+            if compare(previous.get(name, {})) != compare(submitted.get(name, {})):
                 if key == 'source_explanations':
                     notes[name] = submitted.get(name) or previous[name]
                 else:

@@ -25,7 +25,7 @@ class SourceExplanation(BaseModel):
 
 
 SourceMarker = Literal['场号', '镜号', '场数统计', '时长估算', '明示拍法', '拍摄约束']
-SourceUse = Literal['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+SourceUse = Literal['故事身份', '场次划分', '对象提取', '分镜设计', '连续性', '剧情事实']
 
 
 class SourceClassification(BaseModel):

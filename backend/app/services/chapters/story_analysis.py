@@ -12,7 +12,7 @@ from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_references import (
-    Anchor, check_reference, declared_wait, fact_chapter, in_scope, merge_waits, resolved_waits, wait_for,
+    Anchor, check_reference, declared_wait, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
@@ -136,10 +136,7 @@ def _details(inputs, item, span):
         target = inputs.fact_target
         if target and target.span and not covered(quote, [(target.span.start, target.span.end)]):
             raise ValueError('事件叙述超出事实目标')
-        if (account['viewpoint'] not in quote['excerpt'] or not covered(quote, inputs.authorized)
-                or not any(row['start'] <= quote['start'] and quote['end'] <= row['end']
-                           and row['category'] == '剧情正文' and not row.get('question')
-                           and not row.get('needs_review') for row in inputs.classifications)):
+        if account['viewpoint'] not in quote['excerpt'] or not fact_source(inputs, quote, ('剧情正文',), item['action']):
             raise ValueError('叙述视点、范围或分类不符')
         if 'told_at' in account and account['told_at'] not in quote['excerpt']:
             raise ValueError('讲述时间出处不符')
@@ -225,8 +222,7 @@ def _event(inputs, item, waits):
         raise ValueError('行动出处不符')
     end = start + len(excerpt)
     if (inputs.raw_text[start:end] != excerpt or item['action'] not in excerpt
-            or not any(row['start'] <= start and end <= row['end'] and not row.get('question')
-                       and row['category'] == '剧情正文' for row in inputs.classifications)):
+            or not fact_source(inputs, dict(start=start, end=end), ('剧情正文',))):
         raise ValueError('行动分类或原文不符')
     if not isinstance(item['participants'], list):
         raise ValueError('参与者须为列表')
@@ -323,6 +319,25 @@ def read_facts(llm, inputs):
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 
 
+def _merge_accounts(events, candidate):
+    """只合并行动、出处、角色、时间等完全相同的判断，保留之前取得的独立叙述。"""
+    def occurrence(event):
+        return {k: value for k, value in event.items() if k != 'accounts'}
+
+    key = occurrence(candidate)
+    for index, event in enumerate(events):
+        if occurrence(event) != key:
+            continue
+        accounts = list(event.get('accounts', []))
+        for account in candidate.get('accounts', []):
+            if account not in accounts:
+                accounts.append(account)
+        if accounts:
+            events[index] = dict(event, accounts=accounts)
+        return True
+    return False
+
+
 def merge_facts(current, result):
     """仅追加本次独立判断，遗漏不撤回，重复提交不重复写入。"""
     result['adopted_events'] = []
@@ -330,6 +345,8 @@ def merge_facts(current, result):
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
         for row in result.get(key, []):
+            if key == 'events' and _merge_accounts(items, row):
+                continue
             if row not in items:
                 items.append(row)
                 if key == 'events':

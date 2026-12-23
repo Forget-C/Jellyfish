@@ -16,18 +16,19 @@ import { sourceSlice } from '../../directing/sourceSelection'
 const categories: SourceClassification['category'][] = [
   '剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息',
 ]
-const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性']
+const uses: NonNullable<SourceClassification['keep']> = ['故事身份', '场次划分', '对象提取', '分镜设计', '连续性', '剧情事实']
 
 type Purpose = typeof uses[number]
 type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ checks, classificationReceipt, identityActions, reading, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
   checks: ReturnType<typeof reviewIndex>
   classificationReceipt?: ClassificationReceipt
   identityActions: IdentityActions
   reading?: AutomaticReading | null
+  previousFacts?: AutomaticReading | null
   background: (text: string) => void
   identities: SourceIdentity[]
   onIdentities: (items: SourceIdentity[], batch?: boolean) => void
@@ -49,6 +50,24 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     ? item.question?.trim() || !matches(item)
     : item.keep?.includes('故事身份'))).sort((a, b) => a.start - b.start || a.end - b.end)
 
+  // 分类单独变化时，旧判断仅用于定位影响，不恢复为当前判断。
+  const basis = reading ?? previousFacts
+  const relevant = items.filter(matches)
+  const affected = new Map<string, SourceSpan & { excerpt: string }>()
+  if (tab === '剧情事实' && basis) {
+    const check = (quote: SourceSpan & { excerpt: string }, categories: string[]) => {
+      if (sourceSlice(raw, quote) !== quote.excerpt) return
+      const available = relevant.some(row => row.start <= quote.start && row.end >= quote.end
+        && !row.question && categories.includes(row.category))
+      if (!available || relevant.some(row => row.exclude?.includes('剧情事实')
+        && row.start < quote.end && quote.start < row.end)) affected.set(quote.start + ':' + quote.end, quote)
+    }
+    for (const event of basis.events ?? []) {
+      check(event, ['剧情正文'])
+      for (const account of event.accounts ?? []) check(account, ['剧情正文', '连续性说明'])
+    }
+    for (const quote of [...basis.relations ?? [], ...basis.fact_waits ?? []]) check(quote, ['剧情正文', '背景设定'])
+  }
   const selectable = tab === '内容分类' && !identityActions.draft && items.length > 1
   const selected = items.filter(item => checked.includes(item.id))
   const active = preview?.items === items && preview.raw === raw && !disabled ? preview : undefined
@@ -129,6 +148,11 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab === '内容分类' && !visible.length && <p className="chapter-editor-meta">
       {uiText("选中原文中的词句后添加分类，同一处可多次选择。")}</p>}
+    {!!affected.size && <div>
+      {uiText('分类变化影响以下剧情依据')}
+      {[...affected].map(([key, quote]) => <Button key={key} type="link" onClick={() => locate(quote)}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{uiText('待核对')} · {quote.excerpt}</Button>)}
+    </div>}
     {tab === '剧情事实' && <ChapterStoryFacts {...{ identities, reading, raw, span, locate }} />}
     {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>

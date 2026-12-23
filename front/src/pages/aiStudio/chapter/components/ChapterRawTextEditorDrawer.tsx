@@ -2358,6 +2358,7 @@ function ChapterEditor({
               </div>
             </section>
             {understanding && <SourceClassifications
+              previousFacts={classificationsChanged && !readingTextChanged ? (restore ?? base)?.understanding : undefined}
               classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
               identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,
