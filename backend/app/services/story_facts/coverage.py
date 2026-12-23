@@ -41,11 +41,15 @@ def _locate(source: str, units: dict[str, Span], item: Selection) -> Span | str:
         if source.find(item.quote, first + 1, end) >= 0:
             return 'ambiguous'
         offset = first - start
-    if offset < 0 or start + offset + len(item.quote) > end:
+    return _at_offset(source, item.quote, start, end, offset)
+
+
+def _at_offset(source, quote, start, end, offset):
+    if offset < 0 or start + offset + len(quote) > end:
         return 'out_of_bounds'
-    if not source.startswith(item.quote, start + offset):
+    if not source.startswith(quote, start + offset):
         return 'quote_mismatch'
-    return start + offset, start + offset + len(item.quote)
+    return start + offset, start + offset + len(quote)
 
 
 def check_coverage(source: str, units: dict[str, Span], body: list[Selection],

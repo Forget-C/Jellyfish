@@ -56,7 +56,9 @@ def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, 
         blockers = [reason for reason, affected in gaps.items() if index in affected]
         bindings = {}
         optional = {}
-        for person in event.participants:
+        for person in submitted.base.events[index].participants:
+            if person.role == '仅被谈论' and person not in event.participants:
+                continue
             reasons = optional.setdefault(person.ref, []) if person.ref and person.role == '仅被谈论' else blockers
             name = person.name
             start = (positions or {}).get((index, name))
@@ -95,7 +97,9 @@ def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, 
                 position = (*key, k)
                 if position in rejected:
                     continue
-                link = next(links)
+                link = next(links, None)
+                if link is None:
+                    break
                 missing = {side: optional[ref][0] for side, ref in
                            [('subject', link.subject), ('target', link.target)] if optional.get(ref)}
                 if missing:

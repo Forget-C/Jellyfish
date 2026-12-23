@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
-from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, EventParticipant
 from app.services.chapters.analysis_scope import gaps
 from app.services.chapters.ownership_review import ReviewBasis, affected_slots
 from app.services.chapters.dependencies import review_dependencies
@@ -30,6 +30,7 @@ class Receipt:
     refs: dict[str, tuple]
     changed: tuple[str, ...]
     stage: dict
+    event_indices: dict[tuple[int, int], int]
 
     def can_finish(self, final: bool | None) -> bool:
         """明确阶段提交保留后续判断。无声明时仅接受每段剧情已有事件判断的封闭目标。"""
@@ -37,7 +38,7 @@ class Receipt:
                 or self.stage.get('lost_relations')):
             return False
         # 新版关系的结构完整不能替代对归属、持有、保管语义的明确结束判断。
-        if final is None and any(link.kind in ('owns', 'holds', 'keeps')
+        if final is None and any(link.kind in CANDIDATE_RELATIONS
                                  for event in self.report.verified.events for link in event.relations):
             return False
         return final is True or not missing_actions(self.report.verified)
@@ -91,6 +92,8 @@ class CandidateBook:
         self._current = None
         self._review = None
         self._refs = {}
+        self._required_actions = []
+        self._event_indices = {}
         self._issued = iter(issued)
 
     def _token(self):
@@ -230,7 +233,7 @@ class CandidateBook:
             if problem not in self._diagnosed:
                 self._diagnosed.add(problem)
                 stage['gains'].append(dict(problem=problem, reason='定位缺端'))
-        self._current = Receipt(report, self._refs.copy(), changed, stage)
+        self._current = Receipt(report, self._refs.copy(), changed, stage, self._event_indices)
         self._history[request] = signature, self._current
         return deepcopy(self._current)
 
@@ -267,6 +270,7 @@ class CandidateBook:
             for field, rows in [('participants', event.participants), ('relations', review.links[key])]:
                 for index in range(len(rows)):
                     self._refs[self._token()] = (*key, field, index)
+        self._event_indices = {key: index for index, key in enumerate(review.links)}
         self._review = review
 
     def protect(self, owner, refs):
@@ -283,7 +287,7 @@ class CandidateBook:
         i, j, field, *slot = self._refs[ref]
         if field == 'event' and add == 'ownership_review':
             basis = ReviewBasis.model_validate(value)
-            index = list(self._review.links).index((i, j))
+            index = self._event_indices[i, j]
             evidence = basis.check(self._review.base.events, index)
             evidence['event'] = index
             slots = affected_slots(self._review.links[i, j], evidence)
@@ -300,7 +304,7 @@ class CandidateBook:
             field = add
         elif field == 'event':
             raise PermissionError('候选不可用')
-        event = self._review.base.events[list(self._review.links).index((i, j))]
+        event = self._review.base.events[self._event_indices[i, j]]
         links = self._review.links[i, j]
         rows = links if field == 'relations' else event.participants
         if value is not None:

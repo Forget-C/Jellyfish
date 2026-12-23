@@ -5,7 +5,7 @@ from typing import get_args
 
 from fastapi import HTTPException
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
@@ -311,7 +311,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                     excerpt=item.excerpt, passage_start=start))
             for event in item.events:
                 if not candidate and (any(p.ref or p.kind for p in event.participants)
-                                      or any(r.kind in ('owns', 'holds', 'keeps') for r in event.relations)):
+                                      or any(r.kind in CANDIDATE_RELATIONS for r in event.relations)):
                     raise ValueError('事件内引用须经候选工具核验')
                 events.append(LocatedEvent(
                     **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,

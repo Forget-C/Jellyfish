@@ -11,7 +11,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
 
 from app.services.chapters.event_review import EventReview
-from app.services.chapters.event_tools import EventTools, diagnostic_query
+from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
 from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
@@ -25,6 +25,10 @@ class SearchArgs(BaseModel):
     query: str = ''
     reference: str = ''
     offset: int = 0
+
+
+def _replayable(variant, name):
+    return name == 'submit_events' or (variant == 'C' and name == 'edit_event')
 
 
 def review_plan(left, prompt, delivery, edit, correcting):
@@ -90,7 +94,7 @@ def _split_output(llm, system, message, inputs, left, right):
     if not cuts or any(view[k]['remaining']['requests'] + len(llm.budget.recovering) < 2 for k in ('task', 'operation')):
         raise DirectingOutputError('原文分析输出被截断，无法继续分批核对')
     middle = min(cuts, key=lambda i: abs(2 * i - left - right))
-    enhanced = llm.budget.variant in ('C', 'D', 'E', 'F')
+    enhanced = enhanced_variant(llm.budget.variant)
     rows = []
     for start, end in ((left, middle), (middle, right)):
         part = system.model_copy(update={'content': system.content +
@@ -189,7 +193,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
-    enhanced = llm.budget.variant in ('C', 'D', 'E', 'F')
+    enhanced = events.enhanced
     if enhanced and not hasattr(llm.budget, 'exploration'):
         llm.budget.exploration = Exploration()
 
@@ -230,7 +234,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             args = call['args']
             replay = (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
                       and events.book.submitted(events.owner, **args))
-            if llm.budget.variant == 'C' and call['name'] == 'edit_event' and not extras:
+            if call['name'] == 'edit_event' and _replayable(llm.budget.variant, call['name']) and not extras:
                 replay = {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)
             if replay:
                 return handler(request)
@@ -348,8 +352,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if parallel_write:
             first = response.tool_calls[0]
             # 仅放行完全相同的提交。不同写入没有可靠的执行次序。
-            replayable = first['name'] == 'submit_events' or (
-                llm.budget.variant == 'C' and first['name'] == 'edit_event')
+            replayable = _replayable(llm.budget.variant, first['name'])
             parallel_write = not replayable or any(
                 call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
                 != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])

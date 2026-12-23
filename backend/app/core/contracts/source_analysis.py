@@ -1,6 +1,6 @@
 """整章原文分析只接受逐字引文，由服务端还原位置。"""
 from collections import Counter
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -69,11 +69,15 @@ class CharacterBelief(BaseModel):
     belief: str = Field(min_length=1)
 
 
+CandidateRelation = Literal['owns', 'holds', 'keeps']
+CANDIDATE_RELATIONS = get_args(CandidateRelation)
+
+
 class ObjectRelation(BaseModel):
     """有方向的事件内联系，结束与原文明示否定分开记录。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     subject: str = Field(min_length=1)
-    kind: Literal['持有', '所属', '使用', '位于', '成员归属', '部件归属', '影响', '亲属', '其他'] | SkipJsonSchema[Literal['owns', 'holds', 'keeps']]
+    kind: Literal['持有', '所属', '使用', '位于', '成员归属', '部件归属', '影响', '亲属', '其他'] | SkipJsonSchema[CandidateRelation]
     target: str = Field(min_length=1)
     status: Literal['成立', '结束', '否定']
 

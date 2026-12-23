@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
-from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisResult, ObjectRelation, Reading
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.ownership_review import affected_slots
 from app.services.chapters.source_lookup import SourceLookup
@@ -159,7 +159,7 @@ class EventReview:
         for index, ((i, j), event) in enumerate(zip(self.links, result.events if result else self.events, strict=True)):
             links = self.links[i, j]
             if any(p.ref or p.kind for p in event.participants) or any(
-                    isinstance(row, dict) and row.get('kind') in ('owns', 'holds', 'keeps') for row in links):
+                    isinstance(row, dict) and row.get('kind') in CANDIDATE_RELATIONS for row in links):
                 paused = {slot: review for review in self.reviews if review['event'] == index
                           for slot in affected_slots(links, review)}
                 reason = _review_refs(event, links, i, j, issues, result is not None, paused)

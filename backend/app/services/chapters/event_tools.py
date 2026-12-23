@@ -8,7 +8,7 @@ import json
 from langchain_core.tools import tool
 from pydantic import ValidationError
 
-from app.core.contracts.source_analysis import EventParticipant, ObjectRelation
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, EventParticipant, ObjectRelation
 from app.services.chapters.candidate_book import CandidateBook, Ownership
 from app.services.chapters.event_review import CandidateRejected, EventReview
 from app.services.directing.errors import DirectingOutputError
@@ -46,6 +46,10 @@ def retry_progress(previous):
         raise ValueError('原候选或查证引用无法还原，请重新核对') from exc
 
 
+def enhanced_variant(variant):
+    return variant in ('C', 'D', 'E', 'F')
+
+
 class EventTools:
     """冻结归属，不允许通过工具参数选择项目、章节或任务。"""
 
@@ -55,7 +59,7 @@ class EventTools:
                                budget.plan_id, budget.task_id, inputs)
         saved = budget.event_progress or {}
         self.review_ownership = budget.variant == 'E'
-        self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
+        self.enhanced = enhanced_variant(budget.variant)
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()),
                                   check_coverage=self.enhanced)
         self.book.restore(self.owner, saved.get('commands', ()))
@@ -124,18 +128,15 @@ class EventTools:
         issue = next((item for item in issues if item.position[2] == slot[0]), None)
         if not issue:
             return f'{link.kind}不在本次修正范围'
-        if isinstance(issue.link, dict) and any(
-                field in issue.link and issue.link[field] != getattr(link, field)
-                for field in ('kind', 'status')):
-            return f'{link.kind}变更缺少复核依据'
-        if isinstance(issue.link, dict) and link.kind == 'owns' and any(
-                side not in issue.reasons and issue.link.get(side) != getattr(link, side)
-                for side in ('subject', 'target')):
-            return f'{link.kind}变更缺少复核依据'
+        if isinstance(issue.link, dict):
+            fixed = {'kind', 'status'}
+            if link.kind in CANDIDATE_RELATIONS:
+                fixed.update({'subject', 'target'} - issue.reasons.keys())
+            if any(field in issue.link and issue.link[field] != getattr(link, field) for field in fixed):
+                return f'{link.kind}变更缺少复核依据'
         # 仍有明确结构或端点问题时交由原校验器给出下一轮定位。
         if link.subject != link.target and issue.link != link.model_dump():
-            keys = [path[:2] for path in receipt.refs.values() if path[2] == 'event']
-            event = receipt.report.verified.events[keys.index((i, j))]
+            event = receipt.report.verified.events[receipt.event_indices[i, j]]
             names = {p.ref or p.name for p in event.participants}
             if {link.subject, link.target} <= names:
                 return f'{link.kind}变更缺少复核依据'
@@ -199,7 +200,7 @@ def _progress(receipt):
     if receipt is None:
         return {'complete': False, 'pending': ['尚未提交事件']}
     report = receipt.report
-    return dict(complete=report.complete and not receipt.stage.get('review_required'), stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
+    return dict(complete=receipt.stage['complete'], stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
                 issues=[asdict(issue) for issue in report.issues], pending=receipt.stage.get('pending_relations', report.pending + [i.position for i in report.issues]),
                 blocked=report.blocked, deviations=report.deviations)
@@ -232,9 +233,8 @@ def _review_error(receipt, args, i, j):
     """有反证在先时只允许追加将被隔离的同一判断。"""
     if args['add'] == 'ownership_review':
         return None
-    keys = [p[:2] for p in receipt.refs.values() if p[2] == 'event']
     for review in receipt.stage.get('ownership_reviews', ()):
-        if (keys[review['event']] == (i, j) and review['outcome'] != '无冲突'
+        if (review['event'] == receipt.event_indices[i, j] and review['outcome'] != '无冲突'
                 and args.get('value') == dict(subject=review['subject'], target=review['target'],
                                               kind='owns', status='成立')):
             return None
