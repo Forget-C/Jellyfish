@@ -14,7 +14,7 @@ export type SourceAnalysisRequest = {
     suggestion?: string;
     interactive?: boolean;
     decision?: (SourceDecision | null);
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full';
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification';
     spans?: Array<SourceSpan>;
     basis_version?: (string | null);
 };

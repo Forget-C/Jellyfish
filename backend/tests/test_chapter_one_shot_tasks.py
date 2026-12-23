@@ -2013,3 +2013,94 @@ async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, 
         source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
     assert saved.is_success, saved.text
     assert saved.json()['data']['understanding']['mentions'] == initial['mentions']
+
+
+@pytest.mark.asyncio
+async def test_classification_only_keeps_open_ideas_separate_from_questions(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '镜01｜近景｜4秒\n结尾待补。\n甲？'
+    await save_chapter(client, path, json={'raw_text': raw})
+    version = (await client.get(path)).json()['data']['basis_version']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'classify', 'scope': 'classification', 'basis_version': version})
+    assert response.status_code == 201, response.text
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    messages = []
+
+    class Model(_MockChatModel):
+        def _generate(self, prompts, **kwargs):
+            messages.extend(prompts)
+            return super()._generate(prompts, **kwargs)
+
+    generated = {'classifications': [
+        dict(excerpt='镜01', category='剧本结构', marker='镜号'),
+        dict(excerpt='｜近景', category='拍摄要求', marker='明示拍法'),
+        dict(excerpt='｜4秒', category='拍摄要求', marker='时长估算'),
+        dict(excerpt='结尾待补。', category='待定事项', scope='本章结尾'),
+        dict(excerpt='甲？', category='剧情正文', question='甲是台词还是角色名？'),
+    ]}
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(generated)))
+    result = (await client.get(task + '/result')).json()['data']
+    assert result['status'] == 'succeeded', result
+    assert 'events' not in messages[0].content and 'mentions' not in messages[0].content
+    actual = json.loads(messages[-1].content)
+    assert actual['raw_text'] == raw and 'identities' not in actual
+    assert actual['structure'][0]['marker'] == '镜01' and len(actual['units']) == 3
+    rows = (await client.get(path)).json()['data']['source_classifications']
+    assert rows[-2]['scope'] == '本章结尾' and not rows[-2].get('question')
+    assert rows[-1]['question'] == '甲是台词还是角色名？'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bad', [
+    dict(category='剧本结构', marker='镜号'),
+    dict(category='文档信息', keep=['故事身份']),
+    dict(category='文档信息', question='是否为对白？'),
+    dict(category='剧情正文', events=[]),
+])
+async def test_classification_rejects_false_shot_or_loss_of_context(chapter_task_client, monkeypatch, bad):
+    client, sessions = chapter_task_client
+    path = client.chapter_path
+    raw = '场记：镜01医生戴帽。'
+    await save_chapter(client, path, json={'raw_text': raw})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'bad', 'scope': 'classification', 'basis_version': before['basis_version']})
+    task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt=raw, **bad)]})
+    assert (await client.get(task + '/status')).json()['data']['status'] == 'failed'
+    assert (await client.get(path)).json()['data'] == before
+
+
+@pytest.mark.asyncio
+async def test_classification_only_preserves_independent_reading_before_and_after_save(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    url = '/api/v1/studio/chapters/drafts/analysis/tasks'
+    body = dict(request_id='draft', project_id='project', draft_id=str(uuid4()), raw_text='林渡走来。')
+    first = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')])]})
+    initial = (await client.get('/api/v1/film/tasks/' + first + '/result')).json()['data']['result']
+    body.update(request_id='draft-classify', scope='classification',
+                previous_task_id=first, source_classifications=initial['classifications'])
+    tid = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', keep=['故事身份'])]})
+    result = (await client.get('/api/v1/film/tasks/' + tid + '/result')).json()['data']['result']
+    assert result['mentions'] == initial['mentions']
+    saved = await client.post('/api/v1/studio/chapters', json=dict(
+        project_id='project', title='草稿', index=2, id=body['draft_id'], raw_text=body['raw_text'],
+        source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
+    assert saved.is_success, saved.text
+    data = saved.json()['data']
+    assert data['understanding']['mentions'] == initial['mentions']
+    path = '/api/v1/studio/chapters/' + body['draft_id']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'formal', 'scope': 'classification', 'basis_version': data['basis_version']})
+    assert response.status_code == 201
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', scope='本章')]})
+    chapter = (await client.get(path)).json()['data']
+    assert chapter['source_classifications'][0]['scope'] == '本章'
+    assert chapter['understanding']['mentions'] == initial['mentions']
