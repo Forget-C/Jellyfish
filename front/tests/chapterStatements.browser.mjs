@@ -22,6 +22,8 @@ const views = [
   ['早晨阿旧是否得知钥匙找到了未说明', '阿旧', '未说明', '原文留白'],
   ['午后我回忆早晨阿旧误认林渡拥有眼镜', '阿旧', '误认', '误认'],
   ['傍晚阿旧才知道我叫江涛', '阿旧', '才知道', '已知'],
+  ['午后我猜想早晨阿旧相信林渡拥有眼镜', '我', '猜想', '猜测'],
+  ['傍晚阿旧已知早晨林渡并非眼镜物主', '阿旧', '已知', '已知'],
 ]
 const raw = [...lines, ...views].map(([line]) => line + '。').join('')
 const identities = ['林渡', '阿旧', '钥匙'].map((name, i) => ({
@@ -41,9 +43,10 @@ for (const [excerpt, actor, action, stance] of views) {
   const start = raw.indexOf(excerpt)
   const anchor = word => ({ start: start + excerpt.indexOf(word), excerpt: word })
   const person = (name, role) => ({ ...anchor(name), role, identity_id: name === '我' ? 3 : identities.findIndex(i => i.name === name) })
-  const content = excerpt.match(/林渡拥有眼镜|钥匙找到了|我叫江涛/)[0]
-  events.push({ start, excerpt, action, nature: '实际发生', layer: '现实', story_time: excerpt.startsWith('傍晚') ? '傍晚' : '早晨',
-    audience: '可见', participants: [person(actor, '认知者'), ...(excerpt.includes('我回忆') ? [person('我', '叙述者')] : [])],
+  const content = excerpt.match(/阿旧相信林渡拥有眼镜|林渡拥有眼镜|钥匙找到了|我叫江涛|林渡并非眼镜物主/)[0]
+  events.push({ start, excerpt, action, nature: '实际发生', layer: '现实', story_time: excerpt.startsWith('傍晚') ? '傍晚' : action === '猜想' ? '午后' : '早晨',
+    audience: '可见', participants: [person(actor, '认知者'), ...(excerpt.includes('我回忆') ? [person('我', '叙述者')] : []),
+      ...(action === '猜想' ? [person('阿旧', '仅被谈论')] : [])],
     cognition: { ...anchor(content), scope: content === '我叫江涛' ? '傍晚' : '早晨', stance, basis: anchor(action) } })
 }
 const references = events.flatMap(({ participants }) => participants.map(({ start, identity_id, excerpt }) => ({
@@ -105,9 +108,13 @@ try {
   assert.deepEqual(first.events.slice(0, lines.length).map(e => e.statement.intent), lines.map(row => row[5]))
   const thoughts = first.events.slice(lines.length)
   assert.deepEqual(thoughts.map(e => e.cognition.stance), views.map(v => v[3]))
-  assert.deepEqual(thoughts.map(e => e.cognition.excerpt), [...Array(3).fill('林渡拥有眼镜'), '钥匙找到了', '钥匙找到了', '林渡拥有眼镜', '我叫江涛'])
-  assert.deepEqual(thoughts.map(e => e.story_time), [...Array(6).fill('早晨'), '傍晚'])
-  assert.deepEqual(thoughts.map(e => e.cognition.truth ?? null), [null, null, null, null, null, false, null])
+  assert.deepEqual(thoughts.map(e => e.cognition.excerpt), [...Array(3).fill('林渡拥有眼镜'), '钥匙找到了', '钥匙找到了', '林渡拥有眼镜',
+    '我叫江涛', '阿旧相信林渡拥有眼镜', '林渡并非眼镜物主'])
+  assert.deepEqual(thoughts.map(e => e.story_time), [...Array(6).fill('早晨'), '傍晚', '午后', '傍晚'])
+  assert.deepEqual(thoughts.map(e => e.cognition.truth ?? null), [null, null, null, null, null, false, null, null, null])
+  assert.equal(thoughts[7].participants[0].identity_id, roster[3].id)
+  assert.equal(thoughts[7].participants[1].role, '仅被谈论')
+  assert.equal(thoughts[8].cognition.scope, '早晨')
   assert.equal(thoughts[1].participants[0].name, '我')
   assert.equal(thoughts[1].participants[0].identity_id, roster[3].id)
   assert.equal(thoughts[5].participants[1].identity_id, roster[3].id)
