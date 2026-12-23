@@ -90,3 +90,72 @@ async def test_split_moves_manual_reference_with_exact_evidence_and_keeps_name(t
         first, second = preview['understanding']['identities']
         assert first['name'] == '兄长' and not first.get('references')
         assert second['references'] == [ref]
+
+
+async def test_same_name_roles_move_together_without_coalescing(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        people = [A, B]
+        edits = {person['id']: [dict(id=person['id'] + '-r', name='旅人', scope=person['name'], reason='登场',
+                                     start=person['start'], end=person['end'], excerpt=person['excerpt'])]
+                 for person in people}
+        roles = dict(edits=edits)
+        draft = dict(source_identities=people, role_changes=roles)
+        roles['confirmation'] = (await api.post(PREVIEW, json=draft)).json()['data']['confirmation']
+        assert (await save_chapter(api, PATH, json=draft)).is_success
+        merge = dict(MERGE)
+        request = dict(identity_changes=[merge])
+        impact = (await api.post(PREVIEW, json=request)).json()['data']
+        merge['confirmation'] = impact['confirmation']
+        groups = impact['understanding']['story_roles']
+        assert list(groups) == ['a']
+        assert [role['id'] for role in groups['a']['roles']] == ['a-r', 'b-r']
+        assert (await save_chapter(api, PATH, json=request)).is_success
+        assert (await api.get(PATH)).json()['data']['understanding']['story_roles'] == groups
+
+
+async def test_merge_must_not_erase_independently_confirmed_participants(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        shared = dict(start=4, end=5, excerpt='中', targets=['a', 'b'], reason='两人一同在场')
+        draft = dict(source_identities=[A, dict(B, references=[shared])], identity_changes=[MERGE])
+        impact = (await api.post(PREVIEW, json=draft)).json()['data']
+        assert not impact['confirmation']
+        assert impact['conflicts'][0]['reference']['excerpt'] == '中'
+
+
+async def test_split_moves_stage_and_suspends_ambiguous_manual_action(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        alias = dict(start=1, end=2, excerpt='弟')
+        ref = dict(start=5, end=6, excerpt='交', reason='两人都可能')
+        edits = {'a': [dict(alias, id='stage', name='少年', scope='童年', reason='称呼')]}
+        roles = dict(edits=edits)
+        draft = dict(source_identities=[dict(A, aliases=[alias], references=[ref])], role_changes=roles)
+        roles['confirmation'] = (await api.post(PREVIEW, json=draft)).json()['data']['confirmation']
+        assert (await save_chapter(api, PATH, json=draft)).is_success
+        change = dict(source='a', target='b', move=[alias], reason='两人同场')
+        request = dict(identity_changes=[change])
+        preview = (await api.post(PREVIEW, json=request)).json()['data']
+        assert list(preview['understanding']['story_roles']) == ['b']
+        change['confirmation'] = preview['confirmation']
+        assert (await save_chapter(api, PATH, json=request)).is_success
+        saved = (await api.get(PATH)).json()['data']
+        pending, = saved['source_identities'][0]['references']
+        assert pending['targets'] == [] and pending['certainty'] == '未知' and pending['needs_review']
+        assert saved['manual_decisions'][-1]['evidence'][0]['references'] == [ref]
+
+
+async def test_split_confirmation_cannot_overwrite_later_reference_or_text(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        original = (await api.get(PATH)).json()['data']
+        alias = dict(start=1, end=2, excerpt='弟')
+        ref = dict(start=4, end=5, excerpt='中', evidence=[alias], reason='明确指向弟弟')
+        change = dict(source='a', target='b', move=[alias], reason='两人同场')
+        person = dict(A, aliases=[alias], references=[ref])
+        draft = dict(source_identities=[person], identity_changes=[change])
+        impact = (await api.post(PREVIEW, json=draft)).json()['data']
+        assert impact['confirmation']
+        change['confirmation'] = impact['confirmation']
+        revised = dict(person, references=[dict(ref, reason='另有证人')])
+        for update in [dict(raw_text=original['raw_text'] + '。'), dict(source_identities=[revised])]:
+            response = await save_chapter(api, PATH, json={**draft, **update})
+            assert response.status_code == 409, response.text
+            assert (await api.get(PATH)).json()['data'] == original

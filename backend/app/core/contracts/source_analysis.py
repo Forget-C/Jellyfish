@@ -30,6 +30,11 @@ class SourceDecision(BaseModel):
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
+    references_only: bool = Field(default=False, exclude_if=lambda value: not value)
+    identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
+    classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
+    suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
     raw_text: str
     explanations: list[dict]
@@ -193,19 +198,97 @@ class Reference(BaseModel):
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
-class Passage(BaseModel):
+class ReferenceQuote(RepeatedQuote):
+    """同组必须合读。反证仅用于显示冲突，不提供正向支持。"""
+    group: int = Field(default=1, ge=1)
+    purpose: Literal['反证'] | None = None
+    condition: str | None = Field(None, min_length=1, max_length=500)
+
+
+class ReadingReference(Reference):
+    """专项分析的未知候选不作为目标，末条限制引文与真实所指分开定位。"""
+    evidence: list[str | ReferenceQuote] = []
+    role_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
+    candidates: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @model_validator(mode='after')
+    def disclosure(self):
+        if self.candidates and (self.certainty != '未知' or len(set(self.candidates)) != len(self.candidates)):
+            raise ValueError('仅未知指代可附不重复的备选身份')
+        if self.certainty == '有意留白' and (self.origin != '原文明示' or not self.evidence):
+            raise ValueError('需引用原文明示的留白决定')
+        if self.concealed and (self.certainty != '已确定' or len(self.evidence) < 2
+                               or self.evidence[-1] in self.evidence[:-1]):
+            raise ValueError('需分别引用真实所指及原文明示的揭示限制')
+        return self
+
+
+class MentionQuote(BaseModel):
+    """提及及其依据均按原文单元内次序定位。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    unit: int = Field(ge=1)
+    excerpt: str = Field(min_length=1)
+    occurrence: int | None = Field(None, ge=1)
+
+
+class MentionCandidate(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    target: str = Field(min_length=1)
+    evidence: MentionQuote
+    reason: str = Field(min_length=1)
+    uncertainty: str = Field(min_length=1)
+
+
+class IdentityQuestion(BaseModel):
+    """仅供创作者核对，不能作为上游修正指令。"""
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    kind: Literal['漏人', '错合', '漏合', '新反证']
+    counterevidence: list[MentionQuote] = Field(min_length=1)
+    impact: str = Field(min_length=1)
+    suggestion: str = Field(min_length=1)
+
+
+class SourceMention(MentionQuote):
+    question: IdentityQuestion | None = None
+    kind: Literal['姓名', '称谓', '描述']
+    candidates: list[MentionCandidate] = []
+
+
+class ReferenceReading(BaseModel):
+    """仅解释指定原文，不提交事件、身份和分类。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    references: list[ReadingReference] = []
+    mentions: list[SourceMention] = []
+
+
+class ClassifiedPassage(BaseModel):
     """模型按原文顺序分段，不自行计算 Unicode 坐标。"""
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
-    references: list[Reference] = []
-    mentions: list[Mention] = []
-    features: list[TextFeature] = []
-    events: list[StoryEvent] = []
     marker: SourceMarker | None = None
     scope: str | None = Field(default=None, min_length=1, max_length=1000)
     keep: list[SourceUse] = []
     question: str | None = None
+
+
+class PositionedPassage(ClassifiedPassage):
+    """补交部分分类时以全章 Unicode 起点消除重复摘录歧义。"""
+    start: int | None = Field(default=None, strict=True, ge=0)
+
+
+class ClassificationReading(BaseModel):
+    """独立分类不接收其他专项成果。"""
+    model_config = ConfigDict(extra='forbid')
+    classifications: list[PositionedPassage] = Field(min_length=1)
+
+
+class Passage(ClassifiedPassage):
+    """综合分析另含其他专项。"""
+    references: list[Reference] = []
+    mentions: list[Mention] = []
+    features: list[TextFeature] = []
+    events: list[StoryEvent] = []
 
 
 class Reading(BaseModel):
@@ -216,6 +299,10 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reference_progress: dict | None = Field(None, exclude_if=lambda value: value is None)
+    mention_issues: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    identity_reading: dict | None = Field(None, exclude_if=lambda value: value is None)
     classifications: list[SourceClassification]
     references: list[dict] = []
     mentions: list[LocatedMention] = []

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -109,7 +109,38 @@ class IdentityImpact(BaseModel):
     confirmation: str | None
 
 
+class RoleEdit(ReferenceEvidence):
+    """仅提交明确编辑的角色，归属来自本章身份编号。"""
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=255)
+    reason: str = Field(min_length=1, max_length=1000)
+    scope: str = Field(min_length=1, max_length=1000)
+    traits: list[str] = []
+
+
+class CounterevidenceReview(BaseModel):
+    """仅处理本章预览中选定的反证，不改变上游身份。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    key: str = Field(min_length=1)
+    action: Literal['保留原值', '纠正', '补充解释', '重新开放', '暂缓']
+    explanation: str = Field(default='', max_length=1000)
+
+
+class RoleChanges(BaseModel):
+    """逐身份核对角色差异，保存时携带预览结果的确认值。"""
+    edits: dict[str, list[RoleEdit]]
+    reassignment: str | None = Field(None, min_length=1, max_length=64, description="原故事角色编号。edits 指定拆分结果、同身份合并目标或原编号的新归属。")
+    project_matches: dict[str, UUID] | None = Field(None, min_length=1, max_length=10,
+        description="已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。")
+    retain_in_chapter: bool = Field(False, description="阻止所选判断按相同依据入图或追加出处。")
+    review: CounterevidenceReview | None = None
+    reviews: list[CounterevidenceReview] | None = Field(None, min_length=1, description="逐处反证决定，不能与单项 review 混用。")
+    selections: list[str] | None = Field(None, description="核对章内归属时传入预览返回的选择键，空数组仅用于查询。")
+    confirmation: str | None = None
+
+
 class ChapterCreate(ChapterBase):
+    role_changes: RoleChanges | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     request_id: str | None = Field(None, min_length=1, max_length=64)
@@ -117,6 +148,7 @@ class ChapterCreate(ChapterBase):
 
 
 class ChapterUpdate(BaseModel):
+    role_changes: RoleChanges | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
     restore_record_id: int | None = Field(None, gt=0, description="先恢复本章整条保存记录，再应用本次编辑。")

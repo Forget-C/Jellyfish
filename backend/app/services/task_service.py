@@ -955,7 +955,16 @@ class TaskService:
             row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
                                               budget_usage=budget.usage, late_responses=budget.responses)
             return False
-        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id or row.cancel_requested_at:
+        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+            raise ValueError('章节任务已停止')
+        if row.cancel_requested_at:
+            # 取消只阻断后续执行。已返回的同一在途请求按实结算，不留可供重试的模型内容。
+            if late and row.storyboard_interaction.get('request_state') == 'pending':
+                task_budget.account_operation(root, row, budget, False)
+                row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
+                                                  budget_usage=budget.usage)
+                row.storyboard_interaction.pop('dispatch_budget', None)
+                return False
             raise ValueError('章节任务已停止')
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)

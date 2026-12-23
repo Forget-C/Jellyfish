@@ -51,7 +51,7 @@ try {
   const calls = async () => (await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length
   assert.equal(await calls(), 1)
   await open()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await button('展开指代注解').waitFor()
   assert.deepEqual(await read(), accepted)
@@ -82,7 +82,7 @@ try {
   assert.match(await field('记录 · 原文理解'), /动作延续/)
   await button('整条恢复到草稿').click()
   await page.reload()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await button('展开指代注解').click({ timeout: 4000 })
   await button('他【林渡】').click({ timeout: 3000 })
@@ -116,4 +116,6 @@ try {
   const saved = await read('/history')
   assert.ok((await page.request.patch(endpoint, { data: { expected_basis_version: (await (await page.request.get(endpoint)).json()).data.basis_version, restore_record_id: before[0].id } })).ok())
   assert.deepEqual(await read('/history'), saved)
+  assert.deepEqual(await readCanvas(), original)
+  assert.equal(await calls(), 1)
 } finally { await cleanup() }

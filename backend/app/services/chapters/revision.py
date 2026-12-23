@@ -61,13 +61,16 @@ def relocate(data, before, after):
         return item
 
     def reference(row):
+        from app.services.chapters.reference_support import retain_support
         item = move(row)
         if row.get('evidence'):
             item['evidence'] = [move(c) for c in row['evidence']]
             # 即使两段内部没变，依据从指代之前移到之后仍需核对。
             for old, new in zip(row['evidence'], item['evidence'], strict=True):
-                if new.get('needs_review') or (old['start'] < row['start']) != (new['start'] < item['start']):
-                    item['needs_review'] = True
+                if (old['start'] < row['start']) != (new['start'] < item['start']):
+                    new['needs_review'] = True
+            if not retain_support(item, lambda c: c.get('needs_review')):
+                item['needs_review'] = True
         return item
 
     def local_fact(row, field='excerpt'):
@@ -77,6 +80,13 @@ def relocate(data, before, after):
         # 自动分类只按所在句计算分析缺口，指代和人工判断仍核对相邻语境。
         return local_fact(row) if automatic_classification(row) else move(row)
 
+    def source_mention(row):
+        item = local_fact(row)
+        if question := row.get('question'):
+            item['question'] = dict(question, counterevidence=[local_fact(c) for c in question['counterevidence']])
+        item['candidates'] = [dict(c, evidence=local_fact(c['evidence'])) for c in row['candidates']]
+        return item
+
     def mention(row):
         item = local_fact(row)
         if row.get('clues'):
@@ -84,11 +94,27 @@ def relocate(data, before, after):
         return item
 
     def identity(row):
-        item = move(row, contextual=False, context=sentence_context)
+        item = move(row, contextual=row.get('source') == 'automatic', context=sentence_context)
+        if row.get('evidence'):
+            item['evidence'] = [local_fact(cite) for cite in row['evidence']]
+            if any(new.get('needs_review') or (old['start'] < row['start']) != (new['start'] < item['start'])
+                   for old, new in zip(row['evidence'], item['evidence'], strict=True)):
+                item['needs_review'] = True
+        for key in ('roles', 'role_questions'):
+            if row.get(key):
+                item[key] = [local_fact(cite) for cite in row[key]]
         if row.get('aliases'):
             item['aliases'] = [local_fact(alias) for alias in row['aliases']]
         if row.get('references'):
             item['references'] = [reference(ref) for ref in row['references']]
+        return item
+
+    def comparison(row):
+        item = local_fact(row)
+        for side in ('left', 'right'):
+            item[side] = local_fact(row[side])
+            if item[side].get('needs_review'):
+                item['needs_review'] = True
         return item
 
     def event(row):
@@ -103,10 +129,48 @@ def relocate(data, before, after):
                         item['needs_review'] = True
         return item
 
+    def confirmation(row):
+        moved = identity(row)
+        if row['kind'] == 'basis':
+            evidence = [local_fact(cite) for cite in row['value']['evidence']]
+            moved['value'] = dict(row['value'], evidence=evidence)
+            if any(cite.get('needs_review') for cite in evidence):
+                moved['needs_review'] = True
+        return moved
+
     result = dict(data)
+    for key in ('confirmations', 'retained'):
+        if data.get(key):
+            result[key] = [confirmation(row) for row in data[key]]
+    if groups := data.get('story_roles'):
+        result['story_roles'] = {}
+        for key, group in groups.items():
+            roles = [local_fact(role) for role in group['roles']]
+            valid = {role['id'] for role in roles if not role.get('needs_review')}
+            links = [local_fact(link) for link in group['links']]
+            for link in links:
+                if link.get('needs_review') or link['role_id'] not in valid:
+                    link['role_id'] = None
+            result['story_roles'][key] = dict(roles=roles, links=links)
+    if reading := data.get('identity_reading'):
+        result['identity_reading'] = dict(reading, complete=False,
+                                          identities=[identity(row) for row in reading['identities']],
+                                          questions=[move(row) for row in reading.get('questions', [])],
+                                          empty=[move(row) for row in reading.get('empty', [])])
+        if reading.get('withdrawn'):
+            result['identity_reading']['withdrawn'] = [move(row) for row in reading['withdrawn']]
+        if reading.get('corrections'):
+            changes = []
+            for entry in reading['corrections']:
+                moved = {key: [local_fact(row) for row in entry[key]]
+                         for key in ('resolved', 'remaining', 'moves', 'conflicts')}
+                changes.append(dict(entry, **moved, evidence=[comparison(link) for link in entry['evidence']]))
+            result['identity_reading']['corrections'] = changes
+        if reading.get('comparisons'):
+            result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]

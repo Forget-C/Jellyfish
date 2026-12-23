@@ -139,8 +139,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     search_source.handle_validation_error = denied
 
-    tools = [load_source_method, search_source, *events.tools()]
-    if llm.budget.interactive:
+    tools = [search_source] if inputs.classification_only else [load_source_method, search_source, *events.tools()]
+    if llm.budget.interactive and not inputs.classification_only:
         @tool
         def ask_creator(excerpt: str, question: str, dependency: str) -> dict:
             """仅无法确定必要参与者时单独提问，dependency 为 participant，普通疑问填 optional。"""
@@ -177,9 +177,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
         tools.append(ask_creator)
     schemas = [convert_to_openai_tool(t) for t in tools]
-    system = SystemMessage(content=messages[0].content + '\n' + skills['event-reading'].instructions())
+    method = 'content-classification' if inputs.classification_only else 'event-reading'
+    system = SystemMessage(content=messages[0].content + '\n' + skills[method].instructions())
 
-    direct = llm.budget.variant in ('E', 'F')
+    direct = not inputs.classification_only and llm.budget.variant in ('E', 'F')
     if direct:
         system = system.model_copy(update={"content": system.content +
             "\n事件工具也可按引用提交。此时全部参与者另填事件内唯一 ref 和 kind（如 person、object），"
@@ -194,7 +195,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
-    enhanced = events.enhanced
+    enhanced = events.enhanced and not inputs.classification_only
     if enhanced and not hasattr(llm.budget, 'exploration'):
         llm.budget.exploration = Exploration()
 
@@ -307,7 +308,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         left_now = {k: min(view[layer]['remaining'][k] for layer in ('task', 'operation'))
                     for k in ('tools', 'requests', 'input', 'output', 'corrections')}
         # 以一项局部关系修改的 JSON 及工具封装估算。已有候选只考虑仍缺依据的关系。
-        if llm.budget.variant and (not receipt or receipt.report.issues):
+        if llm.budget.variant and not inputs.classification_only and (not receipt or receipt.report.issues):
             prompt = llm.budget.input_cap - _available(llm.budget, system, messages[1:], schemas)
             if receipt:
                 links = [issue.link for issue in receipt.report.issues]
@@ -430,6 +431,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             result.stages[-1]['complete'] = False
         result.correction_stop = reason
         return result
+    if inputs.classification_only:
+        from app.services.chapters.analysis import validate_reading
+        from app.services.chapters.source_lookup import SourceLookup
+        return validate_reading(final, SourceLookup(inputs), inputs, left, right)
     return events.finish(final)
 
 

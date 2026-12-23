@@ -205,7 +205,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                                           cwd=BACKEND, env=isolated, stderr=diagnostics)
             else:
                 worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
-            if interrupt in ('edits', 'shared-requests', 'shared-tools'):
+            if interrupt in ('edits', 'shared-requests', 'shared-tools', 'shared-round', 'shared-retry', 'shared-split'):
                 def verify_arrivals():
                     arrivals = (root / 'arrival').read_text(encoding='utf8').splitlines()
                     print('申请到达次序', arrivals)

@@ -83,7 +83,7 @@ try {
   page.on('request', track)
   await open('渡口')
   await raw.selectText()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('编辑原文').click()
   await button('版本历史').click()
   await button(/比较记录 #/).last().click()

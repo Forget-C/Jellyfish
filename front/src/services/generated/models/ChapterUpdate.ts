@@ -5,10 +5,12 @@
 import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { IdentityChange } from './IdentityChange';
+import type { RoleChanges } from './RoleChanges';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
 export type ChapterUpdate = {
+    role_changes?: (RoleChanges | null);
     identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);
     /**

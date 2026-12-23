@@ -27,9 +27,10 @@ def test_explicit_retry(fault, spare):
         if spare:
             client.patch('/api/v1/llm/models/model', json=dict(capability_profile=dict(max_output_tokens=4096))).raise_for_status()
         key = str(uuid4())
-        original = execute(client, worker, submit(request_id=key))
+        advice = '请核对两处称呼'
+        original = execute(client, worker, submit(request_id=key, suggestion=advice))
         assert original['status'] == 'failed' and original['error']
-        assert submit(request_id=key).json()['data']['task_id'] == original['task_id']
+        assert submit(request_id=key, suggestion=advice).json()['data']['task_id'] == original['task_id']
         assert submit(request_id=key, scope='full').status_code == 409
         assert len(receipts) == 1
         retry = str(uuid4())
@@ -43,7 +44,9 @@ def test_explicit_retry(fault, spare):
                 decision = dict(choice, task_id=original['task_id'], question_id=original['task_id'])
                 assert submit(request_id=retry, decision=decision).status_code == 409
             action['accept_duplicate_charge'] = True
+        assert submit(request_id=retry, followup=action, suggestion='替换建议').status_code == 409
         child = execute(client, worker, submit(request_id=retry, followup=action))
+        assert all(advice in json.dumps(r['request']['messages'], ensure_ascii=False) for r in receipts)
         assert submit(request_id=retry, followup=action).json()['data']['task_id'] == child['task_id'] != original['task_id']
         path = '/api/v1/film/tasks/'
         assert client.get(path + child['task_id'] + '/status').json()['data']['retry_of_task_id'] == original['task_id']

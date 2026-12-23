@@ -21,7 +21,7 @@ try {
   const reopen = async () => {
     await page.goto(url)
     await page.getByRole('button', { name: /离开 · 编辑章节/ }).click()
-    await button('原文理解').click()
+    await button('故事理解').click()
     await button('故事身份').click()
   }
   await page.goto(url)
@@ -32,7 +32,7 @@ try {
   await button('选段添加解释').click()
   await field('解释1内容').fill('说走的先行')
   await button('确认此解释').click()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await select(0, 2)
   await button('以选段建立身份').click()
@@ -92,7 +92,7 @@ try {
   await page.getByRole('button', { name: /全章.*说走的先行/ }).waitFor()
   const repeated = text + '\n' + text
   await raw.fill(repeated)
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   const second = repeated.lastIndexOf('林渡') + first
   await select(second, second + 1)
