@@ -6,13 +6,13 @@ import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 // CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
 assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
 // Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4907, 8907]) {
+for (const port of [4923, 8923]) {
   const server = createServer().listen(port, '127.0.0.1')
   await once(server, 'listening')
   await new Promise(resolve => server.close(resolve))
 }
 const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-relations-', port: 4907, apiPort: 8907,
+  prefix: 'jellyfish-relations-', port: 4923, apiPort: 8923,
 })
 try {
   const page = await device()
@@ -80,6 +80,25 @@ try {
   assert.equal(update.id, receipt.id)
   assert.equal(update.scope, '少年时期')
   for (const key of [jiang.id, lin.id]) assert.deepEqual((await send(path + '/' + key)).items, [update])
+  await field('关系方向').selectOption('reverse', { timeout: 5000 })
+  await page.getByText('没有匹配的关系', { exact: true }).waitFor()
+  await field('关系类型').selectOption('kinship')
+  await field('具体含义').selectOption('older_sibling')
+  await field('关系方向').selectOption('forward')
+  await button(/林渡.*年幼手足.*少年时期/).waitFor()
+  const create = scope => send(path, {
+    source_id: jiang.id, target_id: lin.id, semantic: 'older_sibling', term: '哥哥', kinship_type: '收养',
+    evidence: '江涛是林渡的哥哥', scope, confirmed_setting: true, expected_revision: 0, request_id: crypto.randomUUID(),
+  })
+  for (let i = 1; i <= 5; i++) await create('阶段' + i)
+  await button('重新查阅').click()
+  await button('更多关系').waitFor()
+  await create('新阶段')
+  await button('更多关系').click()
+  await page.getByText('读取依据已变化，请重新查阅').waitFor()
+  await button('重新查阅').click()
+  await button('更多关系').click()
+  await page.getByText('已查到 7 条关系，已全部显示').waitFor()
   console.log('Story relation browser checks passed')
 } finally {
   await cleanup()

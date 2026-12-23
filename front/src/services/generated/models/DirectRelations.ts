@@ -9,4 +9,8 @@ import type { StoryRelation } from './StoryRelation';
 export type DirectRelations = {
     items: Array<StoryRelation>;
     roles: Record<string, Array<string>>;
+    names: Record<string, string>;
+    status: 'complete' | 'no_match' | 'more' | 'limited';
+    basis: string;
+    next_cursor?: (string | null);
 };

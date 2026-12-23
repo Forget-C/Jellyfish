@@ -2,32 +2,13 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from app.core.story_relations import Endpoint, assess, relations
 from app.models import StoryDecision
 from app.models import StoryRelationDecision as Decision
-from app.schemas.studio.story_relations import DirectRelations, RelationWrite, StoryRelation
-
-
-async def direct(db: AsyncSession, project: str, identity: UUID) -> DirectRelations:
-    """Exclude superseded revisions even when an endpoint changed."""
-    newer = aliased(Decision)
-    query = select(Decision.receipt).where(
-        Decision.project_id == project,
-        or_(Decision.source_id == str(identity), Decision.target_id == str(identity)),
-        ~select(newer.revision).where(newer.project_id == project, newer.relation_id == Decision.relation_id,
-                                     newer.revision > Decision.revision).exists(),
-    ).order_by(Decision.relation_id)
-    # At this stage every published identity is a valid creator setting.
-    for endpoint in (Decision.source_id, Decision.target_id):
-        query = query.where(select(StoryDecision.identity_id).where(
-            StoryDecision.project_id == project, StoryDecision.identity_id == endpoint,
-        ).exists())
-    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category == "kinship"}
-    return DirectRelations(items=(await db.scalars(query)).all(), roles=roles)
+from app.schemas.studio.story_relations import RelationWrite, StoryRelation
 
 
 async def _endpoint(db: AsyncSession, project: str, identity: UUID):

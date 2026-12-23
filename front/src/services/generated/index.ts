@@ -405,6 +405,7 @@ export type { DesignReferenceIssue } from './models/DesignReferenceIssue';
 export type { DesignScope } from './models/DesignScope';
 export type { DesignTextFieldEdit } from './models/DesignTextFieldEdit';
 export type { DesignTextPayload } from './models/DesignTextPayload';
+export type { DirectQuery } from './models/DirectQuery';
 export type { DirectRelations } from './models/DirectRelations';
 export type { DisconnectCardsEdit } from './models/DisconnectCardsEdit';
 export type { DivisionAnalysis } from './models/DivisionAnalysis';

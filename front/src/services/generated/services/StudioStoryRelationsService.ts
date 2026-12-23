@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ApiResponse_DirectRelations_ } from '../models/ApiResponse_DirectRelations_';
 import type { ApiResponse_StoryRelation_ } from '../models/ApiResponse_StoryRelation_';
+import type { DirectQuery } from '../models/DirectQuery';
 import type { RelationWrite } from '../models/RelationWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -48,6 +49,31 @@ export class StudioStoryRelationsService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-relations',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 筛选一跳正式关系
+     * @returns ApiResponse_DirectRelations_ Successful Response
+     * @throws ApiError
+     */
+    public static queryStoryRelations({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: DirectQuery,
+    }): CancelablePromise<ApiResponse_DirectRelations_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-relations/query',
             path: {
                 'project_id': projectId,
             },

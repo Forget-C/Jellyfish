@@ -11,11 +11,12 @@ from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_search import candidates
 from app.core.story_attributes import attributes
 from app.models import Project, StoryDecision
-from app.schemas.studio.story_relations import DirectRelations, RelationWrite, StoryRelation
-from app.services.studio.story_relations import direct, write_relation
 from app.schemas.studio.story_identities import (
     AliasCondition, RoleWrite, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryRole, StoryWrite,
 )
+from app.schemas.studio.story_relations import DirectQuery, DirectRelations, RelationWrite, StoryRelation
+from app.services.studio.story_relations import write_relation
+from app.services.studio.relation_query import RelationAccess, direct
 
 
 class ProjectStoryGraphReader(Protocol):
@@ -25,6 +26,8 @@ class ProjectStoryGraphReader(Protocol):
 
     async def search(self, batch: StorySearchBatch) -> CandidateResults: ...
     async def relations(self, identity: UUID) -> DirectRelations: ...
+
+    async def query_relations(self, query: DirectQuery, *, access: RelationAccess = RelationAccess()) -> DirectRelations: ...
 
     async def decision(self, request_id: UUID) -> StoryIdentity: ...
 
@@ -45,8 +48,10 @@ class ProjectStoryGraph:
         self.project_id = project_id
 
     async def relations(self, identity: UUID) -> DirectRelations:
-        await self.identities(StoryQuery(identity_id=identity))
-        return await direct(self.db, self.project_id, identity)
+        return await self.query_relations(DirectQuery(identity=identity))
+
+    async def query_relations(self, query: DirectQuery, *, access: RelationAccess = RelationAccess()) -> DirectRelations:
+        return await direct(self.db, self.project_id, query, self.current_receipts(), access)
 
     async def save_relation(self, change: RelationWrite) -> StoryRelation:
         await self.project(lock=True)

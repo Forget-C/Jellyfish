@@ -5,7 +5,7 @@ import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
   StudioStoryIdentitiesService as people, type CandidatePage,
-  StudioStoryRelationsService as api, type StoryIdentity, type StoryRelation, type RelationWrite, type DirectRelations,
+  ApiError, type DirectQuery, StudioStoryRelationsService as api, type StoryIdentity, type StoryRelation, type RelationWrite, type DirectRelations,
 } from '../../../../../services/generated'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
@@ -17,20 +17,38 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
+  const [query, setQuery] = useState<DirectQuery>({ identity: id, limit: 5 })
+  const [readError, setReadError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [receipt, setReceipt] = useState<StoryRelation>()
+  function filter(patch: Partial<DirectQuery> = {}) {
+    setQuery({ ...query, cursor: undefined, ...patch })
+  }
   useEffect(() => {
-    const request = api.directStoryRelations({ projectId, identity: id })
+    let active = true
+    setLoading(true)
+    setReadError('')
+    const request = api.queryStoryRelations({ projectId, requestBody: query })
     void request.then(({ data }) => {
-      if (!data) throw new Error(t('读取故事资料失败'))
-      setResult(data)
-    }).catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
-    return () => request.cancel()
-  }, [projectId, id])
+      if (!active) return
+      if (!data) throw new Error()
+      setResult(old => query.cursor && old && old.basis === data.basis
+        ? { ...data, items: [...old.items, ...data.items], names: { ...old.names, ...data.names } }
+        : data)
+    }).catch(reason => {
+      if (!active) return
+      const status = reason instanceof ApiError ? reason.status : undefined
+      setReadError(status === 409 ? t('读取依据已变化，请重新查阅')
+        : status === 403 ? t('无权查阅此关系') : t('查询失败，请重新查阅'))
+      if (status === 403 || status === 404) setResult(undefined)
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false; request.cancel() }
+  }, [projectId, query])
 
   // The identity list may be filtered to the current person. Page the picker
   // independently and retain the selected endpoint across page changes.
   const [page, setPage] = useState<CandidatePage>()
   const [cursor, setCursor] = useState<string | null>()
-  const [peers, setPeers] = useState<StoryIdentity[]>([])
   const editing = !!draft
   useEffect(() => {
     if (!editing) return
@@ -40,20 +58,11 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     })
     return () => request.cancel()
   }, [projectId, editing, cursor])
-  useEffect(() => {
-    if (!result) return
-    const missing = new Set(result.items.map(item => item.source_id === id ? item.target_id : item.source_id))
-    for (const item of visible) missing.delete(item.id)
-    const requests = [...missing].map(identityId => people.getStoryIdentity({ projectId, identityId }))
-    void Promise.all(requests).then(rows => setPeers(rows.flatMap(row => row.data ?? []))).catch(reason => {
-      if (!requests.some(request => request.isCancelled)) setError(apiErrorMessage(reason))
-    })
-    return () => requests.forEach(request => request.cancel())
-  }, [result, projectId, id, visible])
   const [picked, setPicked] = useState<StoryIdentity>()
-  const identities = [current, ...visible, ...peers, ...(page?.items ?? []), ...(picked ? [picked] : [])]
+  const identities = [current, ...visible, ...(page?.items ?? []), ...(picked ? [picked] : [])]
 
   function open(item?: StoryRelation) {
+    setReceipt(item)
     setPicked(undefined)
     setCursor(undefined)
     setDirty(false)
@@ -75,7 +84,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     try {
       const { data } = await api.saveStoryRelation({ projectId, requestBody: draft })
       if (!data || data.project_id !== projectId || data.request_id !== draft.request_id) throw new Error(t('未收到保存回执'))
-      setResult({ ...result, items: [...result.items.filter(item => item.id !== data.id), data] })
+      filter()
       open(data)
       return true
     } catch (reason) {
@@ -87,8 +96,9 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     setDraft(undefined)
     setDirty(false)
   } })
-  if (!result) return error ? <Alert type="error" message={error} /> : null
-  const name = (key: string) => String(identities.find(item => item.id === key)?.attributes.display_name ?? key)
+  const retry = <Button disabled={loading} onClick={() => filter()}>{t('重新查阅')}</Button>
+  if (!result) return readError ? <><Alert type="error" message={readError} />{retry}</> : null
+  const name = (key: string) => String(result.names[key] ?? identities.find(item => item.id === key)?.attributes.display_name ?? key)
   const reading = (from: string, to: string, role: string) => t('{{from}}是{{to}}的{{role}}', {
     from: name(from), to: name(to), role: t(role),
   })
@@ -97,12 +107,33 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   const retained = identities.find(item => item.id === draft?.[other])
   if (retained && !choices.some(item => item.id === retained.id)) choices.unshift(retained)
   const roles = draft ? result.roles[draft.semantic] : []
-  const receipt = result.items.find(item => item.id === draft?.relation_id)
   const unusual = identities.some(item => [draft?.source_id, draft?.target_id].includes(item.id) &&
     item.attributes.kind && !['person', 'creature'].includes(String(item.attributes.kind)))
   return <fieldset className="story-relations" disabled={busy}>
     <strong>{t('亲属关系')}</strong>
     {!draft && error && <Alert type="error" message={error} />}
+    <label>{t('关系类型')}<select aria-label={t('关系类型')} value={query.category ?? ''}
+      onChange={e => filter({ category: e.target.value || null })}>
+      <option value="">{t('全部类型')}</option>
+      <option value="kinship">{t('亲属')}</option>
+    </select></label>
+    <label>{t('具体含义')}<select aria-label={t('具体含义')} value={query.semantic ?? ''}
+      onChange={e => filter({ semantic: e.target.value || null })}>
+      <option value="">{t('全部含义')}</option>
+      {Object.entries(result.roles).map(([key, [left, right]]) =>
+        <option key={key} value={key}>{left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
+    </select></label>
+    <label>{t('关系方向')}<select aria-label={t('关系方向')} value={query.direction ?? 'both'}
+      onChange={e => filter({ direction: e.target.value as DirectQuery['direction'] })}>
+      <option value="both">{t('双向查阅')}</option>
+      <option value="forward">{t('正向')}</option>
+      <option value="reverse">{t('反向')}</option>
+    </select></label>
+    {retry}
+    {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
+    <small aria-live="polite">{result.status === 'no_match' ? t('没有匹配的关系')
+      : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
+      : t('已查到 {{count}} 条关系', { count: result.items.length })}</small>
     {result.items.map(item => {
       const forward = item.source_id === id
       const peer = forward ? item.target_id : item.source_id
@@ -110,6 +141,9 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
         {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
       </button>
     })}
+    {result.next_cursor && <Button onClick={() => filter({ cursor: result.next_cursor })}>{t('更多关系')}</Button>}
+    {result.status === 'limited' && <Alert type="warning" message={t('已达关系读取上限，结果不完整，请缩小筛选范围')} />}
+    </>}
     <Button onClick={() => transition(() => open())}>{t('新建亲属关系')}</Button>
     {draft && <>
       {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} />}
@@ -120,6 +154,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
           edit({ [other]: event.target.value })
         }}>
         <option value="">{t('请选择身份')}</option>
+        {draft[other] && !retained && <option value={draft[other]}>{name(draft[other])}</option>}
         {choices.map(item => <option key={item.id} value={item.id}>
           {name(item.id)} · {item.attributes.identification || item.id}
         </option>)}
