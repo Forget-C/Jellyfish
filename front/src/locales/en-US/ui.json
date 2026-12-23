@@ -11,6 +11,7 @@
   "否定": "Denied",
   "结束前曾成立，起点未定": "Held immediately before ending. This evidence gives no start time.",
   "仅按各处依据读取，未提及的时段及共同有效期不确定": "Each record applies at its cited time. Gaps and shared periods remain uncertain.",
+  "分类变化影响以下剧情依据": "Classification changes affect this story evidence",
   "剧情事实目标": "Story fact target",
   "首次提取": "Initial extraction",
   "按变化更新": "Update selected changes",

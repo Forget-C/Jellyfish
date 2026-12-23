@@ -49,14 +49,30 @@ def wait_for(span, need, use):
     return dict(span, need=need, anchor=use.source, status=status, reason=use.reason)
 
 
+def fact_source(inputs, span, categories=('剧情正文', '背景设定'), action=None):
+    """可读背景不等于事实依据。局部排除优先于覆盖整段的其他分类。"""
+    if not covered(span, inputs.authorized):
+        return False
+    eligible = False
+    for row in inputs.classifications:
+        if row.get('needs_review') or inputs.raw_text[row['start']:row['end']] != row['excerpt']:
+            continue
+        if row['start'] >= span['end'] or span['start'] >= row['end']:
+            continue
+        if '剧情事实' in row.get('exclude', []):
+            return False
+        if row['start'] <= span['start'] and span['end'] <= row['end'] and not row.get('question'):
+            if row['category'] in categories or (action and row['category'] == '连续性说明'
+                                                 and row.get('scope') and action in span['excerpt']):
+                eligible = True
+    return eligible
+
+
 def declared_wait(inputs, item):
     dependency = Dependency.model_validate(item)
     span = dependency.locate(inputs.raw_text)
     anchor = dependency.anchor.locate(inputs.raw_text)
-    if (not covered(anchor, [(span['start'], span['end'])]) or not covered(span, inputs.authorized)
-            or not any(row['start'] <= span['start'] and span['end'] <= row['end'] and not row.get('question')
-                       and not row.get('needs_review') and row['category'] in ('剧情正文', '背景设定')
-                       for row in inputs.classifications)):
+    if not covered(anchor, [(span['start'], span['end'])]) or not fact_source(inputs, span):
         raise ValueError('待辨位置或分类不符')
     use, targets = check_reference(fact_chapter(inputs), anchor, dependency.need)
     if len(targets) == 1:
@@ -87,7 +103,7 @@ def resolved_waits(inputs):
     """仅提示已有所指足以补做的位置。实际采用对应事实后才移除缺口。"""
     chapter = fact_chapter(inputs)
     for row in inputs.prior.get('fact_waits', []):
-        if (row.get('needs_review') or not covered(row, inputs.authorized) or not in_scope(inputs, row)
+        if (row.get('needs_review') or not fact_source(inputs, row) or not in_scope(inputs, row)
                 or inputs.raw_text[row['start']:row['end']] != row['excerpt']):
             continue
         _, targets = check_reference(chapter, row['anchor'], row['need'])

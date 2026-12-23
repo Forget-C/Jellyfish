@@ -6,7 +6,7 @@ from app.services.story_facts.periods import Period, StoryTime
 from app.core.contracts.chapter_relations import RelationClaim
 from app.core.story_relations import Endpoint, relations
 from app.services.chapters.analysis_scope import covered
-from app.services.chapters.fact_references import fact_chapter, wait_for
+from app.services.chapters.fact_references import fact_chapter, fact_source, wait_for
 from app.services.chapters.reference_use import reference_use
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.relations import chapter_relation
@@ -137,11 +137,7 @@ def read_relations(body, inputs, waits=None, *, events=()):
         claim = RelationClaim.model_validate(raw)
         end = claim.start + len(claim.excerpt)
         quote = dict(start=claim.start, end=end)
-        if (not covered(quote, inputs.authorized) or inputs.raw_text[claim.start:end] != claim.excerpt
-                or not any(row['start'] <= claim.start and row['end'] >= end and not row.get('needs_review')
-                           and not row.get('question') and row['category'] in ('剧情正文', '背景设定')
-                           and inputs.raw_text[row['start']:row['end']] == row['excerpt']
-                           for row in inputs.classifications)):
+        if not fact_source(inputs, quote) or inputs.raw_text[claim.start:end] != claim.excerpt:
             raise ValueError('请核对关系的原文及分类')
         endpoints, unresolved = _endpoints(inputs, (claim.start, end))
         missing = {claim.source, claim.target} - endpoints.keys()
