@@ -871,6 +871,8 @@ function ChapterEditor({
   const paragraphCount = useMemo(() => rawText.split(/\n\s*\n/).filter((p) => p.trim()).length, [rawText])
   const consistencyBusy = checkingConsistency || !!consistencyTask || readingConsistency
   const repairBusy = optimizingScript || !!optimizeTask || readingOptimize
+  // 只读窗口仍能聚焦并复制文字，持锁窗口沿用任务期间的禁用保护。
+  const textAccess = (locked: boolean) => ownership.editable ? { disabled: locked } : { readOnly: true }
   const rawLocked = !ownership.editable || loading || !!loadError || consistencyBusy || repairBusy
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
@@ -1799,7 +1801,7 @@ function ChapterEditor({
         </>} />}
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
-          <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={rawLocked || simplifyBusy} onChange={event => setChapterTitle(event.target.value)} /></label>
+          <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} {...textAccess(rawLocked || simplifyBusy)} onChange={event => setChapterTitle(event.target.value)} /></label>
           {creating && <>
             <Radio.Group value={fromIdea} disabled={rawLocked || saving} onChange={event => setFromIdea(event.target.value)}>
               <Radio value={true}>{uiText("从创意开始")}</Radio>
@@ -1808,7 +1810,7 @@ function ChapterEditor({
             {fromIdea && <label className="chapter-editor-field">{uiText("最初创意")}
               <Input.TextArea aria-label={uiText("最初创意")} autoSize={{ minRows: 2, maxRows: 4 }}
                 placeholder={uiText("生成时会提交创意、当前原文和本次建议")}
-                value={idea} disabled={rawLocked || saving} onChange={event => setIdea(event.target.value)} />
+                value={idea} {...textAccess(rawLocked || saving)} onChange={event => setIdea(event.target.value)} />
             </label>}
             {fromIdea && <IdeaGeneration targetCandidate={targetCandidate} generation={generation} applyDraft={editRaw} idea={idea} draft={rawText} disabled={rawLocked || saving}
               hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
@@ -1950,7 +1952,7 @@ function ChapterEditor({
                         setRawSelection(undefined)
                         setLocationTrigger(undefined)
                         editRaw(event.target.value)
-                      }} onSelect={event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
+                      }} onSelect={event => captureRawSelection(event.currentTarget)} {...textAccess(rawLocked)}
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
                   </span>
                 </label>
@@ -2239,7 +2241,7 @@ function ChapterEditor({
             <Input.TextArea aria-label={uiText("当前原文")} className="chapter-editor-text" value={rawText} readOnly />
           </label>
           <label><span className="chapter-editor-label">{uiText("精简内容")}</span>
-            <Input.TextArea aria-label={uiText("精简内容")} className="chapter-editor-text" value={condensedText} disabled={rawLocked || simplifyBusy}
+            <Input.TextArea aria-label={uiText("精简内容")} className="chapter-editor-text" value={condensedText} {...textAccess(rawLocked || simplifyBusy)}
               onChange={event => setCondensedText(event.target.value)} />
           </label>
         </div>
