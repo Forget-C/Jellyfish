@@ -523,7 +523,7 @@ def reconsider(budget, ask, inputs, spans, roster):
     return dict(reading, rounds_used=rounds_used(budget), end_reason=reason, corrections=history)
 
 
-def reading_agent(llm, inputs, method, clues=None):
+def reading_agent(llm, inputs, method, clues=None, submissions=None):
     """共用受控查证和计量。只有全文身份阶段可携带项目查证工具。"""
     evidence = Evidence(inputs)
 
@@ -538,6 +538,8 @@ def reading_agent(llm, inputs, method, clues=None):
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
     system = SystemMessage(content=skill.instructions())
     tools = [search_source, clues.as_tool()] if clues else [search_source]
+    if submissions:
+        tools.append(submissions.as_tool(llm))
     schemas = [convert_to_openai_tool(item) for item in tools]
 
     active = schemas
@@ -548,7 +550,10 @@ def reading_agent(llm, inputs, method, clues=None):
         if clues:
             clues.observe(request.messages)
         response = llm.invoke([system, *request.messages], tools=active,
+                              semantic=bool(submissions and submissions.correcting),
                               identity_round=correcting and len(request.messages) == 1)
+        if len(response.tool_calls) > 1 and any(c['name'] == 'submit_references' for c in response.tool_calls):
+            raise DirectingOutputError('逐处指代需按顺序递交')
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
                 or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
