@@ -1,8 +1,10 @@
+import asyncio
 import json
 import pytest
 from uuid import uuid4
 from http.server import ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
+from app.api.permissions import get_permission_policy
 from app.core.permissions import ProjectAccess
 from app.models.llm import Provider
 from app.task_worker import TaskWorker
@@ -99,11 +101,42 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             result = await analyze("story_facts")
             if change == "none":
                 assert result["status"] == "succeeded", result
-                assert not (await read())["understanding"]["relations"][0].get("pending_review")
+                delivered = await read()
+                evidence = delivered["understanding"]["relations"]
+                assert not evidence[0].get("pending_review")
+                undo = dict(request_id=str(uuid4()), expected_basis_version=delivered["basis_version"],
+                            undo_fact_task_id=result["task_id"])
+                monkeypatch.setitem(client._transport.app.dependency_overrides, get_permission_policy, lambda: policy)
+                policy.level = ProjectAccess.READ
+                assert (await client.patch(path, json=undo)).status_code == 403
+                assert await read() == delivered
+                policy.level = ProjectAccess.OPERATE
+                assert (await client.patch(path, json=dict(undo, raw_text="改写"))).status_code == 422
+                # 重新核对已进入末轮，人工决定先于迟到答复生效。
+                reviewing, release = Event(), Event()
+
+                def delayed(request):
+                    reviewing.set()
+                    release.wait(15)
+                    return answer(request)
+
+                cases.extend([(json.dumps(dict(relations=[claim])), "stop"), (delayed, "stop")])
+                late = asyncio.create_task(analyze("story_facts"))
+                try:
+                    assert await asyncio.to_thread(reviewing.wait, 10)
+                    choice = dict(action="确认当前判断", reason="已核对原文", evidence=evidence)
+                    decided = (await save_chapter(client, path, json={"relation_decisions": [choice]})).raise_for_status()
+                finally:
+                    release.set()
+                response = await late
+                assert not (response.get("result") or {}).get("applied")
+                assert len(receipts) == 7
+                assert (await client.patch(path, json=undo)).status_code == 409
+                assert (await read())["basis_version"] == decided.json()["data"]["basis_version"]
             else:
                 assert result["error_code"] == "task_access_denied", result
                 assert (await read()) == before
-            assert len(receipts) == (4 if change == "tool" else 5)
+                assert len(receipts) == (4 if change == "tool" else 5)
         finally:
             worker.text_pool.shutdown()
             server.shutdown()

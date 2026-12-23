@@ -2336,7 +2336,7 @@ function ChapterEditor({
                 }
                 if (undoChange.facts) {
                   if (!chapterId || !base || !readingMatches || restore || relationDrafts.length || identityDraft || roleDraft) {
-                    message.warning(uiText('原文或分类已有修改，已保留当前分类。请逐项纠正。'))
+                    message.warning(uiText('依据或人工决定已有修改，请先核对后再撤销。'))
                     return
                   }
                   setSaving(true)
@@ -2350,8 +2350,13 @@ function ChapterEditor({
                     setProgress(undefined)
                   } catch (cause) {
                     if (cause instanceof ApiError && cause.status === 409) {
-                      const latest = await readLatest(chapterId)
-                      if (canWrite()) setConflict(latest)
+                      try {
+                        const latest = await readLatest(chapterId)
+                        if (canWrite()) setConflict(latest)
+                      } catch (error) {
+                        message.warning(apiErrorMessage(error))
+                        return
+                      }
                     }
                     message.warning(apiErrorMessage(cause))
                     return

@@ -6835,6 +6835,7 @@
   "原文已变，无法调整": "Source changed. Cannot apply.",
   "提交批量调整": "Apply batch changes",
   "撤销批量分类": "Undo batch classification",
+  "依据或人工决定已有修改，请先核对后再撤销。": "Review changes to the evidence or manual decisions before undoing this analysis.",
   "原文或分类已有修改，已保留当前分类。请逐项纠正。": "The source or classifications changed. Current classifications were kept. Correct them individually.",
   "撤销分析结果": "Undo analysis results",
   "放弃暂存的身份调整": "Discard the pending identity change",
