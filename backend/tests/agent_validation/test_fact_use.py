@@ -61,3 +61,15 @@ def test_changed_recipient_and_missing_sound_do_not_authorize_a_conclusion():
     state['events'] = [dict(ACTION, restriction='画面遮挡，缺少声音')]
     assert not project_event(state, 0, 'knowledge', 'b').sources
     assert '画面遮挡，缺少声音' in project_event(state, 0, 'action').restrictions
+
+
+def test_adopted_script_basis_is_not_a_live_reference_to_the_chapter():
+    state = dict(events=[dict(ACTION, participants=[dict(p) for p in ACTION['participants']])],
+                 relations=[dict(OWNER, decision=dict(OWNER['decision']))])
+    adopted = project_event(state, 0, 'return')
+    before = adopted.model_dump()
+    state['events'][0]['participants'][-1]['name'] = '江涛'
+    state['relations'][0]['decision']['reason'] = '另待核实'
+    state['relations'][0]['pending_review'] = True
+    assert project_event(state, 0, 'return').status == '待核对'
+    assert adopted.model_dump() == before

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.models.studio_projects import ChapterHistory
 from app.services.chapters.identity_clues import current_clues
+from app.services.chapters.legacy_facts import recover_facts
 from app.services.chapters.independent_relations import date_in_quote
 
 
@@ -143,14 +144,16 @@ def project_event(state, index, purpose, person=None):
 async def read_use(db, chapter, use, index, purpose, person):
     """仅选最新正式记录，独立失效后不能回退旧版或借本章自动结果补齐。"""
     revision = None
-    state = chapter.understanding or {}
+    state, text = chapter.understanding, chapter.raw_text
     if use == 'saved':
         record = await db.scalar(select(ChapterHistory).where(
             ChapterHistory.chapter_id == chapter.id).order_by(ChapterHistory.id.desc()).limit(1))
         if not record:
             return FactUse(status='无匹配')
         revision = record.id
-        state = record.content.get('understanding') or {}
+        state, text = record.content.get('understanding'), record.content['raw_text']
+    recovered, _ = recover_facts(state, text, [])
+    state = recovered or {}
     checks = (state.get('identity_reading') or {}).get('project_checks', [])
     if checks and not await current_clues(db, chapter.project_id, checks):
         return FactUse(status='失效')

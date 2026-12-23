@@ -248,6 +248,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
         row => row.code === 'member' ? member(after) : row))
       await field('章节原文').fill(raw + '另立聘书。')
       await button('保存').click()
+      await button('确认保存原文').click()
       await page.getByText('章节已保存').waitFor()
       assert.equal((await read()).raw_text, raw + '另立聘书。')
       assert.deepEqual((await send(draft)).adopted_understanding, previous.adopted_understanding)
