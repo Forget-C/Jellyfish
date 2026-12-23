@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -16,7 +17,9 @@ console.log(output)
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const writes = []
+  let ideaRequests = 0
   page.on('request', request => {
+    if (request.url().endsWith('/text/idea/tasks') && request.method() === 'POST') ideaRequests++
     if (request.url().includes('/studio/chapters') && request.method() === 'POST') writes.push(request.url())
   })
   const controls = api + '/test/runtime-controls'
@@ -49,15 +52,27 @@ try {
     return data.data.task_id
   }
   const endpoint = api + '/api/v1/text/idea/tasks'
-  let original, first
+  let original, first, receipts
   await page.route('**/text/idea/tasks', async route => {
     original = route.request().postDataJSON()
-    const accepted = await route.fetch()
-    first = (await accepted.json()).data.task_id
+    // MySQL 下并发送达原请求。两份真实回执均不传回浏览器，由用户重开核实。
+    if (process.env.CANVAS_BROWSER_DATABASE_URL) {
+      receipts = JSON.parse(execFileSync(process.env.CANVAS_TEST_PYTHON || 'python3',
+        ['-m', 'tests.chapter_task_race', new URL(api).port],
+        { cwd: new URL('../../backend/', import.meta.url), input: JSON.stringify(original), encoding: 'utf8' }))
+    } else {
+      receipts = [(await (await route.fetch()).json()).data]
+    }
+    first = receipts[0]?.task_id
     await route.abort()
   }, { times: 1 })
   await button('生成候选稿').click()
   await page.getByText(/可能重复调用/).first().waitFor()
+  if (process.env.CANVAS_BROWSER_DATABASE_URL) {
+    console.log('并发回执', receipts)
+    assert.deepEqual(receipts.map(r => r.reused).sort(), [false, true])
+    assert.equal(receipts[1].task_id, first)
+  }
   assert.ok(first)
   console.log(first, original)
   const post = data => page.request.post(endpoint, { data })
@@ -68,10 +83,18 @@ try {
   await page.goto(origin + '/projects/canvas-project?tab=chapters&newDraft=' + original.draft_id)
   await page.getByText(/可能重复调用/).first().waitFor({ timeout: 4000 })
   assert.equal(await field('章节原文').inputValue(), body)
+  assert.equal(ideaRequests, 1, '回执未知时重开不得自动重发')
   const replay = await generate('核实生成回执')
   assert.equal(replay, first)
   await field('候选稿').waitFor()
-  assert.equal((await result(first)).usage.stages.chapter_idea.requests, 1)
+  const recovered = await result(first)
+  assert.equal(recovered.status, 'succeeded')
+  const stage = recovered.usage.stages.chapter_idea
+  assert.deepEqual([stage.requests, stage.input_tokens, stage.output_tokens, stage.cached_tokens, stage.unavailable],
+    [1, 177, 23, 15, 0])
+  const task = (await send(api + '/api/v1/film/tasks')).items.find(t => t.task_id === first)
+  assert.equal(task.target_id, original.draft_id)
+  assert.equal(task.source.kind, 'chapter_draft')
   assert.equal((await send(controls)).source_calls.length, 1)
   await send(controls, { fail_next: true })
   const failed = await generate()
