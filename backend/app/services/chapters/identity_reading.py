@@ -404,7 +404,7 @@ def split_issues(inputs, spans, roster, reading, issues):
             if any(row['start'] <= item['start'] and row['end'] >= item['end'] for item in inputs.identities):
                 protected.add(index)
     pending = {}
-    resolved = []
+    resolved = {}
     for q in issues:
         key = pair(q)
         if key & protected:
@@ -412,14 +412,14 @@ def split_issues(inputs, spans, roster, reading, issues):
         elif q.get('creator_choice'):
             q['stop_reason'] = 'creator_choice'
         elif groups[q['left']] == groups[q['right']] or key in different:
-            resolved.append(q)
+            resolved.setdefault(key, q)
             continue
         if key not in pending or q.get('stop_reason'):
             pending[key] = q
-    return resolved, list(pending.values())
+    return list(resolved.values()), list(pending.values())
 
 
-def apply_correction(inputs, spans, roster, reading, issues, reply):
+def apply_correction(inputs, spans, roster, reading, issues, reply, held):
     """关联的多个判断共同核验。原有反证始终参与整组复查。"""
     affected = {issue[key] for issue in issues for key in ('left', 'right')}
     for link in (*reply.comparisons, *reply.recheck):
@@ -430,6 +430,9 @@ def apply_correction(inputs, spans, roster, reading, issues, reply):
                                             recheck=reply.recheck))
     result = verify_roster(inputs, spans, updated)
     before, after = owners(roster, reading), owners(updated, result)
+    if any(after[q['left']] == after[q['right']] and before[q['left']] != before[q['right']]
+           for q in held):
+        raise ValueError('不能通过其他身份绕过已停止的疑问')
     moves = [dict(unit=row.unit, excerpt=row.excerpt, previous=before[i], current=after[i],
                   start=location['start'], end=location['end'])
              for i, row in enumerate(roster.identities, 1) if after[i] != before[i]
@@ -437,10 +440,12 @@ def apply_correction(inputs, spans, roster, reading, issues, reply):
     evidence = result.get('comparisons', [])[len(roster.comparisons):]
     resolved, remaining = split_issues(inputs, spans, updated, result, issues + locate_issues(inputs, spans, updated))
     changed = {frozenset((link.left, link.right)) for link in additions if link.basis != '依据不足'}
+    # 只有实际拆并才向同组传播，排除另一位候选不延长当前问题的尝试。
+    moved_groups = {owner for move in moves for owner in (move['previous'], move['current'])}
     for q in remaining:
         if pair(q) in cycles:
             q.setdefault('stop_reason', 'cycle')
-        elif not any(pair(q) & key for key in changed):
+        elif pair(q) not in changed and not any(after[i] in moved_groups for i in pair(q)):
             q.setdefault('stop_reason', 'no_progress')
     changes = dict(resolved=resolved, moves=moves, evidence=evidence, remaining=remaining,
                    conflicts=[row for row in result['questions'] if row not in reading['questions']])
@@ -480,7 +485,7 @@ def reconsider(budget, ask, inputs, spans, roster):
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
             reply = Correction.model_validate_json(ask(data))
-            roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply)
+            roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply, held)
         except DirectingOutputError:
             raise
         except (ValueError, IndexError):

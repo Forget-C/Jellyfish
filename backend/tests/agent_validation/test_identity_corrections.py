@@ -123,8 +123,8 @@ def test_stage_end(mode):
 
 
 @pytest.mark.parametrize('mode, reason', [
-    ('repeat', 'no_progress'), ('closed', 'resolved'), ('manual', 'manual_conflict'),
-    ('choice', 'creator_choice'), ('budget', 'budget_limit'), ('cycle', 'cycle'),
+    ('independent', 'no_progress'), ('repeat', 'no_progress'), ('closed', 'resolved'), ('manual', 'manual_conflict'),
+    ('bridge', 'invalid_correction'), ('choice', 'creator_choice'), ('budget', 'budget_limit'), ('cycle', 'cycle'),
 ])
 def test_identity_early_stop(mode, reason):
     assert not (BACKEND / '.env').exists()
@@ -142,13 +142,23 @@ def test_identity_early_stop(mode, reason):
         repeated = dict(first, left=2, right=1, reason='再读后更加确信',
                         basis='依据不足' if mode == 'repeat' else '明示同一')
         replies.append(dict(comparisons=[repeated], recheck=[dict(doubt, reason='再查一次')]))
+    if mode == 'independent':
+        raw += '\n林渡并非黑衣人。'
+        initial['recheck'].append(dict(doubt, right=3, excerpt='护士', reason='护士是否林渡'))
+        counter = dict(first, unit=3, excerpt='林渡并非黑衣人', basis='明确不同')
+        replies.append(dict(comparisons=[counter]))
     if mode == 'closed':
         replies.append(dict(comparisons=[first], recheck=[dict(doubt, left=2, right=1)]))
     if mode == 'manual':
         manual.append(dict(id='lin', name='林渡', excerpt='林渡', start=0, end=2, mentioned_only=False, source='manual'))
         initial['comparisons'] = [first]
-    if mode == 'choice':
+    if mode in ('bridge', 'choice'):
         doubt['creator_choice'] = True
+    if mode == 'bridge':
+        raw += '\n林渡就是护士。\n护士就是黑衣人。'
+        initial['recheck'].append(dict(unit=1, left=1, right=3, excerpt='护士', reason='是否林渡'))
+        replies.append(dict(comparisons=[dict(first, unit=3, right=3, excerpt='林渡就是护士'),
+                                         dict(first, unit=4, left=3, excerpt='护士就是黑衣人')]))
     if mode == 'budget':
         env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
     with workload(iter((json.dumps(r), 'stop') for r in replies), worker_env=env,
@@ -170,6 +180,15 @@ def test_identity_early_stop(mode, reason):
         assert saved['complete'] == (mode == 'closed')
         assert [row['name'] for row in saved['identities']] == (
             ['林渡', '护士'] if mode == 'closed' else ['林渡', '黑衣人', '护士'])
+        if mode == 'bridge':
+            active, = json.loads(receipts[-1]['request']['messages'][-1]['content'])['correction']
+            assert active['right'] == 3
+            assert saved['questions'][0]['stop_reason'] == 'creator_choice'
+        if mode == 'independent':
+            correction, = saved['corrections']
+            assert correction['resolved'][0]['right'] == 2
+            assert correction['evidence'][0]['status'] == '反证'
+            assert correction['remaining'][0]['right'] == 3
         if mode in ('repeat', 'cycle'):
             assert not saved['corrections'][0]['evidence']
             assert saved['corrections'][0]['remaining'] == [saved['questions'][-1]]
