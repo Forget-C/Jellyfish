@@ -54,12 +54,13 @@ class EventTools:
         self.owner = Ownership(budget.project_id, 'draft' if budget.is_draft else 'chapter',
                                budget.plan_id, budget.task_id, inputs)
         saved = budget.event_progress or {}
+        self.review_ownership = budget.variant == 'E'
         self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()),
                                   check_coverage=self.enhanced)
         self.book.restore(self.owner, saved.get('commands', ()))
         if saved and saved.get('feedback') is None:
-            saved['feedback'] = json.dumps(_progress(self.book.read(self.owner)), ensure_ascii=False)
+            saved['feedback'] = json.dumps(self._feedback(self.book.read(self.owner)), ensure_ascii=False)
         self.charge = llm.tool
         self.window = left, right
 
@@ -130,13 +131,21 @@ class EventTools:
                 return f'{link.kind}变更缺少复核依据'
         return None
 
+    def _feedback(self, receipt):
+        """实验 E 组提示核对已通过结构检查的归属，不据此裁决真假。"""
+        data = _progress(receipt)
+        if self.review_ownership and any(link['kind'] == 'owns' for event in data.get('events', [])
+                                         for link in event.get('relations', [])):
+            data['ownership_review'] = '逐条核对拥有关系的适用范围、原文支持与反证，区分动作、陈述、人物相信和客观归属。'
+        return data
+
     def tools(self):
         """每次变更返回当次回执，独立查询始终返回最新状态。"""
         @tool
         def submit_events(request: str, body: dict) -> dict:
             """首次提交完整分段与事件，关系和参与者可后补。request 是本次提交唯一编号。"""
             try:
-                return _progress(self.book.submit(self.owner, request, body))
+                return self._feedback(self.book.submit(self.owner, request, body))
             except CandidateRejected as error:
                 return {'blocked': str(error)}
             except (PermissionError, ValueError):
@@ -146,7 +155,7 @@ class EventTools:
         def edit_event(request: str, ref: str, value: dict | None = None, add: str | None = None) -> dict:
             """按引用替换成员，省略值撤回。向事件追加时 add 为 participants 或 relations。新提交用新编号。"""
             try:
-                return _progress(self.book.edit(self.owner, request, ref, value, add=add))
+                return self._feedback(self.book.edit(self.owner, request, ref, value, add=add))
             except (PermissionError, ValueError):
                 return {'blocked': '提交冲突或候选不可用'}
 
@@ -154,7 +163,7 @@ class EventTools:
         def event_progress() -> dict:
             """查当前事件、引用、问题与待处理范围。引用路径按原始提交从零计数。"""
             self.charge()
-            return _progress(self.book.read(self.owner))
+            return self._feedback(self.book.read(self.owner))
 
         return [submit_events, edit_event, event_progress]
 
