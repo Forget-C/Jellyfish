@@ -41,7 +41,7 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
         for i in range(count):
             tid, fid = uuid4().hex, uuid4().hex
             originals.append(fid)
-            db.add(FileItem(id=fid, type='video', name=f'Shot {i}', storage_key=fid))
+            db.add(FileItem(id=fid, type='video', name=f'Shot {i}', storage_key=f'files/{fid}'))
             db.add(Task(tenant_id="default", id=tid, initiator_user_id='admin', operation_source='user', kind='video_generation', status='succeeded', target_type='experiment_session',
                         target_id=sid, input_snapshot={'model_id': 'canvas-video', 'model_name': 'viduq2',
                         'execution_prompt': f'original camera move {i}', 'operation_input': {
@@ -219,7 +219,7 @@ async def test_historical_video_analysis_checks_main_model_capability(canvas_cli
             'tool_calling': {'declaration': 'supported'}, 'video_inputs': {'declaration': 'unsupported'},
             'native_streaming': {'declaration': 'unsupported'}}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
-        db.add(FileItem(id=file_id, type='video', name='Shot', storage_key=file_id))
+        db.add(FileItem(id=file_id, type='video', name='Shot', storage_key=f'files/{file_id}'))
         db.add(Task(tenant_id="default", id=task_id, initiator_user_id='admin', operation_source='user', kind='video_generation', status='succeeded', target_type='experiment_session',
                     target_id=sid, input_snapshot={'operation_input': {'kind': 'video_generation', 'ratio': '9:16'}}))
         await db.flush()
@@ -254,7 +254,7 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
             'tool_calling': True, 'image_inputs': True, 'native_streaming': False, 'max_input_tokens': 4096,
         }
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
-        db.add(FileItem(id=file_id, type='image', name='参考图', storage_key=file_id))
+        db.add(FileItem(id=file_id, type='image', name='参考图', storage_key=f'files/{file_id}'))
         db.add(Task(tenant_id="default", id=task_id, initiator_user_id='admin', operation_source='user', kind='image_generation', status='succeeded', target_type='experiment_session',
                     target_id=sid, input_snapshot={'operation_input': {'kind': 'image_generation'}}))
         await db.flush()
