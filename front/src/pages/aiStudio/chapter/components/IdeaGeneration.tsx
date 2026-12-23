@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { Alert, Button, Input, Modal, Popconfirm, Space } from 'antd'
 import { ApiError, TextService, type IdeaRequest } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -79,11 +79,12 @@ export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, 
   const uiText = useUiText()
   const { work, setWork, generate, cancel, task, submitting, error } = generation
   const [reviewId, setReviewId] = useState<string>()
+  const [partial, setPartial] = useState(false)
   const [preview, setPreview] = useState(false)
   const [undo, setUndo] = useState<{ before: string; after: string }>()
   const candidate = work.candidates?.find(row => row.basis.request_id === reviewId)
   const edited = candidate?.edited ?? candidate?.text ?? ''
-  const close = () => { setReviewId(undefined); setPreview(false) }
+  const close = () => { setReviewId(undefined); setPartial(false); setPreview(false) }
   const confirm = !work.pending && hasDecisions && !!work.suggestion?.trim()
   return <>
     <label className="chapter-editor-field">{uiText('本次生成建议')}
@@ -128,8 +129,9 @@ export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, 
         </Space>
       </div>
     })}
-    {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close} footer={<Space wrap>
+    {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close} footer={partial ? null : <Space wrap>
       <Button onClick={close}>{uiText('关闭核对')}</Button>
+      {!preview && <Button disabled={disabled || !edited.trim()} onClick={() => setPartial(true)}>{uiText('局部取用')}</Button>}
       {preview && <Button onClick={() => setPreview(false)}>{uiText('返回修改')}</Button>}
       <Button type="primary" disabled={disabled || !edited.trim() || edited === draft} onClick={() => {
         if (!preview) return setPreview(true)
@@ -138,7 +140,9 @@ export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, 
         close()
       }}>{uiText(preview ? '整篇应用' : '预览整篇替换')}</Button>
     </Space>}>
-      {preview ? <>
+      {partial ? <PartialAdoption key={JSON.stringify([reviewId, draft, edited])}
+        draft={draft} edited={edited} disabled={disabled} back={() => setPartial(false)}
+        apply={value => { setUndo(undefined); applyDraft(value); close() }} /> : preview ? <>
         <Alert type="warning" message={uiText('整篇应用会覆盖当前编辑中的全部正文，不会创建章节。')} />
         <TextComparison title={uiText('预览整篇替换')} beforeLabel={uiText('当前手改')}
           afterLabel={uiText('替换后正文')} state={{ before: draft, after: edited }} />
@@ -154,5 +158,72 @@ export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, 
           }} /></label>
       </>}
     </Modal>}
+  </>
+}
+
+type Range = { start: number; end: number }
+
+/** The textarea reports UTF-16 offsets in LF-normalized text. Slice the original
+ * string to preserve line endings and distinguish identical passages. */
+function Passage({ value, target, range, choose }: {
+  value: string; target?: boolean; range?: Range; choose: (range?: Range) => void
+}) {
+  const t = useUiText()
+  const field = useRef<React.ComponentRef<typeof Input.TextArea>>(null)
+  const [visited, setVisited] = useState(false)
+  const label = t(target ? '正文位置' : '候选选段')
+  function capture() {
+    const node = field.current?.resizableTextArea?.textArea
+    if (!node) return
+    const position = (offset: number) => {
+      let i = 0
+      for (let n = 0; n < offset; n++) {
+        if (value[i] === '\r' && value[i + 1] === '\n') i++
+        i++
+      }
+      return i
+    }
+    const start = position(node.selectionStart)
+    const end = position(node.selectionEnd)
+    choose(target || end > start ? { start, end } : undefined)
+  }
+  return <div>
+    <label>{label}
+      <Input.TextArea ref={field} readOnly rows={7} value={value}
+        onFocus={() => { setVisited(true); choose(undefined) }} />
+    </label>
+    <Button disabled={!visited} onClick={capture}>{t(target ? '指定位置' : '选用此段')}</Button>
+    {range && <div role="status" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {t('段落')} {value.slice(0, range.start).split(/\r\n?|\n/).length} · {value.slice(range.start, range.end) || t('在光标处插入')}
+    </div>}
+  </div>
+}
+
+function PartialAdoption({ draft, edited, disabled, back, apply }: {
+  draft: string; edited: string; disabled: boolean; back: () => void; apply: (value: string) => void
+}) {
+  const t = useUiText()
+  const [source, setSource] = useState<Range>()
+  const [target, setTarget] = useState<Range>()
+  const [preview, setPreview] = useState(false)
+  const result = source && target
+    ? draft.slice(0, target.start) + edited.slice(source.start, source.end) + draft.slice(target.end)
+    : draft
+  return <>
+    {preview ? <TextComparison title={t('预览局部取用')} beforeLabel={t('当前手改')}
+      afterLabel={t('替换后正文')} state={{ before: draft, after: result }} /> : <>
+      <p>{t('选取候选文字，再在正文中选中要替换的文字或放置插入光标。')}</p>
+      <div className="text-comparison">
+        <Passage value={edited} range={source} choose={setSource} />
+        <Passage target value={draft} range={target} choose={setTarget} />
+      </div>
+    </>}
+    <Space wrap>
+      <Button onClick={preview ? () => setPreview(false) : back}>{t(preview ? '返回修改' : '返回整篇比较')}</Button>
+      <Button type="primary" disabled={disabled || result === draft}
+        onClick={() => preview ? apply(result) : setPreview(true)}>
+        {t(preview ? '应用选段' : '预览局部取用')}
+      </Button>
+    </Space>
   </>
 }
