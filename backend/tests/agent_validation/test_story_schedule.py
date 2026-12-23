@@ -1,0 +1,45 @@
+"""固定 C 组，分别改变首轮可见范围、等待策略和任务并行度。"""
+import pytest
+
+from .story_combinations import compare, sample, schedule
+
+
+@pytest.mark.parametrize('hidden', [1, 2, 0])
+def test_context(hidden):
+    basis, body = sample()
+    rows = body['classifications']
+    end = sum(len(row['excerpt']) for row in rows[:len(rows) - hidden])
+    run = compare('C', hidden=hidden)
+    assert run.payload['raw_text'] == basis.raw_text[:end]
+    if hidden:
+        tail = basis.raw_text[end:]
+        assert tail not in str(run.requests[0])
+        assert tail in str(run.requests[1]['messages'][-1])
+    result = run.result['result']
+    assert result['applied'] and result['references'][0]['targets'] == ['person-8']
+    assert len(run.after['understanding']['features']) == 21
+    assert run.after['understanding']['events'][-1]['action'] == '电池过热导致关机'
+    assert len(run.requests) == 4 + bool(hidden)
+    print('上下文', end, result['budget']['operation']['used'], '重复字数', end * (len(run.requests) - 1))
+
+
+@pytest.mark.parametrize('width', [1, 2, 3])
+def test_schedule(width):
+    records = schedule(width)
+    assert len(records) == 3
+    assert len({row['task'] for row in records}) == 3
+    assert max(sum(other['start'] <= row['start'] < other['end'] for other in records)
+               for row in records) == width
+    assert all(row['used']['requests'] == 5 for row in records)
+    print('调度', width, records)
+
+
+def test_early():
+    run = compare('C', hidden=2, early=True)
+    assert 'gap [203,220)' in str(run.requests[1]['messages'][-1])
+    assert '林渡自述他要走' not in str(run.requests[:2])
+    assert len(run.requests) == 6
+    print('提前', run.result['result']['budget']['operation']['used'])
+    assert run.result['result']['references'][0]['targets'] == ['person-8']
+    assert len(run.after['understanding']['features']) == 21
+    assert run.before['manual_decisions'] == run.after['manual_decisions']
