@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sameSpan } from '../../directing/sourceSelection'
+import type { Feature } from './IdentityEvidence'
 import type { AutomaticReading } from './ReferenceReader'
 
 export const changes: Record<string, string> = {
@@ -38,6 +39,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
   const text = Array.from(raw)
   const valid = (item: ReferenceEvidence) => !item.needs_review && item.start >= 0
     && item.start < item.end && item.end <= text.length && text.slice(item.start, item.end).join('') === item.excerpt
+  const feature = (item: Feature, row: ReferenceEvidence, index: number, subject: string) =>
+    <div key={index}><Button type="link" disabled={!valid(row)} onClick={() => locate(row)}
+      style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+      {[subject, item.kind, item.detail, uiText(item.duration), item.change && uiText(item.change), item.condition,
+        item.exception && uiText('例外') + ' · ' + item.exception, uiText(item.purpose)].filter(Boolean).join(' · ')}
+    </Button></div>
   const overlaps = (item: SourceSpan) => !span || item.start < span.end && span.start < item.end
   // 各引用分别命中，不能把最早与最晚引用之间的间隔算作依据。
   const actions = (reading?.events ?? []).map(row => {
@@ -126,6 +133,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       }) ?? [])}
       {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{holding}</Button>}
+      {row.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
       {participants.map(({ person, active, sources }, j) => {
         const owner = person.identity_id
         const roles = owner && (reading?.story_roles?.[owner]?.roles
@@ -138,6 +146,8 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
           <Button type="link" disabled={!active} onClick={() => locate(person)}>
             {label} · {person.start + 1}–{person.end}
           </Button>
+          {active && (!currentId || currentId === owner) && person.features?.map((item, k) =>
+            feature(item, row, k, person.role_id && !stage ? uiText('待核对') : stage || person.name))}
           {person.states?.map((state, k) => <div key={k}>
             <Button type="link" disabled={!active || !valid(state)} onClick={() => locate(state)}
               style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>

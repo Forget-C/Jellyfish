@@ -225,6 +225,7 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    features: list[ContextFeature] = Field(default_factory=list, exclude_if=lambda value: not value)
     reception: LocatedReception | None = Field(None, exclude_if=lambda value: value is None)
     cognition: LocatedCognition | None = Field(None, exclude_if=lambda value: value is None)
     statement: LocatedStatement | None = Field(None, exclude_if=lambda value: value is None)

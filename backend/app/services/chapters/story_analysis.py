@@ -4,7 +4,7 @@ from collections import Counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts.source_analysis import AnalysisResult, LocatedEvent, StateEvidence
+from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
 from app.core.story_relations import Endpoint
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
@@ -33,6 +33,7 @@ class Participant(BaseModel):
     identity_id: str
     role: str = Field(pattern=r'\S')
     additional_roles: list[str] = []
+    features: list[ContextFeature] = []
     states: list[StateEvidence] = []
     start: int = Field(ge=0)
     excerpt: str = Field(pattern=r'\S')
@@ -217,7 +218,7 @@ def _transfer(item, participants, identities):
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'features', 'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -247,8 +248,15 @@ def _event(inputs, item, waits):
     _check_delivery(start, end, item['action'], participants)
     if 'transfer' in item:
         item['transfer'] = _transfer(item, participants, inputs.identities)
-    return LocatedEvent.model_validate(dict(item, participants=participants, end=end,
+    event = LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
+
+    # 特征只在同一事件的出处内成立。用途和分类不能替代原词。
+    for owner in [event, *event.participants]:
+        for feature in owner.features:
+            if any(value and value not in excerpt for value in (feature.detail, feature.condition, feature.exception)):
+                raise ValueError('特征、条件及例外须引用本次事件原文')
+    return event
 
 
 def _check_time_links(events):

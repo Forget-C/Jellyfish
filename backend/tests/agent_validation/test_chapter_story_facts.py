@@ -106,7 +106,12 @@ def test_action_requires_current_source_identity_and_exact_mention():
         event['story_time'] = '待定'
         state = dict(start=2, excerpt='看向', change='observed', value='注视')
         actor = event['participants'][0]
+        trait = dict(kind='习惯', detail='看向', duration='瞬时', purpose='剧情')
         for invalid in (
+            dict(features=[dict(trait, detail='白发')]),
+            dict(participants=[dict(actor, features=[dict(trait, condition='雨天')])]),
+            dict(features=[dict(trait, exception=spoof)]),
+            dict(features=[dict(trait, identity_id=first)]),
             dict(participants=[dict(actor, states=[dict(state, start=8, excerpt=spoof)])]),
             dict(participants=[dict(actor, states=[dict(state, change='assumed')])]),
             dict(participants=[dict(actor, states=[state])], story_time='昨天'),

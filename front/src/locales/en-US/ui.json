@@ -1,4 +1,10 @@
 {
+  "剧情": "Story",
+  "制作": "Production",
+  "长期": "Long-term",
+  "成立": "Established",
+  "瞬时": "Momentary",
+  "阶段性": "Phase-specific",
   "剧情日期": "Story date",
   "排他所有权冲突": "Conflicting exclusive ownership",
   "当日无已证实的关系": "No verified relationships on this date",

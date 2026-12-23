@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '青年林渡把信交给老年林渡。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落。'
+const raw = '青年林渡把信交给老年林渡，老年人雨天不戴帽，白发。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落，传来沙哑的声音。'
 const identities = [
   { unit: 1, name: '林渡', excerpt: '青年林渡', attributes: { kind: 'person' }, reason: '跨时相见',
     roles: ['青年', '老年'].map(name => ({ name, scope: name, reason: '原注明示', unit: 1, excerpt: name + '林渡' })) },
@@ -28,7 +28,7 @@ const event = (excerpt, action, ...people) => ({
   })),
 })
 const events = [
-  event('青年林渡把信交给老年林渡', '交给', [0, '林渡', '接收方', 10], [1, '信', '被递交物'], [0, '林渡', '递交者', 2]),
+  event('青年林渡把信交给老年林渡，老年人雨天不戴帽，白发', '交给', [0, '林渡', '接收方', 10], [1, '信', '被递交物'], [0, '林渡', '递交者', 2]),
   event('他们列队', '列队', [2, '他们', '行动者']),
   event('队长和队员共同搬箱子并由前者领路', '搬', [3, '队长', '搬运者', 0, { additional_roles: ['领路者'] }],
     [4, '队员', '搬运者'], [5, '箱子', '搬运物']),
@@ -36,6 +36,11 @@ const events = [
     [8, '小陈', '仅被谈论'], [9, '工程师', '仅关联'], [10, '左副眼镜', '被递交物'],
     [11, '右副眼镜', '被递交物'], [12, '西站林先生', '接收方'], [13, '左镜腿', '脱落部件']),
 ]
+events[0].participants[0].features = [
+  { kind: '外貌', detail: '白发', duration: '阶段性', purpose: '辨认' },
+  { kind: '习惯', detail: '不戴帽', change: '否定', duration: '阶段性', condition: '雨天', purpose: '连续性' },
+]
+events[3].features = [{ kind: '声音', detail: '沙哑', duration: '未知', purpose: '剧情' }]
 const { start, excerpt, action } = events[3]
 const relations = [{
   start, excerpt, code: 'owns', source: 9, target: 10, scope: '交接',
@@ -70,6 +75,7 @@ try {
   }
   const analyze = async name => {
     if (!await button(name).isVisible()) await button('分析设置').click()
+    if (name === '分析剧情事实') await page.getByRole('textbox', { name: '本次生成建议' }).fill('追踪老年林渡雨天不戴帽的细节')
     const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
     await button(name).click()
     const task = (await (await receipt).json()).data.task_id
@@ -88,6 +94,10 @@ try {
   assert.equal(refs.length, 3, JSON.stringify(refs))
   const first = await analyze('分析剧情事实')
   const [older, letter, younger] = first.events[0].participants
+  assert.deepEqual(older.features.map(f => f.detail), ['白发', '不戴帽'])
+  assert.equal(younger.features, undefined)
+  assert.ok(first.events[3].participants.every(p => !p.features))
+  assert.equal(first.events[3].features[0].detail, '沙哑')
   assert.equal(older.identity_id, younger.identity_id)
   assert.notEqual(letter.identity_id, older.identity_id)
   assert.equal(older.role_id, refs.find(r => r.start === 10).role_id)
@@ -95,6 +105,7 @@ try {
   assert.notEqual(younger.role_id, older.role_id)
   const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
   const payload = JSON.parse(controls.analysis_calls.at(-1))
+  assert.equal(payload.suggestion, '追踪老年林渡雨天不戴帽的细节')
   assert.equal(payload.source_mentions[0].excerpt, '左镜腿')
   assert.equal(payload.source_mentions[0].candidates[0].target, roster[13].id)
   const [, group, team, delivery] = first.events
@@ -123,6 +134,11 @@ try {
   const saved = (await send(chapter)).understanding
   assert.deepEqual(saved.events, first.events)
   assert.deepEqual(saved.relations, second.relations)
+  await open()
+  await button('剧情事实').click()
+  await button('老年 · 外貌 · 白发 · 阶段性 · 辨认').waitFor({ timeout: 5000 })
+  await button('老年 · 习惯 · 不戴帽 · 阶段性 · 否定 · 雨天 · 连续性').click({ timeout: 5000 })
+  await button('待核对 · 声音 · 沙哑 · 未知 · 剧情').waitFor({ timeout: 5000 })
 } finally {
   await cleanup()
 }
