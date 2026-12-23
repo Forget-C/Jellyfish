@@ -11,6 +11,8 @@ from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, R
 from app.services.chapters.analysis import validate_reading
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.event_relations import EventLink, check_links
+from app.services.story_facts.events import Event
 
 Position = tuple[int, int, int]
 
@@ -84,7 +86,7 @@ class EventReview:
         self.events = [event for row in reading.classifications for event in row.events]
         try:
             self.base = validate_reading(SimpleNamespace(text=json.dumps(body)), SourceLookup(basis),
-                                         basis, *(window or (0, len(basis.raw_text))))
+                                         basis, *(window or (0, len(basis.raw_text))), candidate=True)
         except DirectingOutputError:
             self.base = None
 
@@ -119,6 +121,12 @@ class EventReview:
                    for k in range(len(self.links.get(key, [])), count)]
         blocked = None if result else '事件结构或原文定位未通过，无法核实出处'
         for (i, j), event in zip(self.links, result.events if result else self.events, strict=True):
+            links = self.links[i, j]
+            if any(p.ref or p.kind for p in event.participants) or any(
+                    isinstance(row, dict) and row.get('kind') in ('owns', 'holds') for row in links):
+                reason = _review_refs(event, links, i, j, issues, result is not None)
+                blocked = blocked or reason
+                continue
             counts = Counter(p.name for p in event.participants)
             for k, raw in enumerate(self.links[i, j]):
                 # 事件出处固定，只有端点重名数或关系内容改变才需重验。
@@ -140,8 +148,45 @@ class EventReview:
         return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations))
 
 
-def _check_link(raw, counts, event, located):
-    link = None
+def _review_refs(event, rows, i, j, issues, located):
+    """显式引用只在本事件内有效。仅被谈论不算动作职责。"""
+    eid = f'{i}/{j}'
+    participants = {p.ref: dict(roles=[] if p.role == '仅被谈论' else [p.role])
+                    for p in event.participants}
+    if None in participants or len(participants) != len(event.participants):
+        return '事件参与者引用缺失或重复'
+    if located and any(p.name not in event.excerpt for p in event.participants):
+        return '参与者缺少本事件原文依据'
+    source = (event.start, event.end) if located else None
+    kinds = {(eid, p.ref): p.kind for p in event.participants}
+    submitted = Event(event_id=eid, action=event.action, participants=participants)
+    links = []
+    parsed = {}
+    for k, raw in enumerate(rows):
+        link, reasons = _parse_link(raw)
+        if reasons:
+            issues.append(RelationIssue((i, j, k), raw, reasons, source))
+            continue
+        links.append(EventLink(eid, str(k), link.kind, (eid, link.subject), (eid, link.target)))
+        parsed[k] = link
+    report = check_links([submitted], links, kinds=kinds)
+    for k, link in parsed.items():
+        key = eid, str(k)
+        reasons = {'subject' if side == 'source' else 'target': '本事件缺少参与者'
+                   for side in report.missing.get(key, ())}
+        if not reasons:
+            if key in report.link_errors:
+                reasons['relation'] = report.link_errors[key]
+            elif report.links[key].status != 'confirmed':
+                reasons['kind'] = report.links[key].status
+        if reasons:
+            issues.append(RelationIssue((i, j, k), rows[k], reasons, source))
+        elif located:
+            event.relations.append(link)
+    return report.event_errors.get(eid)
+
+
+def _parse_link(raw):
     try:
         link = ObjectRelation.model_validate(raw)
     except ValidationError as error:
@@ -150,8 +195,13 @@ def _check_link(raw, counts, event, located):
             field = next(iter(failure['loc']), 'relation')
             reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
                               in ('missing', 'string_too_short') else '关系结构错误')
-    else:
-        reasons = {}
+        return None, reasons
+    return link, {}
+
+
+def _check_link(raw, counts, event, located):
+    link, reasons = _parse_link(raw)
+    if link:
         for side, name in [('subject', link.subject), ('target', link.target)]:
             if not counts[name]:
                 reasons[side] = '本事件缺少参与者'

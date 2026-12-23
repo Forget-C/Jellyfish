@@ -81,7 +81,7 @@ def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, 
             elif len(ref['targets']) != 1 or ref['targets'][0] not in valid:
                 reasons.append(f'{name}：身份待核对')
             else:
-                bindings[name] = ref['targets'][0]
+                bindings[person.ref or name] = ref['targets'][0]
         if reasons:
             report.blockers[index] = reasons
         else:

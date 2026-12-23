@@ -242,7 +242,7 @@ class CandidateBook:
             return ()
         changed = [ref]
         if field == 'participants':
-            names = [p.name for p in (old, value) if p]
+            names = [p.ref or p.name for p in (old, value) if p]
             for token, path in self._refs.items():
                 if path[:3] == (i, j, 'relations'):
                     link = links[path[3]]
