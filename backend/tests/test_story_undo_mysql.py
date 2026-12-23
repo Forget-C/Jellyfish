@@ -102,3 +102,119 @@ async def test_recheck_distinctions_and_reject_changed_ownership(studio):
             await post(client, undo, **restore)
             assert (await client.get(evidence + a)).json()['data']['distinctions'][0]['peer_id'] == b
             assert not (await client.get(evidence + c)).json()['data']['distinctions']
+
+
+async def test_project_undo_capacity(studio):
+    client, _ = studio
+
+    async def get(url):
+        return (await client.get(url)).raise_for_status().json()['data']
+
+    async def keys(url):
+        return [row['change_id'] for row in await get(url)]
+
+    path, seed = await setup_relation(client)
+    people = path.replace('story-relations', 'story-identities')
+    changes = path.replace('story-relations', 'story-changes')
+    undo = changes + '/undo'
+    evidence = path.replace('story-relations', 'story-evidence/identity/')
+    old, peer = seed['source_id'], seed['target_id']
+    keep = await identity(client, people, '保留')
+    before = await get(people + '/' + old)
+    fact = (await get(evidence + old))['items'][0]
+    await post(client, evidence + old + '/review', action='distinct', peer_id=peer, fact_id=fact['id'],
+               expected_count=0, request_id=str(uuid4()), reason='同场', scope='项目设定')
+    _, merge = await plan(client, people, keep, old)
+    receipt = await post(client, people + '/merge', **merge)
+    first = receipt['request_id']
+    proof = await get(evidence + keep)
+    assert proof['distinctions'][0]['peer_id'] == peer
+    preview = await get(undo + '/' + first)
+    assert preview['items'][0]['status'] == 'ready'
+    stale = dict(request_id=str(uuid4()), change_id=first, basis=preview['basis'], selected=[first])
+
+    async def revise(url, edge, scope):
+        items = [dict(relation_id=edge, scope=scope)]
+        proposal = await post(client, url + '/preview', items=items)
+        return await post(client, url, request_id=str(uuid4()), items=items, basis=proposal['basis'])
+
+    source = await identity(client, people, '独立端点')
+    edge = await post(client, path, **{**seed, 'source_id': source})
+    ids = [first]
+    for i in range(1, 30):
+        ids.append((await revise(changes, edge['id'], str(i)))['request_id'])
+    assert await keys(undo) == ids[::-1]
+    other, setting = await setup_relation(client)
+    foreign = other.replace('story-relations', 'story-changes')
+    another = await post(client, other, **setting)
+    second = await revise(foreign, another['id'], '第二幕')
+    assert (await client.get(foreign + '/undo/' + first)).status_code == 404
+    assert (await client.post(foreign + '/undo', json=stale)).status_code == 404
+
+    normal = await identity(client, people, '普通新增')
+    await post(client, people, request_id=str(uuid4()), identity_id=normal, expected_revision=1,
+               attributes=dict(display_name='普通改名', kind='person'))
+    assert await post(client, people + '/merge', **merge) == receipt
+    items = [dict(relation_id=edge['id'], unlink=True)]
+    await post(client, changes + '/preview', items=items)
+    assert (await client.post(changes, json=dict(request_id=str(uuid4()), items=items, basis={}))).status_code == 409
+    assert await keys(undo) == ids[::-1]
+    assert await get(undo + '/' + first) == preview
+    newest = await revise(changes, edge['id'], '终幕')
+    latest = newest['request_id']
+    assert await keys(undo) == [latest, *ids[:0:-1]]
+    assert await keys(foreign + '/undo') == [second['request_id']]
+    assert (await client.get(undo + '/' + first)).status_code == 404
+    denied = await client.post(undo, json=stale)
+    assert denied.status_code == 404 and '手工' in denied.text
+    assert await post(client, people + '/merge', **merge) == receipt
+    history = await get(people + '/' + old)
+    assert history['merged_into'] == keep and history['attributes'] == before['attributes']
+    assert await get(people + '/' + keep) == receipt['result']
+    assert await get(evidence + keep) == proof
+    edit = dict(request_id=str(uuid4()), expected_revision=0, identity_id=old,
+                attributes=dict(display_name='手工修订', kind='person'))
+    assert (await client.post(people, json=edit)).status_code == 404
+    edit.update(identity_id=keep, expected_revision=receipt['result']['revision'])
+    await post(client, people, **edit)
+    assert (await get(people + '/' + keep))['attributes']['display_name'] == '手工修订'
+    available = await get(undo + '/' + latest)
+    await post(client, undo, request_id=str(uuid4()), change_id=latest, basis=available['basis'], selected=[edge['id']])
+    assert (await get(path + '/' + source))['items'][0]['scope'] == '29'
+    assert await keys(undo) == ids[:0:-1]
+
+
+async def test_expiry_preserves_unassigned_split_evidence(studio):
+    client, _ = studio
+    path, seed = await setup_relation(client)
+    changes = path.replace('story-relations', 'story-changes')
+    queue = path.replace('story-relations', 'story-evidence/queue')
+    split = path.replace('story-relations', 'story-splits')
+    people = path.replace('story-relations', 'story-identities')
+
+    async def pending_split():
+        person = await post(client, people, request_id=str(uuid4()), expected_revision=0,
+                            attributes=dict(display_name='甲', kind='person', origin='南方'))
+        fact = next(f for f in person['facts'] if f['field'] == 'origin')
+        proposal = await post(client, split + '/preview', identity_id=person['id'])
+        receipt = await post(client, split, request_id=str(uuid4()), identity_id=person['id'],
+                             names=['甲一', '甲二'], retain=0, assignments={fact['id']: None}, basis=proposal['basis'])
+        return receipt['request_id'], fact['id']
+
+    async def unassigned():
+        rows = (await client.get(queue)).raise_for_status().json()['data']
+        return {row['id']: row['unassigned'] for row in rows if 'split' in row['reasons']}
+
+    first, fact = await pending_split()
+    assert await unassigned() == {first: [fact]}
+    edge = await post(client, path, **seed)
+    for i in range(29):
+        items = [dict(relation_id=edge['id'], scope=str(i))]
+        proposal = await post(client, changes + '/preview', items=items)
+        await post(client, changes, request_id=str(uuid4()), items=items, basis=proposal['basis'])
+    latest, other = await pending_split()
+    assert await unassigned() == {first: [fact], latest: [other]}
+    undo = changes + '/undo'
+    preview = (await client.get(undo + '/' + latest)).raise_for_status().json()['data']
+    await post(client, undo, request_id=str(uuid4()), change_id=latest, basis=preview['basis'], selected=[latest])
+    assert await unassigned() == {first: [fact]}

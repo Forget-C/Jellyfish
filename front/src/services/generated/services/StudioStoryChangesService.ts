@@ -65,7 +65,7 @@ export class StudioStoryChangesService {
         });
     }
     /**
-     * 读取项目可撤销操作
+     * 读取项目最近 30 次可撤销操作
      * @returns ApiResponse_list_UndoEntry__ Successful Response
      * @throws ApiError
      */

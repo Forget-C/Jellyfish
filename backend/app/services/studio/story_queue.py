@@ -99,9 +99,15 @@ async def queue(graph):
             if reasons := _reasons(fact, pending, reviews[fact.id]):
                 items.append(StoryConcern(id=fact.id, reasons=reasons, identity=people[edge["source_id"]],
                                           peer=people[edge["target_id"]], relation=edge, fact_id=fact.id))
+    # Expiry only removes the snapshot. Only a committed undo resolves the split.
+    undo = aliased(StoryChange)
+    reversed_split = select(undo.sequence).where(
+        undo.project_id == graph.project_id, undo.operation == "undo",
+        undo.receipt["change_id"].as_string() == StoryChange.request_id,
+    ).exists()
     for split in await graph.db.scalars(select(StoryChange.receipt).where(
             StoryChange.project_id == graph.project_id, StoryChange.operation == "split",
-            StoryChange.restore.is_not(None)).order_by(StoryChange.sequence)):
+            ~reversed_split).order_by(StoryChange.sequence)):
         missing = [key for key, owner in split["assignments"].items() if owner is None]
         if missing:
             original = split["plan"]["original"]

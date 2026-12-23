@@ -23,7 +23,7 @@ async def commit(change: StoryCommit, graph: ProjectStoryGraph = Depends(project
     return success_response(await story_changes.commit(graph, change))
 
 
-@router.get("/undo", operation_id="listStoryUndo", summary="读取项目可撤销操作")
+@router.get("/undo", operation_id="listStoryUndo", summary="读取项目最近 30 次可撤销操作")
 async def history(graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[list[UndoEntry]]:
     return success_response(await story_undo.history(graph))
 

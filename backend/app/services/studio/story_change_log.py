@@ -3,9 +3,32 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models import StoryChange
+
+
+UNDO_LIMIT = 30
+UNDO_OPERATIONS = ("relations", "merge", "split")
+
+
+def undo_candidates(graph):
+    """Only operations with an implemented inverse share the project's allowance."""
+    return select(StoryChange).where(
+        StoryChange.project_id == graph.project_id, StoryChange.operation.in_(UNDO_OPERATIONS),
+        StoryChange.restore.is_not(None),
+    ).order_by(StoryChange.sequence.desc())
+
+
+async def expire_undo(graph):
+    """Discard only restoration data, under the same project lock as the write."""
+    candidates = undo_candidates(graph)
+    cutoff = await graph.db.scalar(candidates.with_only_columns(StoryChange.sequence).offset(UNDO_LIMIT).limit(1))
+    if cutoff is not None:
+        await graph.db.execute(update(StoryChange).where(
+            StoryChange.project_id == graph.project_id, StoryChange.sequence <= cutoff,
+            StoryChange.operation.in_(UNDO_OPERATIONS), StoryChange.restore.is_not(None),
+        ).values(restore=None))
 
 
 def fingerprint(data):
@@ -33,3 +56,5 @@ async def record(graph, operation, command, receipt, restore):
                               fingerprint=fingerprint(command.model_dump(mode="json")),
                               receipt=receipt.model_dump(mode="json"), restore=restore))
     await graph.db.flush()
+    if operation in UNDO_OPERATIONS and restore is not None:
+        await expire_undo(graph)

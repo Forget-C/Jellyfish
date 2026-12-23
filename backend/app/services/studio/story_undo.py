@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.models import StoryChange, StoryRelationDecision as Edge
 from app.schemas.studio.story_relations import StoryRelation
 from app.schemas.studio.story_undo import UndoEntry, UndoItem, UndoPreview, UndoReceipt
-from app.services.studio.story_change_log import fingerprint, record, replay
+from app.services.studio.story_change_log import UNDO_LIMIT, expire_undo, fingerprint, record, replay, undo_candidates
 from app.services.studio.story_evidence import report
 from app.services.studio.story_relations import check_restoration
 from app.services.studio.story_undo_ownership import ownership_item, restore_owners
@@ -24,16 +24,10 @@ def _entry(row):
     return UndoEntry(change_id=row.request_id, title=title)
 
 
-def _available(graph):
-    return select(StoryChange).where(StoryChange.project_id == graph.project_id,
-                                      StoryChange.operation.in_(["relations", "merge", "split"]),
-                                      StoryChange.restore.is_not(None))
-
-
 async def history(graph):
     """Only original, unconsumed operations are candidates."""
     await graph.project()
-    rows = await graph.db.scalars(_available(graph).order_by(StoryChange.sequence.desc()).limit(30))
+    rows = await graph.db.scalars(undo_candidates(graph).limit(UNDO_LIMIT))
     return [_entry(row) for row in rows]
 
 
@@ -70,9 +64,12 @@ async def _relation(graph, original, result, dependencies):
 
 
 async def _plan(graph, key):
-    row = await graph.db.scalar(_available(graph).where(StoryChange.request_id == str(key)))
+    # Older projects may have more than 30 snapshots before the next write.
+    recent = undo_candidates(graph).with_only_columns(StoryChange.sequence).limit(UNDO_LIMIT).subquery()
+    row = await graph.db.scalar(select(StoryChange).join(recent, StoryChange.sequence == recent.c.sequence)
+                                .where(StoryChange.request_id == str(key)))
     if not row:
-        raise HTTPException(404, "未找到可撤销记录，请手工核对当前资料")
+        raise HTTPException(404, "该操作已不可撤销，请手工核对并修订当前资料")
     dependencies = []
     data = row.receipt
     if row.operation == "relations":
@@ -115,6 +112,8 @@ async def commit(graph, command):
         for original, current in zip(item.originals, item.current):
             if original.request_id != current.request_id:
                 _restore_edge(graph, original, current)
+    # Trim legacy overflow before consuming a slot so expired entries cannot return.
+    await expire_undo(graph)
     row.restore = None
     receipt = UndoReceipt(**command.model_dump(), project_id=graph.project_id,
                           retained=[item.id for item in plan.items if item not in chosen])
