@@ -84,7 +84,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -209,6 +209,10 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'
             assert get(CHAPTER)['understanding'] == before['understanding']
+            if paused:
+                paused(client, task, before)
+                protected = get(CHAPTER)
+                protected_history = get(CHAPTER + '/history')
             if change_source:
                 client.patch(CHAPTER, json=dict(raw_text='已修改正文。',
                                                 expected_basis_version=before['basis_version'])).raise_for_status()
@@ -217,7 +221,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             cancellation = client.post(task + '/cancel', json={}).raise_for_status().json()['data']
             assert cancellation['effective_immediately']
         else:
-            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
+            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded', 'cancelled'})
         status = get(task + '/status')
         result = get(task + '/result')
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
@@ -229,6 +233,11 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             check_resources()
             assert len(receipts) == count
         print('请求数', len(receipts), '提供方用量未知')
+        if paused:
+            assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
+            assert after == protected and get(CHAPTER + '/history') == protected_history
+            yield Run(before, after, status, result, request, content)
+            return
         if change_source:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert result['task_id'] == accepted.json()['data']['task_id']
