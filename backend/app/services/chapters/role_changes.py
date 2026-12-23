@@ -280,6 +280,33 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
     return None
 
 
+async def recheck_restored_matches(db, chapter, update, readable_project):
+    """历史对应保留当时的判断。当前无权、已失效或版本改变的项目引用不再参与采用。"""
+    state = update.get('understanding', chapter.understanding) or {}
+    matches = state.get('project_matches')
+    if not matches:
+        return
+    versions = {}
+    if readable_project == chapter.project_id == update.get('project_id', chapter.project_id):
+        graph = ProjectStoryGraph(db, chapter.project_id)
+        for key in dict.fromkeys(row['project_identity_id'] for row in matches):
+            try:
+                found = await graph.details(StoryDetails(ids=(key,)))
+                versions[key] = found.items[0].revision
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+    active, pending = [], list(state.get('pending_project_matches', []))
+    for row in matches:
+        key = row['project_identity_id']
+        if key in versions and row.get('project_revision') == versions[key]:
+            active.append(row)
+        else:
+            pending.append(row)
+    if len(active) != len(matches):
+        update['understanding'] = dict(state, project_matches=active, pending_project_matches=pending)
+
+
 async def match_project(db, update, chapter, preview, readable_project):
     """仅在章节保存明确指定的对应，绝不通过姓名查找、更新项目或顺带确认。"""
     changes = update.pop('role_changes')

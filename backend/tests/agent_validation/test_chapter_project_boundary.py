@@ -115,3 +115,31 @@ def test_split_returns_project_match_to_its_original_anchor():
             match, = api.get(PATH).json()['data']['understanding']['project_matches']
             assert (match['owner'], match['start'], match['project_identity_id']) == (change['target'], 2, person['id'])
         assert api.get(PEOPLE + '/' + person['id']).json()['data'] == person
+
+
+def test_restore_rechecks_each_project_match_without_reverting_the_project():
+    assert not (BACKEND / '.env').exists()
+    with workload(iter([])) as (api, *_):
+        people = [dict(id=str(i), name=name, start=i*2, end=i*2+2, excerpt=name,
+                       source='manual', mentioned_only=False) for i, name in enumerate(['林渡', '阿青'])]
+        save_chapter(api, PATH, json=dict(raw_text='林渡阿青', source_identities=people)).raise_for_status()
+        preview = PATH + '/identity-preview'
+        options = api.post(preview, json=dict(role_changes=dict(edits={}, selections=[]))).json()['data']['evidence']
+        matches = {}
+        for row in options:
+            person = api.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=0,
+                attributes=dict(display_name=row['name'], kind='person'))).raise_for_status().json()['data']
+            matches[row['key']] = person['id']
+        changes = dict(edits={}, project_matches=matches)
+        changes['confirmation'] = api.post(preview, json=dict(role_changes=changes)).json()['data']['confirmation']
+        save_chapter(api, PATH, json=dict(role_changes=changes)).raise_for_status()
+        record = api.get(PATH + '/history').json()['data'][0]
+        api.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=person['revision'],
+            identity_id=person['id'], attributes=dict(display_name='青姐', kind='person'))).raise_for_status()
+        project = api.get(PEOPLE).json()['data']
+        save_chapter(api, PATH, json=dict(restore_record_id=record['id'])).raise_for_status()
+        state = api.get(PATH).json()['data']['understanding']
+        assert state['project_matches'] == record['understanding']['project_matches'][:1]
+        assert state['pending_project_matches'] == record['understanding']['project_matches'][1:]
+        assert api.get(PATH + '/history').json()['data'][1] == record
+        assert api.get(PEOPLE).json()['data'] == project
