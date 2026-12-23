@@ -77,7 +77,6 @@ try {
   await report.waitFor({ state: 'hidden' })
   await raw.fill('新灯塔')
   await page.keyboard.press('Escape')
-  await button('暂时离开').click()
   await edit('旧桥')
   assert.equal(await raw.inputValue(), '未保存的旧桥')
   await page.goto(url)
