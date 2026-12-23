@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ApiResponse_EvidenceReport_ } from '../models/ApiResponse_EvidenceReport_';
 import type { ApiResponse_EvidenceWrite_ } from '../models/ApiResponse_EvidenceWrite_';
+import type { ApiResponse_list_StoryConcern__ } from '../models/ApiResponse_list_StoryConcern__';
 import type { ApiResponse_ReviewReceipt_ } from '../models/ApiResponse_ReviewReceipt_';
 import type { ApiResponse_SourceReceipt_ } from '../models/ApiResponse_SourceReceipt_';
 import type { EvidenceWrite } from '../models/EvidenceWrite';
@@ -128,6 +129,27 @@ export class StudioStoryEvidenceService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 查阅项目待核对事项
+     * @returns ApiResponse_list_StoryConcern__ Successful Response
+     * @throws ApiError
+     */
+    public static storyReviewQueue({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_StoryConcern__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/projects/{project_id}/story-evidence/queue',
+            path: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },

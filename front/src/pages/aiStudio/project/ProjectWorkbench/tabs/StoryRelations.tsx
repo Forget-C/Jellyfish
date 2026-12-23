@@ -23,7 +23,7 @@ function savedQuery(key: string, identity: string): DirectQuery {
   } catch { return { identity, limit: 5 } }
 }
 
-export function StoryRelations({ current, identities: visible, review }: { review: number; current: StoryIdentity; identities: StoryIdentity[] }) {
+export function StoryRelations({ current, identities: visible, review, changed }: { changed: () => void; review: number; current: StoryIdentity; identities: StoryIdentity[] }) {
   const t = useUiText()
   const { id, project_id: projectId } = current
   const [paused, setPaused] = useState(false)
@@ -111,6 +111,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     try {
       const { data } = await api.saveStoryRelation({ projectId, requestBody: draft })
       if (!data || data.project_id !== projectId || data.request_id !== draft.request_id) throw new Error(t('未收到保存回执'))
+      changed()
       filter()
       open(data)
       return true
@@ -189,7 +190,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     {paused && <small>{t('暂停关系仅供核对，请检查关系事实及两端身份成立依据。')}</small>}
     {!paused && !draft && !loading && !readError && <StoryNeighbors key={JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} />}
     {!paused && !draft && !loading && !readError && <StoryPathSearch key={JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} />}
-    {!paused && !draft && <StoryChanges projectId={projectId} relations={result} refresh={filter} />}
+    {!paused && !draft && <StoryChanges projectId={projectId} relations={result} refresh={() => { changed(); filter() }} />}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
     <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
     <small title={result.basis}>{t('读取依据')} · {result.basis.slice(0, 12)}</small>
@@ -230,7 +231,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     <Button onClick={() => transition(() => open(undefined, 'employed'))}>{t('新建组织关系')}</Button>
     {draft && <>
       {receipt?.evidence_start && <small>{t('已在原关系上补充独立依据')}</small>}
-      {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} reviewed={() => filter()} />}
+      {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} reviewed={changed} />}
       {receipt && <small>{t('原始设定')} · {receipt.id} · {receipt.request_id}</small>}
       <label>{t('另一端身份')}<select aria-label={t('另一端身份')} value={draft[other]}
         onChange={event => {

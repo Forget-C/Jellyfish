@@ -8,7 +8,7 @@ import {
 } from '../../../../../services/generated'
 import { statements, type Definitions } from './StoryAttributes'
 
-function rows(plan: SplitPreview, definitions: Definitions) {
+export function rows(plan: SplitPreview, definitions: Definitions) {
   const name = plan.original.attributes.display_name
   return [
     ...plan.facts.filter(f => !['identity', 'kind', 'display_name', 'category'].includes(f.field)).map(f => ({
@@ -30,7 +30,7 @@ function rows(plan: SplitPreview, definitions: Definitions) {
   ]
 }
 
-function Sources({ facts }: { facts: EvidenceFact[] }) {
+export function Sources({ facts }: { facts: EvidenceFact[] }) {
   return <>{facts.map(f => <div key={f.id}>
     {f.groups.map((group, i) => <small key={i} style={{ display: 'block' }}>
       {f.value} · {t(group.stance === 'support' ? '支持' : '反驳')} · {group.sources.map(source =>

@@ -21,16 +21,16 @@ const draft = (fact_id: string): EvidenceWrite => ({
 })
 
 /** Only saved values can receive evidence. Unsaved editor fields never change the target. */
-export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [], reviewed }: {
-  subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
+export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [], initialFact, reviewed }: {
+  initialFact?: string; subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
 }) {
   const t = useUiText()
   const kind = 'facts' in subject ? 'identity' : 'relation'
   const target = { kind, projectId: subject.project_id, subjectId: subject.id } as const
   const [reviewing, setReviewing] = useState(false)
-  const [opened, setOpened] = useState(false)
+  const [opened, setOpened] = useState(!!initialFact)
   const [report, setReport] = useState<EvidenceReport>()
-  const [change, setChange] = useState(() => draft(''))
+  const [change, setChange] = useState(() => draft(initialFact ?? ''))
   const [sourceReceipt, setSourceReceipt] = useState('')
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
@@ -42,7 +42,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
     void request.then(({ data }) => {
       if (!data) throw new Error(t('读取故事资料失败'))
       setReport(data)
-      setChange(prev => data.items.some(item => item.id === prev.fact_id) || prev.sources.some(item => item.request_id)
+      setChange(prev => initialFact || data.items.some(item => item.id === prev.fact_id) || prev.sources.some(item => item.request_id)
         ? prev : draft(data.items[0].id))
       setError('')
     }).catch(reason => { if (!request.isCancelled) setError(
@@ -105,7 +105,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
     t(statements[item.statement ?? 'affirmed']),
   ].join(' · ')
   const direction = (stance: string) => stance === 'support' ? t('支持') : t('反证')
-  return <details className="story-evidence" onToggle={e => { if (e.currentTarget.open) setOpened(true) }}>
+  return <details open={opened} className="story-evidence" onToggle={e => { setOpened(e.currentTarget.open) }}>
     <summary>{t(kind === 'identity' ? '身份事实依据' : '关系事实依据')}</summary>
     <fieldset disabled={busy}>
       {report && <label>{t('核对事实')}<select aria-label={t('核对事实')} value={change.fact_id} disabled={dirty || reviewing}

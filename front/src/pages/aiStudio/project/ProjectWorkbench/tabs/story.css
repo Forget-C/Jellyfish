@@ -38,3 +38,7 @@
 .story-relations .story-source:focus-visible,
 .story-relations .story-preview:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
 .story-preview label > select { min-width: 0; max-width: 100%; }
+.story-queue { max-height: 60dvh; overflow-y: auto; overflow-wrap: anywhere; padding: 4px; }
+.story-queue .story-source { min-height: 44px; border: 0; border-bottom: 1px solid var(--app-border); background: transparent; }
+.story-queue fieldset { min-width: 0; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 0; }
+.story-queue summary { cursor: pointer; }

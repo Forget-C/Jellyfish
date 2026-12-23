@@ -1,4 +1,12 @@
 {
+  "待确认身份": "Identity to verify",
+  "疑似重复": "Possible duplicate",
+  "事实争议": "Disputed fact",
+  "拆分归属待核对": "Unassigned after split",
+  "返回待核对列表": "Back to review list",
+  "本项已移出待核对列表": "Removed from the review list",
+  "未分配资料不参与正式判断，可从撤销记录核对原拆分。": "Unassigned material is excluded from established facts. Check the original split in undo history.",
+  "定位身份资料": "View identity",
   "拆分记录": "Split history",
   "身份名称": "Identity name",
   "沿用原编号": "Keep original ID",

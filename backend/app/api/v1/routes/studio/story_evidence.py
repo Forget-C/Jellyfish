@@ -4,6 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from app.api.v1.routes.studio.story_identities import project_graph
+from app.schemas.studio.story_queue import StoryConcern
+from app.services.studio.story_queue import queue
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_evidence import EvidenceReport, EvidenceWrite, Subject, ReviewWrite, ReviewReceipt, SourceReceipt, SourceWrite
 from app.services.studio.story_evidence import attach, report, review_fact, change_source
@@ -34,3 +36,8 @@ async def review(kind: Subject, subject_id: UUID, change: ReviewWrite,
 async def source(kind: Subject, subject_id: UUID, change: SourceWrite,
                  graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[SourceReceipt]:
     return success_response(await change_source(graph, kind, subject_id, change))
+
+
+@router.get("/queue", operation_id="storyReviewQueue", summary="查阅项目待核对事项")
+async def read_queue(graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[list[StoryConcern]]:
+    return success_response(await queue(graph))

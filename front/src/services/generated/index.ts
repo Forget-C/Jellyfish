@@ -101,6 +101,7 @@ export type { ApiResponse_list_SequenceRead__ } from './models/ApiResponse_list_
 export type { ApiResponse_list_SplitReceipt__ } from './models/ApiResponse_list_SplitReceipt__';
 export type { ApiResponse_list_StoryboardDraftSummary__ } from './models/ApiResponse_list_StoryboardDraftSummary__';
 export type { ApiResponse_list_StoryboardTaskSummary__ } from './models/ApiResponse_list_StoryboardTaskSummary__';
+export type { ApiResponse_list_StoryConcern__ } from './models/ApiResponse_list_StoryConcern__';
 export type { ApiResponse_list_UndoEntry__ } from './models/ApiResponse_list_UndoEntry__';
 export type { ApiResponse_MediaModelDefaultsRead_ } from './models/ApiResponse_MediaModelDefaultsRead_';
 export type { ApiResponse_MergePreview_ } from './models/ApiResponse_MergePreview_';
@@ -757,6 +758,7 @@ export type { StoryboardTaskSummary } from './models/StoryboardTaskSummary';
 export type { StoryboardUserIssue } from './models/StoryboardUserIssue';
 export type { StoryChangeReceipt } from './models/StoryChangeReceipt';
 export type { StoryCommit } from './models/StoryCommit';
+export type { StoryConcern } from './models/StoryConcern';
 export type { StoryFact } from './models/StoryFact';
 export type { StoryGroupDeletion } from './models/StoryGroupDeletion';
 export type { StoryIdentity } from './models/StoryIdentity';
