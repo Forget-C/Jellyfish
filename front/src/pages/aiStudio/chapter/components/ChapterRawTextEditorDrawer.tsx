@@ -255,6 +255,7 @@ function ChapterEditor({
   const simplifySubmitting = useRef(false)
   const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
   const [receipts, setReceipts] = useState<SourceReceipts>(local?.receipts ?? {})
+  const [targetCandidate, setTargetCandidate] = useState<string>()
   const [historicalTask, setHistoricalTask] = useState<string>()
   const [checkOpen, setCheckOpen] = useState(false)
   const [params] = useSearchParams()
@@ -928,10 +929,16 @@ function ChapterEditor({
           trackSimplifyTaskData(data)
         } else setSimplifyResult({ source: saved.simplify.source })
         if (directed && success) setSimplifyOpen(true)
+      } else if (directed && success && data.operation_key === 'chapter_idea') {
+        if (local?.ideaWork?.candidates?.some(candidate => candidate.taskId === taskId)) setTargetCandidate(taskId)
+        else if (local?.ideaWork?.taskId !== taskId) setHistoricalTask(taskId)
       } else if (directed && terminal && data.operation_key !== 'chapter_idea') {
         setHistoricalTask(taskId)
       }
-      if (directed && terminal && !success) setSourceTaskError(data.error || uiText('任务已取消'))
+      if (directed && terminal && !success) {
+        const failedIdea = data.operation_key === 'chapter_idea' && data.status === 'failed'
+        setSourceTaskError(failedIdea ? uiText('候选稿生成失败') : data.error || uiText('任务已取消'))
+      }
     }
     const ids = new Set([sourceTask, saved?.check, saved?.repair?.id, saved?.simplify?.id])
     for (const id of ids) if (id) void resume(id).catch(() => {
@@ -1642,7 +1649,7 @@ function ChapterEditor({
                 placeholder={uiText("生成时会提交创意、当前原文和本次建议")}
                 value={idea} disabled={rawLocked || saving} onChange={event => setIdea(event.target.value)} />
             </label>}
-            {fromIdea && <IdeaGeneration generation={generation} applyDraft={editRaw} idea={idea} draft={rawText} disabled={rawLocked || saving}
+            {fromIdea && <IdeaGeneration targetCandidate={targetCandidate} generation={generation} applyDraft={editRaw} idea={idea} draft={rawText} disabled={rawLocked || saving}
               hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
               opinions={Object.values(intent).filter(value => value.trim())} />}
           </>}

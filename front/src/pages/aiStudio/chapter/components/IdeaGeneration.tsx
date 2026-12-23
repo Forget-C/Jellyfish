@@ -85,7 +85,8 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
   return { work, setWork, generate, cancel, task, submitting, error }
 }
 
-export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, hasDecisions, opinions }: {
+export function IdeaGeneration({ targetCandidate, generation, idea, draft, applyDraft, disabled, hasDecisions, opinions }: {
+  targetCandidate?: string
   generation: ReturnType<typeof useIdeaGeneration>; idea: string; draft: string; disabled: boolean
   applyDraft: (value: string) => void
   hasDecisions: boolean; opinions: string[]
@@ -125,11 +126,12 @@ export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, 
       applyDraft(undo.before)
       setUndo(undefined)
     }}>{uiText('撤销整篇应用')}</Button>}
-    {work.candidates?.map(({ text, edited, basis }) => {
+    {work.candidates?.map(({ taskId, text, edited, basis }) => {
       const discard = () => setWork(old => ({ ...old,
         candidates: old.candidates?.filter(row => row.basis.request_id !== basis.request_id) }))
       const changed = edited !== undefined && edited !== text
       return <div key={basis.request_id} className="chapter-editor-field">
+        {taskId && targetCandidate === taskId && <span role="status">{uiText('指定任务的候选稿')}</span>}
         <details><summary>{uiText('生成依据')}</summary>
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{[basis.idea, basis.draft, basis.suggestion].join('\n\n')}</div>
         </details>

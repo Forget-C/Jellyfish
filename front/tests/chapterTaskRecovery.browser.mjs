@@ -4,7 +4,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const candidate = '门后是空荡荡的走廊。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'chapter-tasks-', port: 16131, apiPort: 17131,
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
+  env: { CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
+    total_tokens: 200, input_token_details: { cache_read: 15 } }), CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     idea: { candidate },
     check: { has_issues: true, issues: [{ excerpt: '林渡推开门。', issue_type: 'fact', classification: 'contradiction', description: '门锁未开', suggestion: '先开锁' }] },
     repair: { optimized_script_text: '夜里。\n林渡开锁推开门。', change_summary: '先开锁' },
@@ -43,14 +44,30 @@ try {
     console.log(response.status(), data)
     return data.data.task_id
   }
+  await send(controls, { pause_worker: true })
   const first = await generate('生成候选稿')
+  const pending = await send(api + '/api/v1/film/tasks/' + first + '/status')
+  assert.equal(pending.status, 'queued')
+  assert.equal(pending.task_id, first)
+  const raw = field('章节原文')
+  await raw.focus()
+  await page.keyboard.press('ControlOrMeta+a')
+  const position = () => raw.evaluate(input => [
+    document.activeElement === input, input.selectionStart, input.selectionEnd, input.scrollTop,
+    input.closest('.ant-drawer-body')?.scrollTop,
+  ])
+  const before = await position()
+  assert.deepEqual(before.slice(0, 3), [true, 0, body.length])
+  await send(controls, { pause_worker: false })
   await field('候选稿').waitFor({ timeout: 15000 })
+  assert.deepEqual(await position(), before)
   assert.equal(await field('候选稿').inputValue(), candidate)
   assert.equal(await field('章节原文').inputValue(), body)
   assert.deepEqual((await send(controls)).source_calls.map(value => JSON.parse(value)), [
     { idea, draft: body, suggestion: '保留悬念' },
   ])
   assert.equal((await result(first)).result.candidate, candidate)
+  assert.equal((await result(first)).usage?.stages.chapter_idea.requests, 1)
   await page.reload()
   const tasks = async () => (await send(api + '/api/v1/film/tasks')).items
   const draft = (await tasks()).find(t => t.task_id === first).target_id
@@ -122,6 +139,7 @@ try {
   assert.equal(await field('章节原文').inputValue(), other)
   await field('候选稿').waitFor({ timeout: 5000 })
   await revisit(first)
+  await page.getByText('指定任务的候选稿').waitFor()
   assert.equal(await field('章节原文').inputValue(), body)
   const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
   await button('创建并继续').click()
@@ -147,11 +165,47 @@ try {
   await revisit(formal)
   await report.getByRole('combobox', { name: '问题1性质' }).waitFor()
   assert.equal((await send(controls)).source_calls.length, 6)
+  for (const id of [first, check, repair, simplify, second, formal]) {
+    const value = await result(id)
+    assert.equal(value.task_id, id)
+    assert.equal(value.status, 'succeeded')
+    const usage = value.usage.stages[value.operation_key]
+    assert.deepEqual([usage.requests, usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.unavailable],
+      [1, 177, 23, 15, 0])
+    assert.equal(value.usage.plan.requests, 1)
+    console.log('回执', id, value.operation_key, usage)
+  }
+  const target = page.url()
+  await page.goto(target + '&sourceIssue=1')
+  await report.getByRole('combobox', { name: '问题1性质' }).waitFor()
+  await report.getByText('林渡推开门。', { exact: true }).waitFor({ timeout: 3000 })
+  await page.goto(target + '&sourceIssue=2')
+  await page.getByText('指定问题已失效，请返回章节列表').waitFor({ timeout: 3000 })
+  const version = (await result(formal)).result.source_version
+  const selection = list + '&edit=' + chapter.id + '&sourceVersion=' + version + '&sourceStart=4&sourceEnd=9'
+  await page.goto(selection)
+  await page.waitForFunction(() => {
+    const input = document.activeElement
+    return input instanceof HTMLTextAreaElement && input.value.slice(input.selectionStart, input.selectionEnd) === '林渡推开门'
+  }, null, { timeout: 4000 })
+  await page.goto(selection.replace(version, 'old'))
+  await page.getByText('原文已变更或选段无效，请返回章节列表').waitFor({ timeout: 4000 })
   assert.equal(writes.length, 1)
   await page.goto(list + '&newDraft=' + draft + '&sourceTask=' + first)
   await page.getByText('本机找不到原新建稿，可能已创建或清除').waitFor()
   assert.equal(await field('章节原文').count(), 0)
   await button('返回章节列表').click()
+  await revisit(second)
+  await send(controls, { fail_next: true })
+  const failed = await generate()
+  await page.getByText('候选稿生成失败', { exact: true }).first().waitFor()
+  assert.equal((await result(failed)).status, 'failed')
+  assert.equal((await result(failed)).usage.stages.chapter_idea.unavailable, 1)
+  await send(controls, { fail_next: false })
+  await revisit(failed)
+  assert.equal(await field('章节原文').inputValue(), other)
+  await page.getByText('候选稿生成失败', { exact: true }).first().waitFor({ timeout: 3000 })
+  assert.equal((await send(controls)).source_calls.length, 7)
   for (const target of [{ draft_id: draft }, { project_id: 'canvas-project' },
     { project_id: 'canvas-project', draft_id: draft, chapter_id: chapter.id }]) {
     const invalid = await page.request.post(api + '/api/v1/text/consistency-check/tasks', { data: {

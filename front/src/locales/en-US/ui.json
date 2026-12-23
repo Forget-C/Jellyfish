@@ -5176,6 +5176,7 @@
   "任务不可用或不属于当前稿，请返回章节列表": "Task unavailable or associated with another draft. Return to the chapter list.",
   "原文已变更或选段无效，请返回章节列表": "The source has changed or the selection is invalid. Return to the chapter list.",
   "指定问题已失效，请返回章节列表": "The selected issue is no longer available. Return to the chapter list.",
+  "指定任务的候选稿": "Candidate from the selected task",
   "返回章节列表": "Return to chapter list",
   "返回章节：{{title}}": "Return to chapter: {{title}}",
   "返回编辑": "Return to editor",
