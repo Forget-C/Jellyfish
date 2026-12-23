@@ -55,6 +55,15 @@ def read_references(llm, inputs):
             raise ValueError('重复表达需标明出现次序')
         passage = Passage(category='剧情正文', excerpt=text, references=reading.references)
         refs = locate_references([(passage, 0)], [], inputs, 0, len(text))
+        for row in refs:
+            if set(row.get('candidates', [])) - ids:
+                raise ValueError('未知指代的候选必须来自已提供的身份')
+            if row['concealed']:
+                support, restriction = row['evidence'][:-1], row['evidence'][-1]
+                if restriction in support or not any(
+                        (e['start'], e['end']) != (row['start'], row['end']) for e in support):
+                    raise ValueError('揭示限制不能代替身份依据')
+                restriction['purpose'] = '暂不揭示'
         mentions, issues = locate_mentions(text, inputs.authorized, reading.mentions, ids,
                                            inputs.prior.get('source_mentions', []))
         if not (refs or reading.mentions) or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):

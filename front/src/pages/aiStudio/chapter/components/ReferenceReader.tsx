@@ -6,7 +6,7 @@ import { Button, Modal, Space } from 'antd'
 import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string; explanation_ids?: string[] } }
+type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string; explanation_ids?: string[]; candidates?: string[] } }
 export type AutomaticReading = EvidenceReading & MentionReading & {
   identity_reading?: IdentityReading
   references?: Target['reference'][]
@@ -77,11 +77,14 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
         </Space>
         {target.reference.role && <p>{target.reference.role}</p>}
         <p>{target.reference.reason}</p>
+        {!!target.reference.candidates?.length && <p>{uiText('候选')} · {target.reference.candidates
+          .map(id => names.find(row => row.id === id)?.name ?? id).join('、')}</p>}
         <Space wrap>
           {names.filter(row => (target.reference.targets ?? [target.identity?.id]).includes(row.id)).map(row =>
             <Button key={row.id} disabled={!valid(row)} onClick={() => setCitation(row)}>{row.excerpt}</Button>)}
           {target.reference.evidence?.map((row, index) => <Button key={index} disabled={!valid(row)}
             onClick={() => setCitation(row)}>
+            {'purpose' in row && row.purpose === '暂不揭示' && uiText('暂不揭示') + ' · '}
             {uiText("依据 {{index}} {{excerpt}}", { index: index + 1, excerpt: row.excerpt })}
           </Button>)}
         </Space>

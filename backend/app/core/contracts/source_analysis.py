@@ -198,6 +198,22 @@ class Reference(BaseModel):
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
+class ReadingReference(Reference):
+    """专项分析的未知候选不作为目标，末条限制引文与真实所指分开定位。"""
+    candidates: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @model_validator(mode='after')
+    def disclosure(self):
+        if self.candidates and (self.certainty != '未知' or len(set(self.candidates)) != len(self.candidates)):
+            raise ValueError('仅未知指代可附不重复的备选身份')
+        if self.certainty == '有意留白' and (self.origin != '原文明示' or not self.evidence):
+            raise ValueError('需引用原文明示的留白决定')
+        if self.concealed and (self.certainty != '已确定' or len(self.evidence) < 2
+                               or self.evidence[-1] in self.evidence[:-1]):
+            raise ValueError('需分别引用真实所指及原文明示的揭示限制')
+        return self
+
+
 class MentionQuote(BaseModel):
     """提及及其依据均按原文单元内次序定位。"""
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
@@ -222,7 +238,7 @@ class SourceMention(MentionQuote):
 class ReferenceReading(BaseModel):
     """仅解释指定原文，不提交事件、身份和分类。"""
     model_config = ConfigDict(extra='forbid', strict=True)
-    references: list[Reference] = []
+    references: list[ReadingReference] = []
     mentions: list[SourceMention] = []
 
 
