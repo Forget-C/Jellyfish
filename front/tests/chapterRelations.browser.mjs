@@ -64,11 +64,14 @@ try {
   const [record] = facts.relations
   assert.deepEqual([record.source, record.target], people.map(item => item.id))
   assert.deepEqual((await read()).understanding.relations, [record])
+  assert.deepEqual((await analyze('分析剧情事实')).relations, [record])
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   await open()
   await button('故事身份').click()
+  assert.deepEqual((await read()).understanding.relations, [record])
   const group = page.getByRole('region', { name: '对象关系' })
+  await group.getByText('待语义复核').waitFor()
   for (const [name, description] of [['林渡', '林渡 · 拥有 · 铜表'], ['铜表', '铜表 · 归…所有 · 林渡']]) {
     await group.getByRole('button', { name, exact: true }).click()
     await group.getByText(description, { exact: true }).waitFor()

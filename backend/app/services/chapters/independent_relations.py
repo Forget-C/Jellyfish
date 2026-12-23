@@ -83,7 +83,7 @@ def review_relations(data, text):
         if row.get('needs_review'):
             yield row
             continue
-        claim = {key: value for key, value in row.items() if key in RelationClaim.model_fields}
+        claim = RelationClaim.model_validate(row, extra='ignore')
         try:
             read_relations(dict(relations=[claim]), inputs)
         except ValueError:

@@ -43,7 +43,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   return <section aria-label={uiText('对象关系')}>
     <strong>{uiText('对象关系')}</strong>
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
-    <Space wrap>{ids.map(id => <Button key={id} size="small" aria-pressed={id === current}
+    <Space wrap>{ids.map(id => <Button key={id} aria-label={names.get(id)} size="small" aria-pressed={id === current}
       type={id === current ? 'primary' : 'default'} onClick={() => select(id)}>{names.get(id)}</Button>)}</Space>
     {rows.filter(row => row.source === current || row.target === current).map(row => {
       const forward = row.source === current

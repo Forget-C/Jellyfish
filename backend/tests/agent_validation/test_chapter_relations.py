@@ -82,3 +82,10 @@ def test_summary_cannot_rebind_lost_source_to_same_name(change):
     else:
         inputs.classifications[0]['category'] = '文档信息'
     assert summarize(data, inputs.raw_text)['relations'][0]['needs_review']
+
+
+def test_reverse_wording_has_same_canonical_direction():
+    text = '铜表归林渡所有。'
+    reverse = dict(LINK, excerpt=text, source='w', target='p', reverse=True)
+    link, = read_relations(dict(relations=[reverse]), chapter(text))
+    assert (link['source'], link['target'], link['excerpt']) == ('p', 'w', text)
