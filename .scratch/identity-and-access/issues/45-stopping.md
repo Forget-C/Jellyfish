@@ -23,3 +23,5 @@
 - `agent_validation/test_extension.py`、`test_protection.py`、`test_story_stop.py` 以 `reject or revoke or cancel or stop or decline` 选取 36 项通过。独立 API、实际 Worker 和回环提供方验证拒绝或保留时仅交付独立成果，列出未决关系，撤销或取消时正文不变。迟到追加和旧请求接续被拒，实收保持三次。新范围需另发请求，不清洗后续跑。独立草稿仍可完成。
 - 隔离端口 19445、18445 运行 Chromium `storyboardChains.browser.mjs` 全程通过，三项等待清除、三项排队保留并逐一取消。未运行整套 chapterDelivery、MySQL 时序或真实多账号。运行中撤权及迟到计量继续由 46、47 和 V3 验证。
 - 本树 FastAPI TestClient 读取 /openapi.json，变更仅有取消接口和 StopGeneration 两处说明。运行 pnpm --dir front run openapi:gen，剔除无关生成文件尾空行。前端 typecheck、Pylint app 10.00/10、差异检查通过。
+
+同步 43 后的复验（实现 `90b95f8b1`，同步 `08a990462`）发现 43 新增的显式授权与画布原配置重复传递，造成三项画布停止测试失败。画布改用同一显式回调链。28 的慢轮次等待在扩大回归中两次重现，断言已通过但事件循环在 `_cancel_all_tasks` 再次取消未完成的后台清理。用例结束前限时等待本次交互创建的任务退出。复跑任务领取、场次权限、聊天、画布停止、实验室、Agent 工具六组 57 通过、2 项 MySQL 未选，Pylint 10.00/10。
