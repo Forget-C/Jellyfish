@@ -277,3 +277,34 @@ async def test_final_reply_loses_membership_before_publication(canvas_client, lo
     assert len(receipts) == 2
     assert event['type'] == 'turn.interrupted'
     assert '不得发布的迟到内容' not in str(event)
+
+
+@pytest.mark.parametrize('revoke_at', [1, 2, None])
+async def test_preview_repair_rechecks_each_attempt(canvas_client, local_agent, revoke_at):
+    """同一预演最多三次。回包时失去成员资格不能继续自动修正。"""
+    identity, receipts, cases, url = local_agent
+    path, body = await prepare(canvas_client, url)
+    async with canvas_client.canvas_sessions.begin() as db:
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
+    body['text'] = '把镜头设计写入画布'
+
+    def invalid(_request):
+        identity.valid = len(receipts) != revoke_at
+        change = {'card_id': 'missing', 'target': {'kind': 'card_text'}, 'text': f'俯拍 {len(receipts)}'}
+        return json.dumps({'reply': '俯拍街道', 'groups': [
+            {'title': '镜头说明', 'changes': [{'kind': 'edit_field', 'change': change}]},
+        ]}, ensure_ascii=False)
+
+    cases.extend([(invalid, 'stop')] * 3)
+    chat = canvas_chat_url(path)
+    assert (await canvas_client.post(chat + '/turns', json=body)).status_code == 202
+    if revoke_at:
+        await identity.restore_for_replay()
+    event = await wait_for_chat_event(canvas_client, chat, body['request_id'], 'turn.interrupted', 'turn.completed')
+    assert len(receipts) == (revoke_at or 3)
+    assert event['type'] == ('turn.interrupted' if revoke_at else 'turn.completed')
+    for used, receipt in enumerate(receipts[1:], start=1):
+        prompt = receipt['request']['messages'][-1]['content']
+        feedback = json.loads(prompt.split('工具回执：', 1)[1])
+        assert feedback['preview_attempts'][0]['remaining'] == 3 - used
