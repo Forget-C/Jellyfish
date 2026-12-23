@@ -111,17 +111,19 @@ async def list_chapters(
 @router.get("/drafts/creation-access", operation_id="check_chapter_creation")
 async def check_chapter_creation(
     project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
-) -> ApiResponse[None]:
-    """打开新建引导前核实父项目，不签发凭据，正式提交仍须重新核实。"""
-    await require_project(db, project_id, "create")
-    return empty_response()
+) -> ApiResponse[str | None]:
+    """核实建章资格，返回区分同号项目的本机暂存范围。该标识不授予写入权限。"""
+    project = await require_project(db, project_id, "create")
+    return success_response(project.draft_instance_id)
 
 
 @router.post("/identity-preview", operation_id="new_chapter_identity_preview")
 async def new_identity_preview(body: ChapterCreate, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
                                access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
-    await require_project(db, body.project_id, "create")
+    project = await require_project(db, body.project_id, "create")
+    if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
+        raise HTTPException(409, "原项目已删除，请重新打开新建稿")
     return success_response(await history.preview_creation(db, body, access.readable_project))
 
 
@@ -136,7 +138,9 @@ async def create_chapter(
     access: StoryAccess = Depends(story_access),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    await require_project(db, body.project_id, "create", lock=True)
+    project = await require_project(db, body.project_id, "create", lock=True)
+    if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
+        raise HTTPException(409, "原项目已删除，请重新打开新建稿")
     try:
         return created_response(await history.create(db, body, access.readable_project))
     except IntegrityError as exc:
@@ -230,6 +234,8 @@ async def delete_chapter(
 ) -> ApiResponse[None]:
     if await db.get(Chapter, chapter_id) is not None:
         chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+        from app.services.studio.task_retirement import retire_chapter_tasks
+        await retire_chapter_tasks(db, chapter)
         await db.delete(chapter)
         await db.flush()
     return empty_response()

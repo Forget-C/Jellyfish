@@ -32,7 +32,7 @@ async def require_asset_image(db: TenantAsyncSession, project_id: str | None, fi
                 FileUsage.file_id == file.id, FileUsage.project_id == project_id).limit(1)):
             return file
         if await db.scalar(select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
-                TaskOutput.file_id == file.id, Task.project_id == project_id).limit(1)):
+                TaskOutput.file_id == file.id, Task.project_id == project_id, Task.target_removed.is_(False)).limit(1)):
             return file
         for kind in ("actor", "character", "scene", "prop", "costume"):
             spec = entity_spec(kind)

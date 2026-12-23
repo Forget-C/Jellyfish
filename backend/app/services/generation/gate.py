@@ -168,7 +168,7 @@ class GenerationEntityGate:
                 row = await db.get(spec.image_model, int(target.slot_id))
                 previous = await db.scalar(select(Task.id).where(
                     Task.target_type == f"{target.asset_type}_image_slot",
-                    Task.target_id == str(target.slot_id),
+                    Task.target_id == str(target.slot_id), Task.target_removed.is_(False),
                 ).limit(1))
                 if row.file_id or previous is not None:
                     raise HTTPException(409, "每次生成必须使用新的空图片记录")

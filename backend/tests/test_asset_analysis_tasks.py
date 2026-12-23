@@ -166,3 +166,30 @@ async def test_historical_asset_result_without_a_presentation_remains_readable(a
     response = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
     assert response["output_version"] is None and response["result"]["suggestions"] == [candidate]
     assert response["presentation"]["sections"][0]["fields"][0]["value_labels"]["hair"] == "发型发色"
+
+
+@pytest.mark.asyncio
+async def test_recreating_actor_cannot_reclaim_analysis(asset_task_client, monkeypatch):
+    """同一项目同一名称与编号的新对象只接受自己的任务。"""
+    client, sessions = asset_task_client
+    entities = "/api/v1/studio/entities/actor"
+    path = entities + "/asset/analysis/tasks"
+    body = {"request_id": "old", "description": "留短发", "context": "当前资产"}
+    first = await client.post(path, json=body)
+    assert first.status_code == 201, first.text
+    task = first.json()["data"]["task_id"]
+    assert (await client.delete(entities + "/asset")).status_code == 200
+    replacement = await client.post(entities, json={"id": "asset", "project_id": "project", "name": "人物"})
+    assert replacement.status_code == 201, replacement.text
+    for endpoint in ("status", "events", "result"):
+        assert (await client.get(f"/api/v1/film/tasks/{task}/{endpoint}")).status_code == 404
+    assert (await client.get("/api/v1/film/tasks")).json()["data"]["items"] == []
+    assert (await client.post(path, json=body)).status_code == 409
+    current = await client.post(path, json={**body, "request_id": "new"})
+    assert current.status_code == 201, current.text
+    assert current.json()["data"]["task_id"] != task
+    candidate = {"field": "hair", "value": "短发", "source": "explicit", "evidence": "留短发"}
+    await process_task(sessions, monkeypatch, [candidate])
+    result = await client.get(f"/api/v1/film/tasks/{current.json()['data']['task_id']}/result")
+    assert result.json()["data"]["status"] == "succeeded"
+    assert (await client.get(f"/api/v1/film/tasks/{task}/status")).status_code == 404

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime
 from hashlib import sha256
+from uuid import uuid4
 import json
 
 from fastapi import HTTPException
@@ -660,7 +661,7 @@ async def record_result(db, chapter, body) -> ChapterRead:
 async def chapter_creation_values(db, body, readable_project):
     """共用新章节草稿的原文与分析依据校验。"""
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
-    values = body.model_dump(exclude={"request_id"})
+    values = body.model_dump(exclude={"request_id", "project_instance_id"})
     await adopt_draft_analysis(db, values, readable_project=readable_project)
     apply_classifications(values)
     apply_identities(values)
@@ -697,7 +698,7 @@ async def create(db, body, readable_project=None):
                   'chapter_draft_analysis': '原文分析'}
     owner = Task.input_snapshot['task_public_metadata']
     active = await db.scalar(select(Task.target_type).where(
-        Task.project_id == body.project_id, Task.target_type.in_(operations),
+        Task.project_id == body.project_id, Task.target_type.in_(operations), Task.target_removed.is_(False),
         Task.status.not_in(TERMINAL_TASK_STATUSES),
         owner['draft_id'].as_string() == body.id, owner['chapter_id'].as_string().is_(None),
     ).limit(1).with_for_update())
@@ -707,7 +708,7 @@ async def create(db, body, readable_project=None):
     apply_roles(values)
     apply_changes(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
-    obj = await create_and_refresh(db, Chapter(**values))
+    obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
     await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis),
                   initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)
@@ -737,7 +738,7 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         return prior
     # 和草稿分析受理共用章节锁。正式章独立分析（含待答）另由交付时的依据核对保护。
     active = await db.scalar(select(Task.id).where(
-        Task.project_id == obj.project_id, Task.target_type == 'chapter_draft_analysis',
+        Task.project_id == obj.project_id, Task.target_type == 'chapter_draft_analysis', Task.target_removed.is_(False),
         Task.status.not_in(TERMINAL_TASK_STATUSES),
         Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == obj.id,
     ).limit(1).with_for_update())

@@ -49,11 +49,13 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
                                 action: Action) -> str | None:
     """旧记录可缺导航项目。无可靠目标时只允许本租户管理员查看旧记录。"""
     row = (await db.execute(select(
-        Task.target_type, Task.target_id, Task.project_id, Task.created_at, Task.is_legacy,
+        Task.target_type, Task.target_id, Task.project_id, Task.created_at, Task.is_legacy, Task.target_removed,
         Task.input_snapshot["target_parent_id"].as_string().label("parent"),
     ).where(Task.id == task_id))).one_or_none()
     if row is None or row.project_id != project_id:
         raise HTTPException(404, "Task not found")
+    if row.target_removed:
+        raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
     if row.target_type == "experiment_session":
         from app.services.studio.experiment_access import require_experiment
         session = await require_experiment(db, row.target_id)

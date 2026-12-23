@@ -292,6 +292,8 @@ async def delete_entity(
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
             model = entity_spec(kind).model
             await db.execute(update(model).where(model.library_copy_id == entity_id).values(library_copy_id=None))
+    from app.services.studio.task_retirement import retire_asset_tasks
+    await retire_asset_tasks(db, entity_type, obj.id)
     await db.delete(obj)
     await db.flush()
 

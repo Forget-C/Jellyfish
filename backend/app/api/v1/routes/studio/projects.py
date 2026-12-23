@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
@@ -96,7 +97,7 @@ async def create_project(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     try:
-        obj = await create_and_refresh(db, Project(**body.model_dump()))
+        obj = await create_and_refresh(db, Project(**body.model_dump(), draft_instance_id=uuid4().hex))
     except IntegrityError as exc:
         # 全局主键冲突也只返回通用冲突，不暴露已有项目的内容和归属。
         if "UNIQUE constraint failed: projects.id" in str(exc.orig) or exc.orig.args[0] == 1062:

@@ -102,5 +102,8 @@ async def remove_project(db: TenantAsyncSession, project_id: str) -> None:
         await require_project(db, project_id, "delete")
         await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
+        from app.models.task import Task
+        from app.services.studio.task_retirement import retire_tasks
+        await retire_tasks(db, Task.project_id == project_id)
         await db.delete(project)
         await db.flush()

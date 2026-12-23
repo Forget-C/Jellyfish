@@ -51,6 +51,7 @@ export function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) =>
 function legacyKey(key: string) {
   const { user } = useIdentityStore.getState()
   const owner = 'jellyfish:chapter:v1:owner:default:admin:'
+  if (key.startsWith(owner + 'instance:') && key.slice(owner.length).split(':').length > 3) return
   return user?.tenant_id === 'default' && user.user_id === 'admin' && user.is_tenant_admin && key.startsWith(owner)
     ? 'jellyfish:chapter:' + key.slice(owner.length) : undefined
 }

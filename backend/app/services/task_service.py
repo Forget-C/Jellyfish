@@ -111,7 +111,7 @@ async def require_task_access(
 
 def require_task_initiator(db: AsyncSession, task: Task) -> None:
     """私有请求查回不能返回同租户另一位发起人的操作回执。"""
-    if task.initiator_user_id != request_initiator(db):
+    if task.target_removed or task.initiator_user_id != request_initiator(db):
         raise HTTPException(409, detail="task_request_conflict")
 
 
@@ -922,6 +922,9 @@ class TaskService:
         budget = task_budget.active_budget.get()
         if budget and budget.task_id == row.id and budget.worker_id and budget.worker_id != row.worker_instance_id:
             return row
+        if row.target_removed:
+            result = None
+            error_code, error = "task_access_denied", "原目标已删除"
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
             if error_code != TASK_TRACKING_INTERRUPTED:
@@ -983,7 +986,7 @@ class TaskService:
         if status == TaskStatus.succeeded:
             row.progress = 100
         await self.db.flush()
-        if status != TaskStatus.succeeded and 'interactive_initial_revision' in row.input_snapshot:
+        if not row.target_removed and status != TaskStatus.succeeded and 'interactive_initial_revision' in row.input_snapshot:
             await self.record_storyboard_outcome(row, error or '分镜生成失败。')
         await self._sync_target(row)
         return row
@@ -1186,6 +1189,8 @@ class TaskService:
         """Publish task status and domain updates in the transaction that changes the task."""
         if delta is None:
             self._publish_status(row)
+        if row.target_removed:
+            return
         if row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
             # 分析失败也释放逐场提取，保留各自冻结的本场原文。
             waiting = await self.db.scalars(select(Task).where(

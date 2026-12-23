@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID
 
@@ -80,6 +81,7 @@ class ProjectFacts(BaseModel):
 
 
 class ProjectRead(ProjectBase):
+    draft_instance_id: str | None = Field(None, description="区分同号重建项目的本机暂存范围")
     facts: ProjectFacts | None = None
     cover_file_id: str | None = Field(None, description="已保存的项目封面副本 ID")
     model_config = ConfigDict(from_attributes=True)
@@ -156,6 +158,7 @@ class RoleChanges(BaseModel):
 
 
 class ChapterCreate(ChapterBase):
+    project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
     identity_changes: list[IdentityChange] | None = None
     draft_analysis: DraftAnalysisReceipt | None = None
@@ -199,6 +202,7 @@ class ChapterRead(ChapterBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
     understanding_unsaved: bool = False
     manual_decisions: list[dict] = Field(default_factory=list)
@@ -219,8 +223,12 @@ class ChapterRead(ChapterBase):
     @property
     def basis_version(self) -> str:
         """正式内容、理解与人工决定的完整编辑基线。"""
-        return chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
-                                     self.title, self.condensed_text, self.understanding, self.manual_decisions)
+        basis = chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []],
+                                      self.title, self.condensed_text, self.understanding, self.manual_decisions)
+        # 旧章继续使用原版本，不能因升级使旧回执失效。
+        if not self.draft_instance_id:
+            return basis
+        return sha256(f"{self.draft_instance_id}:{basis}".encode()).hexdigest()
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     canvas_count: int | None = Field(None, description="已交付章节画布数")

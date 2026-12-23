@@ -3,7 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 // 仅用存储构造升级前样本。经真实章节入口、受控身份与公开 API 核对承接，不替代业务写入。
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-legacy-', port: 19257, apiPort: 18257, env: { CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 'chapter-legacy-', port: 19257, apiPort: 18257, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_LEGACY_CHAPTERS: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -59,15 +59,15 @@ try {
   assert.equal(await raw.inputValue(), '旧稿正文')
   assert.equal(await read(old + id), null)
 
-  const chapterId = crypto.randomUUID()
+  // 正式创建已带实例标识，只有升级前的隔离样本能承接无版本暂存。
+  const chapterId = 'legacy-analysis'
   const key = 'edit:' + chapterId
   const chapters = studio + '/chapters'
-  await send(chapters, { id: chapterId, project_id: project, title: '正式章节', raw_text: '正式稿', index: 1 })
   const base = await send(chapters + '/' + chapterId)
   const formal = { base, title: base.title, raw: '已有章本机修改', condensed: '', notes: [] }
   const edit = async () => {
     await page.goto(url)
-    await button(/正式章节 · 编辑章节/).click()
+    await button(/旧雨夜 · 编辑章节/).click()
   }
   const simplify = 'jellyfish:simplification:' + project + ':' + chapterId
   const requestId = crypto.randomUUID()
@@ -79,7 +79,7 @@ try {
   assert.equal((await read(current + key)).base.basis_version, base.basis_version)
   assert.equal(await page.evaluate(k => sessionStorage.getItem(k), simplify), null)
   assert.equal((await read(current + key)).unverifiedSimplify.requestId, requestId)
-  assert.equal((await send(chapters + '/' + chapterId)).raw_text, '正式稿')
+  assert.equal((await send(chapters + '/' + chapterId)).raw_text, '林渡走来，他坐下。')
 
   // 有效旧项遇到空间不足不可清除，重开后可重试。损坏项只取回可识别文字。
   const extra = 'new:' + crypto.randomUUID()
@@ -118,13 +118,12 @@ try {
   await edit()
   assert.equal(await raw.inputValue(), formal.raw)
   assert.deepEqual(await read(old + key), mismatch)
-  const another = crypto.randomUUID()
-  await send(chapters, { id: another, project_id: project, title: '正式改动', raw_text: '初稿', index: 2 })
+  const another = 'legacy'
   const original = await send(chapters + '/' + another)
   await seed(old + 'edit:' + another, { ...formal, title: original.title, base: original })
   await send(chapters + '/' + another, { raw_text: '异端已改' }, 'PATCH')
   await page.goto(url)
-  await button(/正式改动 · 编辑章节/).click()
+  await button(/旧渡口 · 编辑章节/).click()
   await page.getByText('他处已更新 · 待核对', { exact: true }).waitFor()
   assert.equal((await send(chapters + '/' + another)).raw_text, '异端已改')
 } finally {

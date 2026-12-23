@@ -21,6 +21,7 @@ class Project(Base, TimestampMixin):
     """
 
     __tablename__ = "projects"
+    draft_instance_id: Mapped[str | None] = mapped_column(String(32))
     tenant_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="项目 ID")
@@ -99,6 +100,7 @@ class Chapter(Base, TimestampMixin):
     """
 
     __tablename__ = "chapters"
+    draft_instance_id: Mapped[str | None] = mapped_column(String(32))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="章节 ID")
     project_id: Mapped[str] = mapped_column(

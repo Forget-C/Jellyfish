@@ -33,6 +33,7 @@ def _pending_tasks():
         cast(StoryboardDraft.task_ids, String).contains(literal('"') + Task.id + '"'),
     ).exists()
     return select(Task.project_id, Task.status).where(
+        Task.target_removed.is_(False),
         or_(Task.status == "failed",
             and_(Task.status == "running", Task.stage == AWAITING_STORYBOARD_ANSWER)),
         ~retried,
