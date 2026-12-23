@@ -11,6 +11,7 @@ from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CanvasAss
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.interaction import ConversationGenerationHeader
 from app.services.chat.snapshots import stop_canvas_snapshot
+from app.services.generation_canvas.assistant_confirmation_receipts import read_confirmation_receipt
 from app.services.generation_canvas.assistant_generation import reapprove_generation
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
 from app.services.generation_canvas.assistant_proposal_decisions import decide_canvas_assistant_proposal
@@ -25,6 +26,15 @@ async def canvas_stop_snapshot(canvas_id: str, source_id: str, project_id: str =
                                conversation_generation: ConversationGenerationHeader = 0):
     """Confirm the stop together with the new cursor and current assistant state."""
     return success_response(await stop_canvas_snapshot(db, canvas_id, project_id, source_id, conversation_generation))
+
+
+@router.post('/canvas/{canvas_id}/confirmation-receipts/{source_id}', response_model=ApiResponse[list[str] | None],
+             operation_id='chat_canvas_confirmation_receipt')
+async def confirmation_receipt(canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
+                               db: AsyncSession = Depends(canvas_db('read'), scope='function'),
+                               conversation_generation: ConversationGenerationHeader = 0):
+    """只读核实原审批批次是否已提交，不批准、续跑或重放任何选择。"""
+    return success_response(await read_confirmation_receipt(db, canvas_id, source_id, body, conversation_generation))
 
 
 @router.post('/canvas/{canvas_id}/proposals/{source_id}', response_model=ApiResponse[CanvasAssistantProposalResult],

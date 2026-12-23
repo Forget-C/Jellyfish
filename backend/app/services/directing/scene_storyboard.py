@@ -869,14 +869,8 @@ class SceneStoryboardService(SceneObjectService):
             raise HTTPException(409, EXPIRED_REASON)
         return task
 
-    async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
-                               body: StoryboardApplication, *, preview: bool = False):
-        """Compute the exact reviewed plan from the locked revision or replay its receipt."""
-        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=not preview)
-        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
-        store = CanvasStore(self.db, self.project_id)
-        canvas = await store.get(task.input_snapshot['canvas_id'], lock=not preview)
-        request_id = 'storyboard:' + task.id
+    @staticmethod
+    def _application_digest(body: StoryboardApplication) -> str:
         confirmation = {'expected_revision': body.expected_revision, 'overwrite_card_ids': sorted(body.overwrite_card_ids)}
         if body.overwrite_productions:
             confirmation['overwrite_productions'] = True
@@ -886,7 +880,35 @@ class SceneStoryboardService(SceneObjectService):
             confirmation['review_token'] = body.review_token
         if body.accepted_conflict_ids:
             confirmation['accepted_conflict_ids'] = sorted(body.accepted_conflict_ids)
-        digest = store.command_digest(confirmation)
+        return CanvasStore.command_digest(confirmation)
+
+    async def storyboard_receipt(self, chapter_id: str, sequence_id: str, task_id: str,
+                                 body: StoryboardApplication | StoryboardRestore) -> CanvasRead | None:
+        """按实际目标与原选择查询本人应用或撤销回执，不重新应用候选。"""
+        await self._scene(chapter_id, sequence_id)
+        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        store = CanvasStore(self.db, self.project_id)
+        canvas = await store.get(task.input_snapshot['canvas_id'])
+        if canvas.sequence_id != sequence_id or task.id != task_id:
+            raise HTTPException(404, 'Storyboard task not found in scene')
+        if isinstance(body, StoryboardRestore):
+            request_id = body.request_id
+            digest = store.command_digest({'task_id': task_id, **body.model_dump(mode='json', exclude={'request_id'})})
+        else:
+            request_id = 'storyboard:' + task.id
+            digest = self._application_digest(body)
+        receipt = await store.save_receipt(canvas.id, request_id, digest)
+        return CanvasRead.model_validate(receipt['scene_canvas']) if receipt else None
+
+    async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
+                               body: StoryboardApplication, *, preview: bool = False):
+        """Compute the exact reviewed plan from the locked revision or replay its receipt."""
+        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=not preview)
+        task = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        store = CanvasStore(self.db, self.project_id)
+        canvas = await store.get(task.input_snapshot['canvas_id'], lock=not preview)
+        request_id = 'storyboard:' + task.id
+        digest = self._application_digest(body)
         if not preview:
             receipt = await store.save_receipt(canvas.id, request_id, digest)
             if receipt:

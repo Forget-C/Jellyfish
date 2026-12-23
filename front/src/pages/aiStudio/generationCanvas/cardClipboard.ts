@@ -1,3 +1,5 @@
+import { useIdentityStore } from '../../../store/useCurrentUser'
+import { readWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../store/workDraft'
 import type { GenerationCard } from './graphRules'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
 import type { CanvasResolvedOutput } from '../../../services/generated'
@@ -19,7 +21,11 @@ export function readCardReference(text: string): CardReference | undefined {
   } catch { /* Paste unrecognized text as supplied. */ }
 }
 
-const storageKey = (projectId: string) => `jellyfish:card-clipboard:${projectId}`
+const storageKey = (projectId: string) => {
+  const { user } = useIdentityStore.getState()
+  if (!user) throw new DOMException('Unknown clipboard owner', 'SecurityError')
+  return workDraftPrefix('card-clipboard', user, projectId) + 'cards'
+}
 export function retiredAcceptance(card: GenerationCard) {
   return 'automatic_check' in card || 'auto_post_check' in card
     || card.type !== 'review.check' && 'acceptance_requirements' in card
@@ -40,11 +46,11 @@ export function copyRestriction(card: GenerationCard): string | undefined {
 }
 export function readCardClipboard(projectId: string): CardClipboard | undefined {
   try {
-    const value = JSON.parse(sessionStorage.getItem(storageKey(projectId)) || 'null') as CardClipboard | null
+    const value = readWorkDraft(storageKey(projectId)) as CardClipboard | null
     if (value?.schema === 1 && value.projectId === projectId && value.cards.length && value.cards.length === value.positions.length && value.cards.every(card => card && typeof card.id === 'string' && typeof card.type === 'string' && !copyRestriction(card)) && value.positions.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y))) return value
   } catch { /* 无法读取时保持粘贴禁用。 */ }
 }
-export function writeCardClipboard(value: CardClipboard) { sessionStorage.setItem(storageKey(value.projectId), JSON.stringify(value)) }
+export function writeCardClipboard(value: CardClipboard) { writeWorkDraft(storageKey(value.projectId), value) }
 /** 捕获当前结果内容，交给普通内容卡剪贴板。粘贴时才分配持久身份。 */
 export function resultClipboardCard(id: string, output: CanvasResolvedOutput): GenerationCard | undefined {
   if (output.available === false) return undefined

@@ -147,3 +147,28 @@ async def test_member_can_prepare_and_reopen_frame_only_in_own_storage(api, memb
     assert (await api.get(path)).content.startswith(b"\x89PNG")
     members.user = "other"
     assert (await api.get(path)).status_code == 404
+
+
+async def test_run_receipt_lookup_never_executes_a_missing_command(api, members):
+    canvas = (await api.post(ROOT, json={"name": "核实旧执行"})).json()["data"]
+    path = ROOT + "/" + canvas["id"]
+    command = {"request_id": "original", "preview_token": "expired"}
+    response = await api.post(path + "/run-receipt", json=command)
+    assert response.status_code == 200
+    assert response.json()["data"] is None
+    assert not (await api.get(path + "/runtime")).json()["data"]["runs"]
+    assert (await api.post(path + "/run-receipt", json={**command, "preview_token": ""})).status_code == 422
+    members.user = "other"
+    assert (await api.post(path + "/run-receipt", json=command)).status_code == 404
+
+
+async def test_confirmation_receipt_cannot_create_an_approval(api, members):
+    canvas = (await api.post(ROOT, json={"name": "本机选择"})).json()["data"]
+    path = "chat/sessions/canvas/" + canvas["id"] + "/confirmation-receipts/missing"
+    body = {"action": "approve", "decision_id": "bare", "expected_revision": 0}
+    response = await api.post(path, json=body)
+    assert response.status_code == 200
+    assert response.json()["data"] is None
+    assert (await api.get(ROOT + "/" + canvas["id"])).json()["data"]["revision"] == 0
+    members.user = "other"
+    assert (await api.post(path, json=body)).status_code == 404

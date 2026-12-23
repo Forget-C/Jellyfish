@@ -122,7 +122,7 @@ try {
   await precheck().click(); await preview.waitFor()
   assert.equal(await page.getByRole('region', { name: '实际提交文本' }).textContent(), '固定输入正文')
   const savedRevision = (await (await fetch(`${base}/${canvas.id}`)).json()).data.revision
-  // Drop a committed submission response; verification replays the exact request.
+  // Drop a committed submission response; verification reads the receipt without sending another command.
   const submissions = []
   let drop = true
   await page.route(`**/generation-canvases/${canvas.id}/runs?project_id=`, async route => {
@@ -152,7 +152,7 @@ try {
   await page.getByRole('button', { name: '核实运行请求', exact: true }).click()
   await page.getByRole('button', { name: '核实运行请求', exact: true }).waitFor({ state: 'detached' })
   await openCanvasCard(page, 'm')
-  assert.deepEqual(submissions[1], submissions[0], 'unknown outcome uses identical identity and token')
+  assert.equal(submissions.length, 1, 'verification must not submit another generation command')
   assert.equal((await control()).calls.length, 1)
   await showRuntime()
   assert.equal((await control()).release, 0, 'first increment is exposed while provider is blocked before second chunk')
