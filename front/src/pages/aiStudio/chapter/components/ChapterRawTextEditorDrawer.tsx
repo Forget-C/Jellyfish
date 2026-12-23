@@ -239,7 +239,7 @@ export function ChapterRawTextEditorDrawer(props: ChapterEditorProps) {
     ? <Alert type="warning" message={label} action={<Button onClick={retry}>{t('retry')}</Button>} />
     : <Spin />
   const prefix = workDraftPrefix('chapter', user, props.projectId)
-  return <IdentifiedChapter key={JSON.stringify([prefix, props.chapterId, props.newDraft])} {...props} prefix={prefix}
+  return <IdentifiedChapter key={JSON.stringify([prefix, props.chapterId, props.newDraft, props.sourceTask])} {...props} prefix={prefix}
     simplifySessionKey={props.chapterId ? workDraftPrefix('simplification', user, props.projectId) + 'edit:' + props.chapterId : undefined} />
 }
 
@@ -262,6 +262,24 @@ function IdentifiedChapter(props: IdentifiedProps) {
     })
     return () => request.cancel()
   }, [creating, props.projectId, creation])
+  const [verified, setVerified] = useState<boolean>()
+  useEffect(() => {
+    if (!props.sourceTask) return
+    let live = true
+    const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: props.sourceTask })
+    void request.then(({ data }) => {
+      if (!live) return
+      const meta = data?.metadata
+      setVerified(!!meta && (props.chapterId ? meta.chapter_id === props.chapterId
+        : !meta.chapter_id && meta.draft_id === props.newDraft && meta.project_id === props.projectId))
+    }).catch(() => { if (live) setVerified(false) })
+    return () => { live = false; request.cancel() }
+  }, [props.sourceTask, props.projectId, props.chapterId, props.newDraft])
+  if (props.sourceTask && !verified) {
+    return verified === undefined ? <Spin /> : <Alert type="warning"
+      message={uiText("任务不可用或不属于当前稿，请返回章节列表")}
+      action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />
+  }
   if (creating && creation !== 'allowed') {
     if (creation === 'checking') return <Spin />
     return <Alert type="warning" message={creation === 'denied' ? uiText("无权新建章节") : uiText("暂时无法核实建章资格")}
@@ -270,8 +288,17 @@ function IdentifiedChapter(props: IdentifiedProps) {
         <Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>
       </Space>} />
   }
-  if (props.newDraft && !readChapterDraft(draftKey)) {
-    return <Alert type="warning" message={uiText("本机找不到原新建稿，可能已创建或清除")}
+  let reason: DraftReadIssue | undefined
+  if (props.newDraft && !readChapterDraft(draftKey, issue => { reason = issue })) {
+    let state: unknown
+    try { state = readWorkDraft(prefix + 'closed:' + props.newDraft)?.state }
+    catch { reason = 'unavailable' }
+    const description = reason === 'unavailable' ? uiText('暂时无法读取本机稿')
+      : reason === 'damaged' ? uiText('本机稿损坏，请核对浏览器暂存')
+      : state === 'discarded' ? uiText('本机已放弃这份新建稿')
+      : state === 'created' ? uiText('本机找不到原新建稿，可能已创建或清除')
+      : uiText('本机没有这份新建稿，请在原设备核对')
+    return <Alert type="warning" message={description}
       action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />
   }
   return <ChapterWindow key={draftKey} {...props} draftKey={draftKey} setDraftKey={setDraftKey} />
@@ -371,10 +398,11 @@ function ChapterEditor({
   }, [historyOpen, chapterId, recordId])
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
-  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
+  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => local?.unverifiedSimplify ?? readUnverifiedSimplification(simplifySessionKey))
+  const [compareSimplify, setCompareSimplify] = useState<string>()
   const appliedSimplify = useRef(false)
   const simplifySubmitting = useRef(false)
   const pendingSourceRequests = useRef(local?.receipts?.requests ?? {})
@@ -772,21 +800,27 @@ function ChapterEditor({
     await handleTaskResultSafely(taskId, {
       readErrorMessage: uiText("读取智能精简结果失败"),
       failedFallbackMessage: uiText("智能精简失败"),
-      onSucceeded: (resultValue, data) => {
+      onSucceeded: async (resultValue, data) => {
         const result = resultValue as { simplified_script_text?: unknown; simplification_summary?: unknown } | null
         const simplified = typeof result?.simplified_script_text === 'string' ? result.simplified_script_text.trim() : ''
         if (!simplified) {
           message.error(uiText("智能精简失败：未返回有效内容"))
           return
         }
+        // 自动发现的异端任务没有本机替换授权。核实本机回执、原输入及当前稿后才能写入。
+        const version = source !== null && await sourceVersion(source)
+        const [, raw] = JSON.parse(currentText.current)
+        if (!canWrite() || source === null || source !== raw || version !== data.metadata?.source_version) {
+          setCompareSimplify(taskId)
+          return
+        }
+        setCompareSimplify(undefined)
         setReceipts(old => old.simplify?.id === taskId
           ? { ...old, simplify: { ...old.simplify, pending: false } } : old)
         appliedSimplify.current = true
         setCondensedText(simplified)
-        const version = data.metadata?.source_version
         const summary = typeof result?.simplification_summary === 'string' ? result.simplification_summary.trim() : undefined
-        setSimplifyResult(source !== null ? { source, summary } : typeof version === 'string'
-          ? { sourceVersion: version, summary } : { resumed: true, summary })
+        setSimplifyResult({ source, summary })
         message.success(uiText("智能精简完成"))
       },
       onFailed: (errorMessage) => {
@@ -797,7 +831,7 @@ function ChapterEditor({
       },
     })
     setReadingSimplify(false)
-  }, [uiText])
+  }, [uiText, canWrite])
 
   const readRejection = useCallback(async (taskId: string, requestId: string) => {
     const { data } = await TextService.readRejectedRepair({ taskId, projectId, requestId, ...(chapterId ? { chapterId } : { draftId }) })
@@ -1116,9 +1150,7 @@ function ChapterEditor({
   const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
   const [applyingRepair, setApplyingRepair] = useState(false)
   const actionsLoading = applyingRepair || rawLocked || simplifyBusy || saving
-  const sourceChangedSinceSimplify = simplifyResult?.source !== undefined ? simplifyResult.source !== rawText
-    : !!(simplifyResult?.sourceVersion && rawVersion && simplifyResult.sourceVersion !== rawVersion)
-  const confirmSimplifyReplace = sourceChangedSinceSimplify || !!simplifyResult?.resumed || !!(simplifyResult?.sourceVersion && !rawVersion)
+  const sourceChangedSinceSimplify = simplifyResult?.source !== undefined && simplifyResult.source !== rawText
   const consistencyIssues = useMemo(() => {
     const list = consistencyResult?.issues ?? []
     return Array.isArray(list) ? list : []
@@ -1287,7 +1319,12 @@ function ChapterEditor({
           const summary = data.result?.simplification_summary
           setSimplifyResult({ source: saved.simplify.source, summary: typeof summary === 'string' ? summary.trim() : undefined })
         }
-        if (directed && success) setSimplifyOpen(true)
+        if (directed && success) {
+          const [, raw, condensed] = JSON.parse(currentText.current)
+          if (saved.simplify.source !== raw || (!saved.simplify.pending && condensed !== data.result?.simplified_script_text)) {
+            setCompareSimplify(taskId)
+          } else setSimplifyOpen(true)
+        }
       } else if (directed && success && data.operation_key === 'chapter_idea') {
         if (local?.ideaWork?.candidates?.some(candidate => candidate.taskId === taskId)) setTargetCandidate(taskId)
         else if (local?.ideaWork?.taskId !== taskId) setHistoricalTask(taskId)
@@ -1735,7 +1772,10 @@ function ChapterEditor({
         if (readWorkDraft(key)) throw new Error(uiText("该章节已有本地修改，请先核对。"))
         writeWorkDraft(key, { base: created, title, raw, condensed, classifications: items, identities: mentions, roleDraft: roles, notes })
       }
-      try { removeWorkDraft(draftKey) } catch { message.warning(uiText("未能清除浏览器暂存")) }
+      try {
+        removeWorkDraft(draftKey)
+        writeWorkDraft(prefix + 'closed:' + id, { state: 'created' })
+      } catch { message.warning(uiText("未能清除浏览器暂存")) }
       onCreate(latest, enter, continued)
       return !continued
     } catch (cause) {
@@ -2073,11 +2113,17 @@ function ChapterEditor({
       if (!canWrite()) return
       // 先确认清理成功。此后禁止晚到的回执或未采用的候选重新写回。
       if (stored.current) {
-        try { removeWorkDraft(draftKey) }
-        catch (error) {
+        try {
+          removeWorkDraft(draftKey)
+        } catch (error) {
           message.error(uiText("未能清除浏览器暂存"))
           throw error
         }
+      }
+      if (creating) {
+        // 放弃完成后只保留定位状态。存储不可用时也不能把已清除的稿件重新写回。
+        try { writeWorkDraft(prefix + 'closed:' + draftId, { state: 'discarded' }) }
+        catch { message.warning(uiText("未能记录本机放弃状态")) }
       }
       flushSync(() => setLeaving(true))
     } })
@@ -2193,7 +2239,9 @@ function ChapterEditor({
         {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
           ? uiText("浏览器暂存不可用。")
           : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
-        {historicalTask && <TaskResultDialog taskId={historicalTask} onClose={() => setHistoricalTask(undefined)} />}
+        {historicalTask && <TaskResultDialog taskId={historicalTask}
+          simplification={{ current: condensedText || rawText, basis: receipts.simplify?.id === historicalTask ? receipts.simplify.source : null }}
+          onClose={() => setHistoricalTask(undefined)} />}
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
           ? "浏览器不支持编辑所有权保护，当前只读" : "当前窗口只读，接管后将重新读取章节内容。")}
@@ -2356,6 +2404,7 @@ function ChapterEditor({
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void submitSimplification()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : simplifyCanRunAgain ? uiText("再次发起") : uiText("智能精简")}
             </Button>
+            {compareSimplify && <Button onClick={() => setHistoricalTask(compareSimplify)}>{uiText("对照精简任务")}</Button>}
             {!simplifyOpen && simplifyTask && <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
@@ -2750,17 +2799,16 @@ function ChapterEditor({
             onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
           <Button aria-label={uiText("关闭")} onClick={() => setSimplifyOpen(false)}>{uiText("关闭")}</Button>
           <Popconfirm title={uiText("确认用精简稿替换当前原文？")} okText={uiText("确认替换")} cancelText={uiText("取消")}
-            disabled={!confirmSimplifyReplace} onConfirm={replaceSourceWithSimplified}>
-            <Button type="primary" disabled={actionsLoading || !condensedText.trim()} onClick={() => { if (!confirmSimplifyReplace) replaceSourceWithSimplified() }}>{uiText("用精简稿替换原文")}</Button>
+            disabled={!sourceChangedSinceSimplify} onConfirm={replaceSourceWithSimplified}>
+            <Button type="primary" disabled={actionsLoading || !condensedText.trim()} onClick={() => { if (!sourceChangedSinceSimplify) replaceSourceWithSimplified() }}>{uiText("用精简稿替换原文")}</Button>
           </Popconfirm>
         </div>}
       >
         {!rawText.trim() && <p>{uiText("请先输入原文")}</p>}
         {simplifyResult?.summary && <p><strong>{uiText("精简说明")}</strong> <span>{simplifyResult.summary}</span></p>}
         {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
-        {confirmSimplifyReplace && <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("精简结果")}
+        {sourceChangedSinceSimplify && <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("精简结果")}
           basis={simplifyResult?.source ?? null} current={rawText} result={condensedText} />}
-        {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
         <div className="chapter-result-compare">
           <label><span className="chapter-editor-label">{uiText("当前原文")}</span>
             <Input.TextArea aria-label={uiText("当前原文")} className="chapter-editor-text" value={rawText} readOnly />
