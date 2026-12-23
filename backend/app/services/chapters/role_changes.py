@@ -19,6 +19,12 @@ def role_links(state, person, roles):
         matches = [r['id'] for r in roles if not r.get('needs_review')
                    and r['start'] <= row['start'] and row['end'] <= r['end']]
         assigned = matches[0] if len(matches) == 1 and not row.get('needs_review') else None
+        if 'role_id' in row:
+            # 同一出处可以描述两人，显式未定也不能因改名而自动落入某个阶段。
+            assigned = next((r['id'] for r in roles if r['id'] == row['role_id']
+                             and not r.get('needs_review') and not row.get('needs_review')
+                             and any(not c.get('purpose') and r['start'] <= c['start'] and c['end'] <= r['end']
+                                     for c in row.get('evidence', []))), None)
         links.append(dict(start=row['start'], end=row['end'], excerpt=row['excerpt'], role_id=assigned))
     return links
 

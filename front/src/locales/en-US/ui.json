@@ -6655,6 +6655,7 @@
   "仅放弃本次合并或拆分，保留正文和分类修改。": "Only this merge or split will be discarded. Text and classification edits will be kept.",
   "放弃调整": "Discard change",
   "撤销指向调整": "Undo reference changes",
+  "阶段未定": "Stage undetermined",
   "角色名称": "Role name",
   "阶段或形态": "Stage or form",
   "角色辨识说明": "Role identification",

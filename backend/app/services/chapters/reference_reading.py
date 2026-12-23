@@ -15,7 +15,8 @@ def previous_references(data):
                          name=person['name'], role=person['role'])
                     for row in data.get('events', []) if not row.get('needs_review') and row.get('is_fact')
                     for person in row.get('participants', [])]
-    return dict(identity_reading=reading.get('identities', []), participants=participants,
+    overrides = [dict(owner=key, roles=group['roles']) for key, group in data.get('story_roles', {}).items()]
+    return dict(story_roles=overrides, identity_reading=reading.get('identities', []), participants=participants,
                 counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
                 source_mentions=data.get("source_mentions", []), references=data.get('references', []))
 
@@ -39,6 +40,12 @@ def read_references(llm, inputs):
     ids = {row['id'] for row in candidates}
     if not ids or len(ids) != len(candidates):
         raise DirectingOutputError('请先核对指代所需的故事身份')
+    # 人工角色优先，仅传获准且出处有效的阶段，不携带制作资料。
+    roles = {row['id']: row.get('roles', []) for row in inputs.prior.get('identity_reading', [])}
+    roles.update({group['owner']: group['roles'] for group in inputs.prior.get('story_roles', [])})
+    for candidate in candidates:
+        if stages := roles.get(candidate['id']):
+            candidate['roles'] = list(filter(valid, stages))
     inputs.identities = candidates
     previous = inputs.prior.get('references', [])
     reliable = [r for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
@@ -64,6 +71,7 @@ def read_references(llm, inputs):
                         (e['start'], e['end']) != (row['start'], row['end']) for e in support):
                     raise ValueError('揭示限制不能代替身份依据')
                 restriction['purpose'] = '暂不揭示'
+            bind_role(row, roles, valid)
         mentions, issues = locate_mentions(text, inputs.authorized, reading.mentions, ids,
                                            inputs.prior.get('source_mentions', []))
         if not (refs or reading.mentions) or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
@@ -87,3 +95,20 @@ def read_references(llm, inputs):
         kept[key] = row
     return AnalysisResult(classifications=[], source_mentions=mentions, mention_issues=issues,
                           references=[kept[key] for key in sorted(kept)])
+
+
+def bind_role(row, roles, valid):
+    """阶段必须有独立的归属与出处，错引只撤回阶段，保留成立的身份。"""
+    requested = row.pop('role_id', None)
+    if row['certainty'] != '已确定' or len(row['targets']) != 1:
+        return
+    stages = roles.get(row['targets'][0])
+    if not stages:
+        return
+    row['role_id'] = None
+    for stage in stages:
+        if stage['id'] != requested or not valid(stage):
+            continue
+        if any(not quote.get('purpose') and stage['start'] <= quote['start'] and quote['end'] <= stage['end']
+               for quote in row['evidence']):
+            row['role_id'] = requested
