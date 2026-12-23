@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.task import Task
 from app.services.chapters.analysis_scope import automatic_classification
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
@@ -504,6 +505,19 @@ async def create(db, body):
         detail=entity_not_found("Project"),
         status_code=400,
     )
+    # 与草稿任务受理共用项目锁。取消请求仍可能在执行，只有终态才能交接。
+    if not body.request_id:
+        await db.get(Project, body.project_id, with_for_update=True)
+    operations = {'text_consistency_check': '原文一致性检查', 'text_optimization': '修复建议生成',
+                  'chapter_draft_analysis': '原文分析'}
+    owner = Task.input_snapshot['task_public_metadata']
+    active = await db.scalar(select(Task.target_type).where(
+        Task.project_id == body.project_id, Task.target_type.in_(operations),
+        Task.status.not_in(TERMINAL_TASK_STATUSES),
+        owner['draft_id'].as_string() == body.id, owner['chapter_id'].as_string().is_(None),
+    ).limit(1).with_for_update())
+    if active:
+        raise HTTPException(409, f'请等待{operations[active]}结束或取消生效后再创建')
     values = await chapter_creation_values(db, body)
     apply_changes(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
