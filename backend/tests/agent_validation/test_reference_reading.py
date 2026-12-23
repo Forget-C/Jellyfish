@@ -138,3 +138,29 @@ def test_scoped_reference_uses_only_authorized_participants():
         assert data['participants'] == [dict(excerpt=first, start=0, end=len(first), **participant)]
         assert unrelated not in json.dumps(data, ensure_ascii=False) and 'events' not in data
         assert read()['understanding']['events'] == events
+
+
+def test_group_cannot_target_a_known_person_but_independent_action_survives():
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡独自守门。那一队进来，他开门。'
+    person = dict(name='林渡', excerpt='林渡', id='a', source='manual', mentioned_only=False,
+                  start=0, end=2, attributes=dict(kind='person'))
+    action = dict(excerpt='他', targets=['a'], role='主体', reason='守门者', certainty='已确定',
+                  evidence=['林渡独自守门'])
+    refs = [dict(action, excerpt='那一队', scope='群体本身'), action]
+    replies = [(json.dumps(dict(references=refs)), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=[person],
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and task['result']['applied'], task
+        payload = json.loads(receipts[0]['request']['messages'][-1]['content'])
+        assert payload['identities'][0]['attributes']['kind'] == 'person'
+        assert [row['excerpt'] for row in read()['understanding']['references']] == ['他']
+        assert task['result']['reference_progress']['issues'][0]['excerpt'] == '那一队'

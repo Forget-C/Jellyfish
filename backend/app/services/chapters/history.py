@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.task import Task
 from app.services.chapters.analysis_scope import automatic_classification, gaps, withdrawal_conflict
@@ -167,11 +168,15 @@ def propagate_uncertainty(items):
                 pending.append(anchor(ref))
             for citation in ref.get('evidence', []):
                 dependents.setdefault(anchor(citation), []).append(ref)
+    unresolved = set(pending)
     while pending:
         for ref in dependents.pop(pending.pop(), []):
+            if retain_support(ref, lambda item: anchor(item) in unresolved):
+                continue
             if ref.get('certainty', '已确定') == '已确定':
                 ref['certainty'] = '有倾向'
                 pending.append(anchor(ref))
+                unresolved.add(anchor(ref))
 
 
 def apply_identities(update: dict, chapter: Chapter | None = None):
@@ -328,16 +333,21 @@ def review_passages(rows, text, affected=None):
         start = row.get('passage_start', row['start'])
         return row.get('needs_review') or not text.startswith(row['excerpt'], start)
 
-    affected = set(affected or ())
-    affected.update((row['start'], row['end']) for row in rows
-                    if stale(row) or any(stale(citation) for citation in row.get('evidence', [])))
+    direct = set(affected or ())
+    affected = direct.copy()
+    result = [dict(row) for row in rows]
     while True:
-        dependent = {(row['start'], row['end']) for row in rows
-                     if any((c['start'], c['end']) in affected for c in row.get('evidence', []))}
-        if dependent <= affected:
-            break
-        affected.update(dependent)
-    return [dict(row, needs_review=True) if (row['start'], row['end']) in affected else row for row in rows]
+        changed = False
+        for row in result:
+            if stale(row) or (row['start'], row['end']) in direct or not retain_support(
+                    row, lambda c: stale(c) or (c['start'], c['end']) in affected):
+                row['needs_review'] = True
+                key = row['start'], row['end']
+                if key not in affected:
+                    affected.add(key)
+                    changed = True
+        if not changed:
+            return result
 
 
 def recheck_mentions(rows, text, identities, previous):
