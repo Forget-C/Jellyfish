@@ -229,6 +229,13 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
             dict(start=15, excerpt='交给', need='交接行动')]
         saved = read()['understanding']['events']
         assert [row['excerpt'] for row in saved] == ['林渡把钥匙交给江涛']
+
+        def query(use, purpose):
+            return client.get(CHAPTER + '/fact-use', params=dict(use=use, purpose=purpose, event=0)).raise_for_status().json()['data']
+
+        assert query('saved', 'action')['status'] == '无匹配'
+        assert query('current', 'action')['participants'][0]['identity_id'] == ids['江涛']
+        assert query('current', 'return')['status'] == '待核对'
         followup['fact_target'] = dict(mode='full')
         for index, wrong, location in [(0, '江涛', '[17,19)'), (1, '钥匙', '[13,15)')]:
             participant = second['participants'][index]

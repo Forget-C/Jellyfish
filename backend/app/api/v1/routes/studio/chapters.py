@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
@@ -21,7 +22,7 @@ from app.dependencies import get_db
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import history, storyboard_duplicates, storyboard_undo
+from app.services.chapters import fact_use, history, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_already_exists,
     entity_not_found,
@@ -176,6 +177,17 @@ async def get_chapter(
     return success_response(ChapterRead.model_validate(obj).model_copy(update={
         "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
     }))
+
+
+@router.get("/{chapter_id}/fact-use", operation_id="chapter_fact_use")
+async def chapter_fact_use(
+    chapter_id: str, use: Literal["current", "saved"], purpose: Literal["action", "return", "knowledge"],
+    event: int = Query(ge=0), person: str | None = None,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[fact_use.FactUse]:
+    """按所选版本内的事件下标读取依据。知情还须指定该版章内人物身份。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    return success_response(await fact_use.read_use(db, chapter, use, event, purpose, person))
 
 
 @router.get("/{chapter_id}/history", operation_id="chapter_history")

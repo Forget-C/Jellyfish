@@ -172,6 +172,16 @@ try {
   for (const stance of ['拒信', '怀疑', '相信', '遗忘', '恢复记忆']) {
     await button('阿旧 · ' + stance + ' · 午间 · 真实性未定 · 眼镜属于江涛').waitFor()
   }
+  const pos = lines.length + views.length
+  const actor = receptions[3].participants.find(p => p.role === '听者').identity_id
+  const knowledge = (event, use = 'saved') => send(chapter + '/fact-use?' + new URLSearchParams({
+    purpose: 'knowledge', event, person: actor, use,
+  }))
+  assert.equal((await knowledge(pos + 3)).status, '无匹配')
+  const heard = await knowledge(pos + 3, 'current')
+  assert.equal(heard.status, '待核对')
+  assert.equal(heard.sources.at(-1).excerpt, '终于听懂')
+  assert.equal((await knowledge(pos, 'current')).status, '无匹配')
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, first.events)
@@ -193,8 +203,12 @@ try {
   await audience.getByText(/人工决定.*观众能否听清/).waitFor()
   const [saved, original] = await send(chapter + '/history')
   assert.deepEqual(original.understanding.events, first.events)
-  const index = lines.length + views.length
-  assert.deepEqual(saved.understanding.events[index].judgments, {
+  const latest = await knowledge(pos + 3)
+  assert.equal(latest.revision, saved.id)
+  assert.deepEqual({ ...latest, revision: null }, heard)
+  assert.equal((await knowledge(pos)).status, '无匹配')
+  assert.equal((await knowledge(pos + receptions.length)).stance, '拒信')
+  assert.deepEqual(saved.understanding.events[pos].judgments, {
     statement: { action: '确认当前判断', reason: '只确认说过这句话', pending_review: false },
     reception: { action: '暂缓', reason: '观众能否听清仍待核对', pending_review: true },
   })
