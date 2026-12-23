@@ -17,7 +17,7 @@ from app.models.task import Task
 from app.services.task_service import TaskService, require_task_access, utcnow
 
 
-def _scheduler(engine, tenant_id):
+def scheduler_session(engine, tenant_id):
     """不构造用户或管理员。仅用于当前租户的队列维护。"""
     return AsyncSession(engine, sync_session_class=TenantSession, tenant_id=tenant_id,
                         autoflush=False, expire_on_commit=False)
@@ -35,7 +35,7 @@ async def maintain_queue(sessions, *, restart: str | None = None):
             stmt = stmt.where(Task.deadline_at <= utcnow())
         tenants = list(await db.scalars(stmt.distinct()))
     for tenant_id in tenants:
-        async with _scheduler(engine, tenant_id) as queue, queue.begin():
+        async with scheduler_session(engine, tenant_id) as queue, queue.begin():
             if restart:
                 await TaskService(queue).interrupt_previous_workers(worker_id=restart)
             else:
@@ -53,14 +53,14 @@ class TaskClaim:
     poll: bool
 
     async def _stop(self, owner, denied):
-        async with _scheduler(self.engine, self.tenant_id) as db, db.begin():
+        async with scheduler_session(self.engine, self.tenant_id) as db, db.begin():
             await TaskService(db).resolve_claim(
                 self.task_id, self.worker_id, poll=self.poll, previous=owner.worker_instance_id, denied=denied,
             )
 
     async def recover(self, identities: IdentityProvider, policy: PermissionPolicy, timeout: int):
         """恢复原用户及租户。明确拒绝不复活，暂时故障按原期限留队重查。"""
-        async with _scheduler(self.engine, self.tenant_id) as db, db.begin():
+        async with scheduler_session(self.engine, self.tenant_id) as db, db.begin():
             owner = await TaskService(db).reserve_claim(self.task_id, self.worker_id, poll=self.poll)
         if owner is None:
             return None

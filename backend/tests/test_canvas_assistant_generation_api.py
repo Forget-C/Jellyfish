@@ -26,10 +26,13 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
         settings = await db.get(ModelSettings, 1)
         if settings is None:
-            settings = ModelSettings(id=1)
+            settings = ModelSettings(id=1, tenant_id='default')
             db.add(settings)
         settings.default_text_model_id = model.id
 
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.tenant_access import TenantAccess
+    scoped = TenantAccess(await SingleUserIdentityProvider().current(), runtime.sessions.kw['bind'])
     original_send = httpx.AsyncClient.send
     execution_inputs = []
 
@@ -105,7 +108,7 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     refused_reset = await runtime.client.post(reset_url)
     assert refused_reset.status_code == 409, refused_reset.text
     assert refused_reset.json()['detail']['code'] == 'CANVAS_APPROVED_GENERATION_PENDING'
-    async with runtime.sessions() as db:
+    async with scoped.session() as db:
         access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=current['document']['id']),
                                 actor_id='canvas-assistant', permissions={'read', 'submit'})
         approvals = ApprovalService(db)
@@ -135,6 +138,10 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         initial = (await runtime.client.get(runs)).json()['data']['runs']
         assert len(initial) == 1
         assert initial[0]['nodes'][0]['status'] == 'succeeded'
+        task_id = initial[0]['nodes'][0]['task_id']
+        result = (await runtime.client.get(f'/api/v1/film/tasks/{task_id}/result')).json()['data']
+        assert result['decision_user_id'] == result['initiator_user_id'] == 'admin'
+        assert result['operation_source'] == 'assistant'
         receipt_events = await read_canvas_events(runtime.client, assistant)
         first_version = next(event for event in receipt_events if event['subject'] == 'generation'
                              and event['turn_id'] == 'explicit-three')
@@ -168,7 +175,7 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert len(published) == 3 and published[0]['id'] == initial[0]['id']
     assert [item['run_id'] for item in replay['versions']] == [run['id'] for run in published]
     assert all(item['state'] == 'succeeded' for item in replay['versions'])
-    async with runtime.sessions() as db:
+    async with scoped.session() as db:
         approvals = ApprovalService(db)
         for item in replay['versions']:
             request = await approvals.read_submitted(
@@ -189,13 +196,14 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert reset.json()['data']['history']['turns'] == []
     assert (await runtime.client.get(runs)).json()['data']['runs'] == published
     assert (await runtime.client.delete(runtime.url, params=delete_params)).is_success
-    async with runtime.sessions() as db:
+    async with scoped.session() as db:
         for run in published:
             assert await db.get(Task, run['nodes'][0]['task_id']) is not None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scenario, expected_state, expected_runs', [
+    ('revoked', 'failed', 0), ('replaced_member', 'failed', 0), ('unavailable', 'running', 1),
     ('approve', 'running', 1), ('reject', 'rejected', 0), ('precheck', 'failed', 0), ('edit_only', None, 0),
     ('ambiguous', None, 0),
     ('partial_group', 'rejected', 0), ('automatic', 'running', 1),
@@ -208,7 +216,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': False} if scenario == 'named_plain' else {'tool_calling': {'declaration': 'supported'}}
-        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+        db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id=model.id))
         db.add(Model(id='video-model', name='sora-2', category='video', provider_id=runtime.provider_id))
     current = (await runtime.client.get(runtime.url)).json()['data']
     document = current['document']
@@ -328,6 +336,25 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                 choice['approval_mode'] = 'automatic'
             if scenario in ('partial_group', 'named_plain'):
                 choice['group_ids'] = ['1']
+            if scenario == 'approve':
+                from app.api.identity import current_principal
+                from app.api.permissions import get_permission_policy
+                from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+                class BothOperators(ProjectPermissionPolicy):
+                    async def access_for(self, principal, project_id):
+                        return ProjectAccess.OPERATE
+                runtime.app.dependency_overrides[get_permission_policy] = BothOperators
+                from app.core.identity import Principal, UserIdentity, TenantMembership
+                runtime.app.dependency_overrides[current_principal] = lambda: Principal(
+                    user=UserIdentity(user_id='other', display_name='Other'),
+                    membership=TenantMembership(tenant_id='default', is_tenant_admin=True))
+                try:
+                    denied = await runtime.client.post(decision, json=choice)
+                    assert denied.status_code == 403, denied.text
+                    assert (await runtime.client.get(runtime.url)).json()['data']['revision'] == current['revision']
+                finally:
+                    del runtime.app.dependency_overrides[current_principal]
+                    del runtime.app.dependency_overrides[get_permission_policy]
             confirmed = await runtime.client.post(decision, json=choice)
             assert confirmed.status_code == 200, confirmed.text
             if scenario == 'partial_group':
@@ -351,6 +378,29 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                     'document': updated['document'],
                 })
                 assert moved.status_code == 200, moved.text
+            if scenario in ('revoked', 'replaced_member', 'unavailable'):
+                from app.core.identity import IdentityUnavailable, InvalidMembership, SingleUserIdentityProvider
+                from app.core.permissions import SingleUserPermissionPolicy
+
+                class ChangedMembership(SingleUserIdentityProvider):
+                    async def resolve(self, **binding):
+                        if scenario == 'replaced_member':
+                            raise InvalidMembership
+                        if scenario == 'unavailable':
+                            raise IdentityUnavailable
+                        return await super().resolve(**binding)
+
+                class ReadOnly(SingleUserPermissionPolicy):
+                    async def allows(self, principal, action, resource):
+                        return action == 'read'
+
+                resumed = TaskWorker(runtime.sessions, client=transport, limits=WorkerLimits(submit=0),
+                                     identity_provider=ChangedMembership(), policy=ReadOnly())
+                try:
+                    await resumed.tick()
+                    assert (await runtime.client.get(runs)).json()['data']['runs'] == []
+                finally:
+                    resumed.text_pool.shutdown(wait=False)
             await worker.tick()
             await worker.tick()
             response = await read_canvas_chat_snapshot(runtime.client, assistant)
@@ -395,10 +445,10 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
         (await db.get(Model, runtime.model_id)).capability_profile = {'tool_calling': {'declaration': 'supported'}}
         settings = await db.get(ModelSettings, 1)
         if settings is None:
-            settings = ModelSettings(id=1)
+            settings = ModelSettings(id=1, tenant_id='default')
             db.add(settings)
         settings.default_text_model_id = runtime.model_id
-        db.add(Provider(id='video-provider', provider_key='kling', name='Kling fixture',
+        db.add(Provider(tenant_id='default', id='video-provider', provider_key='kling', name='Kling fixture',
                         api_key='video-private-key', base_url='https://video.test'))
         await db.flush()
         db.add_all([

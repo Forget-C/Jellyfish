@@ -246,15 +246,15 @@ class TaskWorker:
                 job = asyncio.create_task(self._recover_chat(*key))
                 self.chat_jobs[key] = job
         try:
-            await advance_approved_canvas_edits(self.sessions)
+            await advance_approved_canvas_edits(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas edit approval processing failed: %s", type(error).__name__)
         try:
-            await advance_approved_canvas_generations(self.sessions)
+            await advance_approved_canvas_generations(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas generation approval processing failed: %s", type(error).__name__)
         try:
-            await publish_generation_changes(self.sessions)
+            await publish_generation_changes(self.sessions, identities=self.identity_provider, policy=self.policy)
         except Exception as error:
             logger.warning("canvas assistant generation projection failed: %s", type(error).__name__)
         await maintain_queue(self.sessions)

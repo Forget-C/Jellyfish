@@ -94,7 +94,8 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
     base_url = 'http://test'
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
-            client.canvas_sessions = sessions
+            from tests.directing.test_store import workbench_sessions
+            client.canvas_sessions = await workbench_sessions(sessions)
             yield client
     finally:
         app.dependency_overrides.clear()
