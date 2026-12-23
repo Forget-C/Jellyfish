@@ -37,7 +37,7 @@ import { useRelationTaskNotification } from '../../components/taskNotificationHe
 import { useTaskPageContext } from '../../components/taskPageContext'
 import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { sourceSlice, textareaSpan } from '../../directing/sourceSelection'
+import { selectionSpan, sourceSlice, textareaSpan } from '../../directing/sourceSelection'
 import { useCanvasEditOwnership, type CanvasEditOwnership } from '../../generationCanvas/useCanvasEditOwnership'
 import { useModelConfirmation, useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -264,6 +264,7 @@ function ChapterEditor({
   const [showRepairPreview, setShowRepairPreview] = useState(false)
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
+  const issueLocation = useRef<SourceSpan>()
   const focusSourceAfterCheck = useRef(false)
   const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
   const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
@@ -1701,6 +1702,7 @@ function ChapterEditor({
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
                 {uiText("上次检查")} <time dateTime={new Date(lastCheckAt * 1000).toISOString()}>{checkTime().format(lastCheckAt * 1000)}</time>
               </span>}
+              {!hasCheckResult && !rawText.trim() && <span>{uiText("请先输入原文")}</span>}
               <Button ref={checkTrigger} icon={<ReloadOutlined aria-hidden />} loading={consistencyBusy}
                 disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
                 onClick={() => {
@@ -1904,6 +1906,11 @@ function ChapterEditor({
           setCheckOpen(false)
         }}>{node}</div>}
         afterClose={() => {
+          if (issueLocation.current) {
+            selectInRaw(issueLocation.current)
+            issueLocation.current = undefined
+            return
+          }
           if (focusSourceAfterCheck.current) {
             focusSourceAfterCheck.current = false
             rawInput.current?.focus()
@@ -1994,8 +2001,23 @@ function ChapterEditor({
                       {uiText(({ language: '语言表达', semantics: '语义表达', character_confusion: '身份指代', spatial: '文字空间关系', action_time: '文字时序', prop_state: '道具描述', fact: '文本事实' } as Record<string, string>)[it.issue_type ?? ''] ?? "文字问题")} {uiText("· 问题")} {idx + 1}
                     </div>
                     <div className="text-sm">{it?.description}</div>
-                    <Tag>{uiText(({ contradiction: '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
-                    {it.excerpt && <blockquote>{it.excerpt}</blockquote>}
+                    <Tag>{uiText(({ contradiction: it.issue_type === 'language' ? '明确问题' : '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
+                    {it.excerpt && <>
+                      <blockquote style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{it.excerpt}</blockquote>
+                      <Button disabled={actionsLoading || consistencyResult.source_version !== rawVersion}
+                        onClick={() => {
+                          const excerpt = it.excerpt ?? ''
+                          const start = rawText.indexOf(excerpt)
+                          if (start < 0 || start !== rawText.lastIndexOf(excerpt)) {
+                            message.warning(uiText("无法定位原位置。问题所指的正文片段已不可用。"))
+                            return
+                          }
+                          const span = selectionSpan(rawText, start, start + excerpt.length)
+                          if (!span) return
+                          issueLocation.current = span
+                          setCheckOpen(false)
+                        }}>{uiText("定位原文")}</Button>
+                    </>}
                     <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || consistencyResult.source_version !== rawVersion} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
                         setDecisions(previous => ({ ...previous, [idx]: value }))
                         setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
