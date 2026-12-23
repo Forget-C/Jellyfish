@@ -105,9 +105,10 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
 
     def hold(_request):
         assert release.wait(30)
-        return content
+        return final(_request) if final else content
 
     if during:
+        final = final_reply
         final_reply = hold
     answers = [*rounds, (final_reply or (after_method if rounds and rounds[-1][1] == 'tool_calls' else content), delivery)]
     if prior_answer is not None:
@@ -136,7 +137,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         saved = client.patch(CHAPTER, json=save)
         assert saved.is_success, saved.text
-        worker = None if delivery == "cancel" else launch(interrupt='staged' if staged else interrupt)
+        worker = None if delivery == "cancel" else launch(interrupt=('staged' if staged is True else staged) or interrupt)
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
             setup.raise_for_status()
@@ -179,7 +180,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
         if during:
             try:
-                wait_for(worker, lambda: bool(receipts))
+                wait_for(worker, lambda: len(receipts) == len(rounds) + 1)
                 assert get(task + '/status')['status'] == 'running'
                 during(client, task, before)
                 protected = get(CHAPTER)
@@ -187,10 +188,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             finally:
                 release.set()
             wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
-            assert len(receipts) == 1 and basis.raw_text in str(receipts[0]['request'])
+            assert len(receipts) == len(rounds) + 1
+            if not staged:
+                assert basis.raw_text in str(receipts[0]['request'])
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
-            yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content)
+            yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content, requests=tuple(r['request'] for r in receipts))
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             return
         if interrupt == 'adopted':
@@ -282,7 +285,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
             assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
-        if staged:
+        if isinstance(staged, str):
+            assert payload['raw_text'] == basis.raw_text[:int(staged.split('-')[1])]
+        elif staged:
             assert payload['raw_text'] == ' ' * 22 + basis.raw_text[22:]
         elif not basis.authorized and 'segment_start' not in payload:
             assert payload['raw_text'] == basis.raw_text

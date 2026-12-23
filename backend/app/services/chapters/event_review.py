@@ -157,7 +157,7 @@ class EventReview:
         for (i, j), event in zip(self.links, result.events if result else self.events, strict=True):
             links = self.links[i, j]
             if any(p.ref or p.kind for p in event.participants) or any(
-                    isinstance(row, dict) and row.get('kind') in ('owns', 'holds') for row in links):
+                    isinstance(row, dict) and row.get('kind') in ('owns', 'holds', 'keeps') for row in links):
                 reason = _review_refs(event, links, i, j, issues, result is not None)
                 blocked = blocked or reason
                 continue

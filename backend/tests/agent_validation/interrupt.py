@@ -50,12 +50,17 @@ if __name__ == '__main__':
         sys.setprofile(exit_after_job)
     if sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
-    elif sys.argv[1] == 'staged':
+    elif sys.argv[1].startswith('staged'):
         # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。
         invoke = BudgetedModel.invoke
 
         def staged(self, messages, **options):
-            if not any(getattr(m, 'tool_call_id', '') == 'submit_events' for m in messages):
+            if sys.argv[1].startswith('staged-'):
+                data = json.loads(messages[1].content)
+                data['raw_text'] = data['raw_text'][:int(sys.argv[1].split('-')[1])]
+                user = messages[1].model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
+                messages = [messages[0], user, *messages[2:]]
+            elif not any(getattr(m, 'tool_call_id', '') == 'submit_events' for m in messages):
                 data = json.loads(messages[1].content)
                 data['raw_text'] = ' ' * 22 + data['raw_text'][22:]
                 user = messages[1].model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
