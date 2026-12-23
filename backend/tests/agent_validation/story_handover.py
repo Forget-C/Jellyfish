@@ -13,3 +13,19 @@ def story_candidate():
     ]
     event['relations'] = [dict(subject='eng', kind='owns', target='item', status='成立')]
     return body
+
+
+def missing_links():
+    """按历史统计合成 13 个事件的 15 条缺端关系。"""
+    data = story_candidate()
+    row = data["classifications"][1]
+    row["references_note"] = "以下摘录按原文排列"
+    row["events"] = [story_candidate()["classifications"][1]["events"][0] for _ in range(13)]
+    for i, event in enumerate(row["events"]):
+        links = event["relations"]
+        links[0]["target"] = "missing"
+        if i < 9:
+            links[0]["subject"] = "absent"
+        if i >= 11:
+            links.append(dict(subject="lin", kind="holds", target="missing", status="结束"))
+    return data
