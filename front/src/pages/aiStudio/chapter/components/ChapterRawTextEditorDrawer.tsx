@@ -50,14 +50,14 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
-// 手工补充身份或逐处指向时保留独立注解。原身份和原决定均须原样保留。
-function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]) {
+// 手工补充身份或逐处指向时保留独立注解。草稿回执还须保留任务输入中的原决定。
+function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[], keepReferences = true) {
   return before.every(({ references, ...person }) => {
     const found = after.find(item => item.id === person.id)
     if (!found) return false
     const { references: next, ...current } = found
     return JSON.stringify(person) === JSON.stringify(current)
-      && references?.every(row => next?.some(item => JSON.stringify(row) === JSON.stringify(item))) !== false
+      && (!keepReferences || references?.every(row => next?.some(item => JSON.stringify(row) === JSON.stringify(item))) !== false)
   })
 }
 
@@ -762,9 +762,14 @@ function ChapterEditor({
     if (!draftReading?.completed || !draftReading.source) return
     if (draftReading.source !== analysisSource) {
       if (!draftReading.referenceTask) return
-      const [raw, items, notes, people] = JSON.parse(draftReading.source)
-      if (JSON.stringify([raw, items, notes, identities]) !== analysisSource
-        || !retainsReferenceBasis(people, identities)) return
+      try {
+        const [raw, items, notes, people] = JSON.parse(draftReading.source)
+        if (JSON.stringify([raw, items, notes, identities]) !== analysisSource
+          || !retainsReferenceBasis(people, identities)) return
+      } catch {
+        // 本机回执受损时保留作者输入，禁止采用无法核验的任务。
+        return
+      }
     }
     return { task_id: draftReading.completed, draft_id: draftReading.id }
   }, [draftReading, analysisSource, identities])
@@ -1611,7 +1616,7 @@ function ChapterEditor({
   const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
   const reviewReading = reading ?? (!restore && !rawChanged && !classificationsChanged
     && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-    && retainsReferenceBasis(savedIdentities, identities) ? base?.understanding : undefined)
+    && retainsReferenceBasis(savedIdentities, identities, false) ? base?.understanding : undefined)
   const previousIdentity = draftReading?.reading?.identity_reading ?? (restore ?? base)?.understanding?.identity_reading
   const identityAction = previousIdentity
     ? (readingMatches || receipt) && previousIdentity.complete ? '重新分析全文身份' : '更新全文身份'
