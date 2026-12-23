@@ -16,9 +16,13 @@ def test_owner_matrix(state):
     assert result.get('pending_events', []) == receipt['stage']['dependencies']
     if state == 'merged':
         assert result['events'][1]['relations'][0]['subject'] == 'eng'
+    elif state == 'unmerged':
+        assert result['pending_relations'] == [[1, 0, 0]]
+        assert result['events'][1]['action'] == '林渡递眼镜给阿旧'
+        assert not result['events'][1].get('relations')
     else:
         assert [event['start'] for event in result['events']] == [0, 22, 34]
-        assert '工程师：身份缺失或同名冲突' in result['pending_events'][0]['reasons']
+        assert '林渡：身份缺失或同名冲突' in result['pending_events'][0]['reasons']
 
 
 @pytest.mark.parametrize('state', ['empty', 'unmerged', 'merged'])
@@ -37,9 +41,9 @@ def test_wrong_owner(state, case):
         assert not result['goal']['complete']
         assert [e['start'] for e in result['events']] == [0, 22, 34]
     else:
-        # 语义漏判，目标完整仍然写错。
-        assert not receipt['issues'] and result['goal']['complete']
-        assert result['events'][1]['relations'] == [dict(subject='lin', kind='owns', target='item', status='成立')]
+        assert not result['goal']['complete']
+        assert receipt['stage']['review_required'] == [[1, 0, 0]]
+        assert not result['events'][1].get('relations')
 
 
 def owner_candidate(case):
@@ -73,7 +77,7 @@ def test_mismatched_ownership_reference(state, case):
     assert result.get('pending_events', []) == receipt['stage']['dependencies']
     assert result['events'] == run.after['understanding']['events']
     assert not any(e.get('relations') for e in result['events'])
-    starts = {'empty': [0, 22, 34], 'unmerged': [0, 22, 34, 46], 'merged': [0, 8, 22, 34, 46]}
+    starts = {'empty': [0, 22, 34], 'unmerged': [0, 8, 22, 34, 46], 'merged': [0, 8, 22, 34, 46]}
     assert [e['start'] for e in result['events']] == starts[state]
 
 

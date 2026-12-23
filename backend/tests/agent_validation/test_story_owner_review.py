@@ -12,10 +12,10 @@ def test_missed_ownership():
     assert receipt['ownership_review'] == '逐条核对拥有关系的适用范围、原文支持与反证，区分动作、陈述、人物相信和客观归属。'
     assert [e['excerpt'] for e in receipt['events']] == [
         '工程师在车间外。', '林渡把工程师的眼镜递给阿旧。', '阿旧误以为眼镜属于林渡。', '林渡澄清眼镜属于工程师。']
-    assert not receipt['issues'] and run.result['result']['goal']['complete']
+    assert not receipt['complete'] and not run.result['result']['goal']['complete']
     events = run.after['understanding']['events']
     assert events == run.result['result']['events']
-    assert events[1]['relations'][0]['subject'] == 'lin'
+    assert not events[1].get('relations')
     assert events[2]['beliefs'] == [dict(character='阿旧', belief='眼镜属于林渡')]
 
 
@@ -27,7 +27,7 @@ def test_missed_ownership():
     ('眼镜由工程师和林渡共同拥有。', ['eng', 'lin']),
 ])
 def test_same_transfer(context, owners):
-    """前三例为无依据写回，后两例有独立依据。相信不直接证明客观归属。"""
+    """前三区分无依据，后两例虽有独立依据仍待复核。相信不直接证明客观归属。"""
     body = story_candidate() if len(owners) == 2 else owner_candidate('lin')
     rows = body['classifications']
     rows[1]['excerpt'] = '林渡替工程师把眼镜递给阿旧。'
@@ -43,6 +43,6 @@ def test_same_transfer(context, owners):
     assert receipt['ownership_review'] and not receipt['issues']
     assert [e['excerpt'] for e in receipt['events']] == [r['excerpt'] for r in rows]
     events = run.after['understanding']['events']
-    assert run.result['result']['goal']['complete'] and events == run.result['result']['events']
-    assert [link['subject'] for link in events[1]['relations']] == owners
+    assert not run.result['result']['goal']['complete'] and events == run.result['result']['events']
+    assert [link['subject'] for link in events[1].get('relations', [])] == owners[:-1]
     assert events[3]['beliefs'] == [belief]

@@ -179,6 +179,9 @@ class CandidateBook:
                          dependencies=[dict(index=i, reasons=r) for i, r in checked.blockers.items()],
                          pending_relations=report.pending + [issue.position for issue in checked.relation_issues],
                          complete=report.complete and not checked.blockers and not checked.relation_issues)
+            if pending := [issue.position for issue in checked.relation_issues
+                           if issue.reasons.get('ownership') == '相关认知待复核']:
+                stage['review_required'] = pending
             # 关系按稳定引用跨修正核对，撤回或依赖受阻都不算解决。
             if self._current:
                 self._compare_relations(stage, self._current)

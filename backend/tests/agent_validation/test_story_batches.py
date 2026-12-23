@@ -32,7 +32,7 @@ def batches(stance='误认', time='现在', reverse=False):
 
     def review(request):
         receipt = feedback(request, 'submit_events')
-        assert receipt['complete']
+        assert receipt['complete'] == (reverse or time == '昨天')
         ref = next(k for k, v in receipt['refs'].items() if v == [1, 0, 'event'])
         return call('edit_event', request='later', ref=ref, add='ownership_review',
                     value=dict(source=2, actor='阿旧', subject='lin', target='item', stance=stance))
@@ -117,4 +117,5 @@ def test_duplicate_assertion_cannot_release_previous_owner():
     ref = next(k for k, path in first.refs.items() if path == (1, 0, 'event'))
     review = book.edit(owner, 'review', ref, dict(source=2, actor='阿旧', subject='lin',
                                                 target='item', stance='误认'), add='ownership_review')
-    assert review.stage['lost_relations'] == [(1, 0, 0), (1, 0, 3), (1, 0, 4)]
+    assert not review.stage['lost_relations']
+    assert review.stage['pending_relations'] == [(1, 0, 0), (1, 0, 3), (1, 0, 4)]

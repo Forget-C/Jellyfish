@@ -56,3 +56,21 @@ def affected_slots(rows, review):
     if matched and all(k in matched or rows[k]['status'] == '结束' for k in changes):
         return changes
     return matched
+
+
+def needs_review(events, index, link, reviews):
+    """同一剧情范围的认知提到双方时要求逐条复核，不猜测认知真假。"""
+    if link.kind != 'owns' or link.status != '成立':
+        return False
+    event = events[index]
+    names = {p.ref: p.name for p in event.participants}
+    endpoints = names[link.subject], names[link.target]
+    checked = {(row['source'], row['actor']) for row in reviews
+               if row['event'] == index and row['subject'] == link.subject and row['target'] == link.target}
+    for source, other in enumerate(events):
+        if (event.layer, event.story_time, event.restriction) != (other.layer, other.story_time, other.restriction):
+            continue
+        for belief in other.beliefs:
+            if (source, belief.character) not in checked and all(name in belief.belief for name in endpoints):
+                return True
+    return False

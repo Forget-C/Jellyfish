@@ -113,3 +113,21 @@ def test_selection_feedback():
         assert '蓝色钥匙' in run.before['raw_text']
         assert '蓝色钥匙' not in json.dumps(run.requests, ensure_ascii=False)
         check_repaired(run)
+
+
+def test_cannot_relabel_missing_owner():
+    body, _ = transfer()
+
+    def replace(request):
+        receipt = feedback(request, 'submit_events')
+        ref = next(k for k, v in receipt['refs'].items() if v == [1, 0, 'relations', 0])
+        return call('edit_event', request='replace', ref=ref,
+                    value=dict(subject='eng', kind='keeps', target='item', status='成立'))
+
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
+                 variant='C', candidate_requests=8, delivery='tool_calls',
+                 rounds=[(call('submit_events', request='first', body=body), 'tool_calls')],
+                 final_reply=replace) as run:
+        result = run.result['result']
+        assert result['correction_stop'] == 'keeps变更缺少复核依据'
+        assert result['pending_relations'] == [[1, 0, 0]]

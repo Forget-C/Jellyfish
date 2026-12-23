@@ -17,8 +17,8 @@ def test_mistake(policy, blind):
     run = replay(basis, body, policy, blind, '误认')
     result = run.result['result']
     assert result['events'] == run.after['understanding']['events']
-    assert bool(result['events'][1].get('relations')) == (policy == 'R0')
-    assert result['goal']['complete'] == (policy == 'R0')
+    assert not result['events'][1].get('relations')
+    assert not result['goal']['complete']
 
 
 def replay(basis, body, policy, blind, stance, *, risk=True):
@@ -59,6 +59,7 @@ def replay(basis, body, policy, blind, stance, *, risk=True):
 
 
 @pytest.mark.parametrize('policy', ['R0', 'R1', 'R2'])
+@pytest.mark.parametrize('blind', [True, False])
 @pytest.mark.parametrize('context,stance,risk', [
     ('林渡只是代为保管。', '相信', False),
     ('阿旧转述林渡自称拥有眼镜。', '相信', True),
@@ -67,7 +68,7 @@ def replay(basis, body, policy, blind, stance, *, risk=True):
     ('眼镜由工程师和林渡共同拥有。', '相信', True),
     ('今天林渡已买下眼镜。', '误认', True),
 ])
-def test_audit(policy, context, stance, risk):
+def test_audit(policy, context, stance, risk, blind):
     basis, body = sample()
     rows = body['classifications']
     event = rows[1]['events'][0]
@@ -85,11 +86,11 @@ def test_audit(policy, context, stance, risk):
         thought['story_time'] = '昨天'
     rows[3] = passage(context, context)
     basis.raw_text = ''.join(row['excerpt'] for row in rows)
-    run = replay(basis, body, policy, True, stance, risk=risk)
+    run = replay(basis, body, policy, blind, stance, risk=risk)
     result = run.result['result']
     assert len(run.requests) == (4 if policy == 'R2' or policy == 'R1' and risk else 2)
     assert result['events'] == run.after['understanding']['events']
     assert result['events'][2]['beliefs'] == thought['beliefs']
-    blocked = context == '林渡澄清眼镜属于工程师，阿旧没有听见。' and policy != 'R0'
+    blocked = thought['story_time'] == '现在' and (len(run.requests) == 2 or stance == '误认')
     assert result['goal']['complete'] != blocked
-    assert result['events'][1].get('relations', []) == ([] if blocked else event['relations'])
+    assert result['events'][1].get('relations', []) == event['relations'][int(blocked):]

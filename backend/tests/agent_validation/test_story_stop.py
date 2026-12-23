@@ -49,7 +49,7 @@ def test_same_issue(change, reason):
         if change == 'remove':
             value = None
         elif change == 'reverse' and feedback(request, 'submit_events'):
-            value['target'] = 'eng'
+            value['subject'] = 'unknown'
         key = 'first-edit' if feedback(request, 'submit_events') else 'again'
         return call('edit_event', request=key, ref=ref, value=value)
 

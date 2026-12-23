@@ -124,6 +124,14 @@ class EventTools:
         issue = next((item for item in issues if item.position[2] == slot[0]), None)
         if not issue:
             return f'{link.kind}不在本次修正范围'
+        if isinstance(issue.link, dict) and any(
+                field in issue.link and issue.link[field] != getattr(link, field)
+                for field in ('kind', 'status')):
+            return f'{link.kind}变更缺少复核依据'
+        if isinstance(issue.link, dict) and link.kind == 'owns' and any(
+                side not in issue.reasons and issue.link.get(side) != getattr(link, side)
+                for side in ('subject', 'target')):
+            return f'{link.kind}变更缺少复核依据'
         # 仍有明确结构或端点问题时交由原校验器给出下一轮定位。
         if link.subject != link.target and issue.link != link.model_dump():
             keys = [path[:2] for path in receipt.refs.values() if path[2] == 'event']
@@ -191,9 +199,9 @@ def _progress(receipt):
     if receipt is None:
         return {'complete': False, 'pending': ['尚未提交事件']}
     report = receipt.report
-    return dict(complete=report.complete, stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
+    return dict(complete=report.complete and not receipt.stage.get('review_required'), stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
-                issues=[asdict(issue) for issue in report.issues], pending=report.pending + [i.position for i in report.issues],
+                issues=[asdict(issue) for issue in report.issues], pending=receipt.stage.get('pending_relations', report.pending + [i.position for i in report.issues]),
                 blocked=report.blocked, deviations=report.deviations)
 
 

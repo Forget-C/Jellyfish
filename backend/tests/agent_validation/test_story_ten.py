@@ -20,7 +20,7 @@ def test_original():
     assert events[3]['action'] == '林渡澄清眼镜属于工程师'
 
 
-def replay(body):
+def replay(body, pending=False):
     basis = inputs(True)
     basis.raw_text = ''.join(row['excerpt'] for row in body['classifications'])
     if basis.raw_text[19:21] != "阿旧":
@@ -34,12 +34,13 @@ def replay(body):
                 identity['aliases'] = [dict(start=start, end=start + len(name), excerpt=name)]
     with analyze(basis, body, shared=True, merge_owner=True, verify_scope=True) as first:
         events = first.after['understanding']['events']
-        assert first.result['result']['goal']['complete']
+        assert first.result['result']['goal']['complete'] != pending
         assert events == first.result['result']['events']
         assert first.before['manual_decisions'] == first.after['manual_decisions']
     run, receipt, _ = deliver(body, basis=basis)
-    assert receipt['complete'] and not receipt['issues']
-    assert run.result['result']['goal']['complete']
+    assert receipt['complete'] != pending and not receipt['issues']
+    assert receipt['stage'].get('review_required', []) == ([[1, 0, 0]] if pending else [])
+    assert run.result['result']['goal']['complete'] != pending
     assert events == run.result['result']['events'] == run.after['understanding']['events']
     return events
 
@@ -53,10 +54,10 @@ def replay(body):
     ('误认', []),
     ('旁听', [('eng', 'owns', '成立')]),
     ('后来', [('eng', 'owns', '成立')]),
-    ('漏判', [('lin', 'owns', '成立')]),
+    ('漏判', []),
 ])
 def test_variants(case, expected):
-    events = replay(scenario(case))
+    events = replay(scenario(case), case == '漏判')
     event = events[1]
     if case not in ('未接住', '受托'):
         expected = expected + [('lin', 'holds', '结束'), ('jiu', 'holds', '成立')]
@@ -144,7 +145,7 @@ def review_owner(point):
     """初次误报林渡，下一批才明确提交同范围误认。"""
     def review(request):
         receipt = feedback(request, 'submit_events')
-        assert receipt['complete'] and not receipt['issues']
+        assert not receipt['complete'] and receipt['stage']['review_required'] == [[1, 0, 0]]
         ref = next(k for k, v in receipt['refs'].items() if v == [1, 0, 'event'])
         return call('edit_event', request='review', ref=ref, add='ownership_review',
                     value=dict(source=2, actor='阿旧', subject='lin', target='item', stance='误认'))

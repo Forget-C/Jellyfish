@@ -228,7 +228,7 @@ def _review_refs(event, rows, i, j, issues, located, paused):
         elif located:
             accepted[k] = link
     if located:
-        _adopt_links(event, rows, accepted, i, j, issues)
+        adopt_links(event, rows, accepted, i, j, issues)
         if len(accepted) < len(rows):
             # 仅由待核关系引入的人物不随动作写入，原候选仍可按引用修正。
             linked = {ref for link in accepted.values() for ref in (link.subject, link.target)}
@@ -240,24 +240,31 @@ def _review_refs(event, rows, i, j, issues, located, paused):
     return report.event_errors.get(eid)
 
 
-def _adopt_links(event, rows, accepted, i, j, issues):
+def adopt_links(event, rows, accepted, i, j, issues, bindings=None):
     """同一交接物的结束与成立共同生效。其他关系沿用独立核验结果。"""
     span = event.start, event.end
+    bindings = bindings or {}
     assertions = {}
     for k, link in accepted.items():
-        assertions.setdefault((link.kind, link.subject, link.target), {}).setdefault(link.status, []).append(k)
+        identity = (link.kind, bindings.get(link.subject, link.subject), bindings.get(link.target, link.target))
+        assertions.setdefault(identity, {}).setdefault(link.status, []).append(k)
     for statuses in assertions.values():
         if '成立' in statuses and '否定' in statuses:
             for k in statuses['成立'] + statuses['否定']:
                 del accepted[k]
                 issues.append(RelationIssue((i, j, k), rows[k], {'relation': '同一事件的关系成立与否定冲突'}, span))
+        elif bindings:
+            for indices in statuses.values():
+                for duplicate in indices[1:]:
+                    del accepted[duplicate]
+                    issues.append(RelationIssue((i, j, duplicate), rows[duplicate], {'relation': '重复判断'}, span))
     transfers = {}
     for index, row in enumerate(rows):
-        if (isinstance(row, dict) and row.get('kind') == 'holds'
+        if (isinstance(row, dict) and row.get('kind') in ('holds', 'owns')
                 and row.get('status') in ('成立', '结束') and isinstance(row.get('target'), str)):
-            transfers.setdefault(row['target'], []).append(index)
+            transfers.setdefault((row['kind'], bindings.get(row['target'], row['target'])), []).append(index)
     for indices in transfers.values():
-        if len(indices) != 2 or rows[indices[0]]['status'] == rows[indices[1]]['status']:
+        if len({rows[k]['status'] for k in indices}) < 2:
             continue
         keys = {str(k) for k in indices}
         facts = {str(k): Candidate(event.excerpt) for k in indices if k in accepted}
@@ -268,7 +275,7 @@ def _adopt_links(event, rows, accepted, i, j, issues):
         for k in indices:
             if k in accepted and str(k) not in review.eligible:
                 del accepted[k]
-                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '持有交接另一端待核对'}, span))
+                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '交接另一端待核对'}, span))
     event.relations.extend(accepted.values())
 
 
