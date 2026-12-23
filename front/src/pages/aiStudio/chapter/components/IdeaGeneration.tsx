@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Modal, Popconfirm, Space } from 'antd'
-import { ApiError, TextService, type IdeaRequest } from '../../../../services/generated'
+import { ApiError, FilmService, TextService, type IdeaRequest } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { useCancelableRelationTask } from '../../project/ProjectWorkbench/relationTasks'
@@ -11,8 +11,9 @@ import { TextComparison } from '../../../../components/TextComparison'
 
 export type IdeaWork = {
   suggestion?: string
-  candidates?: { text: string; edited?: string; basis: IdeaRequest }[]
+  candidates?: { taskId?: string; text: string; edited?: string; basis: IdeaRequest }[]
   pending?: IdeaRequest
+  taskId?: string
 }
 
 /** 新建稿单独持有生成依据和候选。返回结果只追加到对应草稿，不写正文。 */
@@ -24,15 +25,15 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
   const settle = async (id: string, status?: string) => {
     if (status !== 'succeeded') {
       setError(uiText(status === 'cancelled' ? '已取消生成' : '候选稿生成失败'))
-      setWork(old => ({ ...old, pending: undefined }))
+      setWork(old => ({ ...old, pending: undefined, taskId: undefined }))
       return
     }
     try {
       const result = await loadTaskResult(id)
       const text = (result?.result as { candidate?: unknown })?.candidate
       if (result?.metadata?.draft_id !== draftId || result.metadata.project_id !== projectId || typeof text !== 'string') throw new Error()
-      setWork(old => old.pending ? { ...old, pending: undefined,
-        candidates: [...(old.candidates ?? []), { text, basis: old.pending }] } : old)
+      setWork(old => old.pending ? { ...old, pending: undefined, taskId: undefined,
+        candidates: [...(old.candidates ?? []), { taskId: id, text, basis: old.pending }] } : old)
     } catch {
       setError(uiText('无法读取候选稿'))
     }
@@ -41,6 +42,18 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
     enabled, relationType: 'chapter_idea', relationEntityId: draftId,
     onTaskSettled: (id, final) => settle(id, final?.status),
   })
+  useEffect(() => {
+    const taskId = initial?.taskId
+    if (!enabled || !taskId || !initial.pending) return
+    const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+    void request.then(({ data }) => {
+      if (request.isCancelled) return
+      if (data?.operation_key !== 'chapter_idea' || data.metadata?.project_id !== projectId ||
+          data.metadata?.draft_id !== draftId) throw new Error()
+      trackTaskData(data)
+    }).catch(() => { if (!request.isCancelled) setError(uiText('无法读取候选稿')) })
+    return () => request.cancel()
+  }, [enabled, initial, draftId, projectId, trackTaskData, uiText])
   const generate = async (idea: string, draft: string) => {
     if (submitting || task) return
     const requestBody = work.pending ?? { idea, draft, suggestion: work.suggestion ?? '', project_id: projectId,
@@ -51,11 +64,12 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
     try {
       const { data } = await TextService.createIdeaTask({ requestBody })
       if (!data) throw new Error()
+      setWork(old => ({ ...old, taskId: data.task_id }))
       if (data.reused && data.status === 'succeeded') await settle(data.task_id, data.status)
       else trackTaskData(data)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
-        setWork(old => ({ ...old, pending: undefined }))
+        setWork(old => ({ ...old, pending: undefined, taskId: undefined }))
       }
       const reason = apiErrorMessage(cause)
       setError(reason === 'model_unavailable' ? uiText('默认文本模型不可用，请检查模型设置') : reason)

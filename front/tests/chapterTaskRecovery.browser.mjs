@@ -13,7 +13,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 })
 console.log(output)
 try {
-  const page = await device({ permissions: ['clipboard-read', 'clipboard-write'] })
+  const page = await device({ viewport: { width: 1440, height: 900 } })
   const writes = []
   page.on('request', request => {
     if (request.url().includes('/studio/chapters') && request.method() === 'POST') writes.push(request.url())
@@ -104,7 +104,61 @@ try {
   await report.getByRole('combobox', { name: '问题1性质' }).waitFor({ timeout: 4000 })
   await revisit(simplify)
   assert.equal(await field('精简内容').inputValue({ timeout: 4000 }), '林渡夜里推门。')
-  assert.equal((await send(controls)).source_calls.length, 4)
+  const calls = (await send(controls)).source_calls
+  assert.equal(calls.length, 4)
+  for (const prompt of calls.slice(1)) assert.ok(prompt.includes(body))
+  await page.goto(list)
+  await page.getByRole('button', { name: /新建章节/ }).click()
+  await page.getByRole('radio', { name: '从创意开始' }).check()
+  await field('章节名称').fill('夜归')
+  await field('最初创意').fill('同名的另一稿')
+  const other = '窗户被风吹开。'
+  await field('章节原文').fill(other)
+  const second = await generate('生成候选稿')
+  const namesake = (await tasks()).find(t => t.task_id === second)
+  assert.notEqual(namesake.target_id, draft)
+  await page.reload()
+  await revisit(second)
+  assert.equal(await field('章节原文').inputValue(), other)
+  await field('候选稿').waitFor({ timeout: 5000 })
+  await revisit(first)
+  assert.equal(await field('章节原文').inputValue(), body)
+  const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  await button('确认创建').click()
+  const chapter = (await (await creation).json()).data
+  assert.equal((await send(studio + '/chapters/' + chapter.id)).raw_text, body)
+  for (const task of (await tasks()).filter(t => [check, repair, simplify].includes(t.task_id))) {
+    assert.equal(task.source.kind, 'chapter_draft')
+    assert.equal(task.target_id, draft)
+  }
+  await page.goto(list)
+  await button(/夜归 · 编辑章节/).click()
+  await field('章节原文').waitFor()
+  assert.equal(await page.getByText('上次检查').count(), 0)
+  const accepted = page.waitForResponse(r => r.url().endsWith('/text/consistency-check/tasks') && r.request().method() === 'POST')
+  await button('原文一致性检查').click()
+  const formal = (await (await accepted).json()).data.task_id
+  console.log('正式检查', formal)
+  await page.reload()
+  await button('检查结果').waitFor()
+  await page.getByText(/上次检查/).waitFor()
+  assert.equal((await result(formal)).metadata.chapter_id, chapter.id)
+  await revisit(formal)
+  await report.getByRole('combobox', { name: '问题1性质' }).waitFor()
+  assert.equal((await send(controls)).source_calls.length, 6)
+  assert.equal(writes.length, 1)
+  await page.goto(list + '&newDraft=' + draft + '&sourceTask=' + first)
+  await page.getByText('本机找不到原新建稿，可能已创建或清除').waitFor()
+  assert.equal(await field('章节原文').count(), 0)
+  await button('返回章节列表').click()
+  for (const target of [{ draft_id: draft }, { project_id: 'canvas-project' },
+    { project_id: 'canvas-project', draft_id: draft, chapter_id: chapter.id }]) {
+    const invalid = await page.request.post(api + '/api/v1/text/consistency-check/tasks', { data: {
+      ...target, script_text: body, request_id: crypto.randomUUID(),
+    } })
+    assert.equal(invalid.status(), 422)
+  }
 } finally {
   await cleanup()
 }
