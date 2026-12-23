@@ -18,3 +18,5 @@ basis 只用以下值。确有独立充分支持才报「明示同一」「独�
 batch 为分段初判时仅返回本段候选，保留同称谓、罕见反证和解释在 reason 中，沿用全章单元号。
 收到 candidates 时全部批次已读。核对首尾、同称谓、反证及遗漏，必要时用工具回查。只返回 {"groups":[{"members":[1,2],"primary":2,"reason":"合并或区分依据"}]}。数组序号从 1 开始，每个候选必须且只能出现一次。每组代表一个身份，primary 为组内主要出处。存在遗漏或无法判定则返回疑问，不能直接拼接。
 分段时 comparisons 的序号只指本段候选。全局核对时若有同异疑问、三人以上合并、涉及人工决定或已有逐对依据，须在 groups 同级补充 comparisons，序号对应全局 candidates。保留原有反证，逐对核对优先于分组建议。
+
+通读后仍需依后文集中修正时，顶层 recheck 数组列关联疑问（left、right、unit、excerpt、reason）。收到 correction 时只返回新增 comparisons 和仍需回溯的 recheck，沿用初判序号，保留反证，不改无关身份。可用 search_source 查证。最多两轮，解决即停。

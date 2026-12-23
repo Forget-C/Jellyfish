@@ -15,7 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
-from app.services.chapters.identity_groups import resolve_groups
+from app.services.chapters.identity_groups import connected_groups, resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
 from app.services.chat.harness import build_chat_agent
@@ -50,10 +50,14 @@ class Candidate(Citation):
     aliases: list[Alias] = []
 
 
-class Comparison(Citation):
+class Doubt(Citation):
     """序号只用于本次初判。"""
     left: int = Field(ge=1)
     right: int = Field(ge=1)
+
+
+class Comparison(Doubt):
+    """同异依据。"""
     basis: Literal['明示同一', '独有连续动作', '明确不同', '同时独立行动',
                    '共有制服', '同名', '相同职业', '共用物件', '依据不足', '误认', '镜像', '分身', '不同时间']
     condition: str | None = Field(None, min_length=1)
@@ -63,6 +67,7 @@ class Roster(BaseModel):
     """一次通读的候选清单。"""
     model_config = ConfigDict(extra='forbid')
     identities: list[Candidate]
+    recheck: list[Doubt] = []
     comparisons: list[Comparison] = []
     empty: list[Citation] = []
     questions: list[Citation] = []
@@ -198,9 +203,11 @@ def read_identities(llm, inputs):
     system = SystemMessage(content=skill.instructions())
     schemas = [convert_to_openai_tool(search_source)]
 
+    correcting = False
+
     @wrap_model_call
     def decide(request, _handler):
-        response = llm.invoke([system, *request.messages], tools=schemas)
+        response = llm.invoke([system, *request.messages], tools=schemas, identity_round=correcting and len(request.messages) == 1)
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
                 or any(call['name'] != 'search_source' for call in response.tool_calls)):
@@ -209,6 +216,8 @@ def read_identities(llm, inputs):
 
     agent = build_chat_agent(llm.model, tools=[search_source], middleware=[decide], system_prompt=system.content)
     def ask(data):
+        nonlocal correcting
+        correcting = "correction" in data
         return agent.invoke({'messages': [message(data)]})['messages'][-1].text
 
     try:
@@ -217,6 +226,9 @@ def read_identities(llm, inputs):
         raise
     except (ValidationError, ValueError, IndexError) as error:
         raise DirectingOutputError('身份初判未完成，请检查类型、成立依据及原文出处') from error
+    reading.setdefault('corrections', [])
+    reading.setdefault('rounds_used', 0)
+    reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
     return AnalysisResult(classifications=[], identity_reading=reading)
 
 
@@ -265,10 +277,13 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
                 break
             stop += 1
         if cursor == 0 and stop == len(units):
-            return verify_roster(inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
+            roster = Roster.model_validate_json(ask(dict(payload, units=units)))
+            return reconsider(budget, ask, inputs, spans, roster)
         if stop == cursor or remaining['requests'] < 2:
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))
+        if roster.recheck:
+            raise ValueError("分段初判不能单独修正")
         citations = [*roster.identities, *roster.comparisons, *roster.empty, *roster.questions,
                      *(r for row in roster.identities for r in (*row.evidence, *row.aliases))]
         if any(not cursor < row.unit <= stop for row in citations):
@@ -319,3 +334,90 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         chosen.append(candidates[group.primary - 1].model_copy(update=dict(
             reason=group.reason, evidence=evidence, aliases=[a for row in members for a in row.aliases])))
     return verify_roster(inputs, spans, Roster(identities=chosen, questions=questions, empty=[] if chosen else empty))
+
+
+class Correction(BaseModel):
+    """修正只允许递交同异依据，不能替换身份清单。"""
+    model_config = ConfigDict(extra='forbid')
+    comparisons: list[Comparison]
+    recheck: list[Doubt] = []
+
+
+def owners(roster, reading):
+    """按实际归入的主身份核对移动，不采信模型自报的影响。"""
+
+    links = [link.model_dump() for link, saved in zip(roster.comparisons, reading.get('comparisons', []))
+             if saved['status'] == '统一']
+    return {i: group[0] for group in connected_groups(len(roster.identities), links) for i in group}
+
+
+def locate_issues(inputs, spans, roster):
+    issues = []
+    for issue in roster.recheck:
+        if issue.left == issue.right or max(issue.left, issue.right) > len(roster.identities):
+            raise ValueError('疑问指向无效')
+        issues.append(locate(inputs.raw_text, spans, issue))
+    return issues
+
+
+def apply_correction(inputs, spans, roster, reading, issues, reply):
+    """关联的多个判断共同核验。原有反证始终参与整组复查。"""
+    affected = {issue[key] for issue in issues for key in ('left', 'right')}
+    for link in (*reply.comparisons, *reply.recheck):
+        if not affected.intersection((link.left, link.right)):
+            raise ValueError('不能重判无关身份')
+    updated = roster.model_copy(update=dict(comparisons=roster.comparisons + reply.comparisons,
+                                            recheck=reply.recheck))
+    result = verify_roster(inputs, spans, updated)
+    before, after = owners(roster, reading), owners(updated, result)
+    moves = [dict(unit=row.unit, excerpt=row.excerpt, previous=before[i], current=after[i],
+                  start=location['start'], end=location['end'])
+             for i, row in enumerate(roster.identities, 1) if after[i] != before[i]
+             for location in [locate(inputs.raw_text, spans, row)]]
+    evidence = result.get('comparisons', [])[len(roster.comparisons):]
+    different = {frozenset((link.left, link.right)) for link in reply.comparisons
+                 if link.basis in ('明确不同', '同时独立行动')}
+    resolved = [q for q in issues if after[q['left']] == after[q['right']]
+                or frozenset((q['left'], q['right'])) in different]
+    remaining = [q for q in issues if q not in resolved]
+    remaining.extend(q for q in locate_issues(inputs, spans, updated) if q not in remaining)
+    changes = dict(resolved=resolved, moves=moves, evidence=evidence, remaining=remaining,
+                   conflicts=[row for row in result['questions'] if row not in reading['questions']])
+    return updated, result, changes
+
+
+def reconsider(budget, ask, inputs, spans, roster):
+    """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
+    reading = verify_roster(inputs, spans, roster)
+    issues = locate_issues(inputs, spans, roster)
+    history = []
+    while issues:
+        if not budget.recovering and max(budget.usage.get('identity_rounds', 0),
+                                         budget.operation_used.get('identity_rounds', 0)) >= 2:
+            reason = 'round_limit'
+            break
+        if not budget.recovering and any(not budget.report()[scope]['remaining']['requests']
+                                         for scope in ('task', 'operation')):
+            reason = 'request_limit'
+            break
+        data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
+                    comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
+        try:
+            reply = Correction.model_validate_json(ask(data))
+            roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply)
+        except DirectingOutputError:
+            raise
+        except (ValueError, IndexError):
+            reason = 'invalid_correction'
+            break
+        history.append(changes)
+        issues = changes['remaining']
+        if not changes['resolved'] and not changes['moves']:
+            reason = 'no_progress'
+            break
+    else:
+        reason = 'pending' if reading['questions'] else 'resolved'
+    if issues:
+        reading['complete'] = False
+        reading['questions'].extend(issues)
+    return dict(reading, rounds_used=max(budget.usage.get('identity_rounds', 0), budget.operation_used.get('identity_rounds', 0)), end_reason=reason, corrections=history)
