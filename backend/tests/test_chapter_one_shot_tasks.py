@@ -1985,3 +1985,31 @@ async def test_selection_avoids_moved_auto_identity(chapter_task_client, monkeyp
     assert moved['identity_id'] == old['understanding']['mentions'][0]['identity_id']
     assert new['identity_id'] != moved['identity_id']
     assert reading['references'][0]['targets'] == [new['identity_id']]
+
+
+@pytest.mark.asyncio
+async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    url = '/api/v1/studio/chapters/drafts/analysis/tasks'
+    body = dict(request_id='new', project_id='project', draft_id=str(uuid4()), raw_text='林渡走来。天晴。')
+    first = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='林渡走来。', category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')]),
+        dict(excerpt='天晴。', category='剧情正文')]})
+    path = '/api/v1/film/tasks/'
+    initial = (await client.get(path + first + '/result')).json()['data']['result']
+    body.update(request_id='local', scope='selection', spans=[dict(start=5, end=8)],
+                previous_task_id=first, source_classifications=initial['classifications'], suggestion='检查天气')
+    assert (await client.post(url, json=dict(body, draft_id=str(uuid4())))).status_code == 409
+    response = await client.post(url, json=body)
+    assert response.status_code == 201, response.text
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [dict(excerpt='天晴。', category='拍摄要求')]})
+    tid = response.json()['data']['task_id']
+    result = (await client.get(path + tid + '/result')).json()['data']['result']
+    assert result['mentions'] == initial['mentions']
+    assert result['classifications'][1]['category'] == '拍摄要求'
+    saved = await client.post('/api/v1/studio/chapters', json=dict(
+        project_id='project', title='草稿', index=2, id=body['draft_id'], raw_text=body['raw_text'],
+        source_classifications=result['classifications'], draft_analysis=dict(task_id=tid, draft_id=body['draft_id'])))
+    assert saved.is_success, saved.text
+    assert saved.json()['data']['understanding']['mentions'] == initial['mentions']

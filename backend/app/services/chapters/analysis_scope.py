@@ -21,6 +21,13 @@ def authorize(chapter, body):
         return []
     if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
         raise HTTPException(409, '请重新核对章节与分析范围')
+    return authorized_ranges(chapter, body)
+
+
+def authorized_ranges(chapter, body):
+    """草稿直接冻结提交正文，正式稿在调用前另核对保存版本。"""
+    if body.scope == 'first' and not body.spans:
+        return []
     if body.scope == 'full' and not body.spans:
         return [[0, len(chapter.raw_text)]]
     if body.scope in ('first', 'full') or not body.spans:

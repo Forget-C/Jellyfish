@@ -11,7 +11,7 @@ import { sourceRelocation } from './sourceRelocation'
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popconfirm, Radio, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, List, Modal, Popover, Popconfirm, Radio, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
   CommentOutlined,
@@ -75,6 +75,7 @@ type LocalChapter = {
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
+  analysisSuggestion?: string
   restore?: ChapterRecord
   base?: ChapterRead
   pending?: PendingSave
@@ -288,7 +289,7 @@ function ChapterEditor({
   const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => readUnverifiedSimplification(simplifySessionKey))
   const appliedSimplify = useRef(false)
   const simplifySubmitting = useRef(false)
-  const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
+  const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair' | 'analysis', { input: string; id: string }>>>({})
   const [receipts, setReceipts] = useState<SourceReceipts>(local?.receipts ?? {})
   const [targetCandidate, setTargetCandidate] = useState<string>()
   const [historicalTask, setHistoricalTask] = useState<string>()
@@ -809,20 +810,26 @@ function ChapterEditor({
   const analysisBusy = submittingAnalysis || !!analysis.task || readingAnalysis
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
+  const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
   const submitAnalysis = async (options?: Pick<SourceAnalysisRequest, "scope" | "spans">) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
-      const request_id = crypto.randomUUID()
-      const id = creating ? draftKey.slice((prefix + 'new:').length) : draftReading?.id ?? crypto.randomUUID()
+      const request = sourceTaskRequest('analysis', {
+        analysisSource, analysisSuggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
+      })
+      const request_id = request.id
+      const id = creating ? draftId : draftReading?.id ?? request_id
       const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, ...options, basis_version: options && base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, suggestion: analysisSuggestion, ...options, basis_version: options && base?.basis_version } })
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
-          request_id, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
+          previous_task_id: options && options.scope !== 'full' ? receipt?.task_id : undefined,
+          request_id, ...options, suggestion: analysisSuggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
       if (!accepted || !canWrite()) return
       const { data } = accepted
+      if (data && pendingSourceRequests.current.analysis === request) delete pendingSourceRequests.current.analysis
       setDraftReading(hasUnsavedChanges || creating ? { id, source: analysisSource } : undefined)
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
@@ -1258,7 +1265,7 @@ function ChapterEditor({
     replaceRawDraft(condensedText)
   }
 
-  const sourceTaskRequest = (kind: 'check' | 'repair', input: object) => {
+  const sourceTaskRequest = (kind: 'check' | 'repair' | 'analysis', input: object) => {
     const contents = JSON.stringify(input)
     const previous = pendingSourceRequests.current[kind]
     if (previous?.input === contents) return previous
@@ -1564,7 +1571,7 @@ function ChapterEditor({
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
@@ -1578,7 +1585,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1926,6 +1933,23 @@ function ChapterEditor({
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             {creating && (consistencyBusy || repairBusy) &&
               <span role="status">{uiText(consistencyBusy ? '请等待原文一致性检查结束或取消后创建' : '请等待修复建议生成结束或取消后创建')}</span>}
+            {!analysis.task && !rawText.trim() && <span role="status">{uiText('请先填写章节原文')}</span>}
+            {!analysis.task && <Popover trigger="click" title={uiText('分析设置')} content={
+              <div style={{ width: 'min(330px, 80vw)', maxHeight: '55dvh', overflowY: 'auto' }}>
+                <strong>{uiText(creating ? '新建稿' : hasUnsavedChanges ? '未保存编辑' : '正式稿')} · {chapterTitle}</strong>
+                <p>{uiText('首次分析读取当前全文和有效解释。更新与补查仅替换所选范围内的自动判断。')}</p>
+                <p>{uiText('建议仅指导本轮查证，保留人工决定和排除项。冲突请手工核对。')}</p>
+                <label>{uiText('本次生成建议')}
+                  <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
+                    aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}
+                    onChange={e => setAnalysisSuggestion(e.target.value)} />
+                </label>
+                {explanations.filter(note => note.kind !== 'normal').map(note => <p key={note.id}>
+                  {uiText(note.source_version === rawVersion && note.policy_version === SOURCE_POLICY_VERSION
+                    ? '有效解释' : '待复核，未采用')} · {note.excerpt} {note.text}
+                </p>)}
+              </div>
+            }><Button>{uiText('分析设置')}</Button></Popover>}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
@@ -1944,10 +1968,9 @@ function ChapterEditor({
               <span>{uiText((readingTextChanged || (restore ?? base)?.understanding?.needs_update) && !receipt ? '待更新' : '已完成')}</span>
               <span>{uiText('待核对')} {checks.stale.length + checks.questions.length}</span>
               {(receipt || (!restore && base?.understanding_unsaved)) && <span>{uiText('理解尚未保存')}</span>}
-              {hasUnsavedChanges ? <span>{uiText('保存后可选择更新范围')}</span>
-                : <AnalysisScope raw={rawText} items={classifications} identities={identities}
-                  reading={base?.understanding ?? {}} selected={selectedRaw?.span}
-                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!conflict || !rawText.trim()} submit={submitAnalysis} />}
+              <AnalysisScope raw={rawText} items={classifications} identities={identities}
+                  reading={reading ?? {}} selected={selectedRaw?.span}
+                  disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!conflict || !!identityDraft || !rawText.trim()} submit={submitAnalysis} />
             </Space> : <Button loading={submittingAnalysis} disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
               onClick={() => void submitAnalysis()}>{uiText('分析原文')}</Button>)}
             <Space wrap>

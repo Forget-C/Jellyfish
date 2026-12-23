@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
+from app.models.task import Task
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
@@ -378,6 +379,7 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
+    snapshot.pop('suggestion', None)
     return (chapter is not None and chapter.project_id == task.project_id
             and basis(chapter).model_dump(mode='json') == snapshot)
 
@@ -406,33 +408,12 @@ def _record_goal(inputs, result):
     )
 
 
-async def deliver_analysis(db, task, result):
-    """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
-    scoped = task.input_snapshot.get("source_agent", False)
-    if task.target_type == "chapter_draft_analysis":
-        inputs = task.input_snapshot['agent_input']
-        result.update(task.input_snapshot['task_public_metadata'])
-        # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
-        indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
-        _record_goal(inputs, result)
-        result['summaries'] = indexed.get('summaries', {})
-        result['classifications'] = merge_classifications(inputs['raw_text'], inputs['classifications'], result)
-        return
-    chapter = await db.get(Chapter, task.target_id, with_for_update=True)
-    spans = task.input_snapshot['agent_input'].get('authorized', [])
-    if not matches_analysis_basis(chapter, task):
-        result['applied'] = False
-        _record_goal(task.input_snapshot['agent_input'], result)
-        if scoped:
-            result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
-        return
-    existing = chapter.source_classifications
-    result['applied'] = True
-    understanding = dict(chapter.understanding or {})
+def merge_reading(understanding, result, spans, identities, text, scoped):
+    """局部分析仅替换范围内的判断，避免与范围外保留的身份编号冲突。"""
     if spans:
         # 改稿会平移旧提及，但身份编号稳定。只重命名本次新建且与保留身份冲突的编号。
         reserved = {row['identity_id'] for row in understanding.get('mentions', []) if not covered(row, spans)}
-        manual = {row['id'] for row in chapter.source_identities}
+        manual = {row['id'] for row in identities}
         incoming = {row['identity_id'] for row in result.get('mentions', [])}
         renamed = {}
         for key in sorted((incoming & reserved) - manual):
@@ -448,11 +429,46 @@ async def deliver_analysis(db, task, result):
     for key in ('mentions', 'events', 'features', 'references'):
         kept = [row for row in understanding.get(key, []) if spans and not covered(row, spans)]
         if key == 'events' and scoped:
-            kept = _retain_events(understanding.get(key, []), result, spans, chapter.raw_text)
+            kept = _retain_events(understanding.get(key, []), result, spans, text)
         if kept or result.get(key):
             understanding[key] = sorted(kept + result.get(key, []), key=lambda r: r['start'])
         else:
             understanding.pop(key, None)
+
+
+async def deliver_analysis(db, task, result):
+    """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
+    scoped = task.input_snapshot.get("source_agent", False)
+    if task.target_type == "chapter_draft_analysis":
+        inputs = task.input_snapshot['agent_input']
+        result.update(task.input_snapshot['task_public_metadata'])
+        if previous_id := task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
+            previous = await db.get(Task, previous_id)
+            kept = dict(previous.result)
+            merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
+            for key in ('mentions', 'events', 'references', 'features'):
+                result[key] = kept.get(key, [])
+        # 草稿仅向当前任务返回索引，采用时基于实际保存内容重新计算。
+        indexed = summarize(dict(result, identities=inputs['identities']), inputs['raw_text'])
+        _record_goal(inputs, result)
+        result['summaries'] = indexed.get('summaries', {})
+        existing = inputs['classifications']
+        if spans := inputs.get('authorized'):
+            existing = list(retain(existing, spans, inputs['raw_text']))
+        result['classifications'] = merge_classifications(inputs['raw_text'], existing, result)
+        return
+    chapter = await db.get(Chapter, task.target_id, with_for_update=True)
+    spans = task.input_snapshot['agent_input'].get('authorized', [])
+    if not matches_analysis_basis(chapter, task):
+        result['applied'] = False
+        _record_goal(task.input_snapshot['agent_input'], result)
+        if scoped:
+            result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
+        return
+    existing = chapter.source_classifications
+    result['applied'] = True
+    understanding = dict(chapter.understanding or {})
+    merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, scoped)
     _record_goal(task.input_snapshot['agent_input'], result)
     if spans:
         existing = list(retain(existing, spans, chapter.raw_text))
