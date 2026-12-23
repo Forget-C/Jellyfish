@@ -230,7 +230,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
     if inputs.get('references_only'):
-        for key in ('identity_reading', 'references', 'counterevidence'):
+        for key in ('identity_reading', 'references', 'counterevidence', 'participants'):
             if key in inputs.get('prior', {}):
                 expected.prior[key] = inputs['prior'][key]
     if inputs.get('identity_only') and inputs.get('clue_project'):

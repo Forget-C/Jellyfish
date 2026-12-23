@@ -1,5 +1,6 @@
 """同句代词与省略动作的独立指向。"""
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -61,7 +62,6 @@ def test_read_references(automatic):
         client.patch(CHAPTER, json=dict(source_classifications=[], expected_basis_version=saved['basis_version'])).raise_for_status()
         assert read()['understanding']['references'] == rows
         for order in ([1, 0, 0], [0, 1, 1]):
-            from hashlib import sha256
             note = dict(id='context', source_version=sha256(raw.encode()).hexdigest(), policy_version=2,
                         text='{}看着{}，{}扶住桌子。'.format(*(names[i] for i in order)))
             client.patch(CHAPTER, json=dict(source_explanations=[note],
@@ -74,3 +74,67 @@ def test_read_references(automatic):
             assert [row['targets'][0] for row in result['references']] == [ids[i] for i in order]
             assert read()['understanding']['references'] == result['references']
             assert len(read()['source_explanations']) == 1
+
+
+def test_origin_is_independent_of_certainty_and_manual_decisions_survive():
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡说他就是林渡。他看着他，扶住桌子。'
+    protected = dict(start=3, end=4, excerpt='他', reason='作者核对')
+    person = dict(name='林渡', excerpt='林渡', id='a', source='manual', mentioned_only=False,
+                  start=0, end=2, references=[protected])
+    ref = dict(excerpt='他', occurrence=1, targets=['a'], role='主体', reason='前文明示',
+               certainty='已确定', origin='原文明示', evidence=['林渡说他就是林渡'])
+    refs = [ref, dict(ref, occurrence=2), dict(ref, occurrence=3, origin='模型推断', certainty='有倾向'),
+            dict(ref, excerpt='扶住桌子', role='省略主语', evidence=[], origin='模型推断')]
+    replies = [(json.dumps(dict(references=refs)), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=[person],
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and task['result']['applied'], task
+        payload = json.loads(receipts[0]['request']['messages'][-1]['content'])
+        assert payload['identities'][0]['references'] == [protected]
+        saved = read()
+        assert saved['source_identities'][0]['references'] == [protected]
+        assert [(r['origin'], r['certainty']) for r in saved['understanding']['references']] == [
+            ('原文明示', '已确定'), ('模型推断', '有倾向'), ('模型推断', '有倾向')]
+
+
+def test_scoped_reference_uses_only_authorized_participants():
+    from .handover import passage
+
+    assert not (BACKEND / '.env').exists()
+    first, second, unrelated = '林渡坐下。', '他喝茶。', '别处有人看书。'
+    raw = '\n'.join((first, second, unrelated))
+    person = dict(name='林渡', excerpt='林渡', id='a', source='manual', mentioned_only=False, start=0, end=2)
+    participant = dict(name='林渡', role='就座者')
+    prior = dict(classifications=[passage(first, '坐下', participants=[participant]),
+                                  passage(second, '喝茶'), passage(unrelated, '看书')])
+    ref = dict(excerpt='他', targets=['a'], role='主体', reason='承接前句', certainty='已确定', evidence=[first])
+    replies = [(json.dumps(prior), 'stop'), (json.dumps(dict(references=[ref])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=[person],
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4()))))
+        assert task['status'] == 'succeeded', task
+        events = read()['understanding']['events']
+        task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope='references', basis_version=read()['basis_version'],
+            spans=[dict(start=0, end=raw.index(unrelated))],
+            followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))))
+        assert task['status'] == 'succeeded' and task['result']['applied'], task
+        data = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert data['participants'] == [dict(excerpt=first, start=0, end=len(first), **participant)]
+        assert unrelated not in json.dumps(data, ensure_ascii=False) and 'events' not in data
+        assert read()['understanding']['events'] == events

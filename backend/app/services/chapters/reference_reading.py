@@ -10,7 +10,11 @@ from app.services.story_facts.source_units import source_units
 def previous_references(data):
     """快照同时绑定自动清单和原有逐处决定，重读时识别依据变化。"""
     reading = data.get('identity_reading', {})
-    return dict(identity_reading=reading.get('identities', []),
+    participants = [dict(start=row['start'], end=row['end'], excerpt=row['excerpt'],
+                         name=person['name'], role=person['role'])
+                    for row in data.get('events', []) if not row.get('needs_review') and row.get('is_fact')
+                    for person in row.get('participants', [])]
+    return dict(identity_reading=reading.get('identities', []), participants=participants,
                 counterevidence=[row for row in reading.get('comparisons', []) if row['status'] == '反证'],
                 references=data.get('references', []))
 
@@ -26,7 +30,8 @@ def read_references(llm, inputs):
     candidates = list(inputs.identities)
     manual_ids = {row['id'] for row in candidates}
     for item in inputs.prior.get('identity_reading', []):
-        if item['id'] not in manual_ids and valid(item) and all(map(valid, item.get('evidence', []))):
+        if (item['id'] not in manual_ids and valid(item)
+                and all(map(valid, item.get('evidence', [])))):
             # 只提供身份及称谓的定位资料，避免携带其他专项的嵌套内容。
             candidate = {key: item[key] for key in ('id', 'name', 'start', 'end', 'excerpt', 'reason', 'attributes', 'evidence')}
             candidates.append(dict(candidate, aliases=list(filter(valid, item.get('aliases', [])))))
@@ -41,6 +46,7 @@ def read_references(llm, inputs):
              if text[a:b].strip()]
     _, _, ask = reading_agent(llm, inputs, 'reference-reading')
     reply = ask(dict(units=units, identities=candidates, explanations=inputs.explanations, references=reliable,
+                     participants=list(filter(valid, inputs.prior.get('participants', []))),
                      counterevidence=list(filter(valid, inputs.prior.get('counterevidence', [])))))
     try:
         reading = ReferenceReading.model_validate_json(reply)
@@ -48,8 +54,7 @@ def read_references(llm, inputs):
             raise ValueError('重复表达需标明出现次序')
         passage = Passage(category='剧情正文', excerpt=text, references=reading.references)
         refs = locate_references([(passage, 0)], [], inputs, 0, len(text))
-        if not refs or not all(covered(r, inputs.authorized) and all(covered(e, inputs.authorized)
-                   for e in r['evidence']) for r in refs):
+        if not refs or not all(valid(r) and all(map(valid, r['evidence'])) for r in refs):
             raise ValueError('没有可用的指代位置')
     except ValueError as error:
         raise DirectingOutputError('请核对指代位置、目标与依据') from error
