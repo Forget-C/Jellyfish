@@ -57,6 +57,10 @@ try {
     assert.equal(receipt.status(), 201)
     const chapter = (await receipt.json()).data
     const read = await page.request.get(studio + '/chapters/' + chapter.id)
+    const history = await page.request.get(studio + '/chapters/' + chapter.id + '/history')
+    const records = (await history.json()).data
+    assert.deepEqual(records.map(record => [record.title, record.raw_text]), [[title, body]])
+    if (thought) assert.ok(!JSON.stringify(records).includes(thought))
     for (const value of [receipt.request().postDataJSON(), chapter, (await read.json()).data]) {
       assert.equal(value.title, title)
       assert.equal(value.project_id, project)
