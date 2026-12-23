@@ -129,8 +129,26 @@ class StoryEvent(BaseModel):
         return self
 
 
+StateChange = Literal['observed', 'started', 'continued', 'changed', 'ended', 'denied']
+
+
+class StateEvidence(BaseModel):
+    """单处状态只在所在事件的时间与层次内成立。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    change: StateChange
+    value: str = Field(pattern=r'\S')
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+
+
+class LocatedState(StateEvidence):
+    """终点由原文计算。"""
+    end: int
+
+
 class LocatedParticipant(EventParticipant):
     """专项行动同时保留身份及该次出现的准确位置。"""
+    states: list[LocatedState] = Field(default_factory=list, exclude_if=lambda value: not value)
     identity_id: str
     additional_roles: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     role_id: str | None = Field(None, exclude_if=lambda value: value is None)

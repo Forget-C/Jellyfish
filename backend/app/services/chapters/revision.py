@@ -126,7 +126,10 @@ def relocate(data, before, after):
         def within(quote):
             if 'start' not in quote:
                 return quote
-            return dict(quote, start=quote['start'] + delta, end=quote['end'] + delta)
+            shifted = dict(quote, start=quote['start'] + delta, end=quote['end'] + delta)
+            if quote.get('states'):
+                shifted['states'] = [within(state) for state in quote['states']]
+            return shifted
 
         for key in ('steps', 'participants'):
             if row.get(key):

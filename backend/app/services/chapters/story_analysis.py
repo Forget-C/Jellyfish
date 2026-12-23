@@ -4,7 +4,7 @@ from collections import Counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts.source_analysis import AnalysisResult, LocatedEvent
+from app.core.contracts.source_analysis import AnalysisResult, LocatedEvent, StateEvidence
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.identity_reading import reading_agent
@@ -28,6 +28,7 @@ class Participant(BaseModel):
     identity_id: str
     role: str = Field(pattern=r'\S')
     additional_roles: list[str] = []
+    states: list[StateEvidence] = []
     start: int = Field(ge=0)
     excerpt: str = Field(pattern=r'\S')
 
@@ -42,6 +43,10 @@ def _participant(chapter, item, span, waits):
     row = dict(candidate.model_dump(), end=candidate.start + len(candidate.excerpt))
     if not covered(row, [span]) or chapter['raw_text'][row['start']:row['end']] != row['excerpt']:
         raise ValueError('参与者出处不符')
+    for state in row['states']:
+        state['end'] = state['start'] + len(state['excerpt'])
+        if not covered(state, [span]) or chapter['raw_text'][state['start']:state['end']] != state['excerpt']:
+            raise ValueError('状态须引用本次事件内的原文')
     identities = chapter['source_identities']
     use, targets = check_reference(chapter, row, '行动')
     if len(targets) != 1:
@@ -126,6 +131,9 @@ def _event(inputs, item, waits):
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
     if None in participants:
         return None
+    if (any(p['states'] for p in participants) and item['story_time'] != '待定'
+            and item['story_time'] not in excerpt):
+        raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     if len({(p['start'], p['end']) for p in participants}) != len(participants):
         raise ValueError('同处参与者的多种作用须合并提交')
     return LocatedEvent.model_validate(dict(item, participants=participants, end=end,

@@ -4,6 +4,10 @@ import { useUiText } from '../../../../uiText'
 import { sameSpan } from '../../directing/sourceSelection'
 import type { AutomaticReading } from './ReferenceReader'
 
+const changes: Record<string, string> = {
+  observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
+}
+
 type Participant = NonNullable<AutomaticReading['events']>[number]['participants'][number]
 
 /** 只沿用此处实际指向该身份的决定，不能按姓名或相同文句查找替身。 */
@@ -58,6 +62,8 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
           onClick={() => locate(row)}>{uiText('待核对')}</Button>
         <span>{uiText(row.need)} · {uiText(row.status)} · {row.excerpt} · {row.reason}</span>
       </section>)}
+    {rows.some(({ participants }) => participants.some(({ person }) => person.states?.length)) &&
+      <p>{uiText('仅按各处依据读取，未提及的时段及共同有效期不确定')}</p>}
     {rows.map(({ row, current, participants, details }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
@@ -73,6 +79,13 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
           <Button type="link" disabled={!active} onClick={() => locate(person)}>
             {label} · {person.start + 1}–{person.end}
           </Button>
+          {person.states?.map((state, k) => <div key={k}>
+            <Button type="link" disabled={!active || !valid(state)} onClick={() => locate(state)}
+              style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
+              {person.name} · {uiText(changes[state.change])} · {state.value} · {state.excerpt}
+            </Button>
+            {active && valid(state) && state.change === 'ended' && uiText('结束前曾成立，起点未定')}
+          </div>)}
           {sources.map((item, k) => <div key={k}>
             {uiText('引用依据：')} <Button type="link" disabled={!valid(item)} onClick={() => locate(item)}
               style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>

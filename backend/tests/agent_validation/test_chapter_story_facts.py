@@ -103,7 +103,13 @@ def test_action_requires_current_source_identity_and_exact_mention():
 
         # 即使主句在范围内，伪造的动作、结果或跨分类的回忆也不能随主句写入。
         followup['fact_target'] = dict(mode='full')
+        event['story_time'] = '待定'
+        state = dict(start=2, excerpt='看向', change='observed', value='注视')
+        actor = event['participants'][0]
         for invalid in (
+            dict(participants=[dict(actor, states=[dict(state, start=8, excerpt=spoof)])]),
+            dict(participants=[dict(actor, states=[dict(state, change='assumed')])]),
+            dict(participants=[dict(actor, states=[state])], story_time='昨天'),
             dict(steps=[dict(start=0, excerpt='看向')]),
             dict(outcome=dict(start=8, excerpt=spoof)),
             dict(accounts=[dict(start=8, excerpt=spoof, viewpoint='设定')]),
