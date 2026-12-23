@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -28,13 +29,22 @@ try {
   await button('自动身份 1').waitFor({ timeout: 12000 })
   const initial = (await read()).understanding.identity_reading.identities[0]
   await button('分析设置').click()
-  const accepted = page.waitForResponse(r => r.url().endsWith('/identity-update/analysis/tasks'))
-  await button('重新分析全文身份').click({ timeout: 4000 })
-  const response = await accepted
-  assert.equal(response.status(), 201)
-  const { task_id } = (await response.json()).data
-  await button('取消分析').waitFor({ state: 'hidden', timeout: 12000 })
-  assert.equal((await send(api + '/api/v1/film/tasks/' + task_id + '/result')).status, 'succeeded')
+  const runUpdate = async (name, target) => {
+    const accepted = page.waitForResponse(r => r.url().endsWith('/' + target + '/analysis/tasks'))
+    await button(name).click({ timeout: 4000 })
+    const response = await accepted
+    assert.equal(response.status(), 201)
+    const { task_id } = (await response.json()).data
+    const path = api + '/api/v1/film/tasks/' + task_id
+    const deadline = Date.now() + 12000
+    while (['queued', 'running'].includes((await send(path + '/status')).status)) {
+      assert.ok(Date.now() < deadline, '等待身份任务完成超时')
+      await delay(100)
+    }
+    assert.equal((await send(path + '/result')).status, 'succeeded')
+    await button('取消分析').waitFor({ state: 'hidden', timeout: 12000 })
+  }
+  await runUpdate('重新分析全文身份', 'identity-update')
   await button('分析设置').waitFor({ timeout: 12000 })
   assert.deepEqual(JSON.parse((await calls())[1]).units.map(row => row.text), raw.split('\n'))
   const field = page.getByRole('textbox', { name: '章节原文', exact: true })
@@ -48,7 +58,7 @@ try {
   assert.equal((await calls()).length, 2)
   await field.fill(raw + '的哥哥')
   await button('分析设置').click()
-  await button('更新全文身份').click({ timeout: 4000 })
+  await runUpdate('更新全文身份', 'drafts')
   await button('自动身份 1').waitFor({ timeout: 12000 })
   const request = JSON.parse((await calls())[2])
   assert.deepEqual(request.units.map(row => row.text), [raw.split('\n')[0], '黑衣人是林渡的哥哥'])

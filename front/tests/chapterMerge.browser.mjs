@@ -1,6 +1,6 @@
 import { verifyIdentityUndo } from './identityUndo.mjs'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, createAndReadChapter, storyboardRequests } from './browser-runtime.mjs'
 
 const lines = ['青年林渡伸手。', '老林拄着手杖回应。', '过客离开。']
 const raw = lines.join('\n')
@@ -41,12 +41,7 @@ try {
   if (!await button('逐处指代').isVisible()) await button('分析设置').click()
   await button('逐处指代').click()
   await button('原文提及 1').waitFor()
-  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
-  await button('创建并继续').click()
-  const response = await (await created).json()
-  assert.ok(response.data, JSON.stringify(response))
-  const chapter = response.data
-  const saved = await send(studio + '/chapters/' + chapter.id)
+  const { chapter, saved } = await createAndReadChapter(page, studio, send)
   assert.equal(saved.raw_text, raw)
   const path = studio + '/chapters/' + chapter.id
   const projectPath = studio + '/projects/canvas-project/story-identities'
@@ -68,6 +63,8 @@ try {
   await button('故事身份').click()
   await button('确认本章').click()
   const select = name => page.getByRole('dialog', { name: '确认本章' }).getByRole('checkbox', { name })
+  await page.getByRole('dialog', { name: '确认本章' }).getByRole('article')
+    .filter({ has: page.getByRole('checkbox', { name: /身份.*林渡/ }) }).getByText('查看明细').click()
   await page.getByText(new RegExp(projectPeople[0].id)).first().waitFor()
   await page.getByRole('radio', { name: '仅保留本章' }).check()
   await select(/角色.*旅人.*过去/).check()
