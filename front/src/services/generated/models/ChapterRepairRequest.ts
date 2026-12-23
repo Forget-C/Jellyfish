@@ -27,4 +27,8 @@ export type ChapterRepairRequest = {
      * 同一原文和解释版本的检查结果及修复选择
      */
     consistency: ChapterRepairBasis;
+    /**
+     * 原检查任务。仅旧请求回放可省略。
+     */
+    check_task_id?: (string | null);
 };

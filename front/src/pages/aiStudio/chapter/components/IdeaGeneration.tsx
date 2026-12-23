@@ -138,6 +138,7 @@ export function IdeaGeneration({ targetCandidate, generation, idea, draft, apply
         autoSize={{ minRows: 1, maxRows: 4 }} disabled={disabled} value={work.suggestion ?? ''}
         onChange={event => setWork({ ...work, suggestion: event.target.value })} />
     </label>
+    <p>{uiText('每次生成都会向模型发送最初创意、当前正文和本次生成建议，可能产生费用。')}</p>
     <Space wrap>
       {opinions.map((opinion, index) => <Button key={index} disabled={disabled}
         onClick={() => setWork({ ...work, suggestion: [work.suggestion, opinion].filter(Boolean).join('\n') })}>

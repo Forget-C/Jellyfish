@@ -54,6 +54,24 @@ def test_unconfirmed_explanation_can_be_saved_without_adoption(client):
         app.dependency_overrides.clear()
 
 
+def test_overlapping_excerpt_requires_explicit_position(client):
+    db = _FakeStudioDB()
+    _seed_project(db)
+    chapter = _seed_chapter(db)
+    chapter.raw_text = '哈哈哈'
+    app.dependency_overrides[get_db] = _override_db(db)
+    try:
+        item = {'id': 'second', 'excerpt': '哈哈', 'text': '第二处', 'policy_version': 2,
+                'source_version': sha256(chapter.raw_text.encode()).hexdigest()}
+        path = '/api/v1/studio/chapters/ch-1'
+        assert save_chapter_sync(client, path, json={'source_explanations': [item]}).status_code == 422
+        positioned = dict(item, start=1, end=3)
+        saved = save_chapter_sync(client, path, json={'source_explanations': [positioned]})
+        assert saved.json()['data']['source_explanations'][0]['start'] == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_repeated_excerpt_accepts_explicit_unicode_span(client):
     db = _FakeStudioDB()
     _seed_project(db)

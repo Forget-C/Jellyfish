@@ -22,7 +22,7 @@ from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import repair_scope, validate_repair_input
 from app.services.common import entity_not_found
-from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 from app.services.one_shot_agents import (
     CHAPTER_IDEA, EditorTarget, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
@@ -72,20 +72,58 @@ async def _submit_editor_task(
         if await db.get(Project, body.project_id, with_for_update=True) is None:
             raise HTTPException(404, detail=entity_not_found("Project"))
         metadata.update(project_id=body.project_id, draft_id=body.draft_id)
+    project_id = body.project_id
     if chapter_id is not None:
         chapter = await _lock_task_chapter(db, chapter_id)
-        return await submit_one_shot_task(
-            db, operation=operation, request_id=request_id, inputs=inputs,
-            target_type=relation_type, target_id=chapter.id, project_id=chapter.project_id,
-            metadata={**metadata, "chapter_id": chapter.id}, reject_active=True,
+        project_id = chapter.project_id
+        metadata["chapter_id"] = chapter.id
+    target_type = relation_type if chapter_id else draft_type
+    target_id = chapter_id or body.draft_id or request_id
+    payload = body.model_dump(mode="json") if body.draft_id else None
+    submit = submit_one_shot_task
+    if isinstance(body, ChapterRepairRequest):
+        # 旧请求仅按原快照重放，不能借缺少检查标识创建任务。
+        if body.check_task_id:
+            payload = body.model_dump(mode="json")
+        elif payload:
+            payload.pop("check_task_id")
+        replay = await find_one_shot_request(
+            db, operation=operation, request_id=request_id, target_type=target_type, target_id=target_id,
+            request_payload=payload or inputs.model_dump(mode="json"),
         )
-
-    return await submit_one_shot_task(
-        db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
-        target_id=body.draft_id or request_id, project_id=body.project_id, metadata=metadata,
-        request_payload=body.model_dump(mode="json") if body.draft_id else None,
-        reject_active=bool(body.draft_id),
+        if replay:
+            return replay
+        await _verify_check(db, body, project_id)
+        submit = create_one_shot_task
+    return await submit(
+        db, operation=operation, request_id=request_id, inputs=inputs, target_type=target_type,
+        target_id=target_id, project_id=project_id, metadata=metadata, request_payload=payload,
+        reject_active=bool(chapter_id or body.draft_id),
     )
+
+
+async def _verify_check(db: AsyncSession, body: ChapterRepairRequest, project_id: str | None) -> None:
+    """原检查归属和输入必须一致，仅处理意见与选择由客户端补充。"""
+    check = await db.get(Task, body.check_task_id) if body.check_task_id else None
+    target_type = CONSISTENCY_CHECK_RELATION_TYPE if body.chapter_id else "text_consistency_check"
+    target_id = body.chapter_id or body.draft_id
+    expected = body.model_dump(mode="json", include={"script_text", "source_explanations"})
+    if (not check or check.kind != SCRIPT_CONSISTENCY.key or check.status != TaskStatus.succeeded
+            or not isinstance(check.result, dict)):
+        raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
+    if (check.project_id != project_id or check.target_type != target_type
+            or (target_id is not None and check.target_id != target_id)
+            or check.input_snapshot.get("agent_input") != expected):
+        raise HTTPException(409, "检查任务与当前原文或归属不符，请重新检查")
+    original = dict(check.result)
+    issues = list(original.pop("issues", []) or [])
+    if original != body.consistency.model_dump(mode="json", exclude={"issues"}):
+        raise HTTPException(409, "检查报告已变化，请重新检查")
+    for selected in body.consistency.issues:
+        issue = selected.model_dump(mode="json", exclude={"resolution", "instruction"})
+        if issue not in issues:
+            raise HTTPException(409, "所选问题与检查报告不符，请重新检查")
+        issues.remove(issue)
 
 
 async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRead:
@@ -93,16 +131,16 @@ async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRe
     await _guard_editor_request(db, body.request_id, "chapter_idea", body.draft_id)
     if await db.get(Project, body.project_id, with_for_update=True) is None:
         raise HTTPException(404, detail=entity_not_found("Project"))
+    payload = body.model_dump(mode="json", exclude_none=True)
+    replay = await find_one_shot_request(
+        db, operation=CHAPTER_IDEA, request_id=body.request_id, request_payload=payload,
+        target_type="chapter_idea", target_id=body.draft_id,
+    )
+    if replay:
+        return replay
     if await db.get(Chapter, body.draft_id) is not None:
         raise HTTPException(409, detail="已建章节不能生成创意候选稿")
-    payload = body.model_dump(mode="json", exclude_none=True)
     if body.retry_of_task_id:
-        replay = await find_one_shot_request(
-            db, operation=CHAPTER_IDEA, request_id=body.request_id, request_payload=payload,
-            target_type="chapter_idea", target_id=body.draft_id,
-        )
-        if replay:
-            return replay
         source = await db.get(Task, body.retry_of_task_id)
         if (not source or source.kind != CHAPTER_IDEA.key or source.target_type != "chapter_idea"
                 or source.target_id != body.draft_id or source.project_id != body.project_id):
@@ -110,11 +148,11 @@ async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRe
         if (source.status != TaskStatus.failed or not source.input_snapshot.get("model_execution_basis")
                 or source.input_snapshot.get("agent_input") != body.model_dump(include={"idea", "draft", "suggestion"})):
             raise HTTPException(409, detail="task_retry_basis_unavailable")
-        task, reused = await TaskService(db).retry(source.id, request_id=body.request_id, reject_active=True)
-        # 复用执行快照，同时让本轮请求与普通生成共用重放校验。
-        task.input_snapshot = {**task.input_snapshot, "agent_request_id": body.request_id, "agent_request": payload}
+        task, reused = await TaskService(db).retry(
+            source.id, request_id=body.request_id, reject_active=True, agent_request=payload,
+        )
         return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status), reused=reused)
-    return await submit_one_shot_task(
+    return await create_one_shot_task(
         db, operation=CHAPTER_IDEA, request_id=body.request_id,
         inputs=IdeaInput(idea=body.idea, draft=body.draft, suggestion=body.suggestion),
         target_type="chapter_idea", target_id=body.draft_id, project_id=body.project_id,

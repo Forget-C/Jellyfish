@@ -550,6 +550,14 @@ async def update_chapter(db, chapter_id, body):
     obj, prior = await prepare_update(db, chapter_id, body)
     if prior:
         return prior
+    # 和草稿分析受理共用章节锁。正式章独立分析（含待答）另由交付时的依据核对保护。
+    active = await db.scalar(select(Task.id).where(
+        Task.project_id == obj.project_id, Task.target_type == 'chapter_draft_analysis',
+        Task.status.not_in(TERMINAL_TASK_STATUSES),
+        Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == obj.id,
+    ).limit(1).with_for_update())
+    if active:
+        raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     update = chapter_update_values(body)
     if "project_id" in update:
         await require_entity(

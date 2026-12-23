@@ -11,6 +11,12 @@ def source_version(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
 
+def _unique_excerpt(text: str, excerpt: str) -> bool:
+    """首尾匹配须相同，重叠的重复片段也不能自动选位。"""
+    start = text.find(excerpt)
+    return start >= 0 and start == text.rfind(excerpt)
+
+
 def validate_explanations(items: list[dict], text: str) -> None:
     """允许保留旧版本待复核解释，当前版本的片段必须可唯一定位。"""
     identities = [item['id'] for item in items]
@@ -27,14 +33,17 @@ def validate_explanations(items: list[dict], text: str) -> None:
         if start is not None or end is not None:
             if start is None or end is None or not excerpt or not 0 <= start < end <= len(text) or text[start:end] != excerpt:
                 raise HTTPException(422, '解释范围与当前原文摘录不匹配')
-        elif excerpt and text.count(excerpt) != 1:
+        elif excerpt and not _unique_excerpt(text, excerpt):
             raise HTTPException(422, '重复摘录请明确选择原文位置')
 
 
 def explanation_basis(chapter) -> dict:
     """任务固定有效解释及独立摘要，不读取或改写历史任务。"""
     version = source_version(chapter.raw_text)
-    items = [item for item in (chapter.source_explanations or []) if item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION]
+    items = [item for item in (chapter.source_explanations or [])
+             if item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION
+             and (not item.get('excerpt') or item.get('start') is not None
+                  or _unique_excerpt(chapter.raw_text, item['excerpt']))]
     return {'items': items, 'version': explanation_digest(items)}
 
 

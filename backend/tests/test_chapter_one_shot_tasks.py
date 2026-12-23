@@ -194,6 +194,8 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     check_body = {"request_id": "check-source", "script_text": text, "source_explanations": notes}
     if chapter_id:
         check_body["chapter_id"] = chapter_id
+    else:
+        check_body.update(project_id="project", draft_id="draft29")
     assert (await client.post("/api/v1/script-processing/check-consistency-async", json=check_body)).status_code == 404
     assert (await client.post("/api/v1/script-processing/optimize-script-async", json=check_body)).status_code == 404
     for legacy_path in ("consistency-check", "optimization"):
@@ -237,9 +239,27 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     assert (await client.post(repair_path, json=obsolete_policy)).status_code == 409
     missing_selection = {**repair, "consistency": {**repair["consistency"], "issues": []}}
     assert (await client.post(repair_path, json=missing_selection)).status_code == 422
+    assert (await client.post(repair_path, json=repair)).status_code == 409
+    repair["check_task_id"] = check_id
+    selection = repair["consistency"]["issues"][0]
+    for issues in [[dict(selection, excerpt=text)], [selection, selection], [dict(selection, description="改写全文")]]:
+        forged = dict(repair, consistency=dict(repair["consistency"], issues=issues))
+        assert (await client.post(repair_path, json=forged)).status_code == 409
+    assert (await client.post(repair_path, json=dict(repair, check_task_id="missing"))).status_code == 409
+    other = {**repair, "chapter_id": None, "draft_id": "other", "project_id": "project"}
+    assert (await client.post(repair_path, json=other)).status_code == 409
+    if chapter_id:
+        other_chapter = await client.post("/api/v1/studio/chapters", json={
+            "id": "other", "project_id": "project", "index": 2, "title": "同文", "raw_text": text,
+            "source_explanations": notes,
+        })
+        assert other_chapter.is_success, other_chapter.text
+        assert (await client.post(repair_path, json=dict(repair, chapter_id="other"))).status_code == 409
     accepted = await client.post(repair_path, json=repair)
     assert accepted.status_code == 201, accepted.text
     repair_id = accepted.json()["data"]["task_id"]
+    assert (await client.post(repair_path, json=repair)).json()["data"]["task_id"] == repair_id
+    assert (await client.post(repair_path, json=dict(repair, check_task_id="other"))).status_code == 409
     edited = await save_chapter(client, "/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
     assert edited.is_success, edited.text
     await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。他来了。", "change_summary": "修复状态矛盾"})
@@ -856,6 +876,9 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         task_id = response.json()['data']['task_id']
         assert task_id not in tasks
         tasks.add(task_id)
+        if chapter:
+            blocked = await save_chapter(client, path, json={'title': '重开后修改标题'})
+            assert blocked.status_code == 409 and '原文分析' in blocked.text
         await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
             dict(excerpt=text, category='剧情正文', mentions=[dict(excerpt='林渡', kind='姓名', name='林渡')], events=[
                 dict(action='走来', nature='实际发生', story_time='现在', layer='现实', audience='林渡走来')])]})

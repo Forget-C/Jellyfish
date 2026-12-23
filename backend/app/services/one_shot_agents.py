@@ -130,6 +130,8 @@ class ChapterRepairInput(ChapterConsistencyInput):
 class ChapterRepairRequest(ChapterRepairInput, EditorTarget):
     """原文优化的提交回执标识和输入。"""
 
+    check_task_id: str | None = Field(None, min_length=1, max_length=64, description="原检查任务。仅旧请求回放可省略。")
+
 
 class AssetAnalysisInput(BaseModel):
     """以编辑器中的描述和上下文分析资产设定。"""

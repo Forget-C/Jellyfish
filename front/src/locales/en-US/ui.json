@@ -49,6 +49,7 @@
   "补充处理意见": "Add instruction",
   "请核对建议与已有决定，冲突时请先调整建议": "Review the suggestion against existing decisions. Edit it first if it conflicts.",
   "保留已有决定并生成": "Keep decisions and generate",
+  "每次生成都会向模型发送最初创意、当前正文和本次生成建议，可能产生费用。": "Each generation sends your initial idea, current text and instructions to the model and may incur charges.",
   "按原输入重试": "Retry original input",
   "生成回执待核实。将按原请求查询，若未受理将提交原输入。另行生成可能重复调用并计费。": "Receipt unknown. Verify the original request and submit its original input if missing. A separate generation may incur duplicate charges.",
   "重试将使用失败任务的原稿和原建议，可能再次计费。": "Retrying uses the original draft and suggestion and may incur another charge.",
