@@ -16,3 +16,19 @@ def retain_support(row, invalid):
         item for item in evidence if item.get('group', 1) in broken]
     row['evidence'] = active
     return True
+
+
+def disputed_reference(row, questions):
+    """作用于单次候选或读取副本，排除只限于已纠正的目标与位置。"""
+    def disputed(cite):
+        for item in questions:
+            if item['start'] >= cite['end'] or item['end'] <= cite['start']:
+                continue
+            review = item.get('review', {})
+            if item.get('needs_review') or review.get('paused', True):
+                return True
+            if review.get('excluded') and review['target'] in row['targets']:
+                return True
+        return False
+
+    return disputed(row) or not retain_support(row, disputed)

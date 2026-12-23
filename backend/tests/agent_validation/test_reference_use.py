@@ -71,3 +71,20 @@ def test_reject_unknown_need_and_moved_quote():
     with pytest.raises(ValueError, match='未知取材需要'):
         reference_use(dict(raw_text=RAW), quote('他'), '未知用途')
     assert reference_use(dict(raw_text='前言' + RAW), quote('他'), '独立原句').status == '依赖未决'
+
+
+def test_new_counterevidence_pauses_manual_reference_without_rewriting_it():
+    direct = dict(quote('来者'), targets=['林渡'], excluded=['周宁'])
+    dependent = dict(quote('他'), targets=['林渡'], evidence=[quote('来者')])
+    person = dict(quote('林渡'), id='林渡', references=[direct, dependent])
+    conflict = dict(quote('来者'), question=dict(kind='新反证', counterevidence=[quote('周宁进屋')]))
+    chapter = dict(raw_text=RAW, source_identities=[person], understanding=dict(source_mentions=[conflict]))
+    for review in ({}, dict(action='保留原值', paused=True), dict(action='暂缓', paused=True)):
+        conflict.update(review=review)
+        for word in ('他', '来者'):
+            assert reference_use(chapter, quote(word), '身份').status == '依赖未决'
+    assert direct == dict(quote('来者'), targets=['林渡'], excluded=['周宁'])
+    conflict.update(review=dict(action='补充解释', explanation='前文另一个人已经离开', paused=False))
+    assert reference_use(chapter, quote('来者'), '身份').targets == ('林渡',)
+    conflict.update(review=dict(action='纠正', target='林渡', excluded=True, paused=False))
+    assert reference_use(chapter, quote('来者'), '身份').status == '依赖未决'

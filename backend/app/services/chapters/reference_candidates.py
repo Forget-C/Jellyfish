@@ -9,7 +9,7 @@ from app.core.contracts.source_analysis import AnalysisResult, Passage, ReadingR
 from app.services.chapters.analysis import locate_references, quote_offset
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.history import propagate_uncertainty
-from app.services.chapters.reference_support import retain_support
+from app.services.chapters.reference_support import disputed_reference, retain_support
 from app.services.chapters.role_changes import supported_role
 from app.services.chapters.source_mentions import locate_mentions
 from app.services.story_facts.source_units import source_units
@@ -96,12 +96,12 @@ def _check(inputs, items, reading, deviations, withdrawn):
                                          inputs.prior.get('source_mentions', []))
     # 同处身份疑问优先，不能通过缩短摘录或跨批次递交绕开。
     questions = [item for item in mentions if item.get('question')]
-
-    def questioned(row):
-        return any(item['start'] < row['end'] and item['end'] > row['start'] for item in questions)
-
-    previous = {_span(r): dict(r, needs_review=True) if questioned(r) else r
-                for r in inputs.prior.get('references', [])}
+    previous = {}
+    for prior in inputs.prior.get('references', []):
+        row = dict(prior)
+        if disputed_reference(row, questions):
+            row['needs_review'] = True
+        previous[_span(row)] = row
     candidates, errors, issues = {}, {}, []
     for index, item in enumerate(items):
         try:
@@ -112,7 +112,7 @@ def _check(inputs, items, reading, deviations, withdrawn):
         row, error = _locate(inputs, ids, item, span)
         if error:
             errors[span] = error
-        elif questioned(row):
+        elif disputed_reference(row, questions):
             errors[span] = 'identity_question'
         elif span in candidates and row != candidates[span]:
             errors[span] = 'conflict'

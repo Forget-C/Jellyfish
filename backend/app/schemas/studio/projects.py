@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -118,6 +118,14 @@ class RoleEdit(ReferenceEvidence):
     traits: list[str] = []
 
 
+class CounterevidenceReview(BaseModel):
+    """仅处理本章预览中选定的反证，不改变上游身份。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    key: str = Field(min_length=1)
+    action: Literal['保留原值', '纠正', '补充解释', '重新开放', '暂缓']
+    explanation: str = Field(default='', max_length=1000)
+
+
 class RoleChanges(BaseModel):
     """逐身份核对角色差异，保存时携带预览结果的确认值。"""
     edits: dict[str, list[RoleEdit]]
@@ -125,6 +133,7 @@ class RoleChanges(BaseModel):
     project_matches: dict[str, UUID] | None = Field(None, min_length=1, max_length=10,
         description="已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。")
     retain_in_chapter: bool = Field(False, description="阻止所选判断按相同依据入图或追加出处。")
+    review: CounterevidenceReview | None = None
     selections: list[str] | None = Field(None, description="核对章内归属时传入预览返回的选择键，空数组仅用于查询。")
     confirmation: str | None = None
 

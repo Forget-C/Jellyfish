@@ -42,5 +42,9 @@ def locate_mentions(text, ranges, mentions, ids, previous=()):
         if location:
             key = location['start'], location['end']
             if item.question or not rows.get(key, {}).get('question'):
-                rows[key] = dict(location, kind=item.kind, candidates=candidates)
+                updated = dict(location, kind=item.kind, candidates=candidates)
+                prior = rows.get(key, {})
+                if prior.get('review') and updated == {k: v for k, v in prior.items() if k != 'review'}:
+                    updated['review'] = prior['review']
+                rows[key] = updated
     return [rows[key] for key in sorted(rows)], issues

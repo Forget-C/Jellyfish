@@ -268,6 +268,8 @@ async def adopt_draft_analysis(db, values, chapter=None):
         expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
+        if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
+            expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
             key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only')}
             or task.result['classifications'] != values.get('source_classifications')):

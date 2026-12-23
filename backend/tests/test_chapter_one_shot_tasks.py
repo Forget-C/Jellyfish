@@ -2305,3 +2305,28 @@ async def test_role_reassignment_requires_effective_owners_and_exact_preview(cha
     assert [r['id'] for r in groups['甲']['roles']] == ['y']
     assert [r['id'] for r in groups['乙']['roles']] == ['o']
     assert groups['乙']['links'][0]['role_id'] == 'o'
+
+
+@pytest.mark.asyncio
+async def test_reuse_confirmation_at_reliably_shifted_position(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    person = dict(id='lin', name='林渡', start=0, end=2, excerpt='林渡', source='manual', mentioned_only=False)
+    saved = await save_chapter(client, path, json=dict(raw_text='林渡进门。', source_identities=[person]))
+    assert saved.is_success, saved.text
+    changes = dict(edits={}, selections=[])
+
+    async def preview(**kwargs):
+        result = await client.post(path + '/identity-preview', json=dict(role_changes=changes, **kwargs))
+        assert result.is_success, result.text
+        return result.json()['data']
+
+    row, = (await preview())['evidence']
+    changes['selections'] = [row['key']]
+    changes['confirmation'] = (await preview())['confirmation']
+    assert (await save_chapter(client, path, json=dict(role_changes=changes))).is_success
+    changes = dict(edits={}, selections=[])
+    shifted, = (await preview(raw_text='灯亮。林渡进门。'))['evidence']
+    assert shifted['confirmed'] and shifted['start'] == 3
+    altered, = (await preview(source_identities=[dict(person, name='林远')]))['evidence']
+    assert not altered['confirmed']

@@ -402,6 +402,7 @@ export type { ConversationReset } from './models/ConversationReset';
 export type { CostumeCreate } from './models/CostumeCreate';
 export type { CostumeDescriptionCard } from './models/CostumeDescriptionCard';
 export type { CostumeUpdate } from './models/CostumeUpdate';
+export type { CounterevidenceReview } from './models/CounterevidenceReview';
 export type { CreativeBasisCard } from './models/CreativeBasisCard';
 export type { CriterionReferencePayload } from './models/CriterionReferencePayload';
 export type { CrossSceneAdoption } from './models/CrossSceneAdoption';

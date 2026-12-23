@@ -11,6 +11,7 @@ from app.models.directing import StoryboardDraft
 
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.studio.story_identities import ProjectStoryGraph
+from app.services.chapters.confirmation_review import digest, field_options, review_options, review_question
 
 
 def supported_role(row, roles):
@@ -130,6 +131,8 @@ def apply_roles(update, chapter=None, preview=False, choices=()):
     changes = update.pop('role_changes', None)
     if not changes:
         return None
+    if changes.get('review') and changes.get('selections') is None:
+        raise HTTPException(422, '请在确认本章中核对反证')
     if changes.get('project_matches') or (changes.get('retain_in_chapter') and not changes.get('selections')):
         raise HTTPException(422, '请分别核对已保存章节的项目对应和本章确认')
     if update.get('identity_changes'):
@@ -202,7 +205,7 @@ def apply_roles(update, chapter=None, preview=False, choices=()):
 def assignment_options(state, text):
     """确认仅覆盖当前归属及其依据，不将其他称谓、特征和指代一起锁定。"""
     options = []
-    confirmed = {item['key'] for item in state.get('confirmations', [])}
+    confirmed = [item for item in state.get('confirmations', []) if not item.get('needs_review')]
 
     def valid(row):
         return (not row.get('needs_review') and row.get('excerpt')
@@ -215,14 +218,13 @@ def assignment_options(state, text):
                       start=row['start'], end=row['end'], excerpt=row['excerpt'],
                       reason=row.get('reason', ''), evidence=row.get('evidence', []), **details)
         key = sha256(json.dumps(option, sort_keys=True).encode()).hexdigest()
-        # 仅角色显示名称改变时沿用原确认。归属、角色标识、出处和范围仍须完全匹配。
-        if kind == 'role':
-            for prior in state.get('confirmations', []):
-                if prior.get('role_id') == row['id'] and all(
-                        prior.get(k) == v for k, v in option.items() if k != 'name'):
-                    key = prior['key']
-                    break
-        options.append(dict(option, key=key, confirmed=key in confirmed))
+        # 唯一平移后复用旧确认键。角色改显示名不改变归属。
+        for prior in confirmed:
+            if all(prior.get(k) == v for k, v in option.items()
+                   if not (kind == 'role' and k == 'name')):
+                options.append(dict(option, key=prior['key'], confirmed=True))
+                return
+        options.append(dict(option, key=key, confirmed=False))
 
     def unresolved(owner, refs):
         for ref in refs:
@@ -235,7 +237,11 @@ def assignment_options(state, text):
         owner = person['id']
         if ids[owner] != 1 or not valid(person):
             continue
-        include('identity', owner, person['name'], person)
+        if all(map(valid, person.get('evidence', []))):
+            include('identity', owner, person['name'], person)
+            fields = field_options(person, confirmed, valid)
+            if fields:
+                options[-1]['fields'] = fields
         group = state.get('story_roles', {}).get(owner, person)
         for role in group.get('roles', []):
             include('role', owner, role['name'], role, role_id=role['id'], identity=person['name'],
@@ -252,22 +258,31 @@ def assignment_options(state, text):
 def confirm_assignments(update, changes, state, chapter, text, preview):
     """从章节当前有效资料重建可选项，客户端不能补造已核验对象或替换已选依据。"""
     options = assignment_options(state, text)
-    available = {row['key']: row for row in options}
+    available = {row['key']: {k: v for k, v in row.items() if k != 'fields'}
+                 for option in options for row in [option, *option.get('fields', [])]}
+    reviews = review_options(state, text)
+    decision = changes.get('review')
+    if decision:
+        review_question(state, reviews, decision)
     keys = changes['selections']
-    if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or (not preview and not keys):
+    if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or (not preview and not keys and not decision):
         raise HTTPException(422, '所选归属或依据无效，请重新核对')
     retain = changes.get('retain_in_chapter', False)
-    token = sha256(json.dumps([keys, retain]).encode()).hexdigest()
+    token = digest([keys, retain, decision])
     if preview:
         existing = assignment_options(chapter.understanding or {}, chapter.raw_text) if chapter else []
         effective = {row['key'] for row in existing}
+        conflicts = {item['key']: item for item in state.get('identity_reading', {}).get('field_conflicts', [])}
         for row in options:
+            for field in row.get('fields', []):
+                if field['key'] in conflicts:
+                    field['conflict'] = conflicts[field['key']]
             row['effective'] = row['key'] in effective
             row['retained'] = any(item['key'] == row['key'] for item in state.get('retained', []))
             if row['kind'] == 'identity':
                 row['project_ids'] = [item['project_identity_id'] for item in state.get('project_matches', [])
                                       if item['owner'] == row['owner']]
-        return dict(reason='确认本章', evidence=options, conflicts=[], confirmation=token, understanding=state)
+        return dict(reason='确认本章', evidence=options, conflicts=reviews, confirmation=token, understanding=state)
     if changes.get('confirmation') != token:
         raise HTTPException(409, '所选归属已变化，请重新预览')
     previous = state.get('confirmations', [])
@@ -312,8 +327,8 @@ async def match_project(db, update, chapter, preview, readable_project):
     changes = update.pop('role_changes')
     if readable_project != chapter.project_id or update.get('project_id', readable_project) != readable_project:
         raise HTTPException(403, '无权读取故事资料')
-    if (changes['edits'] or changes.get('selections') is not None or changes.get('retain_in_chapter')
-            or changes.get('reassignment') or update.get('identity_changes')):
+    if (any(changes.get(key) for key in ('edits', 'retain_in_chapter', 'reassignment', 'review'))
+            or changes.get('selections') is not None or update.get('identity_changes')):
         raise HTTPException(422, '请单独核对项目对应')
     state = dict(update.get('understanding', chapter.understanding) or {})
     options = assignment_options(state, update.get('raw_text', chapter.raw_text))

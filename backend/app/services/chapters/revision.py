@@ -129,7 +129,19 @@ def relocate(data, before, after):
                         item['needs_review'] = True
         return item
 
+    def confirmation(row):
+        moved = identity(row)
+        if row['kind'] == 'basis':
+            evidence = [local_fact(cite) for cite in row['value']['evidence']]
+            moved['value'] = dict(row['value'], evidence=evidence)
+            if any(cite.get('needs_review') for cite in evidence):
+                moved['needs_review'] = True
+        return moved
+
     result = dict(data)
+    for key in ('confirmations', 'retained'):
+        if data.get(key):
+            result[key] = [confirmation(row) for row in data[key]]
     if groups := data.get('story_roles'):
         result['story_roles'] = {}
         for key, group in groups.items():

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CounterevidenceReview } from './CounterevidenceReview';
 import type { RoleEdit } from './RoleEdit';
 /**
  * 逐身份核对角色差异，保存时携带预览结果的确认值。
@@ -20,6 +21,7 @@ export type RoleChanges = {
      * 阻止所选判断按相同依据入图或追加出处。
      */
     retain_in_chapter?: boolean;
+    review?: (CounterevidenceReview | null);
     /**
      * 核对章内归属时传入预览返回的选择键，空数组仅用于查询。
      */
