@@ -280,6 +280,9 @@ def read_identities(llm, inputs):
     reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
     if clues.checks:
+        # 最后一轮返回后也可能失去资格。事务提交仍单独锁定依据并核对。
+        if not clues.current():
+            raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
         reading['project_checks'] = clues.checks
     state = dict(identity_reading=previous, confirmations=inputs.prior.get('confirmations', []))
     return AnalysisResult(classifications=[], identity_reading=protect_fields(state, reading))

@@ -89,3 +89,76 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             worker.text_pool.shutdown()
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("change", ["allowed", "no_story", "revoke", "changed", "final_revoke"])
+async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatch, change):
+    """公开受理、实际 Worker、身份辨识工具和受控提供方共用任务的项目范围。"""
+    from tests.agent_validation.test_identity_clues import lookup
+
+    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
+    client, sessions = chapter_task_client
+    receipts = []
+    question = dict(name="医生", project=True, summary_index=2)
+    note = "医生名叫林渡。"
+    loop = asyncio.get_running_loop()
+
+    class StoryPolicy(Policy):
+        async def allows(self, principal, action, resource):
+            if change == "no_story" and resource.kind == "story":
+                return False
+            return await super().allows(principal, action, resource)
+
+    policy = StoryPolicy()
+
+    def after_lookup(_):
+        if change == "revoke":
+            policy.level = ProjectAccess.NONE
+        if change == "changed":
+            save = save_chapter(client, "/api/v1/studio/chapters/other", json={"summary": "医生退休了。"})
+            asyncio.run_coroutine_threadsafe(save, loop).result(timeout=5).raise_for_status()
+        return lookup(question)[0]
+
+    def reply(_):
+        if change == "final_revoke":
+            policy.level = ProjectAccess.NONE
+        return '{"identities":[{"name":"医生","unit":1,"excerpt":"医生","reason":"到来","attributes":{"kind":"person"}}]}'
+    cases = iter([lookup(question), (after_lookup, 'tool_calls'), (reply, 'stop')])
+    with ThreadingHTTPServer(("127.0.0.1", 0), provider(receipts, cases)) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        worker = TaskWorker(sessions, policy=policy)
+        try:
+            async with sessions.begin() as db:
+                model_provider = await db.get(Provider, client.provider_id)
+                model_provider.base_url = f"http://127.0.0.1:{server.server_port}/v1"
+            source = await client.post('/api/v1/studio/chapters', json=dict(
+                id='other', project_id='project', index=2, title='前情', summary=note, raw_text='另一章正文'))
+            source.raise_for_status()
+            saved = await save_chapter(client, client.chapter_path, json={'raw_text': '医生来了。'})
+            saved.raise_for_status()
+            accepted = await client.post(client.chapter_path + '/analysis/tasks', json=dict(
+                request_id='clue', scope='identity_reading', basis_version=saved.json()['data']['basis_version']))
+            accepted.raise_for_status()
+            path = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
+            await drain(worker)
+            result = (await client.get(path + '/result')).json()['data']
+            assert '另一章正文' not in str(receipts)
+            if change == "no_story":
+                assert note not in str(receipts)
+                assert '无权访问' in receipts[1]['request']['messages'][-1]['content']
+            else:
+                assert note in receipts[1]['request']['messages'][-1]['content']
+            if change in ("revoke", "changed"):
+                assert len(receipts) == 2, str(result)
+                assert result["error_code"] == ("task_access_denied" if change == "revoke" else "directing_output_invalid")
+            else:
+                assert len(receipts) == 3
+                if change == "final_revoke":
+                    assert result["error_code"] == "task_access_denied", str(result)
+                    return
+                assert result['status'] == 'succeeded', str(result)
+        finally:
+            worker.text_pool.shutdown()
+            server.shutdown()
+            thread.join()
