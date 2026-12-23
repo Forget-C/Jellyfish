@@ -92,7 +92,9 @@ class _ProjectReader:
         query = self.current_receipts(include_merged=bool(identity_id))
         if identity_id:
             query = query.where(StoryDecision.identity_id == identity_id)
-        items = (await self.db.scalars(query)).all()
+        items = list(await self.db.scalars(query.limit(21)))
+        if len(items) > 20:
+            raise HTTPException(409, "身份超过 20 项，请使用分页检索")
         if identity_id and not items:
             raise HTTPException(404, "故事身份不存在")
         return StoryList(project_id=self.project_id, items=items)

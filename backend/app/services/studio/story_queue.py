@@ -7,7 +7,7 @@ from sqlalchemy.orm import aliased
 
 from app.models import StoryChange, StoryReview, StoryRelationDecision as Edge
 from app.models.story_evidence import StoryPending
-from app.schemas.studio.story_identities import StoryQuery
+from app.schemas.studio.story_identities import StoryIdentity
 from app.schemas.studio.story_queue import StoryConcern
 from app.services.studio.story_evidence import _facts
 
@@ -52,7 +52,10 @@ def _roles(person):
 
 async def queue(graph):
     """Index manual assessments once, visiting only relations with recorded concerns."""
-    people = {item.id: item for item in (await graph.identities(StoryQuery())).items}
+    # Duplicate detection needs all active names, including identities beyond page one.
+    await graph.project()
+    people = {row["id"]: StoryIdentity.model_validate(row)
+              for row in await graph.db.scalars(graph.current_receipts())}
     reviews = defaultdict(list)
     distinct = set()
     edges = set()

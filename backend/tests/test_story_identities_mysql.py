@@ -290,3 +290,45 @@ async def test_role_edit_keeps_reference_and_rejects_foreign_owner(studio):
         assert (await client.get(target + '/' + other['id'])).json()['data'] == other
     for invalid in ({'stage': ' '}, {'identity_id': original['id']}, {'confirmation': 'default'}, {'traits': ['']}):
         assert (await client.post(path, json={**create(), 'role': {**role, **invalid}})).status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_project_access_before_replay(studio):
+    from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+
+    client, _ = studio
+    path, other = await project(client), await project(client)
+    key = path.split('/')[1]
+    command = create()
+    access = StoryAccess(key, write=True)
+    app.dependency_overrides[story_access] = lambda: access
+    try:
+        original = (await client.post(path, json=command)).raise_for_status().json()['data']
+        assert (await client.get(other)).status_code == 403
+        assert (await client.post(other, json=command)).status_code == 403
+        access = StoryAccess(key)
+        assert (await client.get(path)).json()['data']['items'] == [original]
+        assert (await client.post(path + '/search', json={'queries': [{}]})).status_code == 200
+        assert (await client.post(path, json=command)).status_code == 403
+        assert (await client.post(path, json=create())).status_code == 403
+        access = StoryAccess(key, read=False)
+        assert (await client.get(path)).status_code == 403
+        assert (await client.post(path, json=command)).status_code == 403
+    finally:
+        app.dependency_overrides.pop(story_access)
+    assert (await client.get(path)).json()['data']['items'] == [original]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_large_identity_list_requires_search(studio):
+    client, _ = studio
+    path = await project(client)
+    for _ in range(20):
+        (await client.post(path, json=create())).raise_for_status()
+    assert len((await client.get(path)).json()['data']['items']) == 20
+    (await client.post(path, json=create())).raise_for_status()
+    assert (await client.get(path)).status_code == 409
+    first = (await client.post(path + '/search', json={'queries': [{}], 'limit': 20})).json()['data']['pages'][0]
+    assert first['next_cursor'] and len(first['items']) == 20

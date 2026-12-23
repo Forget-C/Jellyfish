@@ -1570,14 +1570,13 @@ if __name__ == '__main__':
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
     if os.getenv('STORY_ACCESS_TEST'):
-        from fastapi import Depends, HTTPException
-        from app.api.v1.routes.studio.story_identities import project_graph
+        from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 
-        def authorized_graph(project_id: str, db=Depends(get_db, scope='function')):
+        def authorized_story(project_id: str):
             if project_id == control.get('denied_story_project'):
-                raise HTTPException(403, '无权读取故事资料')
-            return project_graph(project_id, db)
+                return StoryAccess(project_id, read=False)
+            return story_access(project_id)
 
-        app.dependency_overrides[project_graph] = authorized_graph
+        app.dependency_overrides[story_access] = authorized_story
     uvicorn.run(app, host='127.0.0.1', port=int(os.environ.get('CANVAS_BROWSER_PORT', '8276')),
                 timeout_graceful_shutdown=5)

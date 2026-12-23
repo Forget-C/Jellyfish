@@ -24,7 +24,7 @@ import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioStoryIdentitiesService {
     /**
-     * 读取项目故事身份
+     * 读取项目故事身份（最多 20 项，超出时请分页检索）
      * @returns ApiResponse_StoryList_ Successful Response
      * @throws ApiError
      */
@@ -40,6 +40,7 @@ export class StudioStoryIdentitiesService {
                 'project_id': projectId,
             },
             errors: {
+                409: `身份超过 20 项，请使用 searchStoryIdentities 分页检索`,
                 422: `Validation Error`,
             },
         });

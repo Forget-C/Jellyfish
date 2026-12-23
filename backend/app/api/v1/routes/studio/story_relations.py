@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from app.api.v1.routes.studio.story_identities import project_graph
+from app.api.v1.routes.studio.story_identities import project_graph, writable_graph
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.common_neighbors import CommonNeighbors, NeighborQuery
 from app.schemas.studio.relation_paths import PathQuery, StoryPaths
@@ -20,7 +20,7 @@ async def direct_relations(identity: UUID, graph: ProjectStoryGraph = Depends(pr
 
 
 @router.post("", operation_id="saveStoryRelation", summary="提交项目关系设定")
-async def save_relation(change: RelationWrite, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryRelation]:
+async def save_relation(change: RelationWrite, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[StoryRelation]:
     return success_response(await graph.save_relation(change))
 
 
