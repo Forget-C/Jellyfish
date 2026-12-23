@@ -358,11 +358,10 @@ class FactBatches:
             if key in ('events', 'relations'):
                 # 原文位置参与比对。保留同一句在别处的再次发生，重放不重复计证。
                 combined[key] = list({json.dumps(row, sort_keys=True): row for row in combined[key]}.values())
-        if self.body:
-            # 取原文次序，不能让先交哪一段改变同一目标的核验及写入顺序。
-            for rows in combined.values():
-                if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
-                    rows.sort(key=lambda row: row['start'])
+        # 取原文次序，不能让先交哪一段改变同一目标的核验及写入顺序。
+        for rows in combined.values():
+            if all(isinstance(row, dict) and isinstance(row.get('start'), int) for row in rows):
+                rows.sort(key=lambda row: row['start'])
         result = _verify(self.inputs, combined)
         self.body, self.result = combined, result
         self.rejected = None
