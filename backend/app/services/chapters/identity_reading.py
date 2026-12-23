@@ -279,6 +279,8 @@ def read_identities(llm, inputs):
     reading.setdefault('corrections', [])
     reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
+    if clues.checks:
+        reading['project_checks'] = clues.checks
     state = dict(identity_reading=previous, confirmations=inputs.prior.get('confirmations', []))
     return AnalysisResult(classifications=[], identity_reading=protect_fields(state, reading))
 
@@ -539,6 +541,10 @@ def verify_inquiry(issues, reply, visible, raw_text):
             raise ValueError('未核实必要摘要出处')
 
 
+class StaleClue(ValueError):
+    """本轮查证依据在服务端返回前已变化。"""
+
+
 def reconsider(budget, ask, inputs, spans, roster):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
@@ -569,6 +575,9 @@ def reconsider(budget, ask, inputs, spans, roster):
             roster, reading, changes = apply_correction(inputs, spans, roster, reading, issues, reply, held)
         except DirectingOutputError:
             raise
+        except StaleClue:
+            reason = 'stale_evidence'
+            break
         except (ValueError, IndexError):
             reason = 'invalid_correction'
             break
@@ -612,6 +621,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
     def decide(request, _handler):
         if clues:
             clues.observe(request.messages)
+            if not clues.current():
+                raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
         response = llm.invoke([system, *request.messages], tools=active,
                               semantic=bool(submissions and submissions.correcting),
                               identity_round=correcting and len(request.messages) == 1)
@@ -629,8 +640,13 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
         nonlocal active, correcting
         correcting = "correction" in data
         active = schemas[:1] if data.get("batch") else schemas
+        before = len(clues.checks) if clues else 0
         result = agent.invoke({'messages': [message(data)]})['messages'][-1].text
         if correcting and clues:
+            # 本轮新增资料在请求途中改变，退回本轮前已核验的身份，保留未解问题。
+            if not clues.current():
+                del clues.checks[before:]
+                raise StaleClue
             reply = Correction.model_validate_json(result)
             verify_inquiry(data['correction'], reply, clues.visible, inputs.raw_text)
             return reply

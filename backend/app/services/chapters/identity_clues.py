@@ -1,5 +1,6 @@
 """章内优先的辨识查证。项目只读，同名命中始终是候选。"""
 import asyncio
+from hashlib import sha256
 import json
 
 from fastapi import HTTPException
@@ -50,10 +51,11 @@ def cited_source(facts, decisions, key):
     return None
 
 
-async def summary_clue(db, project_id, query):
+async def summary_clue(db, project_id, query, *, lock=False):
     """多行摘要压缩到一个命中和下一行引用。补取必须重新核对项目与命中范围。"""
-    summary = await db.scalar(select(Chapter.summary).where(
-        Chapter.project_id == project_id, Chapter.index == query.summary_index))
+    stmt = select(Chapter.summary).where(
+        Chapter.project_id == project_id, Chapter.index == query.summary_index)
+    summary = await db.scalar(stmt.with_for_update() if lock else stmt)
     if summary is None:
         return dict(status='引用失效')
     if not summary.strip():
@@ -75,30 +77,55 @@ async def summary_clue(db, project_id, query):
 async def project_matches(project_id, query):
     """仅取命中的称谓条件及其正反证据，不返回整份项目档案。"""
     async with async_session_maker() as db:
-        if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
-            return dict(status='查询失败')
-        if query.summary_index:
-            return await summary_clue(db, project_id, query)
-        graph = ProjectStoryGraph(db, project_id)
-        search = CandidateQuery(name=query.name, exact=True, cursor=query.cursor)
-        results = await graph.search(StorySearchBatch(queries=[search]))
-        if results.empty:
-            return dict(status='资料未建立')
-        page, = results.pages
-        items = []
-        for item, hits in zip(page.items, page.hits):
-            evidence = await graph.evidence(EvidenceQuery(kind='identity', subject_id=item.id))
-            keys = {hit.id for hit in hits}
-            facts = [fact.model_dump(mode='json', exclude_none=True) for fact in evidence.items if fact.id in keys]
-            if query.source_id:
-                if source := cited_source(facts, evidence.decisions, query.source_id):
-                    return dict(status='完整', source=source)
-                continue
-            items.append(dict(id=item.id, name=item.attributes['display_name'], facts=facts))
-        if query.source_id and page.status not in ('more', 'limited'):
-            return dict(status='引用失效')
-        status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
-        return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
+        return await lookup_project(db, project_id, query)
+
+
+async def lookup_project(db, project_id, query, *, lock=False):
+    """查证和采用共用同一资料投影，采用时在写事务中重读。"""
+    if (query.summary_index and (query.source_id or query.cursor)) or (query.summary_line and not query.summary_index):
+        return dict(status='查询失败')
+    if query.summary_index:
+        return await summary_clue(db, project_id, query, lock=lock)
+    graph = ProjectStoryGraph(db, project_id)
+    if lock:
+        await graph.project(lock=True)
+    search = CandidateQuery(name=query.name, exact=True, cursor=query.cursor)
+    results = await graph.search(StorySearchBatch(queries=[search]))
+    if results.empty:
+        return dict(status='资料未建立')
+    page, = results.pages
+    items = []
+    for item, hits in zip(page.items, page.hits):
+        evidence = await graph.evidence(EvidenceQuery(kind='identity', subject_id=item.id))
+        keys = {hit.id for hit in hits}
+        facts = [fact.model_dump(mode='json', exclude_none=True) for fact in evidence.items if fact.id in keys]
+        if query.source_id:
+            if source := cited_source(facts, evidence.decisions, query.source_id):
+                return dict(status='完整', source=source)
+            continue
+        items.append(dict(id=item.id, name=item.attributes['display_name'], facts=facts))
+    if query.source_id and page.status not in ('more', 'limited'):
+        return dict(status='引用失效')
+    status = {'complete': '完整', 'no_match': '范围内无匹配', 'more': '仍有剩余', 'limited': '仍有剩余'}
+    return dict(status=status[page.status], items=items, next_cursor=page.next_cursor)
+
+
+def fingerprint(matches):
+    return sha256(json.dumps(matches, sort_keys=True).encode()).hexdigest()
+
+
+async def current_clues(db, project_id, checks, *, lock=False):
+    """只核对工具实际引用的项目资料。无法重读时不得将旧回包视为有效。"""
+    if checks and not project_id:
+        return False
+    for check in checks:
+        try:
+            matches = await lookup_project(db, project_id, Question.model_validate(check['query']), lock=lock)
+        except (HTTPException, ValidationError, TimeoutError):
+            return False
+        if fingerprint(matches) != check['digest']:
+            return False
+    return True
 
 
 def previous_rows(inputs):
@@ -121,6 +148,14 @@ class IdentityClues:
         self.spans = spans
         self.visible = []
         self.prior = set()
+        self.checks = []
+
+    def current(self):
+        """在下一次外发或修正前重读，复核不新增模型请求。"""
+        async def verify():
+            async with async_session_maker() as db:
+                return await current_clues(db, self.inputs.clue_project, self.checks)
+        return not self.checks or asyncio.run_coroutine_threadsafe(verify(), self.llm.loop).result()
 
     def observe(self, messages):
         """压缩后按实际可见的工具消息重新计算。"""
@@ -176,6 +211,10 @@ class IdentityClues:
             matches = dict(status={403: '无权访问', 404: '引用失效', 409: '引用失效'}.get(exc.status_code, '查询失败'))
         except (SQLAlchemyError, ValidationError, TimeoutError):
             matches = dict(status='查询失败')
+        if matches.get('items') or matches.get('summary') or matches.get('source'):
+            check = dict(query=question.model_dump(exclude_defaults=True), digest=fingerprint(matches))
+            if check not in self.checks:
+                self.checks.append(check)
         if matches.get('source') and matches in self.visible:
             result['project'] = dict(status='已提供', reference=question.source_id)
         elif matches.get('summary') and matches in self.visible:

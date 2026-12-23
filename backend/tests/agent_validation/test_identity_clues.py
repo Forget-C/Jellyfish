@@ -151,3 +151,30 @@ def test_excluded_role_is_absent_from_prompt_and_lookup():
         assert len(receipts) == 3
         for receipt in receipts[1:]:
             assert '秘密夜班' not in str(receipt['request']['messages'])
+
+
+def test_draft_requires_current_summary_at_save():
+    raw = '医生走进诊室。'
+    note = '医生名叫林渡。'
+    row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
+    replies = [lookup(dict(name='医生', project=True, summary_index=2)),
+               (json.dumps(dict(identities=[row])), 'stop')]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        url = '/api/v1/studio/chapters'
+        source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
+                             summary=note, raw_text='资料正文')).raise_for_status().json()['data']
+        draft_id = str(uuid4())
+        accepted = client.post(url+'/drafts/analysis/tasks', json=dict(project_id='project', raw_text=raw,
+            draft_id=draft_id, scope='identity_reading', request_id=str(uuid4())))
+        task = execute(client, launch(), accepted)
+        assert task['status'] == 'succeeded' and note in receipts[-1]['request']['messages'][-1]['content']
+        body = dict(project_id='project', raw_text=raw, id=draft_id, index=3, title='诊室',
+                    source_classifications=task['result']['classifications'],
+                    draft_analysis=dict(task_id=task['task_id'], draft_id=draft_id))
+        client.post(url+'/identity-preview', json=dict(body, role_changes=dict(edits={}, selections=[]))).raise_for_status()
+        client.patch(url+'/other', json=dict(summary='医生名叫林宁。',
+                     expected_basis_version=source['basis_version'])).raise_for_status()
+        response = client.post(url, json=body)
+        assert response.status_code == 409 and '身份查证依据' in response.text
+        assert client.get(url+'/'+draft_id).status_code == 404

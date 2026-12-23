@@ -227,9 +227,10 @@ def _reference_additions(original, submitted, result):
     return True
 
 
-async def adopt_draft_analysis(db, values, chapter=None):
+async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
     from app.services.chapters.analysis import basis, merge_reading
+    from app.services.chapters.identity_clues import current_clues
 
     receipt = values.pop('draft_analysis', None)
     if not receipt:
@@ -243,6 +244,9 @@ async def adopt_draft_analysis(db, values, chapter=None):
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
+    if checks := (task.result.get('identity_reading') or {}).get('project_checks'):
+        if project_id != readable_project or not await current_clues(db, project_id, checks, lock=True):
+            raise HTTPException(409, '身份查证依据已变化，请核对后重新提交')
     inputs = task.input_snapshot['agent_input']
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
                         source_explanations=values.get('source_explanations', chapter.source_explanations if chapter else []),
@@ -502,7 +506,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             if understanding.get(key):
                 understanding = {**understanding, key: review_passages(understanding[key], text)}
                 update['understanding'] = understanding
-    await adopt_draft_analysis(db, update, chapter)
+    await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
     if record_id is not None:
@@ -585,23 +589,23 @@ async def record_result(db, chapter, body) -> ChapterRead:
     return result
 
 
-async def chapter_creation_values(db, body):
+async def chapter_creation_values(db, body, readable_project):
     """共用新章节草稿的原文与分析依据校验。"""
     validate_explanations([item.model_dump() for item in body.source_explanations or []], body.raw_text)
     values = body.model_dump(exclude={"request_id"})
-    await adopt_draft_analysis(db, values)
+    await adopt_draft_analysis(db, values, readable_project=readable_project)
     apply_classifications(values)
     apply_identities(values)
     return values
 
 
-async def preview_creation(db, body):
+async def preview_creation(db, body, readable_project=None):
     """预演新章节身份调整。"""
-    values = await chapter_creation_values(db, body)
+    values = await chapter_creation_values(db, body, readable_project)
     return apply_roles(values, preview=True) or apply_changes(values, preview=True)
 
 
-async def create(db, body):
+async def create(db, body, readable_project=None):
     """同一事务内创建章节、归档并持久化回执。"""
     if body.request_id and (prior := await prepare_creation(db, body)):
         return prior
@@ -631,7 +635,7 @@ async def create(db, body):
     ).limit(1).with_for_update())
     if active:
         raise HTTPException(409, f'请等待{operations[active]}结束或取消生效后再创建')
-    values = await chapter_creation_values(db, body)
+    values = await chapter_creation_values(db, body, readable_project)
     apply_roles(values)
     apply_changes(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))

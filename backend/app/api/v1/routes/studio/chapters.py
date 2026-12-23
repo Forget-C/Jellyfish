@@ -101,9 +101,10 @@ async def list_chapters(
 
 
 @router.post("/identity-preview", operation_id="new_chapter_identity_preview")
-async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db)) -> ApiResponse[IdentityImpact]:
+async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db),
+                               access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
-    return success_response(await history.preview_creation(db, body))
+    return success_response(await history.preview_creation(db, body, access.readable_project))
 
 
 @router.post(
@@ -114,9 +115,10 @@ async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(g
 )
 async def create_chapter(
     body: ChapterCreate,
+    access: StoryAccess = Depends(story_access),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    return created_response(await history.create(db, body))
+    return created_response(await history.create(db, body, access.readable_project))
 
 
 @router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")

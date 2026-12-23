@@ -534,6 +534,12 @@ def classification_progress(inputs, rows, submitted):
 
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
+    from app.services.chapters.identity_clues import current_clues
+
+    if checks := (result.get('identity_reading') or {}).get('project_checks'):
+        project = task.input_snapshot['agent_input'].get('clue_project')
+        if project != task.project_id or not await current_clues(db, project, checks, lock=True):
+            raise DirectingOutputError('身份查证依据已变化，请核对后重新提交')
     scoped = task.input_snapshot.get("source_agent", False)
     if task.target_type == "chapter_draft_analysis":
         inputs = task.input_snapshot['agent_input']
