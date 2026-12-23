@@ -19,6 +19,7 @@ from app.api.v1.routes.studio import (
     projects,
     story_identities,
     story_relations,
+    story_evidence,
     prompts,
     project_assets,
 )
@@ -47,3 +48,4 @@ router.include_router(generation_tasks.router, prefix="/generation-tasks", tags=
 
 router.include_router(generation_canvases.router, prefix="/generation-canvases", tags=["studio/generation-canvases"])
 router.include_router(home.router, prefix="/home", tags=["studio/home"])
+router.include_router(story_evidence.router, tags=["studio/story-evidence"])

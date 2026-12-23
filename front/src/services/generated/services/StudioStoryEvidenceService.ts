@@ -1,0 +1,70 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ApiResponse_EvidenceReport_ } from '../models/ApiResponse_EvidenceReport_';
+import type { ApiResponse_EvidenceWrite_ } from '../models/ApiResponse_EvidenceWrite_';
+import type { EvidenceWrite } from '../models/EvidenceWrite';
+import type { CancelablePromise } from '../core/CancelablePromise';
+import { OpenAPI } from '../core/OpenAPI';
+import { request as __request } from '../core/request';
+export class StudioStoryEvidenceService {
+    /**
+     * 按事实查证创作者决定
+     * @returns ApiResponse_EvidenceReport_ Successful Response
+     * @throws ApiError
+     */
+    public static storyEvidence({
+        kind,
+        subjectId,
+        projectId,
+    }: {
+        kind: 'identity' | 'relation',
+        subjectId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_EvidenceReport_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/projects/{project_id}/story-evidence/{kind}/{subject_id}',
+            path: {
+                'kind': kind,
+                'subject_id': subjectId,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 为单项事实补充一组依据
+     * @returns ApiResponse_EvidenceWrite_ Successful Response
+     * @throws ApiError
+     */
+    public static addStoryEvidence({
+        kind,
+        subjectId,
+        projectId,
+        requestBody,
+    }: {
+        kind: 'identity' | 'relation',
+        subjectId: string,
+        projectId: string,
+        requestBody: EvidenceWrite,
+    }): CancelablePromise<ApiResponse_EvidenceWrite_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-evidence/{kind}/{subject_id}',
+            path: {
+                'kind': kind,
+                'subject_id': subjectId,
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+}

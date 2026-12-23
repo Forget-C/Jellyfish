@@ -1,3 +1,4 @@
+import { StoryEvidence } from './StoryEvidence'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Input } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -111,6 +112,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     })}
     <Button onClick={() => transition(() => open())}>{t('新建亲属关系')}</Button>
     {draft && <>
+      {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} />}
       {receipt && <small>{t('人工设定 · 已确认 · 依据有效')} · {receipt.id} · {receipt.request_id}</small>}
       <label>{t('另一端身份')}<select aria-label={t('另一端身份')} value={draft[other]}
         onChange={event => {

@@ -1,3 +1,4 @@
+import { StoryEvidence } from './StoryEvidence'
 import { StoryRelations } from './StoryRelations'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Spin } from 'antd'
@@ -184,6 +185,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
             }<AliasContext value={fact.condition} /></div>)}
           </aside>}
         </details>}
+        {selected && <StoryEvidence key={"evidence-" + selected.id} subject={selected} definitions={definitions} />}
         {selected && <StoryRelations key={selected.id} current={selected} identities={items} />}
       </fieldset>}
     </div>

@@ -6,6 +6,7 @@ from app.models.approval import ApprovalSubject, ApprovalRequest, ApprovalDecisi
 from app.models.canvas_edit_approval import CanvasEditApprovalExecution, CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.story_identities import StoryDecision
+from app.models.story_evidence import StoryEvidence
 from app.models.story_relations import StoryRelationDecision
 from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.models.directing import Sequence, DirectingRevision, RevisionDependency, Take, CutTakeReference, DirectingAction
@@ -39,6 +40,7 @@ from app.models.studio import (
 
 __all__ = [
     "StoryDecision",
+    "StoryEvidence",
     "StoryRelationDecision",
     "Sequence", "DirectingRevision", "RevisionDependency", "Take", "CutTakeReference", "DirectingAction",
     "ApprovalSubject", "ApprovalRequest", "ApprovalDecision",

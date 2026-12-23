@@ -28,3 +28,7 @@
 .story-preview { overflow-wrap: anywhere; }
 .story-preview label { display: grid; gap: 4px; margin: 12px 0; }
 .story-preview select { padding: 6px; color: inherit; background: var(--app-surface, Canvas); border: 1px solid var(--app-border); border-radius: 6px; }
+.story-grid .story-evidence fieldset { grid-template-columns: minmax(0, 1fr); margin-top: 10px; overflow-wrap: anywhere; }
+.story-evidence select { min-width: 0; max-width: 100%; }
+.story-evidence-row { display: flex; gap: 8px; }
+.story-evidence-row select { flex-shrink: 0; }

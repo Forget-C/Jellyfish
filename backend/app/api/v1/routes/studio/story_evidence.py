@@ -1,0 +1,24 @@
+"""Read project facts and the original decisions behind them."""
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+
+from app.api.v1.routes.studio.story_identities import project_graph
+from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.story_evidence import EvidenceReport, EvidenceWrite, Subject
+from app.services.studio.story_evidence import attach, report
+from app.services.studio.story_identities import ProjectStoryGraph
+
+router = APIRouter(prefix="/projects/{project_id}/story-evidence")
+
+
+@router.get("/{kind}/{subject_id}", operation_id="storyEvidence", summary="按事实查证创作者决定")
+async def read_evidence(kind: Subject, subject_id: UUID,
+                        graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[EvidenceReport]:
+    return success_response(await report(graph, kind, subject_id))
+
+
+@router.post("/{kind}/{subject_id}", operation_id="addStoryEvidence", summary="为单项事实补充一组依据")
+async def add_evidence(kind: Subject, subject_id: UUID, change: EvidenceWrite,
+                       graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[EvidenceWrite]:
+    return success_response(await attach(graph, kind, subject_id, change))
