@@ -4921,6 +4921,7 @@
   "保留本地修改时，改过的字段采用本地内容，未改的字段使用最新内容。核对后仍需保存。": "Keeping local edits uses your version for fields you changed and the latest version for all others. Save after reviewing.",
   "正式章节已更新": "The saved chapter has changed",
   "保留本地修改": "Keep local changes",
+  "放弃待保存调整并保留其他修改": "Discard the pending adjustment and keep other edits",
   "放弃本地修改并使用最新内容": "Discard local changes and use the latest version",
   "选段分类": "Passage categories",
   "本地": "Local",

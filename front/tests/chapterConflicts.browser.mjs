@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-conflicts-', port: 16139, apiPort: 17139, env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
+const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-conflicts-', port: 15145, apiPort: 18145, env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
       mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
       references: [{ excerpt: '他', role: '动作主体', targets: [1], certainty: '已确定',
@@ -10,7 +10,10 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   ] }) },
 })
 try {
-  const page = await device()
+  const context = await browser.newContext()
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   const other = await device({ viewport: { width: 1440, height: 900 } })
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = (name, p = page) => p.getByRole('button', { name, exact: true })
@@ -42,17 +45,17 @@ try {
   await button(/早晨 · 编辑章节/).click()
   await raw.fill('本地手稿。')
   await page.getByText(/已暂存到本浏览器/).waitFor()
-  const check = async (label, original) => {
+  const check = async (label, original, target = page) => {
     const before = await send('/history')
-    await page.getByText('正式章节已更新', { exact: true }).first().waitFor()
-    await page.getByText('他处已更新 · 待核对', { exact: true }).waitFor({ timeout: 3000 })
-    const toggle = page.getByText('查看差异', { exact: true })
+    await target.getByText('正式章节已更新', { exact: true }).first().waitFor()
+    await target.getByText('他处已更新 · 待核对', { exact: true }).waitFor({ timeout: 3000 })
+    const toggle = target.getByText('查看差异', { exact: true })
     await toggle.click()
-    const basis = page.getByText(label + ' · 原依据', { exact: true })
+    const basis = target.getByText(label + ' · 原依据', { exact: true })
     await basis.click()
     if (original) assert.ok((await basis.locator('..').innerText()).includes(original))
     await toggle.click()
-    assert.equal(await raw.inputValue(), '本地手稿。')
+    assert.equal(await target.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '本地手稿。')
     assert.deepEqual(await send('/history'), before)
   }
   for (const [label, change, original] of [
@@ -123,6 +126,7 @@ try {
     await check(label)
     assert.deepEqual(await send('/history'), before)
     await button('放弃本地修改并使用最新内容').click()
+    await button('保留本地修改').waitFor({ state: 'hidden' })
     assert.equal(await raw.inputValue(), text)
   }
   // 先保存同一别名，再用相同摘录合并身份，让正式依据只改变人工决定。
@@ -137,8 +141,22 @@ try {
   assert.ok(initial.ok(), await initial.text())
   await page.goto(url)
   await button(/相逢 · 编辑章节/).click()
-  await raw.fill('本地手稿。')
-  await page.getByText(/已暂存到本浏览器/).waitFor()
+  const split = async () => {
+    await button('拆分身份').click()
+    await page.getByRole('checkbox', { name: /阿林/ }).check()
+    await page.getByRole('textbox', { name: '调整理由' }).fill('阿林另有其人')
+    await button('预览影响').click()
+    await button('确认到草稿').click()
+    await button('撤销调整').waitFor()
+  }
+  await button('故事理解').click()
+  await button('故事身份').click()
+  await split()
+  const writer = await device()
+  await writer.goto(url)
+  await button(/相逢 · 编辑章节/, writer).click()
+  await writer.getByRole('textbox', { name: '章节原文', exact: true }).fill('本地手稿。')
+  await writer.getByText(/已暂存到本浏览器/).waitFor()
   const previous = await send()
   const changes = { source_identities: [primary, alias], identity_changes: [{ source: 'alias', target: 'lin', reason: '同一人' }] }
   const decision = await send('/identity-preview', 'POST', changes)
@@ -150,11 +168,88 @@ try {
   assert.deepEqual(records[1].manual_decisions, [])
   const content = ({ id, saved_at, manual_decisions, ...rest }) => rest
   assert.deepEqual(content(records[0]), content(records[1]))
-  await button('保存').click()
-  await check('人工决定')
-  await page.reload()
-  await check('人工决定')
+  await button('保存', writer).click()
+  await check('人工决定', undefined, writer)
+  await writer.reload()
+  await check('人工决定', undefined, writer)
   assert.deepEqual(await send('/history'), records)
+  await writer.close()
+  await button('保存').click()
+  for (const refresh of [false, true]) {
+    if (refresh) await page.reload()
+    const toggle = page.getByText('查看差异', { exact: true })
+    await toggle.click()
+    const compare = (label, side) => page.getByRole('region', { name: label, exact: true })
+      .getByRole('textbox', { name: side, exact: true }).textContent({ timeout: 3000 })
+    assert.match(await compare('人工决定', '本地'), /阿林另有其人/)
+    assert.match(await compare('人工决定', '最新'), /同一人/)
+    assert.match(await compare('故事身份', '本地'), /"source": "manual"/)
+    assert.match(await compare('故事身份', '最新'), /阿林/)
+    assert.equal(JSON.parse(await compare('故事身份', '本地')).length, 2)
+    assert.equal(JSON.parse(await compare('故事身份', '最新')).length, 1)
+    await toggle.click()
+    assert.deepEqual(await send('/history'), records)
+  }
+  // 核对期间他处再次修改，旧核对不能直接切换依据。
+  const title = page.getByRole('textbox', { name: '章节名称', exact: true })
+  await title.fill('本地相逢')
+  await send('', 'PATCH', { expected_basis_version: (await send()).basis_version, condensed_text: '渡口相逢' })
+  await button('保留本地修改').click()
+  await page.getByText('查看差异', { exact: true }).click({ timeout: 3000 })
+  await page.getByText('精简内容 · 原依据', { exact: true }).waitFor({ timeout: 3000 })
+  await button('放弃待保存调整并保留其他修改').click()
+  await button('保留本地修改').waitFor({ state: 'hidden' })
+  assert.equal(await title.inputValue(), '本地相逢')
+  assert.equal((await send()).manual_decisions[0].reason, '同一人')
+  await button('故事理解').click()
+  await button('故事身份').click()
+  await split()
+  // 后端已保存拆分，原窗口尚未收到成功回执。另一窗口接管并继续修改。
+  const next = await context.newPage()
+  await next.goto(page.url())
+  await button('接管编辑', next).waitFor()
+  const received = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/chapters/decision', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    const response = await route.fetch()
+    received.resolve({ response, body: route.request().postDataJSON() })
+    await release.promise
+    await route.fulfill({ response })
+  })
+  const late = page.waitForResponse(response => response.request().method() === 'PATCH')
+  const sent = page.waitForRequest(request => request.method() === 'PATCH')
+  await button('保存').click()
+  await sent
+  const { response, body } = await received.promise
+  const nextTitle = next.getByRole('textbox', { name: '章节名称', exact: true })
+  try {
+    assert.ok(response.ok(), await response.text())
+    await button('接管编辑', next).click()
+    await button('接管编辑').waitFor()
+    await nextTitle.fill('接管后继续')
+    assert.ok(await button('保存').isDisabled())
+    assert.equal(await button('撤销调整').count(), 0)
+  } finally { release.resolve() }
+  assert.ok((await late).ok())
+  const after = await send('/history')
+  assert.equal(after.length, records.length + 2)
+  const committed = (await response.json()).data
+  assert.equal(committed.manual_decisions.at(-1).reason, '阿林另有其人')
+  assert.deepEqual(await send('/receipts/' + body.request_id), committed)
+  assert.deepEqual(await send('', 'PATCH', body), committed)
+  assert.deepEqual(await send('/history'), after)
+  await next.reload()
+  assert.equal(await nextTitle.inputValue(), '接管后继续')
+  await button('保存', next).click()
+  await next.getByText('章节已保存').waitFor()
+  await next.reload()
+  assert.equal(await nextTitle.inputValue(), '接管后继续')
+  const final = await send()
+  assert.equal(final.raw_text, previous.raw_text)
+  assert.deepEqual(final.manual_decisions, committed.manual_decisions)
+  assert.deepEqual(final.source_identities, committed.source_identities)
+  assert.deepEqual((await send('/history')).slice(1), after)
 } finally {
   await cleanup()
 }
