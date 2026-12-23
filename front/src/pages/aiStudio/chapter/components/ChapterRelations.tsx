@@ -1,8 +1,9 @@
-import { Button, Space } from 'antd'
+import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ReferenceEvidence, SourceIdentity, SourceSpan } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { changes } from './ChapterStoryFacts'
 import type { AutomaticReading } from './ReferenceReader'
 
 export type ChapterRelation = ReferenceEvidence & {
@@ -16,6 +17,21 @@ export type ChapterRelation = ReferenceEvidence & {
   scope: string
   restriction: string
   pending_review?: boolean
+  period?: { change: string; when: string; until?: string }
+  on_date?: string | null
+  until_date?: string | null
+}
+
+/** 同日观察只支持当天。连续依据不含结束日，未给出结束日不代表延续。 */
+function activeOn(row: ChapterRelation, day: string) {
+  return !row.pending_review && row.period && row.on_date && !['ended', 'denied'].includes(row.period.change)
+    && (row.on_date === day || (row.on_date < day && row.until_date && day < row.until_date))
+}
+
+function sharedDay(rows: ChapterRelation[]) {
+  const day = rows.map(row => row.on_date ?? '').sort().pop()
+  return day && rows.every(row => row.scope === rows[0].scope && row.restriction === rows[0].restriction
+    && activeOn(row, day)) ? day : null
 }
 
 /** 正反读法共享一条判断，姓名只作展示。同名身份标出各自原文位置。 */
@@ -28,6 +44,8 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   const uiText = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const [selected, select] = useState<string>()
+  const [day, setDay] = useState('')
+  const [checked, setChecked] = useState<string[]>([])
   if (!reading?.relations?.length) return null
   const text = Array.from(raw)
   const valid = (row: ReferenceEvidence) =>
@@ -40,12 +58,22 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   const rows = reading.relations.filter(row => valid(row) && names.has(row.source) && names.has(row.target))
   const ids = [...new Set(rows.flatMap(row => [row.source, row.target]))]
   const current = selected && ids.includes(selected) ? selected : ids[0]
+  const related = rows.filter(row => row.source === current || row.target === current)
+  const visible = related.filter(row => !day || activeOn(row, day))
+  const comparing = visible.filter(row => checked.includes(JSON.stringify(row)))
+  const common = sharedDay(comparing)
   return <section aria-label={uiText('对象关系')}>
     <strong>{uiText('对象关系')}</strong>
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
     <Space wrap>{ids.map(id => <Button key={id} aria-label={names.get(id)} size="small" aria-pressed={id === current}
-      type={id === current ? 'primary' : 'default'} onClick={() => select(id)}>{names.get(id)}</Button>)}</Space>
-    {rows.filter(row => row.source === current || row.target === current).map(row => {
+      type={id === current ? 'primary' : 'default'} onClick={() => { select(id); setChecked([]); setDay('') }}>{names.get(id)}</Button>)}</Space>
+    {related.some(row => row.period) && <div>
+      <label>{uiText('剧情日期')} <Input type="date" value={day} style={{ width: 160 }}
+        onChange={e => { setDay(e.target.value); setChecked([]) }} /></label>
+      {day && !visible.length && <span>{uiText('当日无已证实的关系')}</span>}
+      {comparing.length > 1 && <div>{common ? uiText('共同有效日期') + ' · ' + common : uiText('未证实共同有效日期')}</div>}
+    </div>}
+    {visible.map(row => {
       const forward = row.source === current
       const predicate = forward ? (english ? row.forward_en : row.forward) : (english ? row.backward_en : row.backward)
       const other = forward ? row.target : row.source
@@ -53,7 +81,18 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
         {row.pending_review && <strong>{uiText('待语义复核')}</strong>}
         <p>{[names.get(current), predicate, names.get(other)].join(' · ')}</p>
         <p>{[row.scope, ...Object.values(row.qualifiers), row.restriction].filter(Boolean).join(' · ')}</p>
-        <Button type="link" onClick={() => locate({ start: row.start, end: row.end })}>{row.excerpt}</Button>
+        {row.period && <Space wrap>
+          <Checkbox checked={checked.includes(JSON.stringify(row))} disabled={row.pending_review}
+            onChange={e => {
+              const key = JSON.stringify(row)
+              setChecked(e.target.checked ? [...checked, key] : checked.filter(k => k !== key))
+            }}>{uiText('核对同时有效')}</Checkbox>
+          <span>{uiText(changes[row.period.change])} · {row.period.when}</span>
+          {row.period.until && <span>{uiText('结束')} · {row.period.until}</span>}
+          {(!row.on_date || (row.period.until && !row.until_date)) ? <span>{uiText('时间不确定')}</span>
+            : !row.period.until && !['ended', 'denied'].includes(row.period.change) && <span>{uiText('结束时间不明')}</span>}
+        </Space>}
+        <Button style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }} type="link" onClick={() => locate({ start: row.start, end: row.end })}>{row.excerpt}</Button>
       </div>
     })}
   </section>

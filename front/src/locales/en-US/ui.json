@@ -1,4 +1,11 @@
 {
+  "剧情日期": "Story date",
+  "当日无已证实的关系": "No verified relationships on this date",
+  "共同有效日期": "Shared date",
+  "未证实共同有效日期": "No shared date established",
+  "核对同时有效": "Check for overlap",
+  "时间不确定": "Date uncertain",
+  "结束时间不明": "End date unknown",
   "持续": "Continued",
   "否定": "Denied",
   "结束前曾成立，起点未定": "Held immediately before ending. This evidence gives no start time.",

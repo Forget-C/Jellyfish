@@ -3,11 +3,13 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 for (const family of [false, true]) await verifyRelations(family)
 
-async function verifyRelations(family) {
-  const raw = family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。'
+await verifyRelations(false, true)
+
+async function verifyRelations(family, jobs = false) {
+  const raw = jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。'
   const other = family ? '江涛' : '铜表'
-  const identities = ['林渡', other].map((name, i) => ({
-    unit: 1, name, excerpt: name, attributes: { kind: i && !family ? 'object' : 'person' }, reason: '原文明确',
+  const identities = (jobs ? ['林渡', '甲厂', '乙厂'] : ['林渡', other]).map((name, i) => ({
+    unit: 1, name, excerpt: name, attributes: { kind: i && jobs ? 'group' : i && !family ? 'object' : 'person' }, reason: '原文明确',
   }))
   const mentions = identities.map(({ name }, target) => ({
     unit: 1, excerpt: name, kind: target && !family ? '称谓' : '姓名', candidates: [
@@ -15,7 +17,14 @@ async function verifyRelations(family) {
     ],
   }))
   const link = { start: 0, excerpt: raw, code: 'owns', source: 0, target: 1, scope: '开场', restriction: '不展示表面' }
-  const relations = family ? ['parent', 'mentor', 'partner'].flatMap(code => {
+  const job = (target, position, when, until) => ({
+    ...link, code: 'employed', scope: '现实', restriction: '', qualifiers: { position }, target,
+    period: { change: 'started', when, until },
+  })
+  const relations = jobs ? [
+    job(1, '厂长', '2024年1月1日', '2024年1月4日'), job(1, '顾问', '2024年1月7日'),
+    job(2, '技师', '2024年1月2日', '2024年1月9日'), job(2, '讲师', '三天后'),
+  ] : family ? ['parent', 'mentor', 'partner'].flatMap(code => {
     const row = { ...link, code, basis: 'story', restriction: '', qualifiers: code === 'parent' ? { term: '养父' } : {} }
     return [row, { ...row, source: 1, target: 0, reverse: code !== 'partner' }]
   }) : [link, { ...link, source: 1, target: 0, reverse: true }]
@@ -62,14 +71,14 @@ async function verifyRelations(family) {
     await analyze('仅内容分类')
     await button('故事身份').click()
     const people = (await analyze('仅全文身份')).identity_reading.identities
-    await button('自动身份 2').waitFor()
+    await button('自动身份 ' + identities.length).waitFor()
     const refs = await analyze('逐处指代')
-    assert.equal(refs.source_mentions.length, 2)
+    assert.equal(refs.source_mentions.length, identities.length)
     const facts = await analyze('分析剧情事实')
     assert.equal(facts.events?.length ?? 0, 0)
-    assert.equal(facts.relations.length, family ? 3 : 1)
+    assert.equal(facts.relations.length, jobs ? 4 : family ? 3 : 1)
     const [record] = facts.relations
-    assert.deepEqual([record.source, record.target], people.map(item => item.id))
+    assert.deepEqual([record.source, record.target], people.slice(0, 2).map(item => item.id))
     assert.deepEqual((await read()).understanding.relations, facts.relations)
     assert.deepEqual((await analyze('分析剧情事实')).relations, facts.relations)
     await button('保存').click()
@@ -78,6 +87,29 @@ async function verifyRelations(family) {
     await button('故事身份').click()
     assert.deepEqual((await read()).understanding.relations, facts.relations)
     const group = page.getByRole('region', { name: '对象关系' })
+    if (jobs) {
+      const date = group.getByLabel('剧情日期')
+      const day = async value => {
+        await date.fill('2024-01-0' + value)
+        return (await group.locator('p').allTextContents()).join(' ')
+      }
+      await date.waitFor({ timeout: 5000 })
+      assert.match(await day(2), /厂长/)
+      assert.match(await day(2), /技师/)
+      assert.doesNotMatch(await day(4), /厂长/)
+      assert.doesNotMatch(await day(5), /厂长|顾问/)
+      assert.match(await day(7), /顾问/)
+      assert.doesNotMatch(await day(8), /顾问/)
+      await date.fill('')
+      await group.getByText('时间不确定', { exact: true }).waitFor()
+      const compare = group.getByRole('checkbox')
+      await compare.nth(0).check()
+      await compare.nth(2).check()
+      await group.getByText('共同有效日期 · 2024-01-02').waitFor()
+      await compare.nth(1).check()
+      await group.getByText('未证实共同有效日期').waitFor()
+      return
+    }
     if (family) {
       assert.equal(await group.getByText('待语义复核').count(), 0)
       await group.getByRole('button', { name: other, exact: true }).click()
