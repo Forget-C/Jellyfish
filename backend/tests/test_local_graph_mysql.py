@@ -75,7 +75,18 @@ async def test_local_adjacency(studio):
     async with sessions() as db:
         graph = ProjectStoryGraph(db, url.split('/')[1])
         with graph.local_reader() as local:
+            from app.schemas.studio.story_evidence import EvidenceQuery
+
             page = await local.query_relations(direct)
+            for kind, key in [('identity', a), ('relation', page.items[0].id)]:
+                query = EvidenceQuery(kind=kind, subject_id=key)
+                expected = await graph.evidence(query)
+                assert expected.items and expected.decisions
+                assert await local.evidence(query) == expected
+            for reader in (graph, local):
+                with pytest.raises(HTTPException) as missing:
+                    await reader.evidence(EvidenceQuery(kind='identity', subject_id=uuid4()))
+                assert missing.value.status_code == 404
             assert page == await graph.query_relations(direct)
             page.items[0].scope = '不能影响另一次查证'
             assert await local.query_relations(direct) == await graph.query_relations(direct)

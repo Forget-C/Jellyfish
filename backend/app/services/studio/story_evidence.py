@@ -1,4 +1,7 @@
 """Project decision provenance, separate from formal story traversal."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
@@ -8,7 +11,10 @@ from app.models.story_evidence import StoryPending, StorySourceChange
 from app.models import StoryEvidence, StoryReview, StoryDecision, StoryRelationDecision
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite, SourceReceipt, SourceWrite
 from app.schemas.studio.story_identities import StoryFact
-from app.services.studio.story_identities import ProjectStoryGraph
+from app.schemas.studio.story_evidence import EvidenceQuery
+
+if TYPE_CHECKING:
+    from app.services.studio.story_identities import ProjectStoryGraph, ProjectStoryGraphReader, _ProjectReader
 
 
 async def _facts(graph, kind, subject_id):
@@ -73,7 +79,12 @@ async def _decisions(graph, refs):
     return result
 
 
-async def report(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID) -> EvidenceReport:
+async def report(graph: ProjectStoryGraphReader, kind: Subject, subject_id: UUID) -> EvidenceReport:
+    """Issue a typed query through either authorized reader."""
+    return await graph.evidence(EvidenceQuery(kind=kind, subject_id=subject_id))
+
+
+async def read_evidence(graph: _ProjectReader, kind: Subject, subject_id: UUID) -> EvidenceReport:
     """Resolve all references without counting a shared source twice."""
     await graph.project()
     items = await _facts(graph, kind, subject_id)

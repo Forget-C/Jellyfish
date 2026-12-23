@@ -10,6 +10,14 @@ from app.schemas.studio.story_relations import StoryRelation, Text
 Subject = Literal["identity", "relation"]
 
 
+class EvidenceQuery(BaseModel):
+    """Request the current sources for one project subject."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Subject
+    subject_id: UUID
+
+
 class ReviewWrite(BaseModel):
     """A human assessment of one saved value. Speech alone never establishes a fact."""
 

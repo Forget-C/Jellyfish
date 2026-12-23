@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_search import candidates
+from app.schemas.studio.story_evidence import EvidenceQuery, EvidenceReport
+from app.services.studio.story_evidence import read_evidence
 from app.core.story_attributes import attributes
 from app.models import Project, StoryDecision
 from app.schemas.studio.story_identities import (
@@ -43,6 +45,8 @@ class ProjectStoryGraphReader(Protocol):
 
     async def decision(self, request_id: UUID) -> StoryIdentity: ...
 
+    async def evidence(self, query: EvidenceQuery) -> EvidenceReport: ...
+
 
 class ProjectStoryGraphWriter(Protocol):
     """Writes participate in the caller's MySQL transaction."""
@@ -70,6 +74,10 @@ class _ProjectReader:
 
     async def paths(self, query: PathQuery, *, access: RelationAccess = RelationAccess()) -> StoryPaths:
         return await shortest_paths(self, query, access)
+
+    async def evidence(self, query: EvidenceQuery) -> EvidenceReport:
+        """Both readers resolve full sources on demand, outside adjacency storage."""
+        return await read_evidence(self, query.kind, query.subject_id)
 
     async def project(self, *, lock=False):
         """Resolve the existing studio project before accessing any story data."""
