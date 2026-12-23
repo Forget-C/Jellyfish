@@ -27,7 +27,7 @@ from app.core.identity import IdentityProvider, SingleUserIdentityProvider
 from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
 from app.services.task_claim import TaskClaim, maintain_queue
 
-from app.services.chat.turn_recovery import abandoned
+from app.services.chat.turn_recovery import abandoned, restore_access
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
@@ -164,7 +164,7 @@ class TaskWorker:
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
         self.client = client
-        self.chat_jobs: dict[tuple[str, str], asyncio.Task] = {}
+        self.chat_jobs: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self.jobs: dict[str, asyncio.Task] = {}
         self.phases: dict[str, str] = {}
         self.download_slots = asyncio.Semaphore(self.limits.download)
@@ -322,13 +322,15 @@ class TaskWorker:
         else:
             await executor._execute(claim.task_id)
 
-    async def _recover_chat(self, session_id, turn_id):
+    async def _recover_chat(self, session_id, turn_id, tenant_id, initiator):
         try:
-            await recover_turn(self.sessions, session_id, turn_id)
+            access = await restore_access(self, session_id, turn_id, tenant_id, initiator)
+            if access:
+                await recover_turn(access.sessions(), session_id, turn_id)
         except Exception as error:
             logger.warning("laboratory turn recovery failed: %s", type(error).__name__)
         finally:
-            self.chat_jobs.pop((session_id, turn_id), None)
+            self.chat_jobs.pop((session_id, turn_id, tenant_id, initiator), None)
 
     def _start(self, task_id: str, phase: str, operation) -> None:
         """同进程每个任务最多一个活动操作；结束时释放调度名额。"""

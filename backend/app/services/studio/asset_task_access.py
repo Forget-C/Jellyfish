@@ -54,6 +54,12 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
     ).where(Task.id == task_id))).one_or_none()
     if row is None or row.project_id != project_id:
         raise HTTPException(404, "Task not found")
+    if row.target_type == "experiment_session":
+        from app.services.studio.experiment_access import require_experiment
+        session = await require_experiment(db, row.target_id)
+        if session.created_at > row.created_at:
+            raise HTTPException(404, "Task not found")
+        return project_id
     if row.target_type not in SLOT_TARGETS and row.target_type not in ANALYSIS_TARGETS:
         return project_id
     asset = await _asset_for_task(db, row)

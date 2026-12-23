@@ -161,6 +161,7 @@ async def build_laboratory_chat(
     *,
     model_id: str,
     streaming: bool = False,
+    authorization_factory,
 ) -> TextModelProvider:
     """为实验室绑定文本操作，并保留显式选择的 Responses API。"""
     model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=model_id)
@@ -177,7 +178,7 @@ async def build_laboratory_chat(
     timeout = params.get("timeout", params.get("request_timeout", 30.0))
     try:
         return bind_text_provider(
-            ModelProviderConfig(provider_key, params["api_key"], params.get("base_url")),
+            ModelProviderConfig(provider_key, params["api_key"], params.get("base_url"), authorization_factory(model, provider)),
             model.name, params, client_factory=lambda: httpx.AsyncClient(timeout=timeout),
         )
     except ModelProviderConfigurationError as exc:
@@ -189,6 +190,7 @@ def build_provider_agent_model(
     provider: Provider,
     model: Model,
     thinking: bool,
+    authorize=None,
     configure: Callable[[dict[str, Any]], None] | None = None,
 ) -> BaseChatModel:
     """向 Agent 提供与选定供应商和模型绑定的 LangChain 入口。"""
@@ -199,7 +201,7 @@ def build_provider_agent_model(
         provider_key, model.name, ModelCapabilityProfile.model_validate(model.capability_profile or {}), operation="chat",
     ).features
     try:
-        return build_langchain_chat(provider_key=provider_key, tools_available=capability.tool_results, **params)
+        return build_langchain_chat(provider_key=provider_key, tools_available=capability.tool_results, authorize=authorize, **params)
     except ModelProviderConfigurationError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 

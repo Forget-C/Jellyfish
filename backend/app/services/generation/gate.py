@@ -21,6 +21,7 @@ from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, Pro
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.types import FileType
 from app.services.studio.entity_specs import entity_spec
+from app.services.studio.file_access import file_condition
 
 
 def _iter_media(media: ImageMediaInput | VideoMediaInput | None) -> list[MediaReference]:
@@ -65,6 +66,11 @@ class GenerationEntityGate:
             asset = await db.get(entity_spec(command.target.asset_type).model, command.target.entity_id)
             for reference in _iter_media(command.request.media):
                 await require_asset_image(db, asset.project_id, reference.file_id)
+        elif command.target.kind == GenerationTargetKind.experiment_session and command.request.media:
+            ids = {ref.file_id for ref in _iter_media(command.request.media)}
+            visible = await db.scalars(select(FileItem.id).where(FileItem.id.in_(ids), await file_condition(db)))
+            if set(visible) != ids:
+                raise HTTPException(404, "file_not_found")
         frozen = None
         if command.target.kind == GenerationTargetKind.canvas_node:
             from app.models.generation_canvas import CanvasRunNode

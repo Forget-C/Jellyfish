@@ -9,6 +9,7 @@ from langchain.tools import ToolRuntime, tool
 from pydantic import ValidationError
 
 from app.models.llm import ModelCategoryKey
+from app.services.chat.lab_access import text_authorization
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
@@ -33,7 +34,9 @@ def laboratory_analysis_tools(turn):
             await turn.require_active(db)
             model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
             provider = await get_provider_by_model_or_id(db, model)
-            llm = build_provider_agent_model(provider=provider, model=model, thinking=False)
+            authorize = text_authorization(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
+                                           owner=turn.owner, file_ids=turn.references)
+            llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize)
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
