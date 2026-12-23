@@ -141,3 +141,27 @@ def repair(request):
         if path == [2, 0, 'event']:
             return call('edit_event', request='actor', ref=ref, add='participants', value=actor)
     return []
+
+
+def test_care_repair_cannot_add_hearing():
+    def hearing(request):
+        edit, = repair(request)
+        args = json.loads(edit['function']['arguments'])
+        args['value']['role'] = '听见'
+        return call('edit_event', **args)
+
+    steps = [call('submit_events', request='first', body=dict(classifications=initial())),
+             lookup, lambda req: partial(req)[0]]
+    with analyze(sample(CARE), {}, shared=True, staged=f'staged-{len(PREFIX)}',
+                 variant='C', candidate_requests=6, verify_scope=True,
+                 rounds=[(step, 'tool_calls') for step in steps],
+                 final_reply=hearing, delivery='tool_calls') as run:
+        result = run.result['result']
+        assert result['correction_stop'] == '补充保管关系不能新增动作职责'
+        assert result['pending_relations'] == [[2, 0, 0]]
+        assert not result['goal']['complete']
+        assert result['events'] == run.after['understanding']['events']
+        before = feedback(run.requests[3], 'submit_events')['events']
+        assert [event['action'] for event in result['events']] == [event['action'] for event in before]
+        assert not result['events'][2]['participants']
+        assert not result['events'][2].get('relations')

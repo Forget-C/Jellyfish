@@ -22,3 +22,7 @@
 - 1c1ca4b0 重复林渡、5980334b 虚构访客均在第二次请求后停止，分别报告身份重复、缺少本事件原文依据。末轮工具的拒绝原因由公开结果读取，未计为提供方收到新的工具反馈。另对照动作、听见、在场、所有者角色、无关联引用、失效引用、另一事件引用及改写眼镜一端。受阻时保留未决 [1,0,0] 和独立交接。
 - 本票验证已知正确归属下的事件局部修正。未验证错误归属恢复、真实模型语义或正式额度自主完成。[S06a 第 35 票](../../story-fact-contract-validation/issues/35-autonomy-repeats.md)中额外补查后请求用尽的记录仍有效。
 - 合入 586be8a8e 后在 backend 运行 `python -m pytest -q tests/agent_validation/test_story_correction.py`，按互补筛选分组 8 + 9 项全部通过。`uv run pylint app` 通过。重名检查限于该事件内相同称呼，未扩展身份归并。
+
+### 集成复验
+
+在受控 V2 的 `test_rejected_participant_preserves_transfer[features]` 中，补交工程师时附带“偷听”行为曾被接受。修复后只允许补端，不接受随附特征。公开结果保留未决 [1,0,0]，章节重读中的参与者和两条持有关系均未改变。正常补交仍通过。
