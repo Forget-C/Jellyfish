@@ -45,6 +45,30 @@ class SceneCanvasSeed:
     canvas_id: str | None = None
 
 
+def free_canvas_scope(db: AsyncSession):
+    """首页和画布列表都在排序前精确匹配创建人，管理员可管理本租户的自由画布。"""
+    if isinstance(db, TenantAsyncSession):
+        principal = db.access.principal
+        if not principal.membership.is_tenant_admin:
+            return (cast(GenerationCanvas.owner_user_id, LargeBinary) == principal.user.user_id.encode(),)
+    return ()
+
+
+async def filter_canvas_covers(db: AsyncSession, summaries):
+    """封面仅为展示引用，每次读取摘要都按当前文件访问依据核实。"""
+    covers = {summary.cover_file_id for summary in summaries if summary.cover_file_id}
+    if not covers:
+        return
+    visible = set(await db.scalars(select(FileItem.id).where(
+        FileItem.id.in_(covers), await file_condition(db),
+        FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))))
+    if db.info.get(FREE_CANVAS_MCP):
+        visible.difference_update(await project_private_file_ids(db, covers))
+    for summary in summaries:
+        if summary.cover_file_id not in visible:
+            summary.cover_file_id = None
+
+
 class CanvasStore:
     """按真实归属读取，文档写入及回执由调用方事务共同提交。"""
     def __init__(self, db: AsyncSession, project_id: str | None):
@@ -52,12 +76,7 @@ class CanvasStore:
         self.project_id = project_id or None
 
     def _owner_scope(self):
-        """自由画布仅创建人和本租户管理员可见，用户标识精确匹配。"""
-        if self.project_id is None and isinstance(self.db, TenantAsyncSession):
-            principal = self.db.access.principal
-            if not principal.membership.is_tenant_admin:
-                return (cast(GenerationCanvas.owner_user_id, LargeBinary) == principal.user.user_id.encode(),)
-        return ()
+        return free_canvas_scope(self.db) if self.project_id is None else ()
 
     async def summaries(self, *, q: str, page: int, page_size: int) -> tuple[list[CanvasSummary], int]:
         """按归属和名称筛选摘要，稳定分页且不读取或排序大文档。"""
@@ -80,16 +99,7 @@ class CanvasStore:
             GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'))
             .where(GenerationCanvas.id.in_(ids)))).all()
         summaries = {row.id: CanvasSummary.model_validate(row._mapping) for row in rows}
-        covers = {summary.cover_file_id for summary in summaries.values() if summary.cover_file_id}
-        if covers:
-            visible = set(await self.db.scalars(select(FileItem.id).where(
-                FileItem.id.in_(covers), await file_condition(self.db),
-                FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))))
-            if self.db.info.get(FREE_CANVAS_MCP):
-                visible.difference_update(await project_private_file_ids(self.db, covers))
-            for summary in summaries.values():
-                if summary.cover_file_id not in visible:
-                    summary.cover_file_id = None
+        await filter_canvas_covers(self.db, summaries.values())
         return [summaries[canvas_id] for canvas_id in ids if canvas_id in summaries], total
 
     async def rename(self, canvas_id: str, name: str, expected_revision: int) -> CanvasRead:

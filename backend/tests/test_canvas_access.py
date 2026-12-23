@@ -121,8 +121,10 @@ async def test_free_canvas_reference_keeps_structure_but_does_not_grant_access(a
     assert (await api.get(f"files/{key}/download")).status_code == 404
     assert (await api.get(url)).json()["data"]["document"]["cards"][0]["file_id"] == key
     assert (await api.get(ROOT)).json()["data"]["items"][0].get("cover_file_id") is None
+    assert (await api.get("home/recent-canvases")).json()["data"][0]["cover_file_id"] is None
     members.read.add("project")
     assert (await api.get(ROOT)).json()["data"]["items"][0]["cover_file_id"] == key
+    assert (await api.get("home/recent-canvases")).json()["data"][0]["cover_file_id"] == key
 
 
 async def test_member_can_prepare_and_reopen_frame_only_in_own_storage(api, members, tmp_path):

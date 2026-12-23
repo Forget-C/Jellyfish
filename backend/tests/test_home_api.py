@@ -38,19 +38,20 @@ async def test_recent_canvases_mix_free_and_scene_canvases(home_api):
     assert (await client.get("recent-canvases")).json()["data"] == []
     async with sessions.begin() as db:
         db.add_all([
-            Project(id="project", name="真实项目", style="现实主义"),
+            Project(tenant_id="default", id="project", name="真实项目", style="现实主义"),
+            FileItem(tenant_id="default", owner_user_id="admin", id="cover", type="image", name="cover", storage_key="cover"),
             Chapter(id="chapter", project_id="project", index=1, title="第一章"),
         ])
         for canvas_id, kind, day in [("free", "free", 3), ("scene-b", "scene", 3), ("scene-a", "scene", 2),
                                      ("old", "free", 1), ("detached", "scene", 4)]:
             db.add(GenerationCanvas(
-                id=canvas_id, kind=kind, project_id="project" if kind == "scene" else None,
+                tenant_id="default", owner_user_id="admin", id=canvas_id, kind=kind, project_id="project" if kind == "scene" else None,
                 updated_at=datetime(2026, 11, day),
                 document={"name": canvas_id, "cover_file_id": "cover"} if canvas_id == "free" else {
                     "name": canvas_id, "fixed_source": {"chapter_id": "chapter"}},
             ))
             if canvas_id.startswith("scene"):
-                db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id="chapter-create",
+                db.add(CanvasSaveReceipt(canvas_id=canvas_id, initiator_user_id="admin", request_id="chapter-create",
                                          request_hash="hash", response={"canvas_id": canvas_id}))
 
     response = await client.get("recent-canvases")
@@ -73,15 +74,15 @@ async def test_recent_assets_rank_library_records_across_types(home_api):
     assert empty.json()["data"] == []
 
     async with sessions.begin() as db:
-        db.add(Project(id="project", name="项目", style="现实主义"))
+        db.add(Project(tenant_id="default", id="project", name="项目", style="现实主义"))
         for model, asset_id, day in [
             (Actor, "actor", 4), (Costume, "costume", 4), (Scene, "scene", 3),
             (Prop, "prop-b", 5), (Prop, "prop-a", 5), (Prop, "prop-c", 2), (Actor, "old", 1),
         ]:
-            db.add(model(id=asset_id, name=asset_id, style="现实主义", updated_at=datetime(2026, 11, day)))
-        db.add(Prop(id="copy", name="项目副本", project_id="project", style="现实主义", updated_at=datetime(2026, 11, 8)))
+            db.add(model(tenant_id="default", id=asset_id, name=asset_id, style="现实主义", updated_at=datetime(2026, 11, day)))
+        db.add(Prop(tenant_id="default", id="copy", name="项目副本", project_id="project", style="现实主义", updated_at=datetime(2026, 11, 8)))
         for file_id in ["primary", "front"]:
-            db.add(FileItem(id=file_id, type="image", name=file_id, storage_key=file_id))
+            db.add(FileItem(tenant_id="default", owner_user_id="admin", id=file_id, type="image", name=file_id, storage_key=file_id))
         db.add_all([
             PropImage(prop_id="prop-c", file_id="primary", is_primary=True, view_angle="LEFT"),
             PropImage(prop_id="prop-c", file_id="front", view_angle="FRONT", updated_at=datetime(2026, 11, 9)),

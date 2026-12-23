@@ -180,6 +180,16 @@ async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter
     assert events.text.count("data: ") == 1 and '"status":"failed"' in events.text
     failed = (await client.get(failure_path + "/result")).json()["data"]
     assert failed["status"] == "failed" and failed["error_code"]
+    # 首页、项目筛选与任务中心使用同一私人输入范围。
+    projects = "/api/v1/studio/projects"
+    pending = projects + "?stage=pending"
+    assert (await client.get(pending)).json()["data"]["pagination"]["total"] == 1
+    assert (await client.get(projects + "/project")).json()["data"]["facts"]["failed"] == 1
+    switch_author(client, monkeypatch)
+    assert (await client.get(failure_path + "/status")).status_code == 404
+    assert (await client.get(pending)).json()["data"]["pagination"]["total"] == 0
+    assert (await client.get(projects + "/project")).json()["data"]["facts"]["failed"] == 0
+
 
 
 @pytest.mark.asyncio
