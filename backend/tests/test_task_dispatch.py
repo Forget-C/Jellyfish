@@ -188,3 +188,61 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
             worker.text_pool.shutdown()
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["sqlite", "mysql"], indirect=True)
+@pytest.mark.parametrize("revoke_after", [1, 2, None])
+async def test_identity_correction_checks_each_round(chapter_task_client, monkeypatch, revoke_after):
+    """语义补查的两轮自动修正分别重核。失权时不交付，恢复资格不重发。"""
+    from app.api.permissions import get_permission_policy
+    from tests.agent_validation.test_identity_corrections import correction_sample
+
+    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
+    client, sessions = chapter_task_client
+    receipts = []
+    policy = Policy()
+    client._transport.app.dependency_overrides[get_permission_policy] = lambda: policy
+    raw, replies = correction_sample("limit")
+
+    def answer(_):
+        if len(receipts) == revoke_after:
+            policy.level = ProjectAccess.READ
+        return replies[len(receipts) - 1][0]
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), provider(receipts, iter([(answer, "stop")] * 3))) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        worker = TaskWorker(sessions, policy=policy)
+        try:
+            async with sessions.begin() as db:
+                model_provider = await db.get(Provider, client.provider_id)
+                model_provider.base_url = f"http://127.0.0.1:{server.server_port}/v1"
+            saved = await save_chapter(client, client.chapter_path, json={"raw_text": raw})
+            basis = saved.raise_for_status().json()["data"]["basis_version"]
+            before = (await client.get(client.chapter_path)).json()["data"]
+            accepted = await client.post(client.chapter_path + "/analysis/tasks", json={
+                "request_id": "corrections", "scope": "identity_reading", "basis_version": basis,
+            })
+            path = "/api/v1/film/tasks/" + accepted.raise_for_status().json()["data"]["task_id"]
+            await drain(worker)
+            result = (await client.get(path + "/result")).raise_for_status().json()["data"]
+            after = (await client.get(client.chapter_path)).json()["data"]
+            assert len(receipts) == (revoke_after or 3), result
+            assert "黑衣人就是林渡" in str(receipts[0]["request"])
+            assert sum(stage["requests"] for stage in result["usage"]["stages"].values()) == len(receipts)
+            if revoke_after:
+                assert result["error_code"] == "task_access_denied"
+                assert before == after
+                policy.level = ProjectAccess.OPERATE
+                await drain(worker)
+                assert (await client.get(path + "/result")).json()["data"] == result
+                assert len(receipts) == revoke_after
+            else:
+                assert result["status"] == "succeeded"
+                assert after["understanding"]["identity_reading"]["rounds_used"] == 2
+                assert result["result"]["budget"]["operation"]["used"]["corrections"] == 2
+        finally:
+            worker.text_pool.shutdown()
+            server.shutdown()
+            thread.join()

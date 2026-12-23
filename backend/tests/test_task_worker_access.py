@@ -348,3 +348,63 @@ async def test_worker_rejects_missing_target_before_loading_model(engine, target
                 assert row.started_at is None
         finally:
             worker.text_pool.shutdown()
+
+
+async def test_private_receipt_follows_initiator_and_membership(engine, monkeypatch, loopback):
+    """同一任务完成后，项目管理资格和同一用户的另一成员资格均不取得私人回执。"""
+    from app.api.identity import get_identity_provider
+    from app.core.identity import Principal, TenantMembership, UserIdentity
+
+    def member(tenant, user, admin=False):
+        return Principal(user=UserIdentity(user_id=user, display_name=user),
+                         membership=TenantMembership(tenant_id=tenant, is_tenant_admin=admin))
+
+    operator = member("Tenant", "A2")
+    others = [member("Tenant", "A1", True), member("Tenant", "A3"), member("Tenant", "A4"),
+              member("tenant", "B1", True), member("tenant", "A2", True)]
+
+    class Directory:
+        active = operator
+
+        async def current(self):
+            return self.active
+
+        async def resolve(self, *, tenant_id, user_id):
+            return next(p for p in [operator, *others]
+                        if (p.membership.tenant_id, p.user.user_id) == (tenant_id, user_id))
+
+    class Grants(Policy):
+        async def access_for(self, principal, project_id):
+            return {"A3": ProjectAccess.READ, "A4": ProjectAccess.NONE}.get(principal.user.user_id,
+                                                                           ProjectAccess.OPERATE)
+
+    members, grants = Directory(), Grants()
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: engine)
+    monkeypatch.setitem(app.dependency_overrides, get_identity_provider, lambda: members)
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: grants)
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        body = await setup_idea(replace(a, principal=operator, policy=grants), uuid4().hex, base_url=loopback[0])
+        accepted = await client.post("/api/v1/text/idea/tasks", json=body.model_dump())
+        task_id = accepted.raise_for_status().json()["data"]["task_id"]
+        center = "/api/v1/film/tasks"
+        path = f"{center}/{task_id}"
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False), identity_provider=members, policy=grants)
+        try:
+            members.active = others[-1]
+            await drain(worker)
+            for principal in others:
+                members.active = principal
+                listing = await client.get(center, params={"target_id": body.draft_id})
+                assert listing.raise_for_status().json()["data"]["items"] == []
+                for suffix in ("/status", "/result", "/events?cursor=1"):
+                    assert (await client.get(path + suffix)).status_code == 404
+            members.active = operator
+            listing = await client.get(center, params={"target_id": body.draft_id})
+            assert [item["task_id"] for item in listing.json()["data"]["items"]] == [task_id]
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["result"]["candidate"] == "创作完成"
+            assert result["initiator_user_id"] == "A2"
+            assert "succeeded" in (await client.get(path + "/events?cursor=1")).text
+            assert len(loopback[1]) == 1
+        finally:
+            worker.text_pool.shutdown()
