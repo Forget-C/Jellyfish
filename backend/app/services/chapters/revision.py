@@ -129,7 +129,6 @@ def relocate(data, before, after):
                         item['needs_review'] = True
         return item
 
-    result = dict(data)
     def confirmation(row):
         moved = identity(row)
         if row['kind'] == 'basis':
@@ -139,6 +138,7 @@ def relocate(data, before, after):
                 moved['needs_review'] = True
         return moved
 
+    result = dict(data)
     for key in ('confirmations', 'retained'):
         if data.get(key):
             result[key] = [confirmation(row) for row in data[key]]

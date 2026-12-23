@@ -15,6 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
+from app.services.chapters.confirmation_review import protect_fields
 from app.services.chapters.identity_clues import IdentityClues
 from app.services.chapters.identity_groups import connected_groups, resolve_groups
 from app.services.chapters.source_agent import SearchArgs
@@ -286,8 +287,7 @@ def read_identities(llm, inputs):
     reading.setdefault('corrections', [])
     reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
-    from app.services.chapters.confirmation_review import protect_fields
-    state = dict(identity_reading=dict(identities=previous), confirmations=inputs.prior.get('confirmations', []))
+    state = dict(identity_reading=previous, confirmations=inputs.prior.get('confirmations', []))
     return AnalysisResult(classifications=[], identity_reading=protect_fields(state, reading))
 
 
@@ -606,7 +606,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
     instructions = skill.instructions()
     if method == 'identity-reading' and previous_rows(inputs):
-        instructions += '\n' + 'previous 是旧自动判断，仅供核对。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。'
+        instructions += '\n' + 'previous 是旧自动判断，仅供核对。confirmed 是人工确认，冲突时保留原值并报告疑问。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。'
     system = SystemMessage(content=instructions)
     tools = [search_source, clues.as_tool()] if clues else [search_source]
     if submissions:

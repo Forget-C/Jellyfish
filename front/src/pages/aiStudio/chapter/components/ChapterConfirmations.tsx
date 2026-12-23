@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import type { IdentityImpact, RoleChanges } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import catalog from '../../storyFields.json'
 import type { RoleDraft } from './StoryRoles'
 
 type Review = NonNullable<RoleChanges['review']>
@@ -19,6 +20,7 @@ const quote = (row: Quote) => '#' + (row.start + 1) + '「' + row.excerpt + '」
 type Field = Quote & {
   key: string; confirmed: boolean; kind: 'name' | 'type' | 'alias' | 'basis'
   value: string | Record<string, string>
+  conflict?: { candidate: Field['value'] | null }
 }
 type Option = {
   fields?: Field[]
@@ -59,7 +61,11 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
     setBusy(true)
     setOpen(true)
     setError('')
-    if (!submit) setRows([])
+    if (!submit) {
+      setRows([])
+      setConflicts([])
+      decide(undefined)
+    }
     try {
       const changes = { edits: {}, review: submit ? decision : undefined, selections: submit ? selected : [], retain_in_chapter: submit && retain }
       const result = await preview(changes)
@@ -79,10 +85,15 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
     } finally { setBusy(false) }
   }
   const fields = { name: t('姓名'), type: t('类型'), alias: t('称谓条件'), basis: t('依据') }
+  const display = (kind: Field['kind'], value: Field['value'] | null) => {
+    if (value === null) return t('待定')
+    if (typeof value === 'string') return kind === 'type' ? t(catalog.kinds[value as keyof typeof catalog.kinds]) : value
+    return kind === 'basis' ? value.reason : Object.values(value).join('、')
+  }
   const labels = { identity: t('身份'), role: t('角色'), stage: t('保留阶段未定'), reference: t('保留未决') }
   return <>
     <Button disabled={disabled || (!!draft && !pending)} onClick={() => void review(false)}>{t('确认本章')}</Button>
-    {pending && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存确认')} ({pending.length})</Button>}
+    {pending && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存确认')} ({pending.length + Number(!!draft?.changes.review)})</Button>}
     <Modal open={open} title={t('确认本章')} width={720} closable={!busy} keyboard={!busy} maskClosable={!busy}
       onCancel={() => setOpen(false)} styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
       footer={<Space wrap>
@@ -124,13 +135,15 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
             row.traits?.join('、'), row.effective ? t('已核验 · 章内生效') : t('已提交 · 核验通过 · 待保存'),
             row.confirmed && t('人工确认')].filter(Boolean).join(' · ')}
         </Checkbox>
+        {row.fields?.filter(field => field.conflict).map(field => <Alert key={field.key} type="warning"
+          message={[t('人工确认'), fields[field.kind], quote(field), display(field.kind, field.value)].join(' · ')}
+          description={[t('候选'), display(field.kind, field.conflict!.candidate), t('待核对')].join(' · ')} />)}
         {row.fields && <details>
           <summary>{t('分别确认')}</summary>
           {row.fields.map(field => <div key={field.key}>
             <Checkbox checked={field.confirmed || selected.includes(field.key)} disabled={field.confirmed || busy || disabled}
               onChange={event => setSelected(event.target.checked ? [...selected, field.key] : selected.filter(key => key !== field.key))}>
-              {fields[field.kind]} · {quote(field)} · {typeof field.value === 'string' ? field.value :
-                field.kind === 'basis' ? field.value.reason : Object.values(field.value).join('、')}
+              {fields[field.kind]} · {quote(field)} · {display(field.kind, field.value)}
             </Checkbox>
           </div>)}
         </details>}

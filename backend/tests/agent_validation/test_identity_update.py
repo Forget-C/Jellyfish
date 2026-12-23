@@ -169,6 +169,9 @@ def test_confirmed_fields_block_only_matching_revisions():
         assert first['reason'] == '结尾揭示' and second['name'] == '陌生人'
         assert len(saved['identity_reading']['field_conflicts']) == 2
         assert not saved['identity_reading']['complete']
+        current, added = preview(edits={}, selections=[])['evidence']
+        assert not added['confirmed']
+        assert {r['kind'] for r in current['fields'] if r.get('conflict')} == {'type', 'alias'}
         assert {row['kind'] for row in saved['confirmations']} == {'name', 'type', 'alias'}
         assert len(receipts) == 2
         assert json.loads(receipts[1]['request']['messages'][-1]['content'])['previous'][0]['confirmed']

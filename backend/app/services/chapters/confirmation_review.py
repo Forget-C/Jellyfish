@@ -34,7 +34,7 @@ def field_options(person, confirmed, valid):
 
 def protect_fields(state, reading):
     """仅替换新候选中与有效人工决定冲突的字段，并留下候选和出处供复查。"""
-    people = {row['id']: row for row in state.get('identity_reading', {}).get('identities', [])}
+    people = {row['id']: row for row in state['identity_reading']}
     decisions = [row for row in state.get('confirmations', []) if not row.get('needs_review')]
     if not decisions:
         return reading
@@ -49,7 +49,9 @@ def protect_fields(state, reading):
             kind = row['kind']
             if kind == 'type':
                 candidate = person['attributes'].get('kind')
-                person['attributes']['kind'] = row['value']
+                if candidate != row['value']:
+                    # 拒绝把群体、场所等专用属性拼到已确认的另一类型上。
+                    person['attributes'] = old['attributes']
             elif kind == 'alias':
                 def matching(alias, row=row):
                     return (alias['start'], alias['end']) == (row['start'], row['end'])
@@ -67,6 +69,7 @@ def protect_fields(state, reading):
             if candidate != row['value']:
                 result.setdefault('field_conflicts', []).append(dict(key=row['key'], candidate=candidate))
                 result['complete'] = False
+                result['end_reason'] = 'manual_conflict'
     return result
 
 

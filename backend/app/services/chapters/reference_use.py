@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Literal, get_args
 
-from .reference_support import retain_support
+from .reference_support import disputed_reference, retain_support
 
 Need = Literal['独立原句', '影响未明', '身份', '唯一主体', '归属', '持有', '特征', '具体阶段', '完整成员', '保留留白']
 
@@ -46,11 +46,14 @@ def reference_use(chapter: dict, source: dict, need: Need) -> ReferenceUse:
     if not rows:
         return ReferenceUse('未处理', source, '尚无此处指代注解')
     row = rows[0]
-    supported = len(rows) == 1 and valid(row) and retain_support(row, lambda e: not valid(e))
+    questions = [item for item in data.get('source_mentions', []) if item.get('question')]
+    disputed = disputed_reference(row, questions)
+    supported = not disputed and len(rows) == 1 and valid(row) and retain_support(row, lambda e: not valid(e))
     if supported and not manual and row['certainty'] == '已确定':
         supported = any(not e.get('purpose') and not matches(e) for e in row.get('evidence', []))
     if not supported:
-        return ReferenceUse('依赖未决', source, '请核对此处注解和依据')
+        reason = '请核对此处反证与人工决定' if disputed else '请核对此处注解和依据'
+        return ReferenceUse('依赖未决', source, reason)
 
     if row['certainty'] != '已确定':
         return _uncertain(source, need, row, bool(manual))

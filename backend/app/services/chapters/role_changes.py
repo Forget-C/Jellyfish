@@ -272,7 +272,11 @@ def confirm_assignments(update, changes, state, chapter, text, preview):
     if preview:
         existing = assignment_options(chapter.understanding or {}, chapter.raw_text) if chapter else []
         effective = {row['key'] for row in existing}
+        conflicts = {item['key']: item for item in state.get('identity_reading', {}).get('field_conflicts', [])}
         for row in options:
+            for field in row.get('fields', []):
+                if field['key'] in conflicts:
+                    field['conflict'] = conflicts[field['key']]
             row['effective'] = row['key'] in effective
             row['retained'] = any(item['key'] == row['key'] for item in state.get('retained', []))
             if row['kind'] == 'identity':
