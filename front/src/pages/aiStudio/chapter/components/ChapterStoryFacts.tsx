@@ -220,6 +220,10 @@ export function ChapterStoryFacts({ receipt, review, identities, reading, raw, s
           <Button type="link" disabled={!active} onClick={() => locate(person)}>
             {label} · {person.start + 1}–{person.end}
           </Button>
+          {person.reference_issue && <div>
+            {uiText(person.reference_issue)} · {person.excerpt}
+            {person.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
+          </div>}
           {active && matches(owner, person.role_id) && person.features?.map((item, k) =>
             feature(item, row, k, person.role_id && !stage ? uiText('待核对') : stage || person.name))}
           {person.states?.map((state, k) => <div key={k}>
