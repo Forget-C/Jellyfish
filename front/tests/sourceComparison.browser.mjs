@@ -21,15 +21,29 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   }) },
 })
 console.log(output)
-async function check() {
+async function check(creating = false) {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
-  await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
+  if (!creating) await send(studio + '/chapters', { id: 'review', project_id: 'canvas-project', index: 0, title: '灯下', raw_text: source })
   const chapter = studio + '/chapters/review'
   const history = await send(chapter + '/history')
+  const original = (await send(chapter)).raw_text
+  const chapters = studio + '/chapters?project_id=canvas-project'
+  const count = (await send(chapters)).pagination.total
+  const raw = page.getByLabel('章节原文', { exact: true })
+  const button = (name) => page.getByRole('button', { name, exact: true }).last()
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await page.getByRole('button', { name: /灯下 · 编辑章节/ }).click()
+  if (creating) {
+    await button(/新建章节/).click()
+    await page.getByRole('radio', { name: '已有章节内容' }).check()
+    await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('灯下')
+    await raw.fill(source)
+    await raw.selectText()
+    await button('选段添加解释').click()
+    await page.getByRole('textbox', { name: '解释1内容' }).fill('场景在车外')
+    await button('确认此解释').click()
+  } else await page.getByRole('button', { name: /灯下 · 编辑章节/ }).click()
   if (process.argv.includes("--layouts")) {
     let index = 0
     return (await import("./differenceLayouts.mjs")).sourceLayouts(page, output, source, repaired, async () => {
@@ -38,7 +52,6 @@ async function check() {
       return origin + "/projects/canvas-project?tab=chapters&edit=" + id
     })
   }
-  const button = (name) => page.getByRole('button', { name, exact: true }).last()
   await button('原文一致性检查').click()
   await button('检查结果').click()
   const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
@@ -110,7 +123,10 @@ async function check() {
     const mark = pane.locator("mark[aria-current=true]")
     assert.equal(await mark.textContent(), word)
     assert.ok(await mark.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom))
+    const scrollEnd = pane.evaluate(el => new Promise(resolve =>
+      el.addEventListener('scrollend', () => resolve(true), { once: true })))
     await pane.press("PageUp")
+    await scrollEnd
   }
   if (outside) {
     await next.press('Enter')
@@ -118,18 +134,22 @@ async function check() {
   }
   await preview.getByRole("button", { name: "上一处" }).press("Enter")
   await verify()
+  const position = await right.evaluate(el => el.scrollTop)
+  const selected = await right.locator('mark[aria-current=true]').textContent()
   await button('返回报告').press('Enter')
   assert.equal(await intent.inputValue(), '指车尾')
   await button('查看修复预览').click()
+  assert.equal(await right.locator('mark[aria-current=true]').textContent(), selected)
+  assert.equal(await right.evaluate(el => el.scrollTop), position)
   await report.getByRole('button', { name: '关闭', exact: true }).last().press('Enter')
   await report.waitFor({ state: 'hidden' })
   await button('检查结果').click()
   await verify()
-  assert.equal((await send(studio + '/chapters/review?project_id=canvas-project')).raw_text, source)
+  assert.equal((await send(studio + '/chapters/review?project_id=canvas-project')).raw_text, original)
   const calls = (await send(controls)).source_calls
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, creating ? 4 : 2)
   assert.ok(calls.every(text => text.includes(source)))
-  const received = JSON.parse(calls[1].split('## 一致性检查结果\n')[1].split('\n\n## 原文剧本')[0])
+  const received = JSON.parse(calls.at(-1).split('## 一致性检查结果\n')[1].split('\n\n## 原文剧本')[0])
   assert.deepEqual(received.issues.map(i => [i.excerpt, i.instruction]), [[first, ''], [last, '指车尾']])
   for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 812 })
@@ -155,6 +175,48 @@ async function check() {
     assert.equal((await send(controls)).source_calls.length, 2)
     return
   }
+  assert.equal((await send(chapters)).pagination.total, count)
+  const repair = await send(api + '/api/v1/film/tasks/' + task + '/result')
+  assert.equal(repair.operation_key, 'script_optimize')
+  assert.equal(repair.result.source_text, source)
+  assert.equal(repair.result.optimized_script_text, repaired)
+  assert.equal(creating ? repair.metadata.draft_id : repair.metadata.chapter_id, creating ? submitted.draft_id : 'review')
+  assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 1)
+  const reads = []
+  page.on('request', request => {
+    if (request.url().endsWith('/film/tasks/' + task + '/result')) reads.push(request)
+  })
+  await button('应用修复稿').dblclick()
+  await report.waitFor({ state: 'hidden' })
+  assert.equal(reads.length, 1)
+  assert.equal(await raw.inputValue(), repaired)
+  assert.equal((await send(chapter)).raw_text, original)
+  assert.deepEqual(await send(chapter + '/history'), history)
+  assert.equal((await send(chapters)).pagination.total, count)
+  if (creating) await button(/待复核.*场景在车外/).waitFor({ timeout: 3000 })
+  await raw.press('ControlOrMeta+z')
+  assert.ok(await raw.inputValue() === source, '撤销应还原冻结原文')
+  await raw.press('ControlOrMeta+Shift+z')
+  assert.equal(await raw.inputValue(), repaired)
+  await page.reload()
+  if (creating) {
+    await button(/新建章节/).click()
+    await button(/续写 · 灯下/).click()
+  }
+  assert.equal(await raw.inputValue(), repaired)
+  const final = repaired + '手写续稿。'
+  await raw.fill(final)
+  if (creating) {
+    const created = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+    await button('创建并继续').click()
+    const id = (await (await created).json()).data.id
+    assert.equal((await send(studio + '/chapters/' + id)).raw_text, final)
+    return
+  }
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  assert.equal((await send(chapter)).raw_text, final)
+  assert.deepEqual((await send(chapter + '/history')).map(item => item.raw_text), [final, source])
   await page.goto(origin + '/tests/sourceComparison.html')
   for (const label of ['无可比较内容', '加载中', '加载失败', '两侧内容相同']) {
     await page.getByText(label, { exact: true }).waitFor()
@@ -169,6 +231,9 @@ async function check() {
   assert.equal(await page.getByLabel("旧篇").textContent(), "甲".repeat(600))
   assert.equal(await page.getByLabel("新篇").textContent(), "乙".repeat(600))
 }
-try { await check() } finally {
+try {
+  await check()
+  if (!outside && !incomplete && !process.argv.includes('--layouts')) await check(true)
+} finally {
   await cleanup()
 }

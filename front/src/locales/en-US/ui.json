@@ -2081,6 +2081,7 @@
   "原文异常修复建议已取消。": "Source corrections cancelled.",
   "原文异常修复建议已完成，请核对建议并明确应用。": "Source corrections are ready to review and apply.",
   "修改超出所选范围，整份建议未应用且不可应用": "Changes outside the selected passages. No edits were applied. This suggestion is read-only.",
+  "无法核实修复任务，建议未应用": "The repair task could not be verified. No edits were applied.",
   "无法读取完整修复稿，建议未应用": "The complete revision is unavailable. No edits were applied.",
   "原文异常修复预览": "Preview source corrections",
   "原文异常，需要修复": "Source issue requires correction",
