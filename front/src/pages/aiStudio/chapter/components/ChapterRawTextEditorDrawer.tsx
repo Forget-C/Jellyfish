@@ -1,3 +1,4 @@
+import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
@@ -8,7 +9,7 @@ import { GenerationComparison } from "../../../../components/GenerationCompariso
 import { IdentityRoster, MentionReader } from './IdentityReading'
 import { StoryRoles, type RoleDraft } from './StoryRoles'
 import { AnalysisScope } from './AnalysisScope'
-import { RevisionImpact, reviewItems, useRevisionPreview } from './RevisionImpact'
+import { RevisionImpact, useRevisionPreview } from './RevisionImpact'
 import type { IdentityDraft } from './IdentityChanges'
 import type { AutomaticReading } from './ReferenceReader'
 import { sourceRelocation } from './sourceRelocation'
@@ -458,6 +459,32 @@ function ChapterEditor({
     setRawSelection(undefined)
     switchPane('body')
     setSelectionTarget({ span, fromStart })
+  }
+  const [returnPoint, setReturnPoint] = useState<{ raw: string; pane: EditorPane; restore: () => void }>()
+  // 只保留最近一次跳转的原生选区和视口，正文变化后不套用旧偏移。
+  const locateJudgment = (span: SourceSpan, reopen?: () => void) => {
+    const input = rawInput.current?.resizableTextArea?.textArea
+    const quote = span as SourceSpan & { excerpt?: string; needs_review?: boolean }
+    if (!input || quote.needs_review || span.start < 0 || span.end <= span.start || span.end > Array.from(rawText).length
+      || (quote.excerpt !== undefined && sourceSlice(rawText, span) !== quote.excerpt)) {
+      message.warning(uiText('原文已变更或选段无效，请返回章节列表'))
+      return
+    }
+    const trigger = document.activeElement
+    const results = layout.current?.querySelector<HTMLElement>('.chapter-classifications')
+    const top = results?.scrollTop
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = input
+    setReturnPoint({ raw: rawText, pane, restore: () => {
+      input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      input.scrollTop = scrollTop
+      setRawSelection(selectedRaw)
+      requestAnimationFrame(() => {
+        if (results && top !== undefined) results.scrollTop = top
+        if (reopen) reopen()
+        else if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+      })
+    } })
+    selectInRaw(span)
   }
   useLayoutEffect(() => {
     if (!selectionTarget) return
@@ -1668,7 +1695,9 @@ function ChapterEditor({
   }
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
-  const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
+  const currentReadingForReview = identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading
+  const checks = useMemo(() => reviewIndex(currentReadingForReview ?? {}, comparedIdentities, classifications),
+    [currentReadingForReview, comparedIdentities, classifications])
   const sourceChanged = !!roleDraft || rawChanged || !!identityDraft || !!receipt || identitiesChanged || classificationsChanged
     || JSON.stringify(explanations) !== JSON.stringify(savedExplanations)
   const remaining = [chapterTitle.trim() !== savedTitle && uiText('标题'), condensedText !== savedCondensedText && uiText('精简稿')].filter(Boolean)
@@ -2126,8 +2155,8 @@ function ChapterEditor({
                 </p>)}
               </div>
             }><Button>{uiText('分析设置')}</Button></Popover>}
-            {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={selectInRaw} />}
-            {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={selectInRaw} />}
+            {reading && <MentionReader data={reading} people={[...identities, ...(reading.identity_reading?.identities ?? [])]} locate={locateJudgment} />}
+            {reading?.identity_reading && <IdentityRoster data={reading} reading={reading.identity_reading} locate={locateJudgment} />}
             <StoryRoles owners={[...identities, ...reading?.identity_reading?.identities ?? []]} raw={rawText}
               groups={(restore ?? base)?.understanding?.story_roles} draft={roleDraft}
               changed={changedAfterAdjustment} restored={!!roleDraft && roleDraft === local?.roleDraft}
@@ -2150,7 +2179,7 @@ function ChapterEditor({
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
               : receipt || (restore ?? base)?.understanding?.analyzed ? <Space>
               <span>{uiText((readingTextChanged || (restore ?? base)?.understanding?.needs_update) && !receipt ? '待更新' : '已完成')}</span>
-              <span>{uiText('待核对')} {checks.stale.length + checks.questions.length}</span>
+              <span>{uiText('待核对')} {checks.filter(row => row.pending || row.subject.needs_review).length}</span>
               {(receipt || (!restore && base?.understanding_unsaved)) && <span>{uiText('理解尚未保存')}</span>}
               <AnalysisScope raw={rawText} items={classifications} identities={identities}
                   reading={reading ?? {}} selected={selectedRaw?.span}
@@ -2265,6 +2294,11 @@ function ChapterEditor({
               aria-label={uiText("正文编辑")}>
               <div ref={tools} className="chapter-source-tools chapter-source-heading">
                 <h2 className="chapter-editor-label">{uiText("原文")}</h2>
+                {understanding && returnPoint?.raw === rawText && <Button size="small" onClick={() => {
+                  switchPane(returnPoint.pane)
+                  returnPoint.restore()
+                  setReturnPoint(undefined)
+                }}>{uiText('返回判断')}</Button>}
                 {!understanding && <span className="chapter-editor-meta">
                   {selectingFor ? uiText("请选择新的原文范围") : selectedRaw?.whole ? uiText("已选中全文，可添加全章解释") : uiText("选中文本后可添加解释")}
                 </span>}
@@ -2278,6 +2312,7 @@ function ChapterEditor({
                     <Input.TextArea ref={rawInput} onScroll={syncMarks} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
+                        setReturnPoint(undefined)
                         setLocationTrigger(undefined)
                         editRaw(event.target.value)
                       }} onSelect={event => captureRawSelection(event.currentTarget)} {...textAccess(rawLocked)}
@@ -2314,7 +2349,7 @@ function ChapterEditor({
               stage: draft => { setAdjustmentSource(draft && analysisSource); setUndoChange(undefined); setIdentityDraft(draft) },
               disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!roleDraft || !!pending,
               preview: (change, expected) => previewAdjustment({ identity_changes: [change] }, expected),
-            }} reading={identityDraft?.impact.understanding ?? revision?.reading ?? reviewReading} background={text => {
+            }} checks={checks} reading={currentReadingForReview} background={text => {
               const id = crypto.randomUUID()
               setExplanations(items => [...items, { id, text, ...explanationBinding() }])
               setExpandedExplanation(id)
@@ -2327,7 +2362,7 @@ function ChapterEditor({
                 if (!canWrite() || (batch && (conflict || pending || analysisBusy))) return
                 if (batch) setUndoChange({ kind: 'classification', raw: rawText, before: classifications, after: next })
                 setClassifications(next)
-              }} locate={selectInRaw} />}
+              }} locate={locateJudgment} />}
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
