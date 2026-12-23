@@ -103,9 +103,15 @@ function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRe
   return original && source(original) === source(latest)
 }
 
-function readChapterDraft(key: string): LocalChapter | undefined {
+type DraftReadIssue = 'unavailable' | 'damaged'
+
+function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void): LocalChapter | undefined {
+  let value: string | null
+  try { value = localStorage.getItem(key) }
+  catch { warn?.('unavailable'); return }
+  if (value === null) return
   try {
-    const draft = JSON.parse(localStorage.getItem(key) ?? 'null')
+    const draft = JSON.parse(value)
     if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
       && (draft.idea === undefined || typeof draft.idea === 'string')
       && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
@@ -127,13 +133,14 @@ function readChapterDraft(key: string): LocalChapter | undefined {
           && Object.values(map).every(value => typeof value === 'string')))) delete draft.review
       return draft
     }
-  } catch { /* 缺失或损坏的暂存不能阻止打开正式章节。 */ }
+  } catch { /* 解析失败与字段损坏使用同一提示。 */ }
+  warn?.('damaged')
 }
 
-function newChapterDrafts(prefix: string) {
+function newChapterDrafts(prefix: string, warn: (reason: DraftReadIssue) => void) {
   try {
     const drafts = Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
-      const draft = readChapterDraft(key)
+      const draft = readChapterDraft(key, warn)
       if (!draft) return []
       const preview = draft.raw.trim() || draft.idea?.trim() || ''
       return [{ key, name: (draft.title.trim() || preview).slice(0, 32), preview: preview.slice(0, 16) }]
@@ -143,7 +150,7 @@ function newChapterDrafts(prefix: string) {
     return drafts.map(({ key, name, preview }) => ({
       key, name: counts.get(name) === 1 ? name : [name, preview, key.slice(-6)].filter(Boolean).join(' · '),
     }))
-  } catch { return [] }
+  } catch { warn('unavailable'); return [] }
 }
 
 type EditorPane = 'body' | 'explanations'
@@ -203,7 +210,13 @@ function ChapterEditor({
 }: ChapterWindowProps & { ownership: CanvasEditOwnership }) {
   const uiText = useUiText()
   const creating = !!onCreate
-  const [local] = useState(() => readChapterDraft(draftKey))
+  const [{ local, available, warning }] = useState(() => {
+    let warning: DraftReadIssue | undefined
+    const warn = (reason: DraftReadIssue) => { warning = reason }
+    const local = readChapterDraft(draftKey, warn)
+    const available = creating ? newChapterDrafts(prefix + 'new:', warn) : []
+    return { local, available, warning }
+  })
   // 旧编辑器的异步回执即使在本窗口再次接管后到达，也不能操作新会话。
   const mounted = useRef(false)
   useLayoutEffect(() => {
@@ -211,9 +224,10 @@ function ChapterEditor({
     return () => { mounted.current = false }
   }, [])
   const canWrite = useCallback(() => mounted.current && ownership.editable && ownership.canEdit(), [ownership])
-  const [available] = useState(() => creating ? newChapterDrafts(prefix + 'new:') : [])
   const stored = useRef(!!local)
   const [protectedLocally, setProtectedLocally] = useState(false)
+  const [storageError, setStorageError] = useState("")
+  const [reviewExit, setReviewExit] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const consistencyTaskCopy = TASK_COPY.consistencyCheck
   const simplifyTaskCopy = TASK_COPY.scriptSimplify
@@ -1390,7 +1404,7 @@ function ChapterEditor({
     ? { taskId: reportId, report: consistencyResult, decisions, intent } : undefined, [reportId, consistencyResult, decisions, intent])
   const needsDraft = hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
-    if (loading || loadError || !open || !canWrite()) return
+    if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
         localStorage.setItem(draftKey, JSON.stringify({ understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
@@ -1399,8 +1413,15 @@ function ChapterEditor({
       }
       stored.current = needsDraft
       setProtectedLocally(needsDraft)
-    } catch { setProtectedLocally(false) }
-  }, [review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+      setStorageError("")
+    } catch (error) {
+      setProtectedLocally(false)
+      const reason = error instanceof DOMException && error.name === 'QuotaExceededError'
+        ? uiText("浏览器空间不足。") : uiText("浏览器暂存不可用。")
+      setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
+        : uiText("未能清除浏览器暂存"))
+    }
+  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1552,7 +1573,12 @@ function ChapterEditor({
     setConflict(undefined)
     setSaveError('')
   }
-  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (hasUnsavedChanges || (!!review && !protectedLocally)),
+  const guard = useWorkspaceDraft({ name: uiText(creating ? '新建章节' : '章节编辑'), dirty: ownership.editable && open && !loadError && !leaving && (reviewExit || !!conflict || (needsDraft && !protectedLocally)),
+    exitLabels: {
+      title: uiText("有未保存的修改"), cancel: uiText("取消，继续编辑"), confirm: uiText("放弃修改并继续"),
+      description: (conflict ? uiText("正式章节已更新，请先核对差异。") : "") +
+        uiText("放弃将清除本稿的输入和本机暂存，不影响其他草稿或正式章节。"),
+    },
     keep: protectedLocally ? () => flushSync(() => setLeaving(true)) : undefined,
     busy: ownership.editable && (actionsLoading || submittingAnalysis) && !loading && !loadError,
     saveBlockedReason: analysisBusy ? uiText("分析结束或取消生效后可保存") : undefined,
@@ -1563,21 +1589,21 @@ function ChapterEditor({
         throw new Error('取消原文分析失败')
       }
       if (!canWrite()) return
-      flushSync(() => {
-        setPending(undefined)
-        setRestore(undefined)
-        setDraftReading(undefined)
-        setAnalysisId(undefined)
-        setIdentityDraft(undefined)
-        setDecisions({}); setIntent({})
-        setIdea('')
-        setUndoChange(undefined)
-        setIdentities(savedIdentities)
-        setClassifications(savedClassifications)
-        setExplanations(savedExplanations); setChapterTitle(savedTitle); setRawText(savedRawText); setCondensedText(savedCondensedText); setConfirmRaw(undefined)
-      })
+      // 先确认清理成功。此后禁止晚到的回执或未采用的候选重新写回。
+      if (stored.current) {
+        try { localStorage.removeItem(draftKey) }
+        catch (error) {
+          message.error(uiText("未能清除浏览器暂存"))
+          throw error
+        }
+      }
+      flushSync(() => setLeaving(true))
     } })
   const handleRequestClose = () => guard(onClose)
+  const requestDiscard = () => {
+    flushSync(() => setReviewExit(true))
+    guard(onClose, () => setReviewExit(false))
+  }
   const showRawConfirmation = confirmRaw?.raw === rawText && !!impact
   useEffect(() => {
     if (saveError) saveFeedback.current?.scrollIntoView({ block: 'nearest' })
@@ -1638,6 +1664,11 @@ function ChapterEditor({
             disabled={analysisBusy || actionsLoading || (!!conflict && !pending) || (!hasUnsavedChanges && !base?.understanding_unsaved)} onClick={() => void handleSave()}>{saveLabel}</Button>
         </Space>}
       >
+        {warning && !needsDraft && <Alert type="warning" showIcon message={warning === 'unavailable'
+          ? uiText("浏览器暂存不可用。")
+          : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
+        {ownership.editable && needsDraft && <Button danger disabled={actionsLoading}
+          onClick={requestDiscard}>{uiText("放弃草稿")}</Button>}
         {historicalTask && <TaskResultDialog taskId={historicalTask} onClose={() => setHistoricalTask(undefined)} />}
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -1691,8 +1722,16 @@ function ChapterEditor({
               hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
               opinions={Object.values(intent).filter(value => value.trim())} />}
           </>}
-          {ownership.editable && needsDraft && !protectedLocally && <Alert type="warning" showIcon
-            message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}
+          {ownership.editable && storageError && <Alert type="warning" showIcon
+            message={storageError + (needsDraft ? uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。") : "")}
+            action={needsDraft && <Button onClick={async () => {
+              try {
+                await navigator.clipboard.writeText([chapterTitle, idea, ideaWork.suggestion, rawText, condensedText,
+                  ...explanations.map(note => note.text), ...Object.values(intent),
+                  ...(ideaWork.candidates ?? []).map(item => item.edited ?? item.text)].filter(Boolean).join('\n\n'))
+                message.success(uiText("已复制当前文字"))
+              } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
+            }}>{uiText("复制当前文字")}</Button>} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
