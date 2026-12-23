@@ -6945,6 +6945,8 @@
   "被合入编号将退出列表，保留原编号去向。制作资产和历史拍摄成果不变。": "The merged ID will leave the list and point to the retained identity. Production assets and past shoots remain unchanged.",
   "留在原角色": "Keep with original role",
   "归入目标角色": "Assign to destination role",
+  "关系两端待核对": "Relationship endpoints pending review",
+  "交接三方待核对": "Handover participants pending review",
   "归属待核对": "Assignment pending review",
   "仅保留身份关系": "Keep only the identity relation",
   "新增或变化的资料，请重新核对": "Review new or changed material",

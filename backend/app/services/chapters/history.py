@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.services.chapters.fact_migration import migrate_facts
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.core.tenant_access import flush_request, request_initiator
@@ -538,6 +539,11 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    current = update.get('understanding') or {}
+    prior = chapter.understanding or {}
+    if (text == chapter.raw_text and current and prior and any(
+            current.get(key) != prior.get(key) for key in ('identities', 'references', 'source_mentions'))):
+        migrate_facts(prior, current, text)
     if record_id is not None:
         await recheck_restored_matches(db, chapter, update, readable_project)
     if (update.get('role_changes') or {}).get('project_matches'):
