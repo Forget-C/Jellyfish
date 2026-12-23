@@ -32,6 +32,9 @@ export type EvidenceReading = {
     }
     transfer?: { ended: string; started: string; item: string }
     outcome?: ReferenceEvidence
+    causes?: (ReferenceEvidence & {
+      meaning: string; sources: (ReferenceEvidence & { action: string })[]
+    })[]
     time_links?: (ReferenceEvidence & { action: string; relation: string })[]
     accounts?: (ReferenceEvidence & { viewpoint: string; told_at?: string })[]
     relations?: { subject: string; kind: string; target: string; status: string }[]

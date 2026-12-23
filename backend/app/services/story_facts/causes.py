@@ -33,7 +33,7 @@ class Link:
         if self.meaning == "joint":
             if len(set(self.sources)) < 2:
                 raise ValueError("共同必要条件须至少有两项")
-        elif self.meaning not in {"cause", "before", "possible", "motive", "purpose"}:
+        elif self.meaning not in {"cause", "before", "possible", "motive", "purpose", "necessary", "inferred"}:
             raise ValueError("联系含义不明")
         elif len(self.sources) != 1:
             raise ValueError("独立判断须逐条表达")

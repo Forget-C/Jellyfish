@@ -379,3 +379,59 @@ def test_first_delivery_checks_source_before_counting_candidates():
         for invalid in ({}, dict(no_additions=[dict(empty, start=0)]), dict(no_additions=[dict(empty, reason='失败')])):
             assert analyze('story_facts', invalid)['status'] == 'failed'
             assert read()['understanding'] == before
+
+
+def test_causes_require_independent_support_for_this_occurrence():
+    raw = '阿旧出场。过热且保护失效导致停机。重启后再次停机。'
+    replies = [(json.dumps(value), 'stop') for value in (
+        dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
+        dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, _, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+
+        def analyze(scope):
+            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            return task
+
+        assert analyze('classification')['status'] == 'succeeded'
+        assert analyze('identity_reading')['status'] == 'succeeded'
+
+        def ref(word):
+            return dict(start=raw.index(word), excerpt=word, action=word)
+
+        def event(word, *causes):
+            return dict(ref(word), nature='实际发生', layer='现实', story_time='待定',
+                        audience='可见', participants=[], causes=causes)
+
+        def link(*words, meaning='cause'):
+            return dict(start=5, excerpt='过热且保护失效导致停机', meaning=meaning,
+                        sources=[ref(word) for word in words])
+
+        def adopt(*events):
+            replies.append((json.dumps(dict(events=events)), 'stop'))
+            assert analyze('story_facts')['status'] == 'succeeded'
+            return read()['understanding']['events']
+
+        saved = adopt(event('过热'), event('保护失效'), event('停机', link('过热', meaning='joint'),
+                      link('停机')), event('再次停机', link('过热')))
+        assert len(saved) == 4
+        assert all('causes' not in row for row in saved)
+        saved = adopt(event('过热', link('保护失效')), event('保护失效', link('停机')),
+                      event('停机', link('过热')))
+        assert len(saved) == 4
+        assert all('causes' not in row for row in saved)
+        saved = adopt(event('过热'), event('保护失效'),
+                      event('停机', link('过热', '保护失效', meaning='joint')))
+        assert len(saved) == 4
+        assert [c['meaning'] for c in saved[2]['causes']] == ['joint']
+        saved = adopt(event('过热', link('停机')), event('停机'))
+        assert 'causes' not in saved[0]
+        assert saved[2]['causes'][0]['meaning'] == 'joint'

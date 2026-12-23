@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。十年前仓库爆炸。今天林渡回忆十年前仓库爆炸。周宁也回忆十年前仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。很久以前暴雨持续七天。三天后放晴。雨中打雷。大风与暴雨局部重叠。另有地震，先后不明。梦境中钥匙断裂。平行世界钥匙断裂。假如钥匙断裂。钥匙没有断裂。听说钥匙断裂。现实中钥匙完好。'
+const raw = '林渡拿着钥匙。蒙面人用钩子从窗台偷取钥匙送往车站。钥匙失踪。十年前仓库爆炸。今天林渡回忆十年前仓库爆炸。周宁也回忆十年前仓库爆炸。今天仓库再次爆炸。林渡打算归还钥匙。林渡正在递出钥匙。周宁拒收。周宁没有接住。林渡伸手递出钥匙，周宁接住。很久以前暴雨持续七天。三天后放晴。雨中打雷。大风与暴雨局部重叠。另有地震，先后不明。梦境中钥匙断裂。平行世界钥匙断裂。假如钥匙断裂。钥匙没有断裂。听说钥匙断裂。现实中钥匙完好。电池过热且保护失效导致首次停机。再次停机源于线路断开。停电之后警报响起。保护停用与电芯发烫共同造成第三次停机。'
 const identities = ['林渡', '钥匙', '蒙面人', '钩子', '窗台', '车站', '周宁'].map((name, i) => ({
   unit: 1, name, excerpt: ({ 林渡: "林渡拿着", 钥匙: "拿着钥匙", 周宁: "周宁也回忆" })[name] ?? name, reason: '直接出现', attributes: { kind: [0, 2, 6].includes(i) ? 'person' : 'object' },
 }))
@@ -55,6 +55,21 @@ const events = [
     ...event(excerpt, excerpt.slice(-2), { 钥匙: '物件' }), layer, nature,
   })),
 ]
+const source = action => ({ ...quote(action), action })
+const cause = (meaning, basis, ...actions) => ({ meaning, ...quote(basis), sources: actions.map(source) })
+events.push(event('电池过热', '电池过热'), event('保护失效', '保护失效'),
+  { ...event('首次停机', '停机'), causes: [
+    cause('joint', '电池过热且保护失效导致首次停机', '保护失效', '电池过热'),
+  ] },
+  { ...event('再次停机', '停机'), causes: [
+    cause('cause', '再次停机源于线路断开', '线路断开'),
+  ] }, event('线路断开', '线路断开'))
+events.push(event('停电', '停电'), {
+  ...event('警报响起', '警报响起'), time_links: [{ ...source('停电'), relation: '之后' }],
+}, event('保护停用', '保护停用'), event('电芯发烫', '电芯发烫'), {
+  ...event('第三次停机', '停机'),
+  causes: [cause('joint', '保护停用与电芯发烫共同造成第三次停机', '电芯发烫', '保护停用')],
+})
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-occurrences-', port: 15311, apiPort: 18311,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -113,7 +128,7 @@ try {
   assert.equal(rows[2].accounts[0].told_at, '今天')
   await button('林渡 · 今天 · 今天林渡回忆十年前仓库爆炸').waitFor()
   await button('周宁 · 周宁也回忆十年前仓库爆炸').waitFor()
-  assert.deepEqual(rows.slice(14).map(row => row.is_fact), [false, false, false, false, false, true])
+  assert.deepEqual(rows.slice(14, 20).map(row => row.is_fact), [false, false, false, false, false, true])
   assert.equal(rows[9].story_time, '很久以前')
   assert.equal(rows[10].story_time, '三天后')
   const select = async text => {
@@ -140,8 +155,22 @@ try {
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, rows)
+  await open()
+  await button('剧情事实').click()
+  await select('首次停机')
+  await button('共同必要条件 · 保护失效').waitFor()
+  await button('共同必要条件 · 电池过热').click()
+  await select('再次停机')
+  await button('明示原因 · 线路断开').waitFor()
+  assert.equal(await button('共同必要条件 · 电池过热').count(), 0)
+  await select('第三次停机')
+  await button('共同必要条件 · 电芯发烫').waitFor()
+  await button('共同必要条件 · 保护停用').waitFor()
+  assert.equal(rows[26].causes, undefined)
+  assert.deepEqual(rows[22].causes[0].sources.map(q => raw.slice(q.start, q.end)), ['保护失效', '电池过热'])
   await send(chapter, { raw_text: '序。' + raw }, 'PATCH')
   const shifted = (await send(chapter)).understanding.events
+  assert.equal(shifted[22].causes[0].sources[0].start, raw.indexOf('保护失效') + 2)
   assert.equal(shifted[10].time_links[0].start, raw.indexOf('很久以前') + 2)
   assert.equal(shifted[8].participants[2].start, raw.lastIndexOf('周宁') + 2)
   assert.equal(shifted[8].steps[0].start, raw.lastIndexOf('伸手') + 2)

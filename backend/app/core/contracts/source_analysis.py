@@ -171,6 +171,16 @@ class EventAccount(ActionQuote):
     told_at: str | None = Field(None, pattern=r'\S', exclude_if=lambda value: value is None)
 
 
+class CauseSource(ActionQuote):
+    action: str = Field(pattern=r'\S')
+
+
+class EventCause(ActionQuote):
+    """本次结果的一条联系，独立保留整组条件与因果依据。"""
+    meaning: Literal['cause', 'joint', 'possible', 'inferred', 'motive', 'purpose', 'necessary']
+    sources: list[CauseSource]
+
+
 class EventTimeLink(ActionQuote):
     """以一次具体发生为参照，保留相对顺序和重叠程度。"""
     action: str = Field(pattern=r'\S')
@@ -232,6 +242,7 @@ class LocatedEvent(StoryEvent):
     transfer: HoldingTransfer | None = Field(None, exclude_if=lambda value: value is None)
     steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
     outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+    causes: list[EventCause] = Field(default_factory=list, exclude_if=lambda value: not value)
     time_links: list[EventTimeLink] = Field(default_factory=list, exclude_if=lambda value: not value)
     accounts: list[EventAccount] = Field(default_factory=list, exclude_if=lambda value: not value)
 

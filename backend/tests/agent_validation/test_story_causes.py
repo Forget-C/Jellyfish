@@ -24,7 +24,7 @@ def test_required_pair_is_indivisible_and_alternatives_are_separate():
     enabled = point("保护开启", 1, "condition")
     pair = Link((heat, enabled), shutdown, "joint")
     alternatives = [Link((source,), shutdown, "possible") for source in (heat, enabled)]
-    intent = [Link((heat,), shutdown, meaning) for meaning in ("motive", "purpose")]
+    intent = [Link((heat,), shutdown, meaning) for meaning in ("motive", "purpose", "inferred", "necessary")]
     assert causes_of(shutdown, [pair, *alternatives, *intent]) == (pair,)
     for sources in ((heat,), (heat, heat), ()):
         with pytest.raises(ValueError):

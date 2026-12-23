@@ -11,6 +11,11 @@ export const changes: Record<string, string> = {
   observed: '观察', started: '开始', continued: '持续', changed: '变化', ended: '结束', denied: '否定',
 }
 
+const causeLabels: Record<string, string> = {
+  cause: '明示原因', joint: '共同必要条件', inferred: '推断原因', motive: '动机',
+  purpose: '目的', necessary: '必要条件', possible: '可能原因',
+}
+
 type Participant = NonNullable<AutomaticReading['events']>[number]['participants'][number]
 
 /** 只沿用此处实际指向该身份的决定，不能按姓名或相同文句查找替身。 */
@@ -87,6 +92,9 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       ...(words?.intent_basis ? [{ ...words.intent_basis, label: uiText('话语依据') }] : []),
       ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
       ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
+      ...(row.causes ?? []).flatMap(link => valid(link) && link.sources.every(valid)
+        ? [{ ...link, label: uiText('因果依据') }, ...link.sources.map(q => ({ ...q, label: uiText(causeLabels[link.meaning]) }))]
+        : [{ ...link, label: uiText('待核对') }]),
       ...(row.time_links ?? []).map(q => ({ ...q, label: uiText(q.relation) })),
       ...(row.accounts ?? []).map(q => ({ ...q, label: [q.viewpoint, q.told_at].filter(Boolean).join(' · ') })),
     ]
