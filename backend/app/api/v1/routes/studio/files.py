@@ -111,11 +111,25 @@ async def download_file_api(
     return await file_download_response(db, file_id, range_header)
 
 
+@router.get(
+    "/{file_id}/thumbnail",
+    summary="读取文件的登记缩略图",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def file_thumbnail_api(
+    file_id: str,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+):
+    """重新核实原件访问依据，不接受客户端指定派生路径。"""
+    return await file_download_response(db, file_id, None, inline=True, thumbnail=True)
+
+
 async def file_download_response(db: AsyncSession, file_id: str, range_header: str | None,
-                                 *, inline: bool = False) -> StreamingResponse:
+                                 *, inline: bool = False, thumbnail: bool = False) -> StreamingResponse:
     """Project the file service download with consistent HTTP and byte range semantics."""
     try:
-        download = await build_file_service(db).download_file(file_id, range_header)
+        download = await build_file_service(db).download_file(file_id, range_header, thumbnail=thumbnail)
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileDeleted as error:
@@ -128,7 +142,8 @@ async def file_download_response(db: AsyncSession, file_id: str, range_header: s
     disposition = "inline" if inline else "attachment"
     headers = {
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(download.filename)}",
-        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "Accept-Ranges": "none" if thumbnail else "bytes",
         "Content-Length": str(len(download.content)),
     }
     status_code = 200

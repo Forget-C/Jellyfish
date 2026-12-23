@@ -74,7 +74,7 @@ async def test_catalog_preserves_filters_pagination_previews_and_patch(catalog):
     page = response.json()["data"]
     assert page["pagination"] == {"page": 1, "page_size": 1, "total": 3, "max_page": 3}
     assert [(item["id"], item["thumbnail"]) for item in page["items"]] == [
-        ("other", "https://cdn.example/assets/previews/other.webp"),
+        ("other", "/api/v1/studio/files/other/thumbnail"),
     ]
     response = await catalog.get("files", params={"q": " Hero ", "file_type": "image"})
     assert [(item["id"], item["thumbnail"]) for item in response.json()["data"]["items"]] == [
@@ -134,3 +134,36 @@ async def test_storage_diagnostics_preserve_the_prefixed_key(catalog, monkeypatc
     }
     assert (await catalog.get("files/deleted/storage-info")).status_code == 410
     assert (await catalog.get("files/missing/storage-info")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_thumbnail_reads_registered_preview_only_while_project_is_visible(catalog, monkeypatch):
+    """目录里的旧派生图只可沿当前可读项目取得，不能通过参数另选对象。"""
+    from io import BytesIO
+
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from tests.test_file_access_api import Members
+
+    class PreviewS3:
+        def get_object(self, *, Bucket, Key):
+            assert (Bucket, Key) == ("catalog-test", "assets/previews/other.webp")
+            return {"Body": BytesIO(b"preview")}
+
+    monkeypatch.setattr(storage, "_build_s3_client", PreviewS3)
+    member = Members()
+    member.tenant = "default"
+    member.user = "reader"
+    member.read.add("project")
+    monkeypatch.setitem(app.dependency_overrides, current_principal, member.current)
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: member)
+    path = "http://test" + (await catalog.get("files/other")).json()["data"]["thumbnail"]
+    preview = await catalog.get(path, params={"key": "files/hero.png"})
+    assert (preview.status_code, preview.content) == (200, b"preview")
+    assert preview.headers["content-type"] == "image/webp"
+    assert "no-store" in preview.headers["cache-control"]
+    assert "previews" not in str(preview.headers)
+    assert (await catalog.get("files/other/storage-info")).status_code == 403
+    assert (await catalog.get("files/clip/thumbnail")).status_code == 404
+    member.read.clear()
+    assert (await catalog.get(path)).status_code == 404

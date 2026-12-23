@@ -116,7 +116,7 @@ async def test_update_file_meta_updates_fields_and_upserts_usage() -> None:
         _, usages = await service.get_file("f1")
 
         assert updated.name == "新名称"
-        assert updated.thumbnail.endswith("/old")
+        assert updated.thumbnail == "/api/v1/studio/files/f1/thumbnail"
         assert updated.tags == ["hero", "poster"]
         assert updated_again.id == "f1"
         assert len(usages) == 1

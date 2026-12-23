@@ -129,7 +129,18 @@ async def test_one_authorized_usage_does_not_disclose_others(api):
     assert (await client.get("files", params={"project_id": second})).status_code == 403
     assert (await client.patch(path, json={"usage": link})).status_code == 403
     assert (await upload(client, project_id=first, usage_kind="upload")).status_code == 403
+    # 切换到第二个有效依据，重复分段请求；最后一条失效时不返回区间信息。
+    members.read = {second}
+    for _ in range(2):
+        part = await client.get(path + "/download", headers={"Range": "bytes=1-3"})
+        assert (part.status_code, part.content) == (206, b"amp")
+        assert part.headers["content-range"] == "bytes 1-3/6"
+        assert "no-store" in part.headers["cache-control"]
     members.read.clear()
+    for header in ("bytes=1-3", "bytes=100-"):
+        denied = await client.get(path + "/download", headers={"Range": header})
+        assert denied.status_code == 404
+        assert "content-range" not in denied.headers
     assert (await client.get(path)).status_code == 404
     assert (await client.get(path + "/download")).status_code == 404
     assert (await client.get("files")).json()["data"]["pagination"]["total"] == 0

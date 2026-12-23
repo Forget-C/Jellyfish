@@ -78,6 +78,11 @@ def resolve_download_media_type(filename: str) -> str:
     return "application/octet-stream"
 
 
+def thumbnail_url(file_id: str) -> str:
+    """目录与画布仅发布业务地址，读取时重新核实源文件权限。"""
+    return f"/api/v1/studio/files/{file_id}/thumbnail"
+
+
 class StudioFileService:
     """协调业务文件记录、用途关联与对象存储。"""
 
@@ -165,7 +170,7 @@ class StudioFileService:
         thumbnail = ""
         if not deleted:
             if record.thumbnail_key:
-                thumbnail = self._storage.get_file_url(record.thumbnail_key)
+                thumbnail = thumbnail_url(record.id)
             elif record.type == FileType.image:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
         return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height)
@@ -227,15 +232,22 @@ class StudioFileService:
                 on_deleted(item.key)
         return next_cursor
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
         record = await self._require_record(file_id, allow_project_cover=True)
+        key = record.thumbnail_key if thumbnail else record.storage_key
+        if not key:
+            raise FileNotFound("File content not found")
         try:
-            content = await self._storage.download_file(key=record.storage_key)
+            content = await self._storage.download_file(key=key)
         except StoredFileMissing as error:
             raise FileNotFound("File content not found") from error
-        filename = Path(record.storage_key).name or "download"
-        media_type = record.content_type
+        filename = Path(key).name or "download"
+        media_type = resolve_download_media_type(filename) if thumbnail else record.content_type
+        if thumbnail:
+            filename = f"{record.id}{Path(key).suffix}"
         if media_type == "application/octet-stream":
             media_type = resolve_download_media_type(filename)
         if not byte_range:

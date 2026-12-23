@@ -252,8 +252,10 @@ class FileService(Protocol):
     async def upload_file(self, request: FileUpload) -> FileView:
         """上传文件并登记文件身份和可选用途。"""
 
-    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
-        """读取指定文件的完整内容或单段字节。"""
+    async def download_file(
+        self, file_id: str, byte_range: str | None = None, *, thumbnail: bool = False,
+    ) -> FileDownload:
+        """读取获准的原件或其登记缩略图，支持单段字节。"""
 
     async def list_files(self, query: FileListQuery) -> tuple[list[FileView], int]:
         """查询可见文件，返回当前页和总数。"""
