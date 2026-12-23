@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const candidate = '门后是空荡荡的走廊。'
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
+  prefix: 'chapter-tasks-', port: 16131, apiPort: 17131,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
+    idea: { candidate },
+    check: { has_issues: true, issues: [{ excerpt: '林渡推开门。', issue_type: 'fact', classification: 'contradiction', description: '门锁未开', suggestion: '先开锁' }] },
+    repair: { optimized_script_text: '夜里。\n林渡开锁推开门。', change_summary: '先开锁' },
+    simplify: { simplified_script_text: '林渡夜里推门。', simplification_summary: '省略重复' },
+  }) },
+})
+console.log(output)
+try {
+  const page = await device({ permissions: ['clipboard-read', 'clipboard-write'] })
+  const writes = []
+  page.on('request', request => {
+    if (request.url().includes('/studio/chapters') && request.method() === 'POST') writes.push(request.url())
+  })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const field = name => page.getByRole('textbox', { name, exact: true })
+  const idea = '林渡推开门，看见了十年前已经去世的父亲。'
+  const body = '夜里。\n林渡推开门。'
+  await page.goto(origin + '/projects/canvas-project?tab=chapters')
+  await page.getByRole('button', { name: /新建章节/ }).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  assert.equal(await button('生成候选稿').count(), 0)
+  await page.getByRole('radio', { name: '从创意开始' }).check()
+  await field('章节名称').fill('夜归')
+  await field('最初创意').fill(idea)
+  await field('章节原文').fill(body)
+  const advice = field('本次生成建议')
+  await advice.fill('保留悬念', { timeout: 3000 })
+  const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
+  const generate = async (name = '再次生成') => {
+    const receipt = page.waitForResponse(r => r.url().endsWith('/text/idea/tasks') && r.request().method() === 'POST')
+    await button(name).click()
+    const response = await receipt
+    const data = await response.json()
+    console.log(response.status(), data)
+    return data.data.task_id
+  }
+  const first = await generate('生成候选稿')
+  await field('候选稿').waitFor({ timeout: 15000 })
+  assert.equal(await field('候选稿').inputValue(), candidate)
+  assert.equal(await field('章节原文').inputValue(), body)
+  assert.deepEqual((await send(controls)).source_calls.map(value => JSON.parse(value)), [
+    { idea, draft: body, suggestion: '保留悬念' },
+  ])
+  assert.equal((await result(first)).result.candidate, candidate)
+  await page.reload()
+  const tasks = async () => (await send(api + '/api/v1/film/tasks')).items
+  const draft = (await tasks()).find(t => t.task_id === first).target_id
+  await button('任务中心').click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  const history = page.getByRole('dialog', { name: '任务历史' })
+  await history.getByRole('row').filter({ hasText: '候选' }).getByText('查看', { exact: true }).click({ timeout: 4000 })
+  await field('候选稿').waitFor({ timeout: 4000 })
+  assert.equal(await field('章节原文').inputValue(), body)
+  const run = async (action, path) => {
+    const receipt = page.waitForResponse(r => r.url().endsWith('/text/' + path + '/tasks') && r.request().method() === 'POST')
+    await button(action).click()
+    const response = await receipt
+    const { data } = await response.json()
+    console.log(action, data)
+    const task = (await tasks()).find(t => t.task_id === data.task_id)
+    assert.equal(task.project_id, 'canvas-project')
+    assert.equal(task.target_id, draft)
+    assert.equal(task.source.kind, 'chapter_draft')
+    return data.task_id
+  }
+  const check = await run('原文一致性检查', 'consistency-check')
+  await button('检查结果').click()
+  assert.equal((await result(check)).result.issues[0].excerpt, '林渡推开门。')
+  const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
+  await report.getByRole('combobox', { name: '问题1性质' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('原文异常，需要修复', { exact: true }).click()
+  const repair = await run('生成修复建议', 'optimization')
+  assert.equal(await report.getByLabel('修改后').textContent(), '夜里。\n林渡开锁推开门。')
+  await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await report.waitFor({ state: 'hidden' })
+  const simplify = await run('智能精简', 'simplification')
+  await button('精简结果').click()
+  assert.equal(await field('精简内容').inputValue(), '林渡夜里推门。')
+  assert.equal((await result(simplify)).result.simplified_script_text, '林渡夜里推门。')
+  assert.equal((await result(repair)).result.optimized_script_text, '夜里。\n林渡开锁推开门。')
+  const list = origin + '/projects/canvas-project?tab=chapters'
+  const revisit = async id => {
+    const task = (await tasks()).find(t => t.task_id === id)
+    await page.goto(list)
+    await button('任务中心').click()
+    await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+    await history.locator('[data-row-key="' + task.task_id + '"]')
+      .getByText('查看', { exact: true }).click()
+    await page.waitForURL(url => url.searchParams.get('sourceTask') === id)
+    await field('章节原文').waitFor()
+  }
+  await revisit(repair)
+  assert.equal(await report.getByLabel('修改后').textContent({ timeout: 4000 }), '夜里。\n林渡开锁推开门。')
+  await revisit(check)
+  await report.getByRole('combobox', { name: '问题1性质' }).waitFor({ timeout: 4000 })
+  await revisit(simplify)
+  assert.equal(await field('精简内容').inputValue({ timeout: 4000 }), '林渡夜里推门。')
+  assert.equal((await send(controls)).source_calls.length, 4)
+} finally {
+  await cleanup()
+}
