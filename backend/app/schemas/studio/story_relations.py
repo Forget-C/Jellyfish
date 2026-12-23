@@ -50,6 +50,7 @@ class StoryRelation(RelationSetting):
     category: Category
     # First revision of the current fact when subsequent decisions only add support.
     evidence_start: int | None = None
+    migrated: bool = False
     symmetric: bool
 
 

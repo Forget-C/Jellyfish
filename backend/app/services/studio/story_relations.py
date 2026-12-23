@@ -19,7 +19,7 @@ async def _endpoint(db: AsyncSession, project: str, identity: UUID):
     data = await db.scalar(select(StoryDecision.receipt).where(
         StoryDecision.project_id == project, StoryDecision.identity_id == key,
     ).order_by(StoryDecision.revision.desc()).limit(1).with_for_update())
-    if not data:
+    if not data or data.get("merged_into"):
         raise HTTPException(404, "找不到本项目的关系端点")
     return Endpoint(key, data["attributes"].get("kind"), project, key)
 
@@ -126,3 +126,25 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
                     revision=receipt.revision, receipt=receipt.model_dump(mode="json")))
     await db.flush()
     return receipt
+
+
+def migrate_relation(graph, before: StoryRelation, after: StoryRelation):
+    """Append a checked endpoint reassignment without inventing a new source decision.
+
+    The caller holds the project lock and has checked duplicate and review constraints.
+    A redundant edge may be retired in the same transaction as its evidence transfer.
+    """
+    if before.project_id != graph.project_id or after.id != before.id or after.source_id == after.target_id:
+        raise HTTPException(409, "请核对迁移的关系及端点")
+    source, target = after.source_id, after.target_id
+    if before.symmetric and source > target:
+        source, target = target, source
+    edge = before.model_copy(update={
+        "source_id": source, "target_id": target, "confirmed_setting": after.confirmed_setting,
+        "request_id": uuid4(), "revision": before.revision + 1,
+        "evidence_start": before.evidence_start or before.revision, "migrated": True,
+    })
+    graph.db.add(Decision(project_id=graph.project_id, relation_id=str(edge.id), request_id=str(edge.request_id),
+                          source_id=str(source), target_id=str(target), revision=edge.revision,
+                          receipt=edge.model_dump(mode="json")))
+    return edge

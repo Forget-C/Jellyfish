@@ -18,7 +18,7 @@ async def _facts(graph, kind, subject_id):
     row = await graph.db.scalar(select(model.receipt).where(
         model.project_id == graph.project_id, key == str(subject_id),
     ).order_by(model.revision.desc()).limit(1))
-    if not row or (kind == "relation" and not row["confirmed_setting"]):
+    if not row or row.get("merged_into") or (kind == "relation" and not row["confirmed_setting"]):
         raise HTTPException(404, "未找到本项目的设定")
     if kind == "identity":
         facts = [StoryFact.model_validate(item) for item in row["facts"]]
@@ -27,6 +27,7 @@ async def _facts(graph, kind, subject_id):
         if row.get("evidence_start"):
             decisions = list(await graph.db.scalars(select(model.request_id).where(
                 model.project_id == graph.project_id, key == str(subject_id),
+                model.receipt["migrated"].as_boolean().is_not(True),
                 model.revision.between(row["evidence_start"], row["revision"]),
             ).order_by(model.revision)))
         facts = [StoryFact(id=str(uuid5(UUID(decisions[0]), field)), field=field,
@@ -67,7 +68,7 @@ async def report(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID) -> E
     by_id = {item.id: item for item in items}
     rows = await graph.db.scalars(select(StoryEvidence).where(
         StoryEvidence.project_id == graph.project_id, StoryEvidence.kind == kind,
-        StoryEvidence.subject_id == str(subject_id), StoryEvidence.fact_id.in_(by_id.keys()),
+        StoryEvidence.fact_id.in_(by_id.keys()),
     ).order_by(StoryEvidence.request_id))
     for row in rows:
         by_id[row.fact_id].groups.append(EvidenceGroup.model_validate(row.receipt))
@@ -85,7 +86,7 @@ async def report(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID) -> E
     history, distinctions = [], {}
     criteria = StoryReview.subject_id == str(subject_id)
     if kind == "identity":
-        criteria = or_(criteria, StoryReview.receipt["peer_id"].as_string() == str(subject_id))
+        criteria = or_(criteria, StoryReview.fact_id.in_(by_id), StoryReview.receipt["peer_id"].as_string() == str(subject_id))
     reviews = await graph.db.scalars(select(StoryReview).where(
         StoryReview.project_id == graph.project_id, StoryReview.kind == kind, criteria,
     ).order_by(StoryReview.sequence))
