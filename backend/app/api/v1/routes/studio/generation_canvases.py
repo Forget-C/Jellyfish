@@ -256,9 +256,11 @@ async def canvas_events(canvas_id: str, cursor: int | None = None, project_id: s
     from fastapi.responses import StreamingResponse
     from app.services.generation_canvas.stream import stream_events
     await canvas_lifecycle(db, project_id).ensure_access(canvas_id)
-    sessions = db.access.sessions()
+    from app.services.event_access import event_reader, guarded_events
+    access = db.access
     await db.commit()
-    return StreamingResponse(stream_events(sessions, project_id, canvas_id, cursor), media_type='text/event-stream',
+    events = stream_events(lambda: event_reader(access, project_id=project_id), project_id, canvas_id, cursor)
+    return StreamingResponse(guarded_events(events), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 

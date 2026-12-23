@@ -16,7 +16,8 @@ from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.directing import Sequence
 from app.models.generation_canvas import CanvasCheckReport, CanvasSaveReceipt, GenerationCanvas
-from app.models.studio import Chapter, FileUsage, Project
+from app.models.studio import Chapter, FileItem, FileUsage, Project
+from app.services.studio.file_access import file_condition
 from app.models.task import Task
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasCreate, CanvasDiagnostic, CanvasDocument, CanvasFixedSource, CanvasModelCapability, CanvasRead,
@@ -79,12 +80,15 @@ class CanvasStore:
             GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'))
             .where(GenerationCanvas.id.in_(ids)))).all()
         summaries = {row.id: CanvasSummary.model_validate(row._mapping) for row in rows}
-        if self.db.info.get(FREE_CANVAS_MCP):
-            private = await project_private_file_ids(
-                self.db, {summary.cover_file_id for summary in summaries.values() if summary.cover_file_id},
-            )
+        covers = {summary.cover_file_id for summary in summaries.values() if summary.cover_file_id}
+        if covers:
+            visible = set(await self.db.scalars(select(FileItem.id).where(
+                FileItem.id.in_(covers), await file_condition(self.db),
+                FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))))
+            if self.db.info.get(FREE_CANVAS_MCP):
+                visible.difference_update(await project_private_file_ids(self.db, covers))
             for summary in summaries.values():
-                if summary.cover_file_id in private:
+                if summary.cover_file_id not in visible:
                     summary.cover_file_id = None
         return [summaries[canvas_id] for canvas_id in ids if canvas_id in summaries], total
 

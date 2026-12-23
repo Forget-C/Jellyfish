@@ -339,6 +339,8 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                     from tests.directing.test_access import Team, ProjectAccess
                     team = Team()
                     async with client_for(sessions, overrides=team.overrides()) as other:
+                        assert (await other.get(chat + '/events?after=1&follow=false')).status_code == 404
+                        assert (await other.get(chat + '/snapshot')).status_code == 404
                         assert (await other.post(answer_path, json=answer)).status_code == 409
                         team.user = 'admin'
                         team.access = ProjectAccess.READ

@@ -200,7 +200,7 @@ export class FilmService {
     }
     /**
      * 请求取消任务
-     * 仅调用统一维护入口；排队任务可立即取消，运行任务登记取消意图。
+     * 原发起人具备当前任务取消资格时，排队任务立即取消，运行任务登记取消意图。
      * @returns ApiResponse_TaskCancelRead_ Successful Response
      * @throws ApiError
      */

@@ -33,16 +33,16 @@ def solid_png(rgb):
 async def prepare(runtime, image_storage):
     red, green = solid_png((255, 0, 0)), solid_png((0, 255, 0))
     async with runtime.sessions.begin() as db:
-        db.add(Provider(id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='visual-secret',
+        db.add(Provider(tenant_id='default', id='visual-provider', provider_key='aliyun_bailian', name='aliyun_bailian', api_key='visual-secret',
                         base_url='https://vision.test/compatible-mode/v1'))
         await db.flush()
         db.add(Model(id='visual-model', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))
         for file_id, data in [('red', red), ('green', green)]:
-            db.add(FileItem(id=file_id, name=f'{file_id}.png', type='image', storage_key=f'key-{file_id}',
+            db.add(FileItem(tenant_id='default', id=file_id, name=f'{file_id}.png', type='image', storage_key=f'files/key-{file_id}',
                             content_type='image/png', size_bytes=len(data)))
             await db.flush()
             await upsert_file_usage(db, file_id=file_id, project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
-            image_storage[f'key-{file_id}'] = (data, 'image/png', {})
+            image_storage[f'files/key-{file_id}'] = (data, 'image/png', {})
     document = runtime.document
     def source(card_id, port):
         return {'canvas_id': runtime.canvas_id, 'card_id': card_id, 'port_id': port, 'position': 0}
@@ -119,7 +119,7 @@ async def test_p03_only_sends_relevant_adopted_image_and_records_observed_eviden
             worker.text_pool.shutdown(wait=False)
     response = await runtime.client.get((runtime.url + f'/checks/check/reports'))
     assert response.status_code == 200, response.text
-    assert 'visual-secret' not in response.text and 'data:image' not in response.text and 'key-red' not in response.text
+    assert 'visual-secret' not in response.text and 'data:image' not in response.text and 'files/key-red' not in response.text
     report, = response.json()['data']
     assert report['id'] == accepted['id']
     result, = report['results']
@@ -134,7 +134,7 @@ async def test_p03_keeps_uncertain_and_unreadable_media_separate(runtime, image_
     current = await preview(runtime)
     accepted = await run(runtime, current)
     if missing_object:
-        del image_storage['key-red']
+        del image_storage['files/key-red']
 
     calls = []
     def provider(request):
@@ -268,7 +268,7 @@ async def test_p03_history_keeps_original_image_after_replacement_and_card_delet
             path = path.replace('/checks/check/', '/checks/replacement/')
             response = await client.post(path, json={**body, 'request_id': 'second'})
             assert response.status_code == 404, response.text
-            del image_storage['key-red']
+            del image_storage['files/key-red']
             retained, = (await client.get(url + '/checks/replacement/reports')).json()['data']
             assert retained == old and len(calls) == 1
         finally:

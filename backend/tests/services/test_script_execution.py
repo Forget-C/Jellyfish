@@ -2,9 +2,12 @@
 
 import pytest
 from hashlib import sha256
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db import Base
+from app.core.identity import SingleUserIdentityProvider
+from app.core.permissions import SingleUserPermissionPolicy
+from app.core.tenant_access import TenantAccess
 from app.models.llm import Model, Provider
 from app.models.task import Task
 from app.schemas.skills.script_processing import ScriptConsistencyCheckResult
@@ -24,7 +27,7 @@ async def test_script_worker_preserves_inputs_and_result_or_fails_missing_data(m
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
     calls = []
     result_type = ScriptConsistencyCheckResult
 

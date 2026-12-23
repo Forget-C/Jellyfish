@@ -11,6 +11,7 @@ from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
 from app.schemas.studio.lab_chat import ArtifactOption, ArtifactQuestion
 from app.services.generation.task_snapshot import restore_snapshot
+from app.services.studio.file_access import file_condition
 from app.services.studio.session_events import append_session_event
 
 
@@ -29,7 +30,7 @@ async def historical_artifacts(db, session_id, turn_id):
                ExperimentMessage.payload['turn_id'].as_string() != turn_id,
                Task.target_type == 'experiment_session', Task.target_id == session_id, Task.status == 'succeeded',
                FileItem.type.in_(('image', 'video')), FileItem.deleted_at.is_(None),
-               FileItem.delete_requested_at.is_(None))
+               FileItem.delete_requested_at.is_(None), await file_condition(db))
         .order_by(ExperimentMessage.sequence, TaskOutput.ordinal))
     return [ArtifactOption(task_id=task_id, file_id=file_id, modality=kind, name=name,
                            prompt=prompt or '', sequence=sequence, ordinal=ordinal)

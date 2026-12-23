@@ -25,6 +25,8 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
+from app.services.chat.lab_access import verify_member
+from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
 
@@ -34,7 +36,7 @@ class ChatTurnStopped(Exception):
 class LaboratoryMediaTools:
     """Keep tool call identity, accepted task and user-visible receipt in the same transaction."""
 
-    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation):
+    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation, references):
         self.sessions = sessions
         self.session_id = session_id
         self.turn_id = turn_id
@@ -42,11 +44,16 @@ class LaboratoryMediaTools:
         self.conversation_generation = conversation_generation
         self.models = models
         self.file_ids = set(file_ids)
+        self.references = references
         self._recovered_tool_starts: dict[str, datetime] = {}
 
     async def require_active(self, db):
+        await verify_member(db.access)
         session = await lock_experiment_session(db, self.session_id)
-        if not session or session.active_turn != self.turn_id or (session.chat_execution or {}).get('owner') != self.owner:
+        await require_experiment(db, self.session_id, 'chat')
+        execution = session.chat_execution or {}
+        if (session.active_turn != self.turn_id or execution.get('owner') != self.owner
+                or execution.get('initiator') != db.access.principal.user.user_id):
             raise ChatTurnStopped()
         return session
 
@@ -144,6 +151,7 @@ class LaboratoryMediaTools:
                 receipt = (await media_task_receipts(db, results))[task_id]
                 if submit_only or receipt.status in ('succeeded', 'cancelled', 'failed'):
                     public = {**identity, **receipt.model_dump(mode='json')}
+                    self.references.update(item.file_id for item in receipt.artifacts if not item.deleted)
                     self.file_ids.update(item.file_id for item in receipt.artifacts if item.media_type == 'image' and not item.deleted)
                     if receipt.status in ('failed', 'cancelled'):
                         return ToolMessage(content=json.dumps(public), name=name, tool_call_id=call_id, status='error')

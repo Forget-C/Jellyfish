@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from itertools import pairwise
 from uuid import uuid4
 
-from app.core import storage
 from app.core.contracts.generation_canvas import OutputIdentity
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasRun
 from app.schemas.canvas_checks import (
@@ -54,7 +53,7 @@ class CanvasJointChecks(CanvasPostChecks):
         async def readable(file):
             async with limit:
                 try:
-                    info = await storage.storage_backend.get_file_info(key=file.storage_key)
+                    info = await self.db.access.storage.get_file_info(key=file.storage_key)
                     return bool(info.size)
                 except (OSError, RuntimeError):
                     return False
