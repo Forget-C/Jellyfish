@@ -36,3 +36,49 @@ def test_reject_unlocated_or_wrong_endpoint(change):
     inputs.identities.append(dict(inputs.identities[0], id='other', start=7, end=9))
     with pytest.raises(ValueError):
         read_relations(dict(relations=[dict(LINK, **change)]), inputs)
+
+
+def test_revised_source_invalidates_only_affected_relation():
+    from app.services.chapters.revision import relocate
+    text = '林渡拥有铜表。'
+    relations = read_relations(dict(relations=[LINK]), chapter())
+    reading = dict(relations=relations)
+    assert relocate(reading, text, '林渡借来铜表。')['relations'][0]['needs_review']
+    assert not relocate(reading, text, text+'入夜。')['relations'][0].get('needs_review')
+
+
+def test_transfer_alone_must_not_confirm_ownership():
+    text = '林渡递出铜表。'
+    link, = read_relations(dict(relations=[dict(LINK, excerpt=text)]), chapter(text))
+    assert link['pending_review'] is True
+
+
+def test_t12_employment_uses_shared_catalog():
+    inputs = chapter('林渡任职铜表厂。')
+    inputs.identities[1].update(name='铜表厂', excerpt='铜表厂', end=7, attributes=dict(kind='group'))
+    link, = read_relations(dict(relations=[
+        dict(LINK, code='employed', excerpt=inputs.raw_text, qualifiers=dict(position='厂长'))]), inputs)
+    assert (link['forward'], link['backward']) == ('任职于', '聘用')
+
+
+def test_reference_without_support_cannot_replace_an_identity_anchor():
+    inputs = chapter('林渡进门。他拥有铜表。')
+    claim = dict(LINK, start=5, excerpt='他拥有铜表。')
+    inputs.prior['references'] = [dict(start=5, end=6, excerpt='他', certainty='已确定', targets=['p'])]
+    with pytest.raises(ValueError):
+        read_relations(dict(relations=[claim]), inputs)
+    inputs.prior['references'][0]['evidence'] = [dict(start=0, end=2, excerpt='林渡')]
+    assert read_relations(dict(relations=[claim]), inputs)[0]['source'] == 'p'
+
+
+@pytest.mark.parametrize('change', ['失效身份', '撤回分类'])
+def test_summary_cannot_rebind_lost_source_to_same_name(change):
+    from app.services.chapters.source_lookup import summarize
+    inputs = chapter()
+    data = dict(relations=read_relations(dict(relations=[LINK]), inputs),
+                identity_reading=dict(identities=inputs.identities), classifications=inputs.classifications)
+    if change == '失效身份':
+        inputs.identities[0]['id'] = 'different'
+    else:
+        inputs.classifications[0]['category'] = '文档信息'
+    assert summarize(data, inputs.raw_text)['relations'][0]['needs_review']

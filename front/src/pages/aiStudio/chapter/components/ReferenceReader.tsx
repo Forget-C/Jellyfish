@@ -1,3 +1,4 @@
+import type { ChapterRelation } from './ChapterRelations'
 import type { RoleDraft } from './StoryRoles'
 import type { IdentityReading, MentionReading } from './IdentityReading'
 import type { EvidenceReading } from './IdentityEvidence'
@@ -10,6 +11,7 @@ import { useUiText } from '../../../../uiText'
 type Citation = ReferenceEvidence & { group?: number; purpose?: string; condition?: string }
 type Target = { identity?: SourceIdentity; reference: SourceReference & { withdrawn_evidence?: Citation[]; role_id?: string | null; role?: string; explanation_ids?: string[]; candidates?: string[] } }
 export type AutomaticReading = EvidenceReading & MentionReading & {
+  relations?: ChapterRelation[]
   story_roles?: RoleDraft['groups']
   identity_reading?: IdentityReading
   references?: Target['reference'][]

@@ -170,7 +170,7 @@ def relocate(data, before, after):
             result['identity_reading']['comparisons'] = [comparison(row) for row in reading['comparisons']]
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
+    for key, locate in [('source_mentions', source_mention), ('mentions', mention), ('references', reference), ('events', event), ('relations', local_fact), ('features', local_fact),
                         ('identities', identity), ('classifications', classification)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]

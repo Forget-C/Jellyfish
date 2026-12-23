@@ -463,7 +463,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             # 撤回本次自动结果时，恢复此前已保存的独立注解，后续再按原文和人工决定复核。
             original = (pending.get('original') if isinstance(pending, dict) else None) or {}
             restored = dict(chapter.understanding)
-            for key in ('analyzed', 'events', 'mentions', 'features', 'references'):
+            for key in ('analyzed', 'events', 'relations', 'mentions', 'features', 'references'):
                 if key in original:
                     restored[key] = original[key]
                 else:
