@@ -20,7 +20,7 @@ import {
   SaveOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
+import { ApiError, FilmService, StudioChaptersService, StudioProjectsService, TextService } from '../../../../services/generated'
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
 import type { SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
@@ -1432,6 +1432,11 @@ function ChapterEditor({
         return false
       }
       if (!created) {
+        const project = await StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
+        if (project.data?.id !== projectId) {
+          setSaveError(uiText("原项目不可用，请复制本机输入后返回项目列表。"))
+          return false
+        }
         const last = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
           projectId, page: 1, pageSize: 1, order: 'index', isDesc: true,
         })
@@ -1468,7 +1473,9 @@ function ChapterEditor({
       if (!pending && cause instanceof ApiError && cause.status < 500 && cause.status !== 408) {
         setPending(request => request && { ...request, rejected: true })
       }
-      setSaveError(apiErrorMessage(cause))
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+        setSaveError(uiText("原项目不可用，请复制本机输入后返回项目列表。"))
+      } else setSaveError(apiErrorMessage(cause))
       return false
     } finally {
       setSaving(false)
@@ -1506,7 +1513,7 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
+  const needsDraft = !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
@@ -1807,22 +1814,31 @@ function ChapterEditor({
             }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
         </Space>}
         {conflict && <Alert type="warning" showIcon message={uiText("正式章节已更新")} description={<>
+          <strong>{uiText("他处已更新 · 待核对")}</strong>
+          <p>{uiText("保留本地修改时，改过的字段采用本地内容，未改的字段使用最新内容。核对后仍需保存。")}</p>
           <details style={{ maxHeight: '25vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
             <summary>{uiText("查看差异")}</summary>
             {([
-              [uiText("章节名称"), chapterTitle, conflict.title],
-              [uiText("章节原文"), rawText, conflict.raw_text],
-              [uiText("精简内容"), condensedText, conflict.condensed_text],
-              [uiText("补充解释"), explanations, conflict.source_explanations ?? []],
-              [uiText("故事身份"), identities, conflict.source_identities ?? []],
-              [uiText("选段分类"), classifications, conflict.source_classifications ?? []],
-              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding],
-              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions],
-            ] as const).map(([name, mine, theirs]) => JSON.stringify(mine) !== JSON.stringify(theirs) &&
-              <div key={name} style={{ whiteSpace: 'pre-wrap' }}><strong>{name}</strong>
-                <div>{uiText("本地")} · {typeof mine === 'string' ? mine : JSON.stringify(mine)}</div>
-                <div>{uiText("最新")} · {typeof theirs === 'string' ? theirs : JSON.stringify(theirs)}</div>
-              </div>)}
+              [uiText("章节名称"), chapterTitle, conflict.title, base?.title],
+              [uiText("章节原文"), rawText, conflict.raw_text, base?.raw_text],
+              [uiText("精简内容"), condensedText, conflict.condensed_text, base?.condensed_text],
+              [uiText("补充解释"), explanations, conflict.source_explanations ?? [], base?.source_explanations ?? []],
+              [uiText("故事身份"), identities, conflict.source_identities ?? [], base?.source_identities ?? []],
+              [uiText("选段分类"), classifications, conflict.source_classifications ?? [], base?.source_classifications ?? []],
+              [uiText("原文理解"), (restore ?? base)?.understanding, conflict.understanding, base?.understanding],
+              [uiText("人工决定"), (restore ?? base)?.manual_decisions, conflict.manual_decisions, base?.manual_decisions],
+            ] as const).map(([name, mine, theirs, original]) => {
+              const display = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2)
+              if (display(mine) === display(theirs) && display(original) === display(theirs)) return null
+              return <div key={name}>
+                <TextComparison navigate title={name} beforeLabel={uiText("本地")} afterLabel={uiText("最新")}
+                  state={{ before: display(mine), after: display(theirs) }} />
+                <details>
+                  <summary>{name} · {uiText("原依据")}</summary>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{display(original) || uiText("空值")}</div>
+                </details>
+              </div>
+            })}
           </details>
           <Space wrap>
             <Button disabled={!ownership.editable} onClick={() => resolveConflict(conflict, true)}>{uiText("保留本地修改")}</Button>
