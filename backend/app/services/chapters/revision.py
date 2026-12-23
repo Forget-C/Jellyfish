@@ -81,7 +81,7 @@ def relocate(data, before, after):
     def identity(row):
         item = move(row, contextual=False, context=sentence_context)
         if row.get('aliases'):
-            item['aliases'] = [move(alias) for alias in row['aliases']]
+            item['aliases'] = [local_fact(alias) for alias in row['aliases']]
         if row.get('references'):
             item['references'] = [reference(ref) for ref in row['references']]
         return item
