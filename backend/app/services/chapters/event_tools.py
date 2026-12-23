@@ -102,6 +102,9 @@ class EventTools:
         for issue in issues:
             for side, reason in issue.reasons.items():
                 if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
+                    if (issue.link.get('kind') == 'owns' and side == 'subject'
+                            and participant.role != '仅被谈论'):
+                        return '补充拥有关系不能新增动作职责'
                     if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
                         return '所属变更缺少复核依据'
                     return None
