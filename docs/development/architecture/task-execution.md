@@ -6,6 +6,8 @@
 
 本地状态只有 `queued / running / succeeded / failed / cancelled`。`stage` 表达 queued、submitting、polling、saving、finished 等阶段，`progress` 可以为空，两者不构成独立状态机。
 
+Worker 在发出请求、发布公开文本批次和提交最终结果前重核原成员与任务执行资格。暂不可核实时，直接执行的任务显示 `running / checking_access`，保留本轮结果，在原期限内只重试资格核实，同时检查取消和执行权。远端任务保留原跟踪阶段。明确失权以 `task_access_denied` 结束，恢复资格不会重启。调度时轮流复核无租约的原文和分镜待答任务，已答复的事项不受旧检查影响。检查只覆盖边界观测到的变化。
+
 章节原文修复的任务终态与采用资格分别判断。Worker 收到完整稿并完成校验后，越界稿以 `succeeded` 结束计算，通用任务结果仅返回 `rejection_reason=outside_selection` 和 `applicable=false`，不提供可应用正文。已有章节编辑器以原任务 ID、项目、章节和原提交的 `request-id` 请求 `GET /api/v1/text/optimization/tasks/{task_id}/rejection`，核对归属后只读展示冻结原文与完整被拒稿。缺失有效正文时任务失败，没有被拒稿可读。
 
 Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续查询同一 ID，不作为失败。

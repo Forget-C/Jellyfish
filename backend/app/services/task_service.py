@@ -522,6 +522,21 @@ class TaskService:
         else:
             await self.finish(task_id, cancelled=True)
 
+    async def check_access_stage(self, task_id: str, previous: str | None = None) -> str | None:
+        """临时核实时保留原进度。远端追踪依赖阶段值，不能修改。"""
+        row = await self._lock(task_id)
+        if row is None or row.status != TaskStatus.running or row.cancel_requested_at:
+            return None
+        stage = row.stage
+        if row.execution_mode == TaskExecutionMode.remote:
+            return stage
+        if previous is not None and stage != "checking_access":
+            return stage
+        row.stage = previous or "checking_access"
+        if stage != row.stage:
+            self._publish_status(row)
+        return stage
+
     async def report_progress(self, task_id: str, *, progress: int | None, stage: str) -> None:
         """更新活动任务进度；终态不可被迟到事件修改。"""
         if progress is not None and not 0 <= progress <= 100:
@@ -941,7 +956,11 @@ class TaskService:
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
             row.storyboard_interaction = {k: v for k, v in row.storyboard_interaction.items() if k != 'unvalidated_responses'}
-        if analysis := (row.storyboard_interaction or {}).get('analysis'):
+        if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
+            result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
+            row.storyboard_interaction = {k: v for k, v in (row.storyboard_interaction or {}).items()
+                                          if k not in ("source_pending", "source_delivery")}
+        if error_code != "task_access_denied" and (analysis := (row.storyboard_interaction or {}).get('analysis')):
             if row.target_type == 'storyboard_division' and 'completed' in analysis:
                 from app.models.directing import StoryboardDraft
                 metadata = row.input_snapshot['task_public_metadata']

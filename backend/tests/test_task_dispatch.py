@@ -6,7 +6,7 @@ from threading import Thread
 
 import pytest
 
-from app.core.permissions import ProjectAccess
+from app.core.permissions import PermissionUnavailable, ProjectAccess
 from app.models.llm import Model, Provider
 from app.task_worker import TaskWorker
 from tests.agent_validation.controlled import provider
@@ -21,6 +21,7 @@ from tests.test_task_worker_access import drain
     ("revoke", "task_access_denied"),
     ("disabled", "chapter_model_changed"),
     ("limit", "chapter_budget_exhausted"),
+    ("waiting", "task_access_denied"),
     ("conflicting_limits", "task_limit_exceeded"),
     ("basis", "directing_output_invalid"),
     ("correction", "task_access_denied"),
@@ -31,7 +32,7 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
     receipts = []
     policy = Policy()
     loop = asyncio.get_running_loop()
-    if change == "limit":
+    if change in ("limit", "waiting"):
         monkeypatch.setenv("JELLYFISH_SOURCE_LIMITS", '{"operation":{"requests":1}}')
 
     def first(_):
@@ -63,11 +64,22 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
                 model_provider.base_url = f"http://127.0.0.1:{server.server_port}/v1"
             saved = await save_chapter(client, client.chapter_path, json={'raw_text': '林渡出门。挥手。' if change == 'correction' else '林渡出门。'})
             assert saved.status_code == 200
-            accepted = await client.post(client.chapter_path + '/analysis/tasks', json={'request_id': 'analysis'})
+            accepted = await client.post(client.chapter_path + '/analysis/tasks', json={'request_id': 'analysis', 'interactive': change == 'waiting'})
             assert accepted.status_code == 201, accepted.text
             path = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
             await drain(worker)
             result = (await client.get(path + '/result')).json()['data']
+            if change == "waiting":
+                assert result["stage"] == "awaiting_source_answer", result
+                assert result["result"]["pending"]["id"]
+                policy.level = ProjectAccess.READ
+                await drain(worker)
+                result = (await client.get(path + '/result')).json()['data']
+                assert result["status"] == "failed", result
+                assert "pending" not in result["result"]
+                policy.level = ProjectAccess.OPERATE
+                await drain(worker)
+                assert (await client.get(path + '/status')).json()['data']['status'] == 'failed'
             if change == 'conflicting_limits':
                 assert not receipts
                 assert result["error_code"] == code, str(result)
@@ -91,7 +103,7 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             thread.join()
 
 
-@pytest.mark.parametrize("change", ["allowed", "no_story", "revoke", "changed", "final_revoke"])
+@pytest.mark.parametrize("change", ["allowed", "no_story", "revoke", "changed", "final_revoke", "temporary"])
 async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatch, change):
     """公开受理、实际 Worker、身份辨识工具和受控提供方共用任务的项目范围。"""
     from tests.agent_validation.test_identity_clues import lookup
@@ -104,7 +116,12 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
     loop = asyncio.get_running_loop()
 
     class StoryPolicy(Policy):
+        interrupted = False
+
         async def allows(self, principal, action, resource):
+            if change == "temporary" and resource.kind == "story" and len(receipts) == 3 and not self.interrupted:
+                self.interrupted = True
+                raise PermissionUnavailable
             if change == "no_story" and resource.kind == "story":
                 return False
             return await super().allows(principal, action, resource)
@@ -154,6 +171,8 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
                 assert result["error_code"] == ("task_access_denied" if change == "revoke" else "directing_output_invalid")
             else:
                 assert len(receipts) == 3
+                if change == "temporary":
+                    assert policy.interrupted
                 if change == "final_revoke":
                     assert result["error_code"] == "task_access_denied", str(result)
                     return

@@ -1176,3 +1176,43 @@ async def test_positioned_text_is_the_only_text_sent_to_the_provider(runtime):
     assert requests == ['停步转身停步', '转身回头', '听见脚步转身', '转身']
     snapshot = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     assert [run['nodes'][0]['basis']['input']['text'] for run in snapshot['runs']] == requests
+
+
+@pytest.mark.asyncio
+async def test_canvas_stream_stops_before_next_batch_after_project_loss(runtime):
+    """供应商回传两批，第一批落地后撤去项目读取，后批不能成为历史或输出。"""
+    from app.core.permissions import ProjectAccess
+    from tests.test_task_admission import Policy
+    from tests.test_task_worker_access import drain
+
+    accepted, _ = await accept(runtime)
+    policy = Policy()
+    requests = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for part in ("first", "restricted"):
+                body = dict(id="reply", model="frozen-model", object="chat.completion.chunk",
+                            created=1, choices=[dict(index=0, delta=dict(content=part))])
+                yield ("data: " + json.dumps(body) + "\n\n").encode()
+                policy.level = ProjectAccess.NONE
+            yield b"data: [DONE]\n\n"
+
+    def supplier(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Stream())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport, policy=policy)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+    assert len(requests) == 1
+    path = "/api/v1/film/tasks/" + accepted["task_ids"][0]
+    result = (await runtime.client.get(path + "/result")).json()["data"]
+    assert result["error_code"] == "task_access_denied", result
+    events = (await runtime.client.get(path + "/events")).text
+    assert "first" in events and "restricted" not in events
+    state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
+    assert not state["current_outputs"] and "restricted" not in str(state)

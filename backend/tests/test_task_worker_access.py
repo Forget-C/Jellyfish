@@ -242,3 +242,88 @@ async def test_cancel_requires_current_operator_and_keeps_independent_admission(
         assert (await client.get(path + "/status")).json()["data"]["status"] == "cancelled"
         assert (await client.get(independent + "/status")).json()["data"]["status"] == "succeeded"
         assert len(loopback[1]) == 1
+
+
+@pytest.mark.parametrize("lost", ["write", "read", "membership"])
+async def test_changed_access_after_last_request_discards_candidate(engine, monkeypatch, loopback, lost):
+    """提供方已接收唯一请求，原成员在交付前失去资格；恢复后不再发或交付。"""
+    endpoint, receipts = loopback
+
+    class ActivePolicy(Policy):
+        async def access_for(self, principal, project_id):
+            if receipts and lost != "membership":
+                return ProjectAccess.READ if lost == "write" else ProjectAccess.NONE
+            return ProjectAccess.OPERATE
+
+    class ActiveMembers(Members):
+        async def resolve(self, **binding):
+            if receipts and lost == "membership":
+                raise InvalidMembership
+            return await super().resolve(**binding)
+
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        path = await enqueue(client, replace(a, policy=Policy()), monkeypatch, endpoint)
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False),
+                            identity_provider=ActiveMembers(a), policy=ActivePolicy())
+        try:
+            await drain(worker)
+            worker.identity_provider, worker.policy = Members(a), Policy()
+            await drain(worker)
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["status"] == "failed"
+            assert result["error_code"] == "task_access_denied"
+            assert "创作完成" not in str(result)
+            assert len(receipts) == 1
+        finally:
+            worker.text_pool.shutdown()
+
+
+@pytest.mark.parametrize("outcome", [ProjectAccess.READ, ProjectAccess.OPERATE, "cancel"])
+async def test_temporary_failure_rechecks_delivery_without_repeating_request(engine, monkeypatch, loopback, outcome):
+    """实收后权限系统短暂离线，恢复时再决定同一结果能否交付。"""
+    from app.core.permissions import PermissionUnavailable
+
+    endpoint, receipts = loopback
+    interrupted = asyncio.Event()
+    restored = asyncio.Event()
+
+    class FlakyPolicy(Policy):
+        async def access_for(self, principal, project_id):
+            if not receipts:
+                return ProjectAccess.OPERATE
+            if not restored.is_set():
+                interrupted.set()
+                raise PermissionUnavailable
+            return outcome
+
+    async with shared(engine) as (a, _), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        path = await enqueue(client, replace(a, policy=Policy()), monkeypatch, endpoint)
+        worker = TaskWorker(async_sessionmaker(engine, expire_on_commit=False),
+                            identity_provider=Members(a), policy=FlakyPolicy())
+        job = asyncio.create_task(drain(worker))
+        try:
+            await asyncio.wait_for(interrupted.wait(), 5)
+            async with asyncio.timeout(3):
+                while True:
+                    state = (await client.get(path + "/status")).json()["data"]
+                    if state["stage"] == "checking_access" or job.done():
+                        break
+                    await asyncio.sleep(.02)
+            assert state["status"] == "running" and state["stage"] == "checking_access"
+            if outcome == "cancel":
+                (await client.post(path + "/cancel", json={})).raise_for_status()
+            else:
+                restored.set()
+            await asyncio.wait_for(asyncio.shield(job), 4)
+            result = (await client.get(path + "/result")).json()["data"]
+            if outcome == "cancel":
+                assert result["status"] == "cancelled"
+            elif outcome == ProjectAccess.READ:
+                assert result["error_code"] == "task_access_denied"
+            else:
+                assert result["result"]["candidate"] == "创作完成"
+            assert len(receipts) == 1
+        finally:
+            restored.set()
+            await job
+            worker.text_pool.shutdown()

@@ -25,7 +25,7 @@ from sqlalchemy import func, or_, select
 
 from app.core.identity import IdentityProvider, SingleUserIdentityProvider
 from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
-from app.services.task_claim import TaskClaim, maintain_queue
+from app.services.task_claim import TaskClaim, maintain_queue, recheck_waiting
 
 from app.services.chat.turn_recovery import abandoned, restore_access
 from app.services.chat.laboratory import recover_turn
@@ -164,6 +164,7 @@ class TaskWorker:
         self.limits = limits or WorkerLimits()
         self.worker_id = uuid4().hex
         self.client = client
+        self.wait_cursor = None
         self.chat_jobs: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self.jobs: dict[str, asyncio.Task] = {}
         self.phases: dict[str, str] = {}
@@ -259,6 +260,7 @@ class TaskWorker:
         except Exception as error:
             logger.warning("canvas assistant generation projection failed: %s", type(error).__name__)
         await maintain_queue(self.sessions)
+        self.wait_cursor = await recheck_waiting(self, self.wait_cursor)
         async with self.sessions() as db:
             engine = db.bind
             remote_count = await db.scalar(select(func.count()).select_from(Task).where(
@@ -379,15 +381,16 @@ class TaskWorker:
                             if active is False:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
-                        async def verify():
-                            """核验后返回当前执行范围，补查工具只用该范围重开短会话。"""
-                            access = await verify_execution(self, task)
-                            async with access.session() as db:
+                        async def verify(read=None):
+                            """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
+                            async def check(db):
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_agent:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
-                            return access
+                                return db.access if read is None else await read(db)
+
+                            return await verify_execution(self, task, check)
 
                         budget.worker_id = self.worker_id
                         budget.verify = verify
@@ -616,6 +619,8 @@ class TaskWorker:
             raise
         except TimeoutError as error:
             await self._handle_poll_timeout(task_id, error)
+        except DispatchDenied as error:
+            await self._fail(task_id, error.code, str(error))
         except MediaTrackingInterrupted as error:
             await self._fail(task_id, TASK_TRACKING_INTERRUPTED, str(error))
         except Exception as error:
@@ -645,8 +650,10 @@ class TaskWorker:
             for ordinal, output in enumerate(outputs):
                 if await self._load(task.id) is None:
                     return
-                await store_media_output(self.sessions, self.client, task_id=task.id, ordinal=ordinal, kind=task.kind, output=output)
-        async with self.sessions() as db:
+                access = await verify_execution(self, task)
+                await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal, kind=task.kind, output=output)
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             await TaskService(db).finish(task.id, deliver=deliver_media)
             await db.commit()
 
@@ -783,7 +790,8 @@ class TaskWorker:
             async def publish_groups(db, current):
                 await organization.deliver(db, current, original, groups, result, context)
 
-            async with self.sessions.begin() as db:
+            access = await verify_execution(self, task)
+            async with access.session() as db, db.begin():
                 await TaskService(db).finish(task.id, result=result, deliver=publish_groups)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
@@ -807,7 +815,8 @@ class TaskWorker:
         else:
             if operation and task.public_text_field:
                 async def publish(delta: str) -> bool:
-                    async with self.sessions.begin() as db:
+                    access = await verify_execution(self, task)
+                    async with access.session() as db, db.begin():
                         return await TaskService(db).append_public_text(task.id, delta, field=task.public_text_field)
 
                 generated = await operation.invoke_streaming(llm, task.input_snapshot["agent_input"], publish)
@@ -855,7 +864,8 @@ class TaskWorker:
                     candidate = await ReviewRevisionService(db, current.project_id).complete_candidate(current, result)
                     result.clear()
                     result.update(candidate.model_dump(mode="json"))
-        async with self.sessions() as db:
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
 
@@ -965,7 +975,8 @@ class TaskWorker:
             details['reason'] = ('修正已完成并通过复查。' if review.state == 'passed' else
                                  '修正已完成，复查仍存在设计冲突。' if review.state == 'conflict' else
                                  '修正已完成，复查仍有依据不足的提示。')
-        async with self.sessions() as db:
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             candidate = {key: checkpoint[key] for key in ('base_revision', 'document')}
             if harness or review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
                 candidate.update({key: checkpoint[key] for key in (
@@ -1469,7 +1480,8 @@ class TaskWorker:
                                             stopped, execute=execute)
         else:
             review = await self._recheck_saved_storyboard(task, llm, stopped, document, checkpoint.get('review_repair'))
-        async with self.sessions() as db:
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             await TaskService(db).finish(task.id, result={**checkpoint, 'review_state': review.state,
                 'review': review.model_dump(mode='json')})
             await db.commit()
@@ -1778,7 +1790,8 @@ class TaskWorker:
         if result is None:
             await self._fail(task.id, 'canvas_check_response_invalid', '检查模型返回无法解析')
             return
-        async with self.sessions() as db:
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             await TaskService(db).finish(task.id, result=result)
             await db.commit()
 
@@ -1881,25 +1894,27 @@ class TaskWorker:
         messages = [roles[item['role']](content=item['content']) for item in sorted(
             task.input_snapshot['operation_input']['messages'], key=lambda item: item['sequence'])]
         if streaming is not False:
-            text = await self._stream_canvas_text(task.id, llm, messages)
+            text = await self._stream_canvas_text(task, llm, messages)
             if text is None:
                 return
         else:
             text = (await llm.ainvoke(messages)).text
         if not text.strip():
             raise ProviderDataError('text_result_empty')
-        async with self.sessions() as db:
+        access = await verify_execution(self, task)
+        async with access.session() as db:
             result = TextChatOutput(text=text, model_id=task.input_snapshot["model_id"])
             await TaskService(db).finish(task.id, result=result.model_dump(mode="json"))
             await db.commit()
 
-    async def _stream_canvas_text(self, task_id: str, llm: BaseChatModel, messages: list[BaseMessage]) -> str | None:
+    async def _stream_canvas_text(self, task: Task, llm: BaseChatModel, messages: list[BaseMessage]) -> str | None:
         """Commit public batches before exposing them in either task or canvas events."""
         output = []
         async with aclosing(public_text_batches(llm.astream(messages))) as batches:
             async for content in batches:
-                async with self.sessions.begin() as db:
-                    active = await TaskService(db).append_canvas_text(task_id, content, field=TEXT_CHAT_PUBLIC_FIELD)
+                access = await verify_execution(self, task)
+                async with access.session() as db, db.begin():
+                    active = await TaskService(db).append_canvas_text(task.id, content, field=TEXT_CHAT_PUBLIC_FIELD)
                 if not active:
                     return None
                 output.append(content)
