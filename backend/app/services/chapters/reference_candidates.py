@@ -95,13 +95,28 @@ def _check(inputs, items, reading, deviations, withdrawn):
     mentions, problems = locate_mentions(text, inputs.authorized, reading.mentions, ids,
                                          inputs.prior.get('source_mentions', []))
     # 同处身份疑问优先，不能通过缩短摘录或跨批次递交绕开。
-    questions = [item for item in mentions if item.get('question')]
+    questions = [item for item in mentions if item.get('question') and
+                 (item.get('needs_review') or item.get('review', {}).get('paused', True))]
+
+    excluded = [item for item in mentions if not item.get('needs_review')
+                and item.get('review', {}).get('excluded')]
 
     def questioned(row):
         return any(item['start'] < row['end'] and item['end'] > row['start'] for item in questions)
 
-    previous = {_span(r): dict(r, needs_review=True) if questioned(r) else r
-                for r in inputs.prior.get('references', [])}
+    # 直接引用有争议出处的注解也必须暂停，独立依据组继续有效。
+    def disputed(row):
+        if any(item['start'] < row['end'] and item['end'] > row['start']
+               and item['review']['target'] in row['targets'] for item in excluded):
+            return True
+        return questioned(row) or not retain_support(row, questioned)
+
+    previous = {}
+    for prior in inputs.prior.get('references', []):
+        row = dict(prior)
+        if disputed(row):
+            row['needs_review'] = True
+        previous[_span(row)] = row
     candidates, errors, issues = {}, {}, []
     for index, item in enumerate(items):
         try:
@@ -112,7 +127,7 @@ def _check(inputs, items, reading, deviations, withdrawn):
         row, error = _locate(inputs, ids, item, span)
         if error:
             errors[span] = error
-        elif questioned(row):
+        elif disputed(row):
             errors[span] = 'identity_question'
         elif span in candidates and row != candidates[span]:
             errors[span] = 'conflict'

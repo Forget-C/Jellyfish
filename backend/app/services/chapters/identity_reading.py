@@ -260,6 +260,13 @@ def read_identities(llm, inputs):
                    decisions=inputs.decisions, suggestion=inputs.suggestion)
     if previous := previous_rows(inputs):
         payload['previous'] = [{key: row[key] for key in ('name', 'start', 'end', 'excerpt')} for row in previous]
+        for old, item in zip(previous, payload['previous'], strict=True):
+            confirmed = [dict(kind=row['kind'], value=row.get('value', row.get('name')), excerpt=row['excerpt'])
+                         for row in inputs.prior.get('confirmations', []) if row['owner'] == old['id']
+                         and not row.get('needs_review') and covered(row, inputs.authorized)
+                         and row['kind'] in ('identity', 'type', 'alias', 'basis', 'name')]
+            if confirmed:
+                item['confirmed'] = confirmed
     clues = IdentityClues(llm, inputs, spans)
     system, schemas, ask = reading_agent(llm, inputs, 'identity-reading', clues)
     try:
@@ -279,7 +286,9 @@ def read_identities(llm, inputs):
     reading.setdefault('corrections', [])
     reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
-    return AnalysisResult(classifications=[], identity_reading=reading)
+    from app.services.chapters.confirmation_review import protect_fields
+    state = dict(identity_reading=dict(identities=previous), confirmations=inputs.prior.get('confirmations', []))
+    return AnalysisResult(classifications=[], identity_reading=protect_fields(state, reading))
 
 
 class Group(BaseModel):
@@ -456,10 +465,12 @@ def split_issues(inputs, spans, roster, reading, issues):
     different = {frozenset((link.left, link.right)) for link in roster.comparisons
                  if link.basis in ('明确不同', '同时独立行动')}
     protected = set()
-    if inputs.identities:
+    anchors = [*inputs.identities, *(row for row in inputs.prior.get('confirmations', [])
+                                     if row['kind'] == 'identity' and not row.get('needs_review'))]
+    if anchors:
         for index, candidate in enumerate(roster.identities, 1):
             row = locate(inputs.raw_text, spans, candidate)
-            if any(row['start'] <= item['start'] and row['end'] >= item['end'] for item in inputs.identities):
+            if any(row['start'] <= item['start'] and row['end'] >= item['end'] for item in anchors):
                 protected.add(index)
     pending = {}
     resolved = {}

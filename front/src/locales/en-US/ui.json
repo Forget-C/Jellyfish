@@ -6831,5 +6831,11 @@
   "已提交的候选通过核验并采用后才在本章生效。保留未决不确定所指或阶段，只限制依赖该判断的工作。": "Submitted candidates take effect only after validation and adoption. Unresolved references and stages only affect work that requires them.",
   "暂无可确认的有效依据": "No valid evidence available to confirm",
   "已核验 · 章内生效": "Verified · Active in chapter",
-  "已提交 · 核验通过 · 待保存": "Submitted · Verified · Pending save"
+  "已提交 · 核验通过 · 待保存": "Submitted · Verified · Pending save",
+  "依赖此处判断的内容暂停使用，保留原值不会解除冲突。": "Dependent judgments are paused. Keeping the original value leaves this conflict open.",
+  "说明判断依据": "Explain this decision",
+  "分别确认": "Confirm individual fields",
+  "纠正": "Correct",
+  "称谓条件": "Alias conditions",
+  "仅排除此处候选，其他候选仍需核对。": "Exclude this candidate here only. Other candidates still need review."
 }

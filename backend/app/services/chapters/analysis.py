@@ -436,6 +436,8 @@ def matches_analysis_basis(chapter, task):
         for data in (snapshot, current):
             data['classifications'] = [row for row in data['classifications'] if not automatic_classification(row)]
         prior = snapshot.pop('prior', {})
+        if prior.get('confirmations', []) != (chapter.understanding or {}).get('confirmations', []):
+            return False
         if prior.get('identity_reading', []) != (chapter.understanding or {}).get('identity_reading', {}).get('identities', []):
             return False
     snapshot.pop('suggestion', None)

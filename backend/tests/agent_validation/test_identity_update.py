@@ -127,3 +127,48 @@ def test_ambiguous_quote_is_retained_for_review_only():
                 assert 'previous' not in json.loads(receipts[-1]['request']['messages'][-1]['content'])
                 assert not reading['complete'] and reading['questions']
                 assert reading['identities'] == [dict(previous, needs_review=True)]
+
+
+def test_confirmed_fields_block_only_matching_revisions():
+    assert not (BACKEND / '.env').exists()
+    raw = '林渡进门。阿青喊林先生。陌生人签字。'
+    person = dict(name='林渡', unit=1, excerpt='林渡', attributes=dict(kind='person'), reason='进门者',
+                  aliases=[dict(unit=1, excerpt='林先生', conditions=dict(speaker='阿青'))])
+    other = dict(person, name='陌生人', excerpt='陌生人', reason='签字者', aliases=[])
+    updated = dict(person, reason='结尾揭示', attributes=dict(kind='group'),
+                   aliases=[dict(unit=1, excerpt='林先生', conditions=dict(speaker='陌生人'))])
+    replies = [dict(identities=[person]), dict(identities=[updated, other])]
+    with workload(iter((json.dumps(reply), 'stop') for reply in replies),
+                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        def patch(**values):
+            client.patch(CHAPTER, json=dict(**values, expected_basis_version=read()['basis_version'])).raise_for_status()
+
+        def preview(**changes):
+            result = client.post(CHAPTER + '/identity-preview', json=dict(role_changes=changes))
+            return result.raise_for_status().json()['data']
+
+        patch(raw_text=raw)
+        worker = launch()
+        followup = {}
+        for i in range(2):
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **followup))
+            task = execute(client, worker, accepted)
+            assert task['status'] == 'succeeded' and task['result']['applied'], task
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+            if i == 0:
+                option, = preview(edits={}, selections=[])['evidence']
+                changes = dict(edits={}, selections=[r['key'] for r in option['fields'] if r['kind'] != 'basis'])
+                patch(role_changes=dict(changes, confirmation=preview(**changes)['confirmation']))
+        saved = read()['understanding']
+        first, second = saved['identity_reading']['identities']
+        assert first['attributes']['kind'] == 'person' and first['aliases'][0]['conditions']['speaker'] == '阿青'
+        assert first['reason'] == '结尾揭示' and second['name'] == '陌生人'
+        assert len(saved['identity_reading']['field_conflicts']) == 2
+        assert not saved['identity_reading']['complete']
+        assert {row['kind'] for row in saved['confirmations']} == {'name', 'type', 'alias'}
+        assert len(receipts) == 2
+        assert json.loads(receipts[1]['request']['messages'][-1]['content'])['previous'][0]['confirmed']
