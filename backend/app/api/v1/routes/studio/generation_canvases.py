@@ -152,10 +152,12 @@ async def export_canvas_files(canvas_id: str, body: CanvasFileExportRequest, req
 
 @router.get('/{canvas_id}/files/export/{download_id}', response_class=FileResponse, operation_id='canvas_files_download',
             responses={200: {'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}})
-async def download_canvas_files(canvas_id: str, download_id: str, project_id: str = '',
+async def download_canvas_files(request: Request, canvas_id: str, download_id: str, project_id: str = '',
                                 db: AsyncSession = Depends(canvas_db('read'), scope='function')):
     """Download the completed export in the same canvas scope and release the artifact."""
-    download = await claim_canvas_export(db, project_id, canvas_id, download_id)
+    download = await claim_canvas_export(
+        db, project_id, canvas_id, download_id, mcp_scope=getattr(request.app.state, 'mcp_export_scope', None),
+    )
     return FileResponse(download.path, filename=download.name, media_type=download.media_type,
                         headers={'Cache-Control': 'no-store'},
                         background=BackgroundTask(release_canvas_export, download))
