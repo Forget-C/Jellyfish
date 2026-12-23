@@ -75,7 +75,7 @@ async function verify(stance, later = false) {
     await analyze('仅内容分类')
     await button('故事身份').click()
     const people = (await analyze('仅全文身份')).identity_reading.identities
-    await button('自动身份 ' + people.length).waitFor()
+    await button('自动身份 ' + people.length).first().waitFor()
     if (later) {
       const start = raw.indexOf('林渡')
       await send(studio + '/chapters/' + id, { source_identities: [
@@ -99,6 +99,9 @@ async function verify(stance, later = false) {
       const before = await read()
       await open()
       await button('故事身份').click()
+      await field('章节原文').fill(raw + '补记。')
+      await field('章节原文').fill(raw)
+      await field('章节原文').fill(raw)
       await field('故事身份名称').fill('林工程师')
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()
@@ -116,6 +119,14 @@ async function verify(stance, later = false) {
       assert.equal(row.review_reason, 'mistaken_ownership')
       await button('剧情事实').click()
       await group.getByText('与误认冲突').waitFor()
+      await button('故事身份').click()
+      await group.getByText('林工程师 · 拥有 · 眼镜').waitFor()
+      await group.getByRole('button', { name: '核对关系' }).click()
+      const pending = page.getByRole('region', { name: '当前疑问' })
+      assert.match(await pending.innerText(), /林工程师.*拥有.*眼镜/)
+      await button('剧情事实').click()
+      await button('核对此事件的关系').click()
+      assert.deepEqual((await read()).understanding.relations, [row])
       await send(studio + '/chapters/' + id, { title: '他处已核对归属' }, 'PATCH')
       await button('撤销分析结果').click()
       await page.getByText('他处已更新 · 待核对').waitFor()

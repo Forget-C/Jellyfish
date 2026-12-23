@@ -22,3 +22,4 @@
 - chapterOwnership.browser.mjs 全部三组通过。反证组在交付之后由另一请求先保存标题，再从旧页面撤销。界面显示他处已更新，展开 S03 查看差异可读到新标题，采用最新后仍可重读人工决定与冲突。test_story_fact_access 另在独立所有权复核的末轮回信前经公开保存提交人工决定，放行回信后未采用旧结果，章节版本仍与决定保存回执一致。改名与三个入口切换未在同一人工判定样本逐一复验，第一项保持未勾。已保存的人工决定不经本次分析撤销移除。
 - 在本树应用 TestClient 取回 OpenAPI，pnpm --dir front run openapi:gen 生成客户端，保留未改模型文件的原始行尾。仅 ChapterSave 新增字段。前端 typecheck 与 Pylint app 10.00/10 通过。
 - 同步 abf747dc8 后，后端 test_story_fact_access、test_chapter_history_api 和 agent_validation/test_{chapter_story_facts,chapter_relations,chapter_owner_review,later_evidence,fact_resume} 共 129 项通过。随后在 test_story_fact_access 增加末轮迟到回信对照，单文件重跑 3 项通过。
+- 第 49 票补验 T15。Chrome 独立端口 15649/18649、隔离 SQLite、实际 Worker 与受控提供方。chapterOwnership.browser.mjs 的反证组经公开章节接口建立人工身份林渡，分类、其他身份与逐处指代使用真实分析。首次仅改显示名会导致已确认关系被误标两端待核对。再测句尾续写、撤回及重贴同文，曾误标用途分类变化。分别修正逐处指代的身份比较及编辑器续写后的定位基准。随后改名林工程师、重读所有权、重析追加误认，经剧情事实、故事身份和当前疑问查同一决定，S03 撤销冲突采用最新后仍保留原决定及反证。此为已有内容新建后重开编辑，三个章内视图与创意取用等三种章节入口分开计算。未复验创意取用，保留首项未勾。

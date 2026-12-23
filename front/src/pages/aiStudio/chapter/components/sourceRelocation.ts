@@ -25,7 +25,12 @@ export function sourceRelocation() {
       const { start, end, excerpt } = basis.span
       if (prior.slice(start, end).join('') !== excerpt) return { ...row, needs_review: true }
       if (basis.raw === after || (/[。！？!?]$/u.test(basis.raw) && after.startsWith(basis.raw)
-        && !after.includes(excerpt, basis.raw.length))) return { ...row, start, end, excerpt, needs_review: undefined }
+        && !after.includes(excerpt, basis.raw.length))) {
+        // 句尾续写后撤回仍按续写前定位，避免把临时新增的下一句当作必要上下文。
+        const result = { ...row, start, end, excerpt, needs_review: undefined }
+        anchors.set(result, basis)
+        return result
+      }
       const [left, right] = context(prior, start, end)
       const candidates = []
       for (let i = 0; i < next.length; i++) {

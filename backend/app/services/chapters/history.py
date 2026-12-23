@@ -385,7 +385,9 @@ def review_references(chapter, update, understanding):
         return meaning({key: [use for use in value if use != '剧情事实'] if key in ('keep', 'exclude') else value
                         for key, value in row.items()})
 
-    changed = {key for key, row in old.items() if key not in current or meaning(current[key]) != meaning(row)}
+    # 人工身份的展示名可变。原词、身份标识、类型与别名均未变时沿用逐处所指。
+    changed = {key for key, row in old.items() if key not in current
+               or meaning(dict(current[key], name=row['name'])) != meaning(row)}
     # 有明确依赖清单时按解释身份核对；旧判断仍按原文覆盖范围保守复核。
     notes = {}
     spans = []
