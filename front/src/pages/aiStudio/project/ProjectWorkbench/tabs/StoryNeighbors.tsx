@@ -19,7 +19,7 @@ export function StoryNeighbors({ projectId, query, roles, locate }: {
   const { identity, category, semantic, direction, year_from, year_to } = query
   const [left, setLeft] = useState<NeighborSide>({ identity, category, semantic, direction })
   const [right, setRight] = useState<NeighborSide>({ identity: '' })
-  const [simultaneous, setSimultaneous] = useState(year_from != null)
+  const [simultaneous, setSimultaneous] = useState(year_from !== null && year_from !== undefined)
   const [open, setOpen] = useState(false)
   const [cursor, setCursor] = useState<string | null>()
   const [page, setPage] = useState<CandidatePage>()

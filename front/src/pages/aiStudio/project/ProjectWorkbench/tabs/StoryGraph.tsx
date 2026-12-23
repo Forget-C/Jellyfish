@@ -1,5 +1,5 @@
 import { relationDetails } from './storyRelationDetails'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useMemo, useEffect, useRef, useState } from 'react'
 import type { Graph, IElementEvent } from '@antv/g6'
 import { Alert, Button } from 'antd'
 import { StudioStoryIdentitiesService as api, StudioStoryRelationsService, type CandidatePage, type DirectQuery, type DirectRelations, type StoryIdentity, type StoryRelation } from '../../../../../services/generated'
@@ -92,7 +92,7 @@ async function fullGraph(local: View, query: DirectQuery, signal: AbortSignal) {
 }
 
 export function StoryGraph(props: Props) {
-  const { current, node, relation, onNode } = props
+  const { current, node, relation, onNode, onDisplay } = props
   const t = useUiText()
   const [view, setView] = useState<View>()
   const [local, setLocal] = useState<View>()
@@ -102,9 +102,9 @@ export function StoryGraph(props: Props) {
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController>()
   useEffect(() => {
-    props.onDisplay(failed ? undefined : view?.result)
-    return () => props.onDisplay(undefined)
-  }, [view, failed, props.onDisplay])
+    onDisplay(failed ? undefined : view?.result)
+    return () => onDisplay(undefined)
+  }, [view, failed, onDisplay])
   useEffect(() => {
     const result = props.result
     const peers = new Set(result.items.map(edge => edge.source_id === current.id ? edge.target_id : edge.source_id))
@@ -189,7 +189,7 @@ export function StoryGraph(props: Props) {
         <strong>{result.names[edge.source_id]} {edge.symmetric ? '↔' : '→'} {result.names[edge.target_id]} · {t(result.roles[edge.semantic][0])}</strong>
         <div>{endpoint(edge.source_id)} / {endpoint(edge.target_id)}</div>
         <div>{[edge.scope, edge.condition, edge.position, ...relationDetails(edge), edge.term].filter(Boolean).join(' · ')}</div>
-        {(edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
+        {(edge.start_year !== null && edge.start_year !== undefined || edge.end_year !== null && edge.end_year !== undefined) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
         {result.time_status[edge.id] && <div>{t(relationTime[result.time_status[edge.id]])}</div>}
         <div>{t('独立设定依据')} · {edge.evidence}</div>
         <small>{edge.id}</small>
@@ -221,7 +221,7 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
   const ready = useRef<Graph>()
   const latest = useRef(props)
   latest.current = props
-  const data = {
+  const data = useMemo(() => ({
     nodes: people.map(person => {
       const [, path] = kind(person)
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${path}" stroke="white" stroke-width="2" fill="none"/></svg>`
@@ -237,7 +237,9 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
         endArrow: !item.symmetric,
       },
     })),
-  }
+  }), [people, result, t])
+  // Expansion appends to the live graph without resetting its viewport.
+  const initial = useRef({ data, full: props.full })
   const [zoom, setZoom] = useState(100)
   const [instance, setInstance] = useState<Graph>()
   useEffect(() => {
@@ -253,10 +255,10 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
       const { Graph } = await import('@antv/g6')
       if (disposed) return
       graph = new Graph({
-        container, animation: false, autoFit: 'view', padding: 24, zoomRange: [0.05, people.length === 1 ? 1 : 4],
+        container, animation: false, autoFit: 'view', padding: 24, zoomRange: [0.05, initial.current.data.nodes.length === 1 ? 1 : 4],
         behaviors: ['drag-canvas', 'zoom-canvas', 'auto-adapt-label'],
         transforms: [{ type: 'process-parallel-edges', mode: 'bundle', distance: 82 }],
-        layout: props.full ? { type: 'force', preventOverlap: true, nodeSize: 120, linkDistance: 200, animation: false }
+        layout: initial.current.full ? { type: 'force', preventOverlap: true, nodeSize: 120, linkDistance: 200, animation: false }
           : { type: 'concentric', nodeSize: 160, nodeSpacing: 50, preventOverlap: true,
           sortBy: (item: { id: string }) => item.id === current.id ? 2 : 1 },
         node: { style: { size: 40, fill: '#39566f', stroke: '#fff', lineWidth: 2, iconWidth: 24, iconHeight: 24,
@@ -265,7 +267,7 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
         edge: { style: { stroke: '#536e87', lineWidth: 2, increasedLineWidthForHitTesting: 14,
           labelAutoRotate: false, labelBackground: true, labelBackgroundFill: '#fff', labelFill: '#243f57', labelFontSize: 13 },
           state: { selected: { stroke: '#1677ff', lineWidth: 4 } } },
-        data,
+        data: initial.current.data,
       })
       graph.on<IElementEvent>('node:click', event => { if (!disposed) latest.current.onNode(event.target.id) })
       graph.on<IElementEvent>('edge:click', event => {
@@ -316,7 +318,7 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
     })
     instance.addData({ nodes: additions, edges })
     void instance.draw().catch(() => { if (ready.current === instance) latest.current.onFailure() })
-  }, [instance, people, result])
+  }, [instance, data, props.anchor])
   useEffect(() => {
     const graph = ready.current
     if (!graph) return

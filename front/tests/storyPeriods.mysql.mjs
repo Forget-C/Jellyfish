@@ -1,17 +1,7 @@
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4910, 8910]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, cleanup } = await storyRuntime({
   prefix: 'jellyfish-periods-', port: 4910, apiPort: 8910,
 })
 try {
@@ -51,7 +41,7 @@ try {
     ])
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
-    await page.getByText('人工设定 · 已确认 · 依据有效 · ' + receipt.id + ' · ' + receipt.request_id, { exact: true }).waitFor()
+    await page.getByText('原始设定 · ' + receipt.id + ' · ' + receipt.request_id, { exact: true }).waitFor()
     return receipt
   }
   const appoint = async (position, start, end) => {

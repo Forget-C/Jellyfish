@@ -1,18 +1,8 @@
 import english from '../src/locales/en-US/ui.json' with { type: 'json' }
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4836, 8836]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, output, cleanup } = await storyRuntime({
   prefix: 'jellyfish-story-layouts-', port: 4836, apiPort: 8836,
 })
 try {

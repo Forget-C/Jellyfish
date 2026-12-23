@@ -1,17 +1,7 @@
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4917, 8917]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, cleanup } = await storyRuntime({
   prefix: 'jellyfish-splits-', port: 4917, apiPort: 8917,
 })
 try {
@@ -44,6 +34,9 @@ try {
   async function choose() {
     await click('拆分身份')
     await dialog.getByLabel('身份名称 1').fill('林甲')
+    await page.goBack()
+    await click('继续填写')
+    assert.equal(await dialog.getByLabel('身份名称 1').inputValue(), '林甲')
     await dialog.getByLabel('身份名称 2').fill('林乙')
     await dialog.getByLabel('沿用原编号').selectOption('1')
     await dialog.getByLabel(/归属.*林老板/).first().selectOption('0')
@@ -64,7 +57,15 @@ try {
   assert.equal((await send(people)).items.length, 2)
   await dialog.getByLabel(/归属.*成年/).selectOption('1')
   await click('预览拆分')
+  await page.context().setOffline(true)
   await click('确认提交')
+  await dialog.getByText(/结果不明/).waitFor()
+  await page.context().setOffline(false)
+  await page.goBack()
+  await click('留在当前页')
+  await page.getByRole('button', { name: '留在当前页' }).waitFor({ state: 'hidden' })
+  await dialog.getByRole('button', { name: '原请求重试' }).waitFor()
+  await click('原请求重试')
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText('拆分记录', { exact: true }).first().waitFor()
   const kept = await send(people + '/' + lin.id)

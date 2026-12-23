@@ -1,9 +1,10 @@
+import { rejected } from './storyReceipt'
 import { useState } from 'react'
 import { Alert, Button, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
-  ApiError, StudioStoryIdentitiesService as api, type RemovalPreview, type RemovalReceipt, type StoryIdentity,
+  StudioStoryIdentitiesService as api, type RemovalPreview, type RemovalReceipt, type StoryIdentity,
 } from '../../../../../services/generated'
 
 export function StoryRemoval({ current, disabled, saved }: {
@@ -44,7 +45,7 @@ export function StoryRemoval({ current, disabled, saved }: {
       setOpen(false)
       saved(data)
     } catch (reason) {
-      const unknown = !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500)
+      const unknown = !rejected(reason)
       setUncertain(unknown)
       if (!unknown) setPlan(undefined)
       setError(unknown ? t('结果不明，请用原请求重试') : apiErrorMessage(reason))
@@ -70,7 +71,7 @@ export function StoryRemoval({ current, disabled, saved }: {
         {plan.identity.roles?.map(role => <small key={role.id}>{role.name} · {role.stage} · {role.evidence}</small>)}
         {plan.relations.map(edge => <small key={edge.id}>
           {[plan.endpoints[edge.source_id], plan.endpoints[edge.target_id], edge.scope, edge.term, edge.kinship_type, edge.condition, edge.position,
-            edge.start_year, edge.end_year, edge.evidence, edge.id].filter(value => value != null).join(' · ')}
+            edge.start_year, edge.end_year, edge.evidence, edge.id].filter(value => value !== null && value !== undefined).join(' · ')}
         </small>)}
         <details>
           <summary>{t('核对保留的事实依据与决定')}</summary>

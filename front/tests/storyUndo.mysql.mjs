@@ -1,17 +1,7 @@
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4920, 8920]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, cleanup } = await storyRuntime({
   prefix: 'jellyfish-undo-', port: 4920, apiPort: 8920,
 })
 try {
@@ -101,6 +91,16 @@ try {
   await save('暮年')
   await click('撤销操作')
   await click('预览撤销')
+  await page.getByRole('button', { name: '逐项核对' }).waitFor({ timeout: 5000 })
+  assert.equal(await page.getByText('当前资料', { exact: true }).first().isVisible(), false)
+  const review = page.getByRole('button', { name: '逐项核对' })
+  await review.press('Enter')
+  assert.match(await page.locator(':focus').innerText(), /1 \/ [23]/)
+  await page.getByRole('button', { name: '下一项' }).click()
+  assert.match(await page.locator(':focus').innerText(), /2 \/ [23]/)
+  await page.getByRole('button', { name: '返回总览' }).press('Enter')
+  assert.ok(await review.evaluate(el => document.activeElement === el))
+  await page.getByRole('button', { name: '查看明细' }).click()
   const dialog = page.getByRole('dialog')
   assert.equal(await dialog.getByRole('checkbox', { name: /需取舍/ }).isChecked(), false)
   assert.equal(await dialog.getByRole('checkbox', { name: /不可恢复/ }).isDisabled(), true)

@@ -262,3 +262,7 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 2. 准备一段已知时间点、可以人工核对的短片。用同一段短片和同一型号分别运行“改一句提示词”和“审看整场后改两张卡”。审批前记录助手选择的目标、拟改内容及引用依据；核对是否命中预定目标。
 3. 保存两次任务的型号、供应商和接口类型、实际送达的模态、专业判断依据、调用次数、端到端耗时、输入及输出 token。耗时按发出请求到建议完成计算，调用次数及 token 使用配置对应供应商的请求用量记录。供应商没有给出某项数据时标明缺失。
 4. 人工对照片段事实和时间点。单独记录助手对素材的专业判断、创作取舍和缺乏相应证据的地方。结果与自动化记录分开保存。
+
+### 故事资料独立 MySQL 验收
+
+`story*.mysql.mjs` 必须每次使用独立空库，默认浏览器清单使用 SQLite，无法为每条旅程分配独立 MySQL 库，因此这组用例单独运行，排除在默认 `all` 之外。用 `ls front/tests/story*.mysql.mjs` 列出全部 27 条。用隔离的 MySQL 9.0 创建空库，每次换一个以 `jellyfish_check_` 开头的库名。从仓库根目录设置 `CANVAS_TEST_PYTHON` 为当前树的 `backend/.venv/bin/python`，设置 `CANVAS_BROWSER_DATABASE_URL` 为该库的 `mysql+aiomysql` 地址，运行 `CANVAS_BROWSER_MYSQL_STARTUP_MS=120000 node front/tests/storyUndo.mysql.mjs`，按需替换文件名。共享入口 `story-runtime.mjs` 检查测试库地址及两个端口后启动独立服务。结束后回收测试库。

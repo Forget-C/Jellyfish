@@ -1,17 +1,7 @@
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4908, 8908]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, cleanup } = await storyRuntime({
   prefix: 'jellyfish-relations-', port: 4908, apiPort: 8908,
 })
 try {
@@ -101,7 +91,8 @@ try {
   const parallel = (await send(path + '/' + lin.id)).items
   assert.equal(new Set(parallel.map(item => item.id)).size, 3)
   await reopened.reload()
-  await reopened.getByRole('button', { name: /林渡.*工程师/ }).click()
+  await reopened.getByLabel('显示名称', { exact: true }).waitFor()
+  assert.equal(await reopened.getByLabel('显示名称', { exact: true }).inputValue(), '林渡')
   for (const [key, role] of [['partner', '合伙人'], ['older_sibling', '年长手足'], ['mentor', '学生']]) {
     const item = parallel.find(entry => entry.semantic === key)
     await reopened.getByRole('button', { name: new RegExp('江涛.*' + role) }).press('Enter')

@@ -25,7 +25,7 @@ export function StoryPathSearch({ projectId, query, roles, locate }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const { identity, semantic, category, direction, year_from, year_to } = query
-  const [simultaneous, setSimultaneous] = useState(year_from != null)
+  const [simultaneous, setSimultaneous] = useState(year_from !== null && year_from !== undefined)
   useEffect(() => {
     if (!open) return
     setError('')
@@ -82,7 +82,7 @@ export function StoryPathSearch({ projectId, query, roles, locate }: {
         setError('')
       }}>{t('整条路径同时成立')}</Checkbox>
       <small>{simultaneous
-        ? t('共同有效年份') + ' · ' + (year_from == null ? t('不限') : year_from + ' – ' + year_to)
+        ? t('共同有效年份') + ' · ' + (year_from === null || year_from === undefined ? t('不限') : year_from + ' – ' + year_to)
         : t('各段曾经成立即可，不限剧情年份。')}</small>
       <Button loading={busy} disabled={!peer} onClick={find}>{t('查找路径')}</Button>
       {error && <Alert type="error" message={error} />}
@@ -101,7 +101,7 @@ export function StoryPathSearch({ projectId, query, roles, locate }: {
               <summary>{result.names[reverse ? target : source]} → {result.names[reverse ? source : target]} · {t(reverse ? '反向经过' : '正向经过')}</summary>
               <div>{result.names[source]} ({source}) · {t(roles[edge.semantic][0])} → {result.names[target]} ({target})</div>
               <div>{[edge.scope, edge.position, edge.condition, edge.term, ...relationDetails(edge)].filter(Boolean).join(' · ')}</div>
-              {(simultaneous || edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
+              {(simultaneous || edge.start_year !== null && edge.start_year !== undefined || edge.end_year !== null && edge.end_year !== undefined) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
               <small>{t('关系编号')}</small><div>{edge.id}</div>
               <small>{t('独立设定依据')}</small><div>{edge.evidence}</div>
               {locate(result.basis, edge.id)}

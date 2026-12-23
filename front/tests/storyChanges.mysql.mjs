@@ -1,17 +1,7 @@
-import { createServer } from 'node:net'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { storyRuntime } from './story-runtime.mjs'
 
-// CANVAS_BROWSER_DATABASE_URL must point at a new isolated MySQL database.
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/?#]+\/jellyfish_check_\w+$/)
-// Refuse to drive another test run's backend, including a worker left by a timeout.
-for (const port of [4915, 8915]) {
-  const server = createServer().listen(port, '127.0.0.1')
-  await once(server, 'listening')
-  await new Promise(resolve => server.close(resolve))
-}
-const { studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { studio, origin, device, cleanup } = await storyRuntime({
   prefix: 'jellyfish-changes-', port: 4915, apiPort: 8915,
 })
 try {
@@ -52,6 +42,16 @@ try {
     await page.getByLabel('处理方式').last().waitFor()
     await page.getByRole('group', { name: /成年/ }).getByLabel('处理方式').selectOption('unlink')
     await button('预览变更')
+    const review = page.getByRole('button', { name: '逐项核对' })
+    await review.waitFor({ timeout: 5000 })
+    assert.equal(await page.getByText('幼年 → 少年', { exact: true }).isVisible(), false)
+    await review.press('Enter')
+    assert.match(await page.locator(':focus').innerText(), /1 \/ 2/)
+    await page.getByRole('button', { name: '下一项' }).click()
+    assert.match(await page.locator(':focus').innerText(), /2 \/ 2/)
+    await page.getByRole('button', { name: '返回总览' }).press('Enter')
+    assert.ok(await review.evaluate(el => document.activeElement === el))
+    await button('查看明细')
     await page.getByText('幼年 → 少年', { exact: true }).waitFor()
     await page.getByText('成年 → 解除关联', { exact: true }).waitFor()
     await page.getByText(first.request_id, { exact: false }).first().waitFor()
@@ -67,6 +67,7 @@ try {
   await button('确认提交')
   await page.getByText(/依据已变化/).waitFor()
   await button('预览变更')
+  await button('查看明细')
   await page.getByText('童年 → 少年', { exact: true }).waitFor()
   await page.context().setOffline(true)
   await button('确认提交')

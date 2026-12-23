@@ -39,7 +39,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   const [refresh, reload] = useState(0)
   useEffect(() => {
     if (!opened) return
-    const request = api.storyEvidence(target)
+    const request = api.storyEvidence({ kind, projectId: subject.project_id, subjectId: subject.id })
     void request.then(({ data }) => {
       if (!data) throw new Error(t('读取故事资料失败'))
       setReport(data)
@@ -50,7 +50,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
       t(reason.status === 403 ? '无权查证，出处状态未变' : '暂时无法查证，出处状态未变') + ' · ' + apiErrorMessage(reason),
     ) })
     return () => request.cancel()
-  }, [opened, subject.id, subject.revision, refresh])
+  }, [opened, kind, subject.project_id, subject.id, subject.revision, refresh, initialFact, t])
 
   const fact = report?.items.find(item => item.id === change.fact_id)
   const dirty = change.sources.some(source => source.request_id)

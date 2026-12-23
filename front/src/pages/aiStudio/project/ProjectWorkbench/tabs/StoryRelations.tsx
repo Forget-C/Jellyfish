@@ -90,7 +90,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
       if (status === 403 || status === 404) setResult(undefined)
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false; request.cancel() }
-  }, [projectId, query, storage, paused, review])
+  }, [projectId, query, storage, paused, review, t])
 
   // The identity list may be filtered to the current person. Page the picker
   // independently and retain the selected endpoint across page changes.
@@ -238,7 +238,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
     {!paused && !draft && !loading && !readError && <StoryPathSearch key={"paths:" + JSON.stringify(query)} projectId={projectId} query={query} roles={result.roles} locate={locate} />}
     {!paused && !draft && <StoryChanges projectId={projectId} relations={result} refresh={() => { changed(); filter() }} />}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
-    <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
+    <small>{t('剧情年份（含首尾）')} · {query.year_from === null || query.year_from === undefined ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
     <small title={result.basis}>{t('读取依据')} · {result.basis.slice(0, 12)}</small>
     <small aria-live="polite">{result.status === 'no_match' ? t('没有匹配的关系')
       : result.status === 'complete' ? t('已查到 {{count}} 条关系，已全部显示', { count: result.items.length })
@@ -268,7 +268,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
         {item.share && ' · ' + item.share}
         {item.position && ' · ' + item.position}
         {item.condition && ' · ' + item.condition}
-        {(item.start_year != null || item.end_year != null || query.year_from != null) &&
+        {(item.start_year !== null && item.start_year !== undefined || item.end_year !== null && item.end_year !== undefined || query.year_from !== null && query.year_from !== undefined) &&
           ' · ' + (item.start_year ?? '?') + ' – ' + (item.end_year ?? '?')}
         {result.time_status[item.id] && ' · ' + t(relationTime[result.time_status[item.id]])}
       </button>

@@ -1,10 +1,12 @@
+import { StoryReviewItems } from './StoryReviewItems'
+import { rejected } from './storyReceipt'
 import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Checkbox, Modal, Spin } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
-  ApiError, StudioStoryChangesService as api, type StoryIdentity, type StoryRelation,
+  StudioStoryChangesService as api, type StoryIdentity, type StoryRelation,
   type UndoCommand, type UndoEntry, type UndoPreview, type UndoReceipt,
 } from '../../../../../services/generated'
 
@@ -24,7 +26,7 @@ function Links({ rows }: { rows: StoryRelation[] }) {
     <b>{row.confirmed_setting ? row.scope : t('已解除关联')} · {row.evidence}</b>
     <small>{row.source_id} → {row.target_id}</small>
     <small>{[row.term, ...relationDetails(row), row.position, row.condition, row.start_year, row.end_year]
-      .filter(value => value != null).join(' · ')}</small>
+      .filter(value => value !== null && value !== undefined).join(' · ')}</small>
     <small>{t('关系编号')} {row.id} · {t('决定')} {row.request_id}</small>
   </div>)
 }
@@ -42,6 +44,7 @@ export function StoryUndo({ projectId, disabled, refresh }: {
   const [error, setError] = useState('')
   const selected = command?.selected ?? []
   function close() {
+    if (receipt) refresh()
     setEntries(undefined)
     setReceipt(undefined)
     setPlan(undefined)
@@ -80,9 +83,8 @@ export function StoryUndo({ projectId, disabled, refresh }: {
         throw new Error(t('未收到保存回执'))
       setUncertain(false)
       setReceipt(data)
-      refresh()
     } catch (reason) {
-      const unknown = !(reason instanceof ApiError) || reason.status >= 500
+      const unknown = !rejected(reason)
       setUncertain(unknown)
       setError(unknown ? t('结果不明，请原请求重试') : apiErrorMessage(reason))
       if (!unknown) setCommand(undefined)
@@ -103,7 +105,10 @@ export function StoryUndo({ projectId, disabled, refresh }: {
           description={receipt.request_id} /> : plan ? <>
           <b>{plan.title}</b>
           <Alert type="warning" message={t('只恢复选中项。提交后未选项保留现状，本次操作不再提供撤销。章节和制作结果不变。')} />
-          {plan.items.map(item => <div className="story-property" key={item.id}>
+          <StoryReviewItems items={plan.items}
+            summary={t('恢复 {{restore}} 项，保留 {{keep}} 项', { restore: selected.length, keep: plan.items.length - selected.length })}
+            title={item => String(item.identities[0]?.attributes.display_name ?? item.originals[0]?.scope ?? item.id)}>
+            {item => <div className="story-property" key={item.id}>
             <Checkbox checked={selected.includes(item.id)} disabled={!command || busy || uncertain || item.status === 'blocked'}
               onChange={event => command && setCommand({ ...command, selected: event.target.checked
                 ? [...selected, item.id] : selected.filter(id => id !== item.id) })}>
@@ -113,7 +118,8 @@ export function StoryUndo({ projectId, disabled, refresh }: {
             <Owners people={item.results} /><Links rows={item.current} />
             <strong>{t('原始资料')}</strong>
             <Owners people={item.identities} /><Links rows={item.originals} />
-          </div>)}
+          </div>}
+          </StoryReviewItems>
           <Button disabled={busy || uncertain} onClick={() => void read()}>{t('返回操作列表')}</Button>
         </> : <>
           {!busy && !entries?.length && !error && <p>{t('暂无可撤销操作')}</p>}

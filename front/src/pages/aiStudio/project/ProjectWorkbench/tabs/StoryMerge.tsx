@@ -1,10 +1,11 @@
+import { rejected } from './storyReceipt'
 import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
-  ApiError, StudioStoryIdentitiesService as api, type StoryIdentity, type MergePreview, type MergeCommand,
+  StudioStoryIdentitiesService as api, type StoryIdentity, type MergePreview, type MergeCommand,
 } from '../../../../../services/generated'
 import { AliasContext } from './StoryAliases'
 import { statements, type Definitions } from './StoryAttributes'
@@ -72,7 +73,7 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
       setPeople(undefined)
       saved(data.result)
     } catch (e) {
-      const unknown = !(e instanceof ApiError && e.status >= 400 && e.status < 500)
+      const unknown = !rejected(e)
       setRetry(unknown ? requestBody : undefined)
       setStale(!unknown)
       setError(unknown ? t('结果不明，请用原请求重试') : apiErrorMessage(e))
@@ -122,7 +123,7 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
           {preview.relations.map(edge => <div key={edge.id} className="story-property">
             <strong>{preview.endpoints[edge.source_id]} → {preview.readings[edge.semantic]} → {preview.endpoints[edge.target_id]}</strong>
             <small>{[edge.scope, edge.position, edge.term, ...relationDetails(edge), edge.condition, edge.start_year, edge.end_year,
-              edge.evidence, edge.id].filter(v => v != null).join(' · ')}</small>
+              edge.evidence, edge.id].filter(v => v !== null && v !== undefined).join(' · ')}</small>
             {preview.duplicates[edge.id] && <small>{t('关系归并至')} · {preview.duplicates[edge.id]}</small>}
           </div>)}
           {preview.evidence.map(entry => <div key={entry.subject_id}>

@@ -1,10 +1,12 @@
+import { StoryReviewItems } from './StoryReviewItems'
+import { rejected } from './storyReceipt'
 import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Checkbox, Input, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
-  ApiError, StudioStoryChangesService as api, type DirectRelations, type RelationEdit,
+  StudioStoryChangesService as api, type DirectRelations, type RelationEdit,
   type StoryCommit, type StoryPreview, type StoryChangeReceipt,
 } from '../../../../../services/generated'
 
@@ -53,7 +55,7 @@ export function StoryChanges({ projectId, relations, refresh }: {
       close()
       refresh()
     } catch (reason) {
-      const unknown = !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500)
+      const unknown = !rejected(reason)
       setUncertain(unknown)
       if (!unknown) setPlan(undefined)
       setError(unknown ? t('结果不明，请用原请求重试') : apiErrorMessage(reason))
@@ -74,11 +76,11 @@ export function StoryChanges({ projectId, relations, refresh }: {
       <div className="story-search" style={{ overflowWrap: 'anywhere' }}>
         <small>{t('从已载入的关系中选择，最多 30 条。每条关系和它的限定须一并处理。')}</small>
         <small>{t('解除关联用于纠正从未成立的误录。任职曾经成立时，请返回关系详情填写剧情结束年，保留历史时段。')}</small>
-        {relations.items.map(row => {
+        {!plan && relations.items.map(row => {
           const chosen = items.find(item => item.relation_id === row.id)
           const title = [relations.names[row.source_id], t(relations.roles[row.semantic][0]),
             relations.names[row.target_id], row.scope, row.condition, row.position, ...relationDetails(row),
-            row.start_year, row.end_year].filter(value => value != null).join(' · ')
+            row.start_year, row.end_year].filter(value => value !== null && value !== undefined).join(' · ')
           const replace = (value: RelationEdit) => select(items.map(item => item === chosen ? value : item))
           return <div className="story-property" role="group" aria-label={title} key={row.id}>
             <Checkbox checked={!!chosen} disabled={busy || uncertain || (!chosen && items.length >= 30)}
@@ -100,7 +102,11 @@ export function StoryChanges({ projectId, relations, refresh }: {
         {error && <Alert type="error" message={error} />}
         {plan && <>
           <Alert type="warning" message={t('本批共同提交。两端关系与路径同步更新，原依据保留在原决定中，不自动转入新设定。')} />
-          {plan.preview.items.map(({ before, after, endpoints, facts }) =>
+          <Button disabled={busy || uncertain} onClick={() => setPlan(undefined)}>{t('返回修改')}</Button>
+          <StoryReviewItems items={plan.preview.items}
+            summary={t('修订 {{edit}} 项，解除关联 {{unlink}} 项', { edit: items.filter(i => !i.unlink).length, unlink: items.filter(i => i.unlink).length })}
+            title={({ before, endpoints }) => [endpoints[before.source_id], endpoints[before.target_id], before.scope].join(' · ')}>
+            {({ before, after, endpoints, facts }) =>
             <div key={before.id} className="story-property">
               <strong>{endpoints[before.source_id]} · {t(relations.roles[before.semantic][0])} · {endpoints[before.target_id]}</strong>
               <b>{before.scope} → {after.unlink ? t('解除关联') : after.scope}</b>
@@ -121,7 +127,8 @@ export function StoryChanges({ projectId, relations, refresh }: {
                   {fact.reviews?.map(review => <small key={review.request_id}>{review.scope} · {review.reason}</small>)}
                 </div>)}
               </details>
-            </div>)}
+            </div>}
+          </StoryReviewItems>
         </>}
       </div>
     </Modal>

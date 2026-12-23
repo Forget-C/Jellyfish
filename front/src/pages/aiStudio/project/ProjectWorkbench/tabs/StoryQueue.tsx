@@ -42,13 +42,13 @@ export function StoryQueue({ projectId, results, review, definitions, choose, re
       else setError(true)
     })
     return () => request.cancel()
-  }, [projectId, results, review, open])
+  }, [projectId, results, review, open, denied])
 
   const title = t('待核对') + ' · ' + (error || !items ? '—' : items.length)
   const current = items?.find(item => item.id === selected?.id)
   const item = current ?? selected
   const role = item?.identity.roles?.find(r => r.id === item.role_id)
-  const note = item?.note_index != null && role?.notes?.[item.note_index]
+  const note = item?.note_index !== null && item?.note_index !== undefined && role?.notes?.[item.note_index]
   function heading(row: StoryConcern) {
     return [row.reasons.map(key => t(labels[key])).join(' / '), name(row.identity),
       row.peer && name(row.peer), row.relation?.scope,
@@ -74,7 +74,7 @@ export function StoryQueue({ projectId, results, review, definitions, choose, re
         <small>{item.id}</small>
         {!current && !error && <Alert type="success" message={t('本项已移出待核对列表')} />}
         {item.relation && <span>{[item.relation.term, item.relation.condition, item.relation.position,
-          item.relation.start_year, item.relation.end_year, item.relation.evidence].filter(v => v != null).join(' · ')}</span>}
+          item.relation.start_year, item.relation.end_year, item.relation.evidence].filter(v => v !== null && v !== undefined).join(' · ')}</span>}
         {role && <div>{role.stage} · {role.plot_scope} · {role.evidence} · {role.decision_id}</div>}
         {note && <div>{t(note.label)} · {note.value} · {note.evidence} · {note.decision}</div>}
         {item.split && <>

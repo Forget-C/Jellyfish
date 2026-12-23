@@ -1,10 +1,12 @@
+import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
+import { rejected } from './storyReceipt'
 import { relationDetails } from './storyRelationDetails'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { uiText as t, useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import {
-  ApiError, StudioStorySplitsService as api, type SplitCommand, type SplitPreview,
+  StudioStorySplitsService as api, type SplitCommand, type SplitPreview,
   type SplitReceipt, type StoryIdentity, type EvidenceFact,
 } from '../../../../../services/generated'
 import { statements, type Definitions } from './StoryAttributes'
@@ -26,7 +28,7 @@ export function rows(plan: SplitPreview, definitions: Definitions) {
       id: e.id, facts, paused: paused || facts.some(f => f.blocked || f.pending),
       title: [e.source_id === plan.original.id ? name : peer, '→', e.target_id === plan.original.id ? name : peer,
         t(reading), e.scope, e.term, e.position, ...relationDetails(e), e.condition, e.start_year, e.end_year, e.evidence,
-        e.source_id, e.target_id].filter(value => value != null).join(' · '),
+        e.source_id, e.target_id].filter(value => value !== null && value !== undefined).join(' · '),
     })),
   ]
 }
@@ -55,6 +57,11 @@ export function StorySplits({ identity, definitions, dirty, refresh }: {
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState('')
+  useWorkspaceDraft({
+    name: t('拆分身份'), dirty: !!plan, busy: busy || uncertain,
+    saveBlockedReason: t('请先完成或取消当前操作'),
+    discard: () => { setPlan(undefined); setError('') },
+  })
   const items = plan ? rows(plan, definitions) : []
   const valid = names.every(name => name.trim()) && items.every(item =>
     choices[item.id] && (!item.paused || choices[item.id] === String(retain)))
@@ -106,7 +113,7 @@ export function StorySplits({ identity, definitions, dirty, refresh }: {
       setHistory([data, ...history])
       refresh(data.results[retain])
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
+      if (rejected(reason)) {
         setUncertain(false)
         setCommand(undefined)
         if (reason.status === 409 && apiErrorMessage(reason).includes('已变化')) await load(plan)

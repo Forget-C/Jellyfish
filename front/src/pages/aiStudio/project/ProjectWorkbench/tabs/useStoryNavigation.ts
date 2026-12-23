@@ -38,7 +38,7 @@ export function useStoryNavigation(projectId: string, ready: boolean, selected?:
       if (readings.size >= 64) readings.delete(readings.keys().next().value)
       readings.set(key, { top: panel.scrollTop, selected, row: focus?.dataset.identity, label: focus?.ariaLabel ?? undefined })
     }
-  }, [ready])
+  }, [ready, identity, key, reading, selected])
 
   function visit(next: CandidateQuery, id?: string, action?: 'new' | 'removed') {
     const search = new URLSearchParams(location.search)

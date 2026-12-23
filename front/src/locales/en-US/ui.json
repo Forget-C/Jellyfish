@@ -1,4 +1,7 @@
 {
+  "逐项核对": "Review one by one",
+  "修订 {{edit}} 项，解除关联 {{unlink}} 项": "Edit {{edit}}, unlink {{unlink}}",
+  "恢复 {{restore}} 项，保留 {{keep}} 项": "Restore {{restore}}, retain {{keep}}",
   "待确认身份": "Identity to verify",
   "疑似重复": "Possible duplicate",
   "事实争议": "Disputed fact",

@@ -6,7 +6,7 @@ import { StoryUndo } from './StoryUndo'
 import { StoryLookup, StoryMerge } from './StoryMerge'
 import { StoryEvidence } from './StoryEvidence'
 import { StoryRelations } from './StoryRelations'
-import { useEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useState } from 'react'
 import { Alert, Button, Empty, Input, Spin } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { useUiText } from '../../../../../uiText'
@@ -55,6 +55,11 @@ function StoryEditor({ projectId }: { projectId: string }) {
   const [review, refreshReviews] = useState(0)
   const [detail, showDetail] = useState(false)
 
+  const deny = useCallback(() => setDenied(true), [])
+  // Read the latest editor state on refresh without fetching on every keystroke.
+  const editor = useRef({ draft, denied })
+  editor.current = { draft, denied }
+
   function open(item?: StoryIdentity) {
     setDecision(undefined)
     select(item)
@@ -67,7 +72,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
     const request = api.searchStoryIdentities({ projectId, requestBody: { queries: [query] } })
     let active = true
     const id = navigation.identity
-    const targetRequest = id !== null && (!draft || denied) ? api.getStoryIdentity({ projectId, identityId: id }) : undefined
+    const targetRequest = id !== null && (!editor.current.draft || editor.current.denied) ? api.getStoryIdentity({ projectId, identityId: id }) : undefined
     void Promise.all([request, targetRequest]).then(([{ data }, response]) => {
       if (!active) return
       if (!data || data.project_id !== projectId) throw new Error()
@@ -77,7 +82,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
       setDefinitions(data.definitions ?? {})
       setResults(data)
       setDenied(false)
-      if (draft) { setError(''); return }
+      if (editor.current.draft) { setError(''); return }
       if (item?.removed) setNotice(t('该身份已移除，请返回列表重新选择'))
       else if (item?.merged_into) setMerged(item.merged_into)
       else if (item) { open(item); showDetail(true) }
@@ -97,7 +102,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
         : t('读取故事资料失败'))
     })
     return () => { active = false; request.cancel(); targetRequest?.cancel() }
-  }, [projectId, query])
+  }, [projectId, query, navigation.identity, navigation.action, navigation.previous, t])
 
   // Recheck access when returning from another window without replacing local edits.
   useEffect(() => {
@@ -176,7 +181,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
-      <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={() => setDenied(true)}
+      <StoryQueue projectId={projectId} definitions={definitions} choose={choose} results={results} denied={deny}
         review={review} refresh={() => refreshReviews(n => n + 1)} />
       <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />
       <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!results || saving} onClick={() => choose()}>{t('新建身份')}</Button>

@@ -19,3 +19,5 @@
 - 提交在同一项目锁和事务中复核所选决定与依赖。改变选择须重新预览。独立项可单独选择后提交。story_change_log 保留请求指纹、回执和可独立清理的恢复索引，记录每条关系前后决定编号。撤销操作和额度另票处理。
 - 同步 13 后在独立 MySQL 9 空库从头迁移至唯一 head ea8a7c8ad015。test_story_changes_mysql、test_project_relations_mysql、test_story_evidence_mysql、test_story_reviews_mysql、test_story_withdrawal_mysql 及模型一致性检查共 21 项通过。覆盖跨项目拒绝、重放与改内容、选项缺失、冲突整批回退、相关依据新增和无关编辑。Pylint app 10/10，独立端口 18915 导出 OpenAPI、生成客户端，typecheck 通过。
 - Node 24、Chrome、4915/8915 与新 MySQL 9 空库运行 front/tests/storyChanges.mysql.mjs 通过。桌面从创作进入故事资料，取消、并发修改后重新预览、断网原请求重试、两端重读均符合预期。390px 新上下文用键盘打开和取消预览，检查页面与弹窗宽度。未测真机触屏，完整布局矩阵由 36 处理。未接入章节、资产或真实模型。
+
+- 审查补验使用独立 MySQL 9 与 Chromium。多项预览默认收起，逐项核对时显示当前关系与进度，返回总览恢复入口焦点。storyChanges 验证整批取消、冲突重核与离线重试。
