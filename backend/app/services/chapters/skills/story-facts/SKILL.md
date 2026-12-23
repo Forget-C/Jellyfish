@@ -34,3 +34,5 @@ story_time 保留剧情发生时间原词（如十年前、三天后、很久以
 发言或讲述事件的 action 是说话动作，不能将指控内容当作实际经过。每次分别填 statement，start、excerpt 逐字定位事件内被判断的内容，scope 写该内容的剧情范围，stance 填肯定、否认或未定，channel 填对话、自称、转述、消息、录音、广播、旁白、内心独白或回忆。相同内容可在同一范围重复引用。participants 按此处所指列原说话者、转述者或实际视点，来源未明不补人。明确的反问、玩笑、试探、承诺、谎言、误导或不可靠可写 intent，须在 intent_basis 给出事件内另有依据的 start、excerpt。说错不证明撒谎，真实话语也可能用于误导。
 
 对象关系涉及本批具体事件时，在关系内用 event_links 数组列出每次事件的 start、excerpt、action，以及 source_start、target_start（分别对应 source、target 在这次事件内的参与者全章起点）。仅因归属有关的缺席者填「仅关联」，不补行动或在场。独立依据无需事件，省略 event_links。
+
+每人每次认知单列事件，participants 列唯一认知者（role 为认知者）及有据的叙述者、外层视点。story_time 摘录当时的时间或填待定。cognition 写判断内容的 start、excerpt、适用范围 scope 和 stance（相信、猜测、怀疑、误认、不相信、已知、明确不知情、原文留白、本次未查清），basis 用 start、excerpt 单独引用同一事件内支持该认知的原词。误认须原文明示判断有误，单说以为不够。不要提交真假，不从排除一人推断真正所有者。后文揭名或澄清不追改先前的认知。

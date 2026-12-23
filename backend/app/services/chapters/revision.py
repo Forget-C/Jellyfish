@@ -148,6 +148,8 @@ def relocate(data, before, after):
         for key in ('steps', 'participants'):
             if row.get(key):
                 item[key] = [within(quote) for quote in row[key]]
+        if view := row.get('cognition'):
+            item['cognition'] = dict(within(view), basis=within(view['basis']))
         if row.get('statement'):
             item['statement'] = within(row['statement'])
             if basis := row['statement'].get('intent_basis'):
