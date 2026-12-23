@@ -37,6 +37,8 @@ class EventReport:
     blocked: str | None = None
 
     deviations: tuple[tuple, ...] = ()
+    structure_checked: bool = False
+    location_checked: bool = False
 
     @property
     def complete(self):
@@ -108,7 +110,9 @@ class EventReview:
             reading = Reading.model_validate(body)
         except ValidationError as error:
             self.failure = '结构拒绝：' + '、'.join(
-                '.'.join(map(str, item['loc'])) or '响应' for item in error.errors())
+                ('.'.join(map(str, item['loc'])) or '响应')
+                + ('（非许可的排版说明）' if item['loc'][-1:] == ('references_note',) else '')
+                for item in error.errors())
             self.links.clear()
             return
         self.events = [event for row in reading.classifications for event in row.events]
@@ -174,7 +178,8 @@ class EventReview:
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
-        return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations))
+        return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations),
+                           structure_checked=True, location_checked=self.failure is None)
 
 
 def _review_refs(event, rows, i, j, issues, located):
@@ -222,6 +227,9 @@ def _parse_link(raw):
         reasons = {}
         for failure in error.errors():
             field = next(iter(failure['loc']), 'relation')
+            if failure['type'] == 'extra_forbidden':
+                reasons[field] = '未授权的额外字段'
+                continue
             reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
                               in ('missing', 'string_too_short') else '关系结构错误')
         return None, reasons
