@@ -1184,6 +1184,7 @@ export class StudioChaptersService {
         draftId,
         projectId,
         requestBody,
+        acceptDuplicateChargeFor,
         xStoryboardModel,
         xStoryboardWindow,
     }: {
@@ -1191,6 +1192,10 @@ export class StudioChaptersService {
         draftId: string,
         projectId: string,
         requestBody: DivisionEdit,
+        /**
+         * 明确接受该次未核实划分任务的重复计费风险
+         */
+        acceptDuplicateChargeFor?: (string | null),
         xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
@@ -1207,6 +1212,7 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
+                'accept_duplicate_charge_for': acceptDuplicateChargeFor,
             },
             body: requestBody,
             mediaType: 'application/json',

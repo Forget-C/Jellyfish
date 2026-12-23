@@ -217,13 +217,7 @@ class TaskService:
                     raise HTTPException(409, '原任务授权或分析依据已失效')
                 frozen_snapshot['prior_decisions'] = [
                     *prior.get('prior_decisions', []), *state.get('source_decisions', [])]
-            if retry_of_task_id and state.get('late_responses'):
-                # 仅同依据重试可消费迟到回包，保留其阶段计量供恢复校验。
-                row.storyboard_interaction.update(unvalidated_responses=state['late_responses'],
-                                                  budget_usage=state['budget_usage'])
-                if 'event_progress' in state:
-                    row.storyboard_interaction['event_progress'] = state['event_progress']
-            elif retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
+            if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
                     row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
@@ -1068,21 +1062,16 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
-        late = root and row and budget.source_agent and pending is False and budget.responses
-        if (late and row.error_code == 'chapter_request_unknown' and row.worker_instance_id == worker_id
-                and row.storyboard_interaction.get('request_state') == 'pending'):
-            task_budget.account_operation(root, row, budget, False)
-            row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                              budget_usage=budget.usage, late_responses=budget.responses)
-            return False
-        if not row or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+        if not row or row.worker_instance_id != worker_id:
             raise ValueError('章节任务已停止')
-        if row.cancel_requested_at:
-            # 取消只阻断后续执行。已返回的同一在途请求按实结算，不留可供重试的模型内容。
-            if late and row.storyboard_interaction.get('request_state') == 'pending':
-                task_budget.account_operation(root, row, budget, False)
-                row.storyboard_interaction = dict(row.storyboard_interaction, request_state='received',
-                                                  budget_usage=budget.usage)
+        if row.status != TaskStatus.running or row.cancel_requested_at:
+            # 只补原调用的实耗，终态回执和业务内容不变。授权重试也不得复用迟到内容。
+            if (pending is False and budget.current_response and organization is None
+                    and (row.storyboard_interaction or {}).get('request_state') == 'pending'):
+                if root:
+                    task_budget.account_operation(root, row, budget, False)
+                save_usage(row, budget)
+                row.storyboard_interaction.update(request_state='received')
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
