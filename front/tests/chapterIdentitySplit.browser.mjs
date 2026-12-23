@@ -48,6 +48,17 @@ try {
   const chapter = response.data
   const saved = await send(studio + '/chapters/' + chapter.id)
   assert.equal(saved.raw_text, raw)
+  const path = studio + '/chapters/' + chapter.id
+  const projectPath = studio + '/projects/canvas-project/story-identities'
+  const projectPerson = await send(projectPath, {
+    request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name: '林先生', kind: 'person' },
+  })
+  const previewPath = path + '/identity-preview'
+  const options = await send(previewPath, { role_changes: { edits: {}, selections: [] } })
+  const key = options.evidence.find(row => row.kind === 'identity' && row.name === '林先生').key
+  const match = { edits: {}, project_matches: { [key]: projectPerson.id } }
+  const { confirmation } = await send(previewPath, { role_changes: match })
+  await send(path, { role_changes: { ...match, confirmation } }, 'PATCH')
   await page.goto(url)
   await button(/时间之门 · 编辑章节/).click()
   await button('故事理解').click()
@@ -63,7 +74,6 @@ try {
   await button(/时间之门 · 编辑章节/).click()
   await button('故事理解').click()
   await button('故事身份').click()
-  const path = studio + '/chapters/' + chapter.id
   const before = await send(path)
   async function preview() {
     await button('拆分身份').click()
@@ -71,7 +81,7 @@ try {
     await modal.getByRole('checkbox', { name: /林先生/ }).first().check()
     await page.getByRole('textbox', { name: '调整理由' }).fill('两人同场')
     await button('预览影响').click()
-    for (const word of ['过去', '未来', '门外', '伸手', '回应', '人工确认', '提及', '待核对', '转身']) {
+    for (const word of ['过去', '未来', '门外', '伸手', '回应', '人工确认', '提及', '待核对', '转身', projectPerson.id]) {
       await modal.getByText(new RegExp(word)).first().waitFor()
     }
   }
@@ -91,6 +101,8 @@ try {
   const state = split.understanding
   const [young, visitor, old] = state.identity_reading.identities
   assert.deepEqual(visitor, before.understanding.identity_reading.identities[1])
+  assert.deepEqual(state.project_matches, before.understanding.project_matches)
+  assert.deepEqual(await send(projectPath + '/' + projectPerson.id), projectPerson)
   assert.deepEqual(young.roles.map(r => r.scope), ['过去'])
   assert.deepEqual(old.roles.map(r => r.traits), [['手杖']])
   assert.deepEqual(state.references.map(r => r.targets), [[young.id], [old.id], []])

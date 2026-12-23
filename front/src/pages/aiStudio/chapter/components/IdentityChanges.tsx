@@ -39,13 +39,13 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
     else item.origins.push(row)
   }
   const manual = [...people.values()].filter(item => !item.needs_review).map(item => ({
-    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
+    start: item.start, end: item.end, value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1),
     origins: item.origins.filter((origin, index, all) => !origin.needs_review
       && (origin.start !== item.start || origin.end !== item.end)
       && all.findIndex(other => origin.start === other.start && origin.end === other.end) === index),
   }))
   const automatic = (reading?.identity_reading?.identities ?? []).filter(item => !item.needs_review).map(item => ({
-    value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1), origins: item.aliases ?? [],
+    start: item.start, end: item.end, value: item.id, label: item.name + ' · ' + item.excerpt + ' #' + (item.start + 1), origins: item.aliases ?? [],
   }))
   const candidates = [...(manual.length > 1 ? manual : []), ...(automatic.length > 1 ? automatic : [])]
   const targets = (id: string) => (automatic.some(item => item.value === id) ? automatic : manual)
@@ -53,6 +53,7 @@ export function IdentityChanges({ identities, reading, actions, locate }: {
   const split = [...manual, ...automatic].map(item => {
     const mentions = reading?.source_mentions?.filter(row => row.candidates.some(c => c.target === item.value)) ?? []
     const origins = [...item.origins, ...mentions].filter((row, i, all) => !row.needs_review
+      && (item.start !== row.start || item.end !== row.end)
       && all.findIndex(other => row.start === other.start && row.end === other.end) === i)
     return { ...item, origins }
   }).filter(item => item.origins.length)

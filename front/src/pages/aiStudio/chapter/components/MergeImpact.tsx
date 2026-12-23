@@ -11,6 +11,7 @@ type Person = ReferenceEvidence & {
 }
 type Detail = ReferenceEvidence & { owner: string; kind: string; detail: string }
 type Reading = AutomaticReading & {
+  split_questions?: ReferenceEvidence[]
   project_matches?: (ReferenceEvidence & { owner: string; project_identity_id: string })[]
   confirmations?: (ReferenceEvidence & { owner: string; name: string })[]
   identity_reading?: { comparisons?: (ReferenceEvidence & { basis: string; reason: string })[] }
@@ -30,8 +31,9 @@ export function MergeImpact({ impact, reading: original, splitTarget, locate }: 
   const target = people[1] ?? first
   const rows: Detail[] = []
   for (const person of people) {
-    const add = (row: ReferenceEvidence, kind: string, detail = '') =>
-      rows.push({ ...row, owner: splitTarget ? person.name + ' #' + (person.start + 1) : person.name, kind, detail })
+    const owner = splitTarget ? person.name + ' #' + (person.start + 1) : person.name
+    const add = (row: ReferenceEvidence, kind: string, detail = '', pending = false) =>
+      rows.push({ ...row, owner: pending ? t('待核对') : owner, kind, detail })
     add(person, t('故事身份'))
     for (const item of person.aliases ?? []) {
       const conditions = item.conditions
@@ -44,12 +46,14 @@ export function MergeImpact({ impact, reading: original, splitTarget, locate }: 
     for (const item of reading?.mentions ?? []) if (item.identity_id === person.id) add(item, t('原文提及'))
     for (const item of reading?.source_mentions ?? []) {
       for (const candidate of item.candidates.filter(c => c.target === person.id)) {
-        add(item, t('原文提及'), [candidate.reason, item.question?.impact].filter(Boolean).join(' · '))
+        add(item, t('原文提及'), [candidate.reason, item.question?.impact].filter(Boolean).join(' · '), !!item.question)
         add(candidate.evidence, t('原文依据'), candidate.uncertainty)
       }
     }
     for (const ref of [...person.references ?? [], ...reading?.references ?? []]) {
-      if ((ref.targets ?? [person.id]).includes(person.id) || ref.excluded?.includes(person.id)
+      if (splitTarget && ref.needs_review && person.references?.includes(ref as SourceReference)) {
+        add(ref, t('逐处指代'), ref.reason, true)
+      } else if ((ref.targets ?? [person.id]).includes(person.id) || ref.excluded?.includes(person.id)
         || ('candidates' in ref && Array.isArray(ref.candidates) && ref.candidates.includes(person.id))) {
         add(ref, t('逐处指代'), [ref.certainty, ref.reason].filter(Boolean).join(' · '))
       }
@@ -69,8 +73,10 @@ export function MergeImpact({ impact, reading: original, splitTarget, locate }: 
     }
   }
   if (splitTarget) {
-    for (const row of [...reading.references?.filter(r => r.needs_review) ?? [],
-      ...reading.identity_reading?.questions ?? [], ...impact.understanding.split_questions ?? []]) {
+    for (const row of [...reading.references?.filter(r => r.needs_review && original?.references?.some(
+      ref => ref.start === r.start && ref.end === r.end && ref.targets?.includes(first.id))) ?? [],
+      ...reading.identity_reading?.questions?.slice(original?.identity_reading?.questions?.length ?? 0) ?? [],
+      ...impact.understanding.split_questions?.slice(original?.split_questions?.length ?? 0) ?? []]) {
       rows.push({ ...row, owner: t('待核对'), kind: t('待核对'), detail: row.reason })
     }
   }
@@ -84,10 +90,10 @@ export function MergeImpact({ impact, reading: original, splitTarget, locate }: 
         before: entries(false), after: entries(true) }]} />
     <p>{t('仅调整本章归属，项目身份、制作对象与已有方案保持不变。')}</p>
     {rows.map((row, i) => <p key={i}>{row.owner} · {row.kind} · {row.detail}
-      <Button type="link" disabled={row.needs_review} onClick={() => locate(row)}>#{row.start + 1}「{row.excerpt}」</Button>
+      <Button type="link" disabled={row.needs_review && !splitTarget} onClick={() => locate(row)}>#{row.start + 1}「{row.excerpt}」</Button>
     </p>)}
     {reading?.identity_reading?.comparisons?.map((row, i) => <p key={i}>{row.basis} · {row.reason}
-      <Button type="link" disabled={row.needs_review} onClick={() => locate(row)}>#{row.start + 1}「{row.excerpt}」</Button>
+      <Button type="link" disabled={row.needs_review && !splitTarget} onClick={() => locate(row)}>#{row.start + 1}「{row.excerpt}」</Button>
     </p>)}
   </>
 }

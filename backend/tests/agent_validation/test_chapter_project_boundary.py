@@ -91,3 +91,27 @@ def test_no_graph_then_unique_then_ambiguous_no_link():
                               (dict(project_matches={'missing': original['items'][0]['id']}), 422),
                               (dict(project_matches={rows[0]['key']: str(uuid4())}), 404)]:
             assert api.post(route, json=dict(role_changes=dict(edits={}, **invalid))).status_code == code
+
+
+def test_split_returns_project_match_to_its_original_anchor():
+    assert not (BACKEND / '.env').exists()
+    with workload(iter([])) as (api, *_):
+        people = [dict(id=str(i), name='林渡', start=i*2, end=i*2+2, excerpt='林渡',
+                       source='manual', mentioned_only=False) for i in range(2)]
+        save_chapter(api, PATH, json=dict(raw_text='林渡林渡', source_identities=people)).raise_for_status()
+        person = api.post(PEOPLE, json=dict(request_id=str(uuid4()), expected_revision=0,
+            attributes=dict(display_name='林渡', kind='person'))).raise_for_status().json()['data']
+        route = PATH + '/identity-preview'
+        options = api.post(route, json=dict(role_changes=dict(edits={}, selections=[]))).json()['data']
+        roles = dict(edits={}, project_matches={options['evidence'][1]['key']: person['id']})
+        draft = dict(role_changes=roles)
+        roles['confirmation'] = api.post(route, json=draft).raise_for_status().json()['data']['confirmation']
+        save_chapter(api, PATH, json=draft).raise_for_status()
+        for change in [dict(source='1', target='0', reason='同一人'),
+                       dict(source='0', target='2', reason='两人同场', move=[dict(start=2, end=4, excerpt='林渡')])]:
+            request = dict(identity_changes=[change])
+            change['confirmation'] = api.post(route, json=request).raise_for_status().json()['data']['confirmation']
+            save_chapter(api, PATH, json=request).raise_for_status()
+            match, = api.get(PATH).json()['data']['understanding']['project_matches']
+            assert (match['owner'], match['start'], match['project_identity_id']) == (change['target'], 2, person['id'])
+        assert api.get(PEOPLE + '/' + person['id']).json()['data'] == person

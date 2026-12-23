@@ -37,12 +37,9 @@ def split_references(state, source, item, destination):
                 ref.setdefault('targets', [old]).remove(old)
                 ref.update(certainty='有倾向' if ref['targets'] else '未知', needs_review=True,
                            scope='成员', concealed=False)
-            if ref.get('role_id') and not any(r['id'] == ref['role_id']
-                                               for r in state.get('story_roles', {}).get(
-                                                   key, item if key == new else source).get('roles', [])):
-                ref['role_id'] = None
-            if not key:
-                ref.pop('role_id', None)
+            group = state.get('story_roles', {}).get(key, item if key == new else source)
+            if ref.get('role_id') and (not key or not any(r['id'] == ref['role_id'] for r in group.get('roles', []))):
+                ref.pop('role_id')
 
 
 def split(state, source, decision, text):
@@ -96,6 +93,10 @@ def split(state, source, decision, text):
         elif position(row) not in kept:
             row.setdefault('question', dict(kind='归属待核对', impact='拆分后同称谓可能指向不同身份',
                                             suggestion='回到原句核对该处所指', counterevidence=[]))
+    for match in state.get('project_matches', []):
+        if match['owner'] == old and position(match) in moved:
+            decision.setdefault('project_matches', []).append(deepcopy(match))
+            match['owner'] = new
     roster['identities'].append(item)
     groups = state.get('story_roles', {})
     if old in groups:
