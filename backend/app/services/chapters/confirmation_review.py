@@ -102,6 +102,9 @@ def review_question(state, options, decision):
     if resolved and not decision.get('explanation'):
         raise HTTPException(422, '请说明判断依据')
     mention = choice['mention']
+    # 同一处提及仅有一个人工决定，重复选择或同时处理相互竞争的候选须退回核对。
+    if not any(row is mention for row in state['source_mentions']):
+        raise HTTPException(422, '同一处提及只能提交一个反证决定')
     # 纠正只排除此处候选，不把其余候选自动升为确定。
     review = dict(decision, target=choice['candidate']['target'], paused=not resolved,
                   excluded=decision['action'] == '纠正')

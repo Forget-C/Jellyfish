@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡进门。阿青喊林先生。另一位林先生扶住他。林渡本人签字。'
+const raw = '林渡进门。阿青喊林先生。另一位林先生扶住他。林渡本人签字。远处林姓男子招手。'
 const identities = [{ unit: 1, name: '林渡', excerpt: '林渡进门', attributes: { kind: 'person' }, reason: '进门者',
   aliases: [{ unit: 1, excerpt: '林先生', occurrence: 1, conditions: { speaker: '阿青' } }] }]
 const mentions = [{
@@ -10,6 +10,8 @@ const mentions = [{
   question: { kind: '新反证', counterevidence: [{ unit: 1, excerpt: '另一位林先生扶住他' }],
     impact: '被扶者未定', suggestion: '核对称谓适用范围' },
 }]
+mentions.push({ ...mentions[0], excerpt: '林姓男子', question: { ...mentions[0].question,
+  counterevidence: [{ unit: 1, excerpt: '远处林姓男子招手' }], impact: '招手者未定' } })
 const references = [{ excerpt: '林渡本人', role: '主体', reason: '署名', targets: [0],
   evidence: ['林渡进门'], certainty: '已确定', origin: '原文明示' }]
 references.push({ ...references[0], excerpt: '他', reason: '依赖有反证的称谓', evidence: ['另一位林先生'] })
@@ -58,7 +60,7 @@ try {
   await open()
   await button('分析设置').click()
   await button('逐处指代').click()
-  await button('原文提及 1').waitFor()
+  await button('原文提及 2').waitFor()
   const updated = await read()
   assert.deepEqual(updated.confirmations, initial.confirmations)
   assert.deepEqual(updated.identity_reading, initial.identity_reading)
@@ -67,17 +69,34 @@ try {
   assert.deepEqual(updated.references[0].targets, [initial.identity_reading.identities[0].id])
   assert.equal(updated.references[0].origin, '原文明示')
   await button('确认本章').click()
+  const first = dialog.getByRole('article').filter({ hasText: '被扶者未定' })
+  const second = dialog.getByRole('article').filter({ hasText: '招手者未定' })
+  const expand = async () => {
+    await first.getByText('查看明细').click()
+    await second.getByText('查看明细').click()
+  }
+  await expand()
   await dialog.getByText(/另一位林先生扶住他/).waitFor()
   await dialog.getByText(/被扶者未定/).waitFor()
-  await dialog.getByRole('radio', { name: '保留原值' }).click()
+  await first.getByRole('radio', { name: '保留原值' }).click()
   await save()
   assert.equal((await read()).source_mentions[0].review.paused, true)
   await open()
   await button('确认本章').click()
-  await dialog.getByText('补充解释').click()
-  await dialog.getByPlaceholder('说明判断依据').fill('另一位与进门者同姓，两人同时在场')
+  await expand()
+  await first.getByText('补充解释').click()
+  await first.getByPlaceholder('说明判断依据').fill('另一位与进门者同姓，两人同时在场')
+  await second.getByText('补充解释').click()
+  await second.getByPlaceholder('说明判断依据').fill('另有路人')
+  assert.equal(await first.getByPlaceholder('说明判断依据').inputValue(), '另一位与进门者同姓，两人同时在场')
+  await page.route('**/identity-preview', route => route.abort(), { times: 1 })
+  await button('确认所选到草稿').click()
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await first.getByPlaceholder('说明判断依据').inputValue(), '另一位与进门者同姓，两人同时在场')
+  assert.equal(await second.getByPlaceholder('说明判断依据').inputValue(), '另有路人')
   await save()
   const resolved = await read()
+  assert.equal(resolved.source_mentions[1].review.explanation, '另有路人')
   assert.equal(resolved.source_mentions[0].review.paused, false)
   assert.deepEqual(resolved.references, updated.references)
   assert.deepEqual(resolved.confirmations, initial.confirmations)
@@ -88,11 +107,20 @@ try {
   const [conflict] = (await (await preview()).json()).data.conflicts
   assert.equal((await preview({ key: conflict.key, action: '纠正', explanation: '  ' })).status(), 422)
   assert.equal((await preview({ key: '过期', action: '重新开放' })).status(), 422)
+  const valid = { key: conflict.key, action: '暂缓' }
+  for (const batch of [{ reviews: [valid, valid] }, { review: valid, reviews: [valid] }, { reviews: [] }]) {
+    const rejected = await page.request.post(chapter + '/identity-preview', {
+      data: { role_changes: { ...changes, ...batch } },
+    })
+    assert.equal(rejected.status(), 422)
+  }
+  assert.deepEqual(await read(), resolved)
   for (const action of ['重新开放', '暂缓', '纠正']) {
     await open()
     await button('确认本章').click()
-    await dialog.getByRole('radio', { name: action }).check()
-    if (action === '纠正') await dialog.getByPlaceholder('说明判断依据').fill('明确排除此处林渡，另一位另待查')
+    await expand()
+    await first.getByRole('radio', { name: action }).check()
+    if (action === '纠正') await first.getByPlaceholder('说明判断依据').fill('明确排除此处林渡，另一位另待查')
     await save()
     const saved = await read()
     assert.equal(saved.source_mentions[0].review.action, action)

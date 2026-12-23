@@ -1,3 +1,4 @@
+import { ReviewCards } from './ReviewCards'
 import { useState } from 'react'
 import { Button, Checkbox, Input, Popconfirm, Space } from 'antd'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -137,9 +138,13 @@ export function ReviewReferences({ span, empty, raw, identities, reading, disabl
         <p key={position(ref)}>{position(ref)} · {ref.excerpt} · {t(status)} · {t('保留原决定')}</p>)}
       {rows.filter(row => row.stale && opened.includes(row.key)).map(({ ref, key }) =>
         <p key={key}>{position(ref)} · {ref.excerpt} · {t('不可处理')} · {t('依据失效')}</p>)}
-      {changes.map(({ before, linked, state }) => <TextComparison compact key={position(before)}
-        title={t('批量核对')} subject={position(before) + ' · ' + before.excerpt + ' · ' + t(linked ? '联动影响' : '可处理')}
-        beforeLabel={t('调整前内容')} afterLabel={t('调整后内容')} state={state} />)}
+      <ReviewCards cards={changes.map(({ before, linked, state }) => ({
+        key: position(before), title: position(before) + ' · ' + before.excerpt,
+        summary: [position(before), before.excerpt, t(linked ? '联动影响' : '可处理'), state.after].join(' · '),
+        detail: <TextComparison compact
+          title={t('批量核对')} subject={position(before) + ' · ' + before.excerpt + ' · ' + t(linked ? '联动影响' : '可处理')}
+          beforeLabel={t('调整前内容')} afterLabel={t('调整后内容')} state={state} />,
+      }))} />
       <Button disabled={disabled || !changes.length} onClick={() => {
         onIdentities(next, true)
         setFeedback({ items: next, lines: [...changes.map(({ before, state }) => position(before) + ' · ' + state.after),
