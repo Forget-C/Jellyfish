@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas
 from app.models.canvas_edit_approval import CanvasEditApprovalExecution, CanvasEditApprovalSnapshot
 from app.schemas.generation_canvas import CanvasDiagnostic
@@ -115,7 +116,15 @@ async def execute_assistant_edit_request(sessions: async_sessionmaker[AsyncSessi
     """Return immediate receipts when available, using the same recoverable path as the Worker."""
     for _ in range(group_count):
         async with sessions.begin() as db:
-            if not await _advance(db, request_id, canvas_id, project_id, _utcnow(), force=True):
+            # 每个组在独立事务生效，不能把签发前的成员资格沿用到下一组。
+            try:
+                await db.access.verify_member()
+                denied = False
+            except (InvalidMembership, MissingIdentity, UnknownUser):
+                denied = True
+            except IdentityUnavailable:
+                return  # 保留已签发的原决定，交给 Worker 重核。
+            if not await _advance(db, request_id, canvas_id, project_id, _utcnow(), force=True, denied=denied):
                 return
 
 

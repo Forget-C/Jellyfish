@@ -4,8 +4,13 @@ from asyncio import CancelledError
 from datetime import timedelta
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import and_, or_, select, tuple_, update
 
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
+from app.core.permissions import PermissionUnavailable
+from app.services.generation_canvas.approval_access import authorized_canvas, recover_approval
+from app.services.task_claim import scheduler_session
 from app.models.canvas_assistant import CanvasAssistantGeneration
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_generation import CanvasAssistantReviewResult
@@ -28,37 +33,49 @@ def _available(now):
     ))
 
 
-async def _choose_review(sessions):
-    """Find a terminal generation, then claim it before preparing the plan."""
+async def _choose_review(sessions, identities, policy):
+    """跨租户扫描只取调度标识，在原租户重新核实发起人后才能读生成回执。"""
     now = utcnow()
     generation_key = (CanvasAssistantGeneration.created_at, CanvasAssistantGeneration.canvas_id,
                       CanvasAssistantGeneration.source_id)
-    async with sessions() as db:
-        query = select(
-            CanvasAssistantGeneration.created_at,
-            CanvasAssistantGeneration.canvas_id, CanvasAssistantGeneration.source_id,
-            CanvasAssistantGeneration.review_results,
-            GenerationCanvas.project_id,
-        ).join(GenerationCanvas, GenerationCanvas.id == CanvasAssistantGeneration.canvas_id).where(
-            _available(now), CanvasAssistantGeneration.state.in_(('submitted', 'failed', 'rejected'))
-        ).order_by(*generation_key).limit(16)
-        page = query
-        while candidates := (await db.execute(page)).all():
-            for _, canvas_id, source_id, results, project_id in candidates:
-                generation = await read_generation(db, canvas_id, source_id)
-                if generation is None or any(version.state not in _TERMINAL_VERSION_STATES
-                                             for version in generation.versions):
-                    continue
-                token = uuid4().hex
-                changed = await db.execute(update(CanvasAssistantGeneration).where(
-                    CanvasAssistantGeneration.canvas_id == canvas_id, CanvasAssistantGeneration.source_id == source_id,
-                    _available(now),
-                ).values(review_state='reviewing', review_token=token, review_lease_until=now + _REVIEW_LEASE))
-                if changed.rowcount:
-                    await db.commit()
-                    return canvas_id, source_id, project_id, token, generation.versions, results or []
-            page = query.where(tuple_(*generation_key) > tuple_(*candidates[-1][:3]))
-    return None
+    query = select(
+        *generation_key, GenerationCanvas.tenant_id, CanvasAssistantGeneration.initiator_user_id,
+        GenerationCanvas.project_id,
+    ).join(GenerationCanvas, GenerationCanvas.id == CanvasAssistantGeneration.canvas_id).where(
+        _available(now), GenerationCanvas.tenant_id.is_not(None),
+        CanvasAssistantGeneration.state.in_(('submitted', 'failed', 'rejected'))
+    ).order_by(*generation_key).limit(16)
+    page = query
+    while True:
+        async with sessions() as db:
+            candidates = (await db.execute(page)).all()
+        if not candidates:
+            return None
+        for _, canvas_id, source_id, tenant_id, user_id, project_id in candidates:
+            try:
+                access = await recover_approval(sessions, tenant_id, user_id, identities, policy)
+                scoped = access.session() if access else scheduler_session(sessions.kw['bind'], tenant_id)
+                async with scoped as db, db.begin():
+                    allowed = access and await authorized_canvas(db, project_id, canvas_id, 'execute')
+                    entry = await db.scalar(select(CanvasAssistantGeneration).where(
+                        CanvasAssistantGeneration.canvas_id == canvas_id,
+                        CanvasAssistantGeneration.source_id == source_id, _available(now),
+                    ).with_for_update())
+                    if not entry or entry.initiator_user_id != user_id:
+                        continue
+                    if not allowed or not entry.review_request:
+                        entry.review_state, entry.review_token, entry.review_lease_until = 'stopped', None, None
+                        continue
+                    generation = await read_generation(db, canvas_id, source_id)
+                    if any(version.state not in _TERMINAL_VERSION_STATES for version in generation.versions):
+                        continue
+                    token = uuid4().hex
+                    entry.review_state, entry.review_token = 'reviewing', token
+                    entry.review_lease_until = utcnow() + _REVIEW_LEASE
+                    return access, canvas_id, source_id, project_id, token, generation.versions, entry.review_results or []
+            except (IdentityUnavailable, PermissionUnavailable):
+                continue
+        page = query.where(tuple_(*generation_key) > tuple_(*candidates[-1][:3]))
 
 
 async def _acceptance_plan(db, project_id, entry, result):
@@ -99,21 +116,18 @@ async def _acceptance_plan(db, project_id, entry, result):
     return f'运行 {result.run_id} 暂无可执行的产物验收计划，请先为 {entry.card_id} 准备验收卡和要求。'
 
 
-async def _review_version(sessions, identity, item, project_id) -> CanvasAssistantReviewResult | None:
-    canvas_id, source_id, token = identity
+async def _review_version(db, entry, item, project_id) -> CanvasAssistantReviewResult:
     result = CanvasAssistantReviewResult(run_id=item.run_id, version=item.version, reply='')
     if item.state != 'succeeded':
         result.reply = '生成已取消，本次没有可审看的成片。' if item.state == 'cancelled' else '生成未完成，本次没有可审看的成片。'
         return result
-    async with sessions() as db:
-        entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id))
-        if entry is None or entry.review_token != token:
-            return None
-        try:
-            result.reply = await _acceptance_plan(db, project_id, entry, result)
-        except CanvasDomainError as error:
-            result.reply = error.detail['message']
-        return result
+    try:
+        result.reply = await _acceptance_plan(db, project_id, entry, result)
+    except CanvasDomainError as error:
+        if error.status_code in (403, 404):
+            raise
+        result.reply = error.detail['message']
+    return result
 
 
 async def _update_claim(sessions, canvas_id, source_id, token, **values) -> bool:
@@ -125,27 +139,46 @@ async def _update_claim(sessions, canvas_id, source_id, token, **values) -> bool
         return bool(changed.rowcount)
 
 
-async def advance_assistant_reviews(sessions) -> None:
-    """Recover a follow-up and resume at its next version without redoing saved feedback."""
-    claimed = await _choose_review(sessions)
+async def advance_assistant_reviews(sessions, *, identities, policy) -> None:
+    """审看只生成验收计划。逐版锁定画布和领取记录，保留已完成的反馈，不能自行受理模型请求。"""
+    claimed = await _choose_review(sessions, identities, policy)
     if claimed is None:
         return
-    canvas_id, source_id, project_id, token, versions, results = claimed
+    access, canvas_id, source_id, project_id, token, versions, results = claimed
+    scoped = access.sessions()
     reviewed = {result['run_id'] for result in results}
+    state = 'completed'
     try:
         for item in versions:
             if item.run_id in reviewed:
                 continue
-            result = await _review_version(sessions, (canvas_id, source_id, token), item, project_id)
-            if result is None:
-                return
-            results.append(result.model_dump(mode='json'))
-            if not await _update_claim(sessions, canvas_id, source_id, token, review_results=results,
-                                       review_lease_until=utcnow() + _REVIEW_LEASE):
-                return
-        await _update_claim(sessions, canvas_id, source_id, token, review_state='completed',
-                            review_token=None, review_lease_until=None)
+            async with scoped.begin() as db:
+                if not await authorized_canvas(db, project_id, canvas_id, 'execute'):
+                    raise InvalidMembership
+                entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id), with_for_update=True)
+                if not entry or entry.review_token != token:
+                    return
+                await access.verify_member()
+                result = await _review_version(db, entry, item, project_id)
+                await access.verify_member()
+                if not await authorized_canvas(db, project_id, canvas_id, 'execute'):
+                    raise InvalidMembership
+                if entry.review_lease_until <= utcnow():
+                    return
+                results = [*results, result.model_dump(mode='json')]
+                entry.review_results = results
+                entry.review_lease_until = utcnow() + _REVIEW_LEASE
+    except (MissingIdentity, InvalidMembership, UnknownUser):
+        state = 'stopped'
+    except HTTPException as error:
+        if error.status_code not in (403, 404):
+            raise
+        state = 'stopped'
+    except (IdentityUnavailable, PermissionUnavailable):
+        state = 'waiting'
     except CancelledError:
-        await _update_claim(sessions, canvas_id, source_id, token, review_state='waiting',
+        await _update_claim(scoped, canvas_id, source_id, token, review_state='waiting',
                             review_token=None, review_lease_until=None)
         raise
+    await _update_claim(scoped, canvas_id, source_id, token, review_state=state,
+                        review_token=None, review_lease_until=None)

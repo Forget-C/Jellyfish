@@ -29,7 +29,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
         if mode == 'choose':
             db.add(Model(id='alt', name='alternate', provider_id=runtime.provider_id, category='text'))
-        db.add(ModelSettings(id=1, default_text_model_id=model.id, default_check_model_id=None if mode == 'rules' else model.id))
+        db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id=model.id, default_check_model_id=None if mode == 'rules' else model.id))
 
     client, url, doc = runtime.client, runtime.url, runtime.document
     if chapter:

@@ -233,7 +233,7 @@ class TaskWorker:
 
         async def review():
             try:
-                await advance_assistant_reviews(self.sessions)
+                await advance_assistant_reviews(self.sessions, identities=self.identity_provider, policy=self.policy)
             except Exception as error:
                 logger.warning("canvas assistant review failed: %s", type(error).__name__)
 

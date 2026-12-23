@@ -256,6 +256,7 @@ class CanvasAssistant:
 
         summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
 
+        await access.verify()
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
@@ -1088,6 +1089,7 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
+                await access.verify()
                 return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for,
                                                   preview_scope=pause.preview_scope, candidates=pause.candidates)
             except (HTTPException, TimeoutError) as error:
@@ -1106,6 +1108,7 @@ class CanvasAssistant:
                     return await self._interrupt_reply(canvas_id, command, token, model_id, error, budget)
             async def finalize(*, allow_generation: bool):
                 nonlocal context
+                await access.verify()
                 locked_canvas = await self.store.get(canvas_id, lock=True)
                 session = await self._lock_session(canvas_id)
                 if session.pending_token != token:
