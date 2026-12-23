@@ -6,6 +6,7 @@ import subprocess
 
 import httpx
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -21,7 +22,8 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 @asynccontextmanager
 async def connect(monkeypatch, canvas_client):
     """Use the fixture's database and the application's real MCP endpoint."""
-    monkeypatch.setattr(dependencies, 'async_session_maker', canvas_client.canvas_sessions)
+    engine = canvas_client.canvas_sessions.kw['bind']
+    monkeypatch.setattr(dependencies, 'async_session_maker', async_sessionmaker(engine, expire_on_commit=False))
     app = create_mcp_app()
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url='http://test',
@@ -51,7 +53,7 @@ async def create_canvas(canvas_client, scene):
 
 async def enable_vidu(canvas_client):
     async with canvas_client.canvas_sessions.begin() as db:
-        db.add(Provider(id='vidu', provider_key='vidu', name='Vidu', base_url='https://video.test', api_key='fixture'))
+        db.add(Provider(tenant_id='default', id='vidu', provider_key='vidu', name='Vidu', base_url='https://video.test', api_key='fixture'))
         await db.flush()
         model = await db.get(Model, 'canvas-video')
         model.name, model.provider_id = 'viduq2-pro', 'vidu'

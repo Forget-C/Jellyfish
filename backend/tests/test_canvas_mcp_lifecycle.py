@@ -23,8 +23,8 @@ async def mcp_lifecycle_client(tmp_path, monkeypatch):
     async with engine.begin() as db:
         await db.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
-        db.add(Project(id='p', name='项目', style='真人都市'))
-        db.add(Provider(id='provider', provider_key='openai', name='test',
+        db.add(Project(tenant_id='default', id='p', name='项目', style='真人都市'))
+        db.add(Provider(tenant_id='default', id='provider', provider_key='openai', name='test',
                         api_key='test', base_url='https://unused.test/v1'))
         await db.flush()
         db.add(Model(id='text-model', provider_id='provider', name='test-model', category='text', params={}))

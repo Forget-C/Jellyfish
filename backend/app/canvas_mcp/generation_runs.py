@@ -5,6 +5,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from app.canvas_mcp.tools import CanvasRef, Identity, canvas_session
+from app.core.contracts.task import OperationSource
 from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
@@ -19,7 +20,9 @@ def register(server: FastMCP) -> None:
     async def canvas_submit_run(canvas_ref: CanvasRef, command: CanvasRunSubmit) -> CanvasRunAccepted:
         """Submit the prechecked card. Reuse request_id and preview_token to retry the same run."""
         async with canvas_session() as db:
-            return await canvas_runs(db, canvas_ref.project_id).submit(canvas_ref.canvas_id, command)
+            return await canvas_runs(db, canvas_ref.project_id).submit(
+                canvas_ref.canvas_id, command, operation_source=OperationSource.mcp,
+            )
 
     @server.tool()
     async def canvas_read_run_receipt(canvas_ref: CanvasRef, request_id: Identity) -> CanvasRunAccepted | None:

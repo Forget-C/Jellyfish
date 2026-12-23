@@ -10,6 +10,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.services.llm.task_dispatch import DispatchDenied, verify_execution
+from app.core.contracts.task import OperationSource
+from app.services.studio.file_scope import FREE_CANVAS_MCP
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.studio import FileItem
 from app.models.task import Task
@@ -82,6 +84,7 @@ async def _submit(db, project_id, key, snapshot, previous=None):
     await require_available_file(db, file_id=snapshot['source_file_id'], expected_type='video')
     return await TaskService(db).submit(kind=CANVAS_MEDIA_PROCESSING, project_id=project_id,
         target_type='canvas_processor', target_id=key, snapshot=snapshot, title=CARD_TITLES[snapshot['operation']], retry_of_task_id=previous,
+        operation_source=OperationSource.mcp if db.info.get(FREE_CANVAS_MCP) else OperationSource.user,
         inputs=[('source_video', 0, snapshot['source_file_id'])])
 
 
@@ -168,6 +171,8 @@ async def execute_processing(worker, task):
     snapshot = task.input_snapshot
 
     async def current_source(db):
+        if task.operation_source == OperationSource.mcp:
+            db.info[FREE_CANVAS_MCP] = True
         try:
             source = await require_available_file(
                 db, file_id=snapshot['source_file_id'], expected_type='video', lock=False)

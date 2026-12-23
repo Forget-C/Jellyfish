@@ -76,11 +76,16 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         found = await invoke(mcp, 'shared_asset_list', kind='actor', q='captain')
         assert [item['id'] for item in found['items']] == [shared_id]
 
-        # An original referenced by a legacy shared record is still private.
+        # New private links are forbidden. Recreate a legacy dual use by adding the project last.
         legacy = await web.post(f'{entities}/actor/{shared_id}/images', json={
             'file_id': original_ids[0], 'view_angle': 'BACK',
         })
-        assert legacy.status_code == 201, legacy.text
+        assert legacy.status_code == 403, legacy.text
+        original = await web.post('/api/v1/studio/files/upload', files={'file': ('back.png', b'back', 'image/png')})
+        back = original.json()['data']['id']
+        for parent in (f'{entities}/actor/{shared_id}', role_path):
+            response = await web.post(parent + '/images', json={'file_id': back, 'view_angle': 'BACK'})
+            assert response.status_code == 201, response.text
         images = (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items']
         assert sorted(image['view_angle'] for image in images) == ['FRONT', 'LEFT']
         selected = next(image for image in images if image['view_angle'] == 'LEFT')

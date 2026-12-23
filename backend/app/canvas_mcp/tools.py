@@ -8,6 +8,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.identity import current_principal, get_identity_provider
+from app.api.permissions import get_permission_policy
+from app.api.tenant import get_tenant_db
 from app.dependencies import get_db
 from app.schemas.common import PaginatedData, paginated_response
 from app.schemas.generation_canvas import CanvasRead, CanvasSummary
@@ -45,11 +48,21 @@ def canvas_read_result(canvas: CanvasRead) -> CanvasReadWithRef:
 
 
 @asynccontextmanager
+async def mcp_session():
+    """部署凭据或签发的上传许可验证后，仅打开自由画布受限会话。"""
+    identities = get_identity_provider()
+    principal = await current_principal(identities)
+    async with asynccontextmanager(get_db)() as source:
+        async with asynccontextmanager(get_tenant_db)(principal, get_permission_policy(), identities, source) as db:
+            db.info[FREE_CANVAS_MCP] = True
+            yield db
+
+
+@asynccontextmanager
 async def canvas_session():
     """Use the existing request transaction and return expected domain failures as tool errors."""
     try:
-        async with asynccontextmanager(get_db)() as db:
-            db.info[FREE_CANVAS_MCP] = True
+        async with mcp_session() as db:
             yield db
     except HTTPException as error:
         detail = json.dumps({'status': error.status_code, 'detail': error.detail}, ensure_ascii=False)
