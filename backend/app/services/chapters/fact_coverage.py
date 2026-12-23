@@ -2,7 +2,8 @@
 import re
 from typing import Literal
 
-from .independent_relations import mistaken_ownership
+from .analysis_scope import covered
+from .independent_relations import mistaken_ownership, review_ownership
 from .fact_references import Anchor, check_reference, fact_chapter, fact_source
 
 
@@ -111,6 +112,16 @@ def fact_stage(inputs, units, events, relations, waits, empty):
         checked.add(claim.start)
     questions = [dict(start=event['cognition']['start'], excerpt=event['cognition']['excerpt'], need='核实真实归属')
                  for event, _, _ in mistaken_ownership(e.model_dump() for e in events if e.cognition)]
+    if questions:
+        target = inputs.fact_target
+        prior = [dict(row) for row in inputs.prior.get('relations', [])
+                 if row.get('code') == 'owns' and not row.get('pending_review') and not row.get('needs_review')
+                 and fact_source(inputs, row)
+                 and (not target or not target.span or covered(row, [(target.span.start, target.span.end)]))
+                 and (not target or not target.identity_id or target.identity_id in (row['source'], row['target']))]
+        review_ownership(prior, [event.model_dump() for event in events if event.cognition])
+        questions.extend(dict(start=row['start'], excerpt=row['excerpt'], need='核对已采用的归属')
+                         for row in prior if row.get('conflicting_views'))
     for unit in units:
         start = unit['start']
         end = start + len(unit['excerpt'])

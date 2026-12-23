@@ -280,7 +280,7 @@ def review_relations(data, text):
         except ValueError:
             yield dict(row, needs_review=True)
         else:
-            if checked.get('review_reason') and checked['review_reason'] != row.get('review_reason'):
+            if checked.get('review_reason') not in (None, 'mistaken_ownership', row.get('review_reason')):
                 yield dict(row, needs_review=True)
             else:
                 yield row

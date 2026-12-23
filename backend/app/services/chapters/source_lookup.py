@@ -60,7 +60,9 @@ def summarize(data, text):
     if data.get("relations"):
         from app.services.chapters.independent_relations import review_relations, review_ownership
         result["relations"] = [dict(row) for row in review_relations(data, text)]
-        review_ownership(result["relations"], data.get("events", []))
+        # 只刷新既有冲突的出处，不能在重读时撤回已采用的归属。
+        review_ownership([row for row in result["relations"] if row.get("conflicting_views")],
+                         data.get("events", []))
     if summaries:
         result['summaries'] = summaries
     else:

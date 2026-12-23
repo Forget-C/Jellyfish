@@ -11,7 +11,7 @@ from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
-from app.services.chapters.independent_relations import read_relations, review_ownership
+from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.ownership_evidence import restore_owner
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
@@ -355,6 +355,9 @@ class FactBatches:
         combined = {key: list(rows) for key, rows in self.body.items()}
         for key, rows in batch.items():
             combined[key] = [*combined.get(key, []), *rows]
+            if key in ('events', 'relations'):
+                # 原文位置参与比对。保留同一句在别处的再次发生，重放不重复计证。
+                combined[key] = list({json.dumps(row, sort_keys=True): row for row in combined[key]}.values())
         if self.body:
             # 取原文次序，不能让先交哪一段改变同一目标的核验及写入顺序。
             for rows in combined.values():
@@ -503,9 +506,6 @@ def merge_facts(current, result):
     merge_waits(current, result)
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
-        if key == 'relations':
-            items = [dict(row) for row in items]
-            review_ownership(items, current.get('events', []))
         for row in result.get(key, []):
             if key == 'events' and (added := _merge_event(items, row)) is not None:
                 if added:
