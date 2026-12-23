@@ -92,3 +92,18 @@ def test_handover_repaired():
         result = run.result['result']
         assert result['applied'] and result['goal']['complete']
         assert run.after['understanding']['events'][1]['relations'] == body['classifications'][1]['events'][0]['relations']
+
+
+def test_missing_owner_does_not_erase_prior_handover():
+    body = transfer()
+    body['classifications'][1]['events'][0]['relations'][0]['subject'] = 'missing'
+    submit = call('submit_events', request='first', body=body)
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, prior_answer=transfer(),
+                 variant='E', candidate_requests=3, rounds=[(submit, 'tool_calls')],
+                 final_reply=lambda _: '', delivery='error') as run:
+        result = run.result['result']
+        assert result['applied'] and not result['goal']['complete']
+        assert result['deferred_ranges'] == [[8, 22]]
+        assert result['goal']['adopted_events'] == [[0, 8], [22, 34], [34, 46]]
+        assert run.after['manual_decisions'] == run.before['manual_decisions']
+        assert run.after['understanding']['events'] == run.before['understanding']['events']
