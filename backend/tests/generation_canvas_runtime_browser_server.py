@@ -1580,7 +1580,7 @@ async def prepare():
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
                 or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
-            db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
+            db.add(Provider(tenant_id='default', id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
         if storyboard_planning_fixture:
@@ -1607,14 +1607,14 @@ async def prepare():
                 db.add(Model(id='scope-browser-video', name='viduq2', provider_id='scope-browser-vidu', category='video'))
             db.add(ModelSettings(tenant_id='default', id=1, default_text_model_id=model_id, default_image_model_id=image_model))
             db.add(Character(id='object-browser-character', project_id=project_id, name='已有角色', style='真人都市'))
-            db.add(FileItem(id='object-browser-image', type='image', name='已有角色图片', storage_key='fixture/asset.png',
+            db.add(FileItem(tenant_id='default', id='object-browser-image', type='image', name='已有角色图片', storage_key='files/asset.png',
                             content_type='image/png'))
             await db.flush()
             db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image',
                                   is_primary=os.environ.get('CANVAS_TEST_CONTEXT') == '1'))
             if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
                 db.add(Character(id='costume-character', project_id=project_id, name='换装参考', style='真人都市'))
-                db.add(FileItem(id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
+                db.add(FileItem(tenant_id='default', id='costume-image', type='image', name='换装图片', storage_key='files/costume.png',
                                 content_type='image/png'))
                 await db.flush()
                 db.add(CharacterImage(character_id='costume-character', file_id='costume-image', is_primary=True))
