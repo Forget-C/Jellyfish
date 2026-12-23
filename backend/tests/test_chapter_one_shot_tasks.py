@@ -1269,6 +1269,11 @@ async def test_auto_reference_memory_and_manual_override(chapter_task_client, mo
     unchanged, affected = preview.json()['data']['understanding']['references']
     assert unchanged == speaker
     assert affected['needs_review']
+    # 同一改名涉及明确的单人指代与成员不全的群体时，只复核后者。
+    preview = await client.post(path + '/identity-preview', json=dict(source_identities=[dict(a, name='甲队长'), b]))
+    direct, collective = preview.raise_for_status().json()['data']['understanding']['references']
+    assert direct == speaker
+    assert collective['needs_review']
     edited = (await save_chapter(client, path, json=dict(source_identities=[b]))).json()['data']
     assert all(r['needs_review'] for r in edited['understanding']['references'])
 

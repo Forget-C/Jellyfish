@@ -32,3 +32,4 @@
 ### 54 联验既有使用方
 
 - chapterRelations.browser.mjs 仅外聘顾问组，Chrome 25654/28654。实际 Worker、隔离 SQLite 和本地受控提供方。先核实双依据排除，再经公开接口固定已有方案和画布。更改解释、选区内重核成员、补正文并正式保存，旧方案采用的理解和画布文档逐项未改。首轮缺少已有方案时的「确认保存原文」点击而超时，按正常交互补验通过。第三项结合原有改回、同文、局部重读通过。真实账号撤权交错仍待补验。
+- 节点四回归。在 e579ae31c 复现 test_auto_reference_memory_and_manual_override 第 1271 行缺少 needs_review。39c17e61c 对所有指代忽略了展示名变化，现仅对已确定的单一成员沿用原指代。同一身份改名时「我」仍有效，「他们」部分成员未知须复核。auto_reference 8 项通过，Pylint app 10.00/10。合入 a83ce3ea5 前后均通过 chapterOwnership.browser.mjs 中改名追加误认场景，独立 Chrome 25649/28649、SQLite、实际 Worker、受控提供方。

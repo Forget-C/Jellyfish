@@ -429,7 +429,7 @@ def review_references(chapter, update, understanding):
         return meaning({key: [use for use in value if use != '剧情事实'] if key in ('keep', 'exclude') else value
                         for key, value in row.items()})
 
-    # 人工身份的展示名可变。原词、身份标识、类型与别名均未变时沿用逐处所指。
+    renamed = {key for key, row in old.items() if key in current and current[key]['name'] != row['name']}
     changed = {key for key, row in old.items() if key not in current
                or meaning(dict(current[key], name=row['name'])) != meaning(row)}
     # 有明确依赖清单时按解释身份核对；旧判断仍按原文覆盖范围保守复核。
@@ -453,7 +453,12 @@ def review_references(chapter, update, understanding):
         if dependencies and notes.keys() & set(dependencies):
             return True
         ranges = spans if dependencies is not None else [*spans, *notes.values()]
-        return changed.intersection(ref.get('targets', [])) or any(
+        # 纯改名仅沿用已确定的单一成员指代。群体范围和不确定指代仍须复核。
+        targets = ref.get('targets', [])
+        if renamed.intersection(targets) and not (
+                len(targets) == 1 and ref.get('scope', '成员') == '成员' and ref.get('certainty') == '已确定'):
+            return True
+        return changed.intersection(targets) or any(
             span.get('start') is None or (span['start'] < row['end'] and row['start'] < span['end'])
             for span in ranges for row in (ref, *ref.get('evidence', [])))
 
