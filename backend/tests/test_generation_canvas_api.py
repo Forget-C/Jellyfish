@@ -352,7 +352,7 @@ async def test_canvas_uses_registered_image_output_limit(canvas_client):
     from app.services.generation.gate import GenerationEntityGate
     from app.services.generation.submission import GenerationSubmitter
     async for db in canvas_client._transport.app.dependency_overrides[get_db]():
-        db.add(ExperimentSession(id="count-check", lab_type="image"))
+        db.add(ExperimentSession(tenant_id="default", owner_user_id="admin", id="count-check", lab_type="image"))
         await db.flush()
         command = GenerationCommand.model_validate({
             "modality": "image", "operation": "image_generation", "delivery": "async_polling",

@@ -1,6 +1,6 @@
 # 用户身份、租户隔离与权限基础
 
-**S02d 已确认，待实施和验证。** 本文定义第二阶段的一项公共能力。使用者继续以一个内置管理员创作，无需登录或选择工作空间。后端统一识别哪位用户正在使用哪个租户的资源，按当前资格和原授权执行。涉及权限变化的结论须在隔离环境另验。
+**S02d 已实施，集成验收按场景记录。** 本文定义第二阶段的一项公共能力。使用者继续以一个内置管理员创作，无需登录或选择工作空间。后端统一识别哪位用户正在使用哪个租户的资源，按当前资格和原授权执行。涉及权限变化的结论须在隔离环境另验。
 
 按原问题查[需求确认索引](../../../.scratch/chapter-agent-workflow/identity-and-access-index.md)，按依赖查[交付地图](../../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)，用词见[领域术语](../../../GLOSSARY.md#用户身份与授权)。下文 Q、T、R 均属 S02d。[身份和项目权限](../adr/0106-tenant-and-project-access.md)、[数据访问](../adr/0107-tenant-data-access.md)、[任务授权](../adr/0108-task-ownership-and-authorization.md)、[文件复用](../adr/0109-file-access-and-reuse.md)和[旧系统承接](../adr/0110-single-user-upgrade.md)分别记录取舍。
 

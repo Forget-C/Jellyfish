@@ -119,7 +119,7 @@ class ShootingPreparationService(DivisionService):
         return self._read(record)
 
     def _checks(self, chapter_id):
-        return select(Task).where(Task.project_id == self.project_id, Task.target_id == chapter_id,
+        return select(Task).where(Task.target_removed.is_(False), Task.project_id == self.project_id, Task.target_id == chapter_id,
             Task.target_type == 'directing_chapter', Task.kind == 'directing_shooting_check')
 
     @staticmethod

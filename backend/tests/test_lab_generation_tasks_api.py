@@ -208,7 +208,7 @@ async def test_lab_submission_history_recovers_media_inputs(tmp_path, monkeypatc
         async with sessions.begin() as db:
             db.add(Provider(tenant_id="default", id="test-lab", provider_key="vidu" if modality == "video" else "openai", name="Vidu" if modality == "video" else "OpenAI",
                             base_url="https://example.invalid", api_key="private-key"))
-            db.add(FileItem(tenant_id="default", owner_user_id="admin", id="input", type="image", name="参考图", storage_key="input.png"))
+            db.add(FileItem(tenant_id="default", owner_user_id="admin", id="input", type="image", name="参考图", storage_key="files/input.png"))
             await db.flush()
             db.add(Model(id="lab-model", name=model, category=modality, provider_id="test-lab"))
             await db.flush()
@@ -323,7 +323,7 @@ async def complete_media_trial(sessions, api, url, snapshot_url, modality, model
     uploads = []
 
     async def download(*, key):
-        assert key == "input.png"
+        assert key == "files/input.png"
         return reference
 
     async def head(**_):

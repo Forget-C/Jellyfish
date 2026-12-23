@@ -49,7 +49,7 @@ class WorkspaceService(DirectingStore):
                                 current_version=await current_version(self.db, chapter_id),
                                 sequences=[await self.read_sequence(row.id) for row in rows],
                                 task_ids=list(await self.db.scalars(select(Task.id).where(
-                                    Task.project_id == self.project_id, Task.target_type == "directing_chapter",
+                                    Task.target_removed.is_(False), Task.project_id == self.project_id, Task.target_type == "directing_chapter",
                                     Task.target_id == chapter_id).order_by(Task.created_at))))
 
     async def historical_sequences(self, chapter_id: str) -> list[SequenceRead]:
@@ -280,7 +280,7 @@ class WorkspaceService(DirectingStore):
         for row in rows:
             groups[row.kind + "s"].append(await self.read_revision(row.id))
         takes = await self.db.scalars(select(Take).where(Take.sequence_id == sequence_id).order_by(Take.created_at, Take.id))
-        task_ids = list(await self.db.scalars(select(Task.id).where(Task.project_id == self.project_id,
+        task_ids = list(await self.db.scalars(select(Task.id).where(Task.target_removed.is_(False), Task.project_id == self.project_id,
             or_((Task.target_type == "directing_sequence") & (Task.target_id == sequence_id),
                 Task.target_type.in_(["directing_unit", "directing_image"]) & Task.target_id.in_(select(DirectingRevision.id).where(DirectingRevision.sequence_id == sequence_id)))).order_by(Task.created_at)))
         return WorkspaceRead(sequence=sequence, **groups,

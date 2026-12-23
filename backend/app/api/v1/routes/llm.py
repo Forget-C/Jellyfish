@@ -386,13 +386,13 @@ async def delete_model(
     return empty_response()
 
 
-# ---------- ModelSettings（单例） ----------
+# ---------- ModelSettings（每租户一行） ----------
 
 
 @router.get(
     "/model-settings",
     response_model=ApiResponse[ModelSettingsRead],
-    summary="获取模型全局设置（单例）",
+    summary="获取当前成员可见的租户模型设置",
 )
 async def get_model_settings(
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
@@ -403,7 +403,7 @@ async def get_model_settings(
 @router.put(
     "/model-settings",
     response_model=ApiResponse[ModelSettingsRead],
-    summary="更新模型全局设置（单例）",
+    summary="更新当前租户的模型设置（仅租户管理员）",
 )
 async def update_model_settings(
     body: ModelSettingsUpdate,

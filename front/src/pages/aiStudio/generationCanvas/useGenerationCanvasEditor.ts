@@ -94,6 +94,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   const [error, setError] = useState('')
   const [failedDiagnostic, setFailedDiagnostic] = useState<{ scope: string; document: unknown; issue: CanvasDiagnostic }>()
   const [storageError, setStorageError] = useState('')
+  const [checkedReceipt, setCheckedReceipt] = useState<boolean>()
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [alternate, setAlternate] = useState<Recovery>()
   const [recovery, setRecovery] = useState<Recovery>()
@@ -134,7 +135,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     history.current = { scope: key, past: [], future: [] }
     setStoryboardApplication(undefined)
     setSettingsDraft(undefined)
-    setCurrent(undefined); setDocument(undefined); setError(''); setConflict(false); setRecovery(undefined); setAlternate(undefined); setUnconfirmed(false); setSaving(false); setInitialApplying(false)
+    setCurrent(undefined); setDocument(undefined); setError(''); setConflict(false); setRecovery(undefined); setAlternate(undefined); setCheckedReceipt(undefined); setUnconfirmed(false); setSaving(false); setInitialApplying(false)
     if (canvasId) void readCanvas(canvasId, true).then(response => {
       if (!active || !response.data) return
       const server = response.data
@@ -364,14 +365,17 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (!alternate || !recovery || !ownership.canEdit() || saving) return
     state.current.recovery = alternate
     state.current.draftKey = state.current.draftKey === key + ':previous' ? key : key + ':previous'
-    setAlternate(recovery); setRecovery(alternate); setUnconfirmed(false); setError('')
+    setAlternate(recovery); setRecovery(alternate); setCheckedReceipt(undefined); setUnconfirmed(false); setError('')
   }
   const restore = async (resubmit = false) => {
     const s = state.current, saved = s.recovery
-    if (!saved || !ownership.canEdit() || saving) return
+    const checkingOnly = !ownership.canEdit()
+    if (!saved || saving || (checkingOnly && (resubmit || !saved.pending))) return
+    setCheckedReceipt(undefined)
+    setError('')
     setSaving(true)
     try {
-      if (alternate && s.draftKey === key + ':previous') {
+      if (!checkingOnly && alternate && s.draftKey === key + ':previous') {
         const oldKey = canvasRecoveryKey(projectId, canvasId)
         const raw = readLegacyCanvasItem(oldKey)
         if (raw && same(JSON.parse(raw), saved)) adoptCanvasItem(s.draftKey, oldKey, raw, saved)
@@ -387,7 +391,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       if (command) {
         try {
           let committed: CanvasRead & { assistantReceiptRevision?: number; assistantAppliedGroups?: string[] }
-          if (resubmit && unconfirmed && !command.assistantAutomatic) {
+          if (ownership.canEdit() && resubmit && unconfirmed && !command.assistantAutomatic) {
             committed = await send(baseline, command)
           } else if (command.scene) {
             const scene = command.scene
@@ -396,13 +400,15 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
               requestBody: scene.action === 'apply' ? scene.choices : { request_id: command.request_id,
                 expected_revision: command.expected_revision, direction: scene.action, document: command.document },
             })
-            if (s !== state.current || !ownership.canEdit()) return
+            if (s !== state.current || s.recovery !== saved) return
+            if (checkingOnly || !ownership.canEdit()) { setCheckedReceipt(!!data); return }
             if (!data) { setUnconfirmed(true); return false }
             if (data.id !== baseline.id || data.revision !== command.expected_revision + 1) throw new Error('invalid scene receipt')
             committed = data
           } else if (command.assistantProposalId) {
             const { data } = await chatClient.canvasConfirmationReceipt(approvalParams(baseline.id, command))
-            if (s !== state.current || !ownership.canEdit()) return
+            if (s !== state.current || s.recovery !== saved) return
+            if (checkingOnly || !ownership.canEdit()) { setCheckedReceipt(!!data); return }
             if (!data) {
               setUnconfirmed(true)
               return false
@@ -416,7 +422,8 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
               request_id: command.request_id, expected_revision: Math.max(0, command.expected_revision), document: command.document,
               start_assistant: command.startAssistant, assistant: command.draftAssistant, assistant_approval: command.draftAssistantApproval,
             } })
-            if (s !== state.current || !ownership.canEdit()) return
+            if (s !== state.current || s.recovery !== saved) return
+            if (checkingOnly || !ownership.canEdit()) { setCheckedReceipt(!!data); return }
             if (!data) {
               setUnconfirmed(true)
               return false
@@ -445,14 +452,14 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         }
       }
       const response = await readCanvas(baseline.id, baseline.revision === -1)
-      if (!response.data || s !== state.current || s.recovery !== saved || !ownership.canEdit()) return
+      if (checkingOnly || !response.data || s !== state.current || s.recovery !== saved || !ownership.canEdit()) return
       if (!staged && !preservesFixedSource(response.data.document, recovered)) {
         setError(uiText("本地内容的固定原文与服务器不同，请先核对后使用服务器内容"))
         return
       }
       if (!cleaner.current) {
         const catalog = await (baseline.revision === -1 ? Canvases.freeCanvasCatalog() : Canvases.canvasCatalog({ projectId, canvasId: baseline.id }))
-        if (s !== state.current) return
+        if (s !== state.current || !ownership.canEdit()) return
         if (!catalog.data) throw new Error('empty catalog')
         configureCatalog(catalog.data)
       }
@@ -483,13 +490,13 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       return true
     } catch (reason) {
       if (s === state.current && s.recovery === saved) {
-        if (resubmit && settingsSave(saved.pending?.request_id) && reason instanceof ApiError && reason.status === 404) {
+        if (ownership.canEdit() && resubmit && settingsSave(saved.pending?.request_id) && reason instanceof ApiError && reason.status === 404) {
           s.recovery = undefined; setRecovery(undefined); persist()
           s.current = undefined; s.document = undefined
           setCurrent(undefined); setDocument(undefined); setError(uiText("此画布已不可用"))
           return false
         }
-        if (resubmit && reason instanceof ApiError && [400, 409, 422].includes(reason.status)) {
+        if (ownership.canEdit() && resubmit && reason instanceof ApiError && [400, 409, 422].includes(reason.status)) {
           if (renameSave(saved.pending?.request_id)) {
             s.recovery = undefined; setRecovery(undefined); persist()
           } else {
@@ -720,6 +727,6 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   const past = history.current.past
   const lastChange = history.current.scope === key ? past[past.length - 1] : undefined
   return { refreshForLink, assistantUndone: undoLabels?.key === key ? undoLabels.ids : [], handoffStoryboardApplication, canUndoArrangement: !!lastChange && 'document' in lastChange && !!lastChange.arrangement, saveDiagnostic, configureCatalog, takeover, current, document, edit, recordAction, save, saveForAssistant, saving, initialApplying, storyboardApplication, applyInitialCandidate, applyReviewedCandidate, prepareReview, prepareCommittedEdit, commitVisualContinuity, commitAssistantLayoutGroup, commitAssistantProposal, retireAssistantRecovery, dirty, error: error === '此画布已不可用' ? uiText(error) : error, storageError: storageError === '本地恢复记录无法读取；未覆盖服务器内容' ? uiText(storageError) : storageError, recovery, alternate, switchRecovery, viewingOld: state.current.draftKey === key + ':previous',
-    unconfirmed, conflict, restore, reload, ownership, requestLeave, needsLeaveProtection, renameSceneCanvas, pendingRename, commitSettings, pendingSettings, settingsDraft, clearSettingsDraft: () => setSettingsDraft(undefined),
+    checkedReceipt, unconfirmed, conflict, restore, reload, ownership, requestLeave, needsLeaveProtection, renameSceneCanvas, pendingRename, commitSettings, pendingSettings, settingsDraft, clearSettingsDraft: () => setSettingsDraft(undefined),
     undo: () => travel('past'), redo: () => travel('future'), canUndo: history.current.scope === key && !!history.current.past.length, canRedo: history.current.scope === key && !!history.current.future.length }
 }

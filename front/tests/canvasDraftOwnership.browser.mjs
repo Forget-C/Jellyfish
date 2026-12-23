@@ -92,7 +92,42 @@ try {
   assert.deepEqual(writes, [], '旧命令在核实中不得首次写入')
   assert.equal((await send(endpoint)).revision, canvas.revision)
   assert.equal(await page.evaluate(key => localStorage.getItem(key), key), null)
+  // 有未决保存和运行的原用户被降为只读，核实只能查询，不能清理本机内容。
+  const runKey = 'jellyfish:generation-run:canvas-project:' + canvas.id
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    cardId: 'source', command: { request_id: crypto.randomUUID(), preview_token: 'unknown' },
+  })), runKey)
+  await enter('admin')
+  await restore.waitFor()
+  const readonly = async read_only => {
+    await send(controls, { subject: ['default', 'admin'], read_only })
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  }
+  await readonly(true)
+  await restore.and(page.locator(':disabled')).waitFor()
+  const drafts = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) =>
+    key.includes(':canvas:v1:') && /:(run|recovery)$/.test(key)).sort())
+  const before = await drafts()
+  assert.equal(before.length, 2)
+  const dialog = page.getByRole('dialog', { name: '核对画布内容' })
+  await dialog.getByRole('button', { name: '核实保存请求' }).click()
+  await dialog.getByText('尚未查到保存回执。', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '核实运行请求', exact: true }).click()
+  await page.getByText('尚未查到运行回执。', { exact: true }).waitFor()
+  assert.deepEqual(await drafts(), before)
+  assert.deepEqual(writes, [])
+  await readonly(false)
+  await restore.and(page.locator(':enabled')).waitFor()
   await send(endpoint, pending, 'PUT')
+  await readonly(true)
+  await restore.and(page.locator(':disabled')).waitFor()
+  await dialog.getByRole('button', { name: '核实保存请求' }).click()
+  await dialog.getByText('已查到保存回执。', { exact: true }).waitFor()
+  assert.deepEqual(await drafts(), before)
+  await readonly(false)
+  await restore.and(page.locator(':enabled')).waitFor()
   await restore.click()
   await restore.waitFor({ state: 'hidden' })
   await page.locator('[data-card-id="shot"]').waitFor()

@@ -1,5 +1,4 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
-import asyncio
 
 from fastapi import HTTPException
 
@@ -8,6 +7,7 @@ from app.models.llm import ModelCategoryKey
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
+from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.studio.experiment_access import require_experiment
 
@@ -25,7 +25,6 @@ async def verify_member(access):
 def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
                        generation=None, turn_id=None, owner=None):
     """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
-    loop = asyncio.get_running_loop()
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
 
@@ -47,10 +46,4 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
-    async def authorize(body):
-        if asyncio.get_running_loop() is loop:
-            await verify(body)
-        else:
-            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
-
-    return authorize
+    return on_dispatch_loop(verify)

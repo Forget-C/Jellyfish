@@ -373,3 +373,21 @@ async def test_independent_chapter_revisions_preserve_restricted_production(tmp_
         team.restricted = False
         assert (await client.get(draft + query)).json()["data"] == plan
         assert (await client.get(canvas_path)).json()["data"]["document"] == canvas["document"]
+
+
+@pytest.mark.asyncio
+async def test_manual_preview_cannot_move_to_a_recreated_chapter(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path = BASE + "/division"
+        chapter = (await client.get(BASE)).json()["data"]
+        draft = division(chapter)
+        old = (await client.post(path + "/preview", json=draft)).json()["data"]
+        chapters = "/api/v1/studio/chapters"
+        assert (await client.delete(chapters + "/ch1")).is_success
+        created = await client.post(chapters, json={
+            "id": "ch1", "project_id": "p1", "title": "借钱", "index": 1, "raw_text": chapter["raw_text"]})
+        assert created.is_success, created.text
+        body = {"request_id": "manual", "draft": draft, "preview_token": old["preview_token"]}
+        assert (await client.put(path, json=body)).status_code == 409
+        new = (await client.post(path + "/preview", json=draft)).json()["data"]
+        assert (await client.put(path, json={**body, "preview_token": new["preview_token"]})).is_success

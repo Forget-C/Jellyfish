@@ -69,7 +69,7 @@ class DivisionService(WorkspaceService):
         if version is None or version.source_version != draft.source_version:
             raise ValueError('所选原文版本不属于当前章节')
         snapshot = ChapterSequences.model_validate(version.snapshot)
-        return SimpleNamespace(id=chapter.id, title=chapter.title, raw_text=snapshot.raw_text)
+        return SimpleNamespace(id=chapter.id, draft_instance_id=chapter.draft_instance_id, title=chapter.title, raw_text=snapshot.raw_text)
 
     async def _current_rows(self, query):
         """交付先持有任务锁时不反向等待；让用户重试预览，避免形成任务/场次锁环。"""
@@ -89,7 +89,7 @@ class DivisionService(WorkspaceService):
             raise RevisionConflict('章节原文已变化，请重新定位全部范围')
         restored = await self._restore_rows(chapter, draft)
         if draft.source_task_id is not None:
-            tasks = await self._current_rows(select(Task).where(Task.id == draft.source_task_id))
+            tasks = await self._current_rows(select(Task).where(Task.id == draft.source_task_id, Task.target_removed.is_(False)))
             task = tasks[0] if tasks else None
             if task is None or (task.project_id, task.target_type, task.target_id, task.kind, task.status) != (
                     self.project_id, 'directing_chapter', chapter.id, 'directing_divide', 'succeeded'):
@@ -173,7 +173,7 @@ class DivisionService(WorkspaceService):
         # 非终态任务不能悬空；预览和保存均以当前读重新核对实际状态。
         changing_ids = draft.exited_sequence_ids + [row.sequence_id for row in draft.restored_baseline]
         task_revision_ids = select(DirectingRevision.id).where(DirectingRevision.sequence_id.in_(changing_ids))
-        tasks = await self._current_rows(select(Task).where(Task.project_id == self.project_id,
+        tasks = await self._current_rows(select(Task).where(Task.target_removed.is_(False), Task.project_id == self.project_id,
             ((Task.target_type == 'directing_sequence') & Task.target_id.in_(changing_ids)) |
             (Task.target_type.in_(['directing_unit', 'directing_image']) & Task.target_id.in_(task_revision_ids)))
             .order_by(Task.id))
@@ -197,7 +197,8 @@ class DivisionService(WorkspaceService):
                      unassigned_character_count=len(chapter.raw_text) - sum(member.span.end - member.span.start for member in draft.members),
                      identity_confirmation_required=identity_confirmation)
         current = await current_version(self.db, chapter.id, locked=True)
-        token = digest({'current_version': current.model_dump(mode='json') if current else None,
+        token = digest({'chapter_instance': chapter.draft_instance_id,
+                        'current_version': current.model_dump(mode='json') if current else None,
                         'draft': draft.model_dump(mode='json'), 'impacts': [impact.model_dump(mode='json') for impact in impacts],
                         'tasks': [(task.id, task.status) for task in tasks], 'blockers': blockers, 'fingerprints': fingerprints,
                         'restored_references': restored_references, 'dependencies': [(row.id, row.version) for row in dependencies]})
@@ -313,7 +314,7 @@ class DivisionService(WorkspaceService):
                     await self.db.execute(update(Sequence).where(Sequence.id == impact.before.id).values(**values))
             current = list(await self.db.scalars(select(Sequence).where(Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True))
                 .order_by(Sequence.position).with_for_update().execution_options(populate_existing=True)))
-            task_ids = await self._current_rows(select(Task.id).where(Task.project_id == self.project_id,
+            task_ids = await self._current_rows(select(Task.id).where(Task.target_removed.is_(False), Task.project_id == self.project_id,
                 Task.target_type == 'directing_chapter', Task.target_id == chapter_id).order_by(Task.created_at))
             saved_chapter = ChapterSequences(chapter_id=chapter_id, title=chapter.title, raw_text=chapter.raw_text,
                 source_version=body.draft.source_version, sequences=[self.sequence_read(row, chapter) for row in current], task_ids=task_ids)

@@ -7,7 +7,6 @@ from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
@@ -23,7 +22,6 @@ from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters import history, storyboard_duplicates, storyboard_undo
 from app.services.common import (
-    entity_already_exists,
     entity_not_found,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterSave, ChapterUpdate, IdentityImpact
@@ -121,9 +119,6 @@ async def check_chapter_creation(
 async def new_identity_preview(body: ChapterCreate, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
                                access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
-    project = await require_project(db, body.project_id, "create")
-    if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
-        raise HTTPException(409, "原项目已删除，请重新打开新建稿")
     return success_response(await history.preview_creation(db, body, access.readable_project))
 
 
@@ -138,18 +133,7 @@ async def create_chapter(
     access: StoryAccess = Depends(story_access),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    project = await require_project(db, body.project_id, "create", lock=True)
-    if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
-        raise HTTPException(409, "原项目已删除，请重新打开新建稿")
-    try:
-        return created_response(await history.create(db, body, access.readable_project))
-    except IntegrityError as exc:
-        # 共享库仍保留全局主键。冲突不返回其他租户的章节内容或实际项目。
-        if "UNIQUE constraint failed: chapters.id" in str(exc.orig) or (
-            exc.orig.args[0] == 1062 and "PRIMARY" in str(exc.orig)
-        ):
-            raise HTTPException(400, entity_already_exists("Chapter")) from exc
-        raise
+    return created_response(await history.create(db, body, access.readable_project))
 
 
 @router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")

@@ -55,7 +55,7 @@ class DivisionHistoryService(WorkspaceService):
         tasks = select(Task.id, literal('analysis'), literal(None), literal('ai'), Task.created_at,
             literal(None), Task.status, Task.progress, Task.id,
             case((Task.status == 'succeeded', 'unsaved'), else_='not_applicable')).where(
-                Task.project_id == self.project_id, Task.target_type == 'directing_chapter',
+                Task.target_removed.is_(False), Task.project_id == self.project_id, Task.target_type == 'directing_chapter',
                 Task.target_id == chapter_id, Task.kind == 'directing_divide',
                 ~exists(select(DivisionVersion.id).where(DivisionVersion.chapter_id == chapter_id,
                     DivisionVersion.source_task_id == Task.id)))
@@ -64,7 +64,7 @@ class DivisionHistoryService(WorkspaceService):
         rows = (await self.db.execute(select(records).order_by(records.c.created_at.desc(), records.c.id.desc(), records.c.kind)
             .offset((page - 1) * page_size).limit(page_size))).mappings()
         current = await current_version(self.db, chapter_id)
-        active = list(await self.db.scalars(select(Task.id).where(Task.project_id == self.project_id,
+        active = list(await self.db.scalars(select(Task.id).where(Task.target_removed.is_(False), Task.project_id == self.project_id,
             Task.target_type == 'directing_chapter', Task.target_id == chapter_id, Task.kind == 'directing_divide',
             Task.status.in_(['queued', 'running'])).order_by(Task.created_at, Task.id)))
         return DivisionHistoryPage(items=[DivisionHistoryEntry(**row,
@@ -93,7 +93,7 @@ class DivisionHistoryService(WorkspaceService):
     async def analysis_detail(self, chapter_id: str, task_id: str) -> DivisionAnalysisDetail:
         """说明分析资料缺失的原因，过滤供应商输入、凭据与原始错误。"""
         chapter = await self.chapter(chapter_id)
-        task = await self.db.scalar(select(Task).where(Task.id == task_id, Task.project_id == self.project_id,
+        task = await self.db.scalar(select(Task).where(Task.id == task_id, Task.target_removed.is_(False), Task.project_id == self.project_id,
             Task.target_type == 'directing_chapter', Task.target_id == chapter_id, Task.kind == 'directing_divide'))
         if task is None:
             raise ValueError('分析记录不属于当前章节')

@@ -163,7 +163,14 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
     waiting = [(approved[group.id], group.id) for group in plan.groups if group.id in approved]
     if waiting:
         decision, group_id = waiting[0]
-        result = await _execute(db, snapshot, plan, decision, group_id, canvas=canvas if request.active else None)
+        # 只修订其他待批组时，已签发且仍在原提案中等待落地的独立组保留原版本。
+        current = request.active
+        if not current and canvas:
+            source = await approval_source(db, canvas_id, request_id)
+            groups = (source.proposal or {}).get('groups', []) if source else []
+            current = (any(group.get('id') == group_id and group.get('state') == 'pending' for group in groups)
+                       and any(group.get('state') == 'superseded' for group in groups))
+        result = await _execute(db, snapshot, plan, decision, group_id, canvas=canvas if current else None)
         db.add(CanvasEditApprovalExecution(request_id=request_id, decision_id=decision.id, group_id=group_id,
                                            group_key=CanvasStore.command_digest({'group': group_id}),
                                            receipt=result.model_dump(mode='json')))

@@ -148,6 +148,10 @@ async def publish_character(client, project_id, suffix, source_file_id):
     characters = STUDIO + '/entities/character'
     actor_id, character_id = 'actor-' + suffix, 'role-' + suffix
     await data(client.post(actors, json={'id': actor_id, 'name': f'弟弟 {suffix[:8]}'}), 201)
+    denied = await client.post(f'{actors}/{actor_id}/images', json={'file_id': source_file_id, 'view_angle': 'FRONT'})
+    assert denied.status_code == 403
+    upload = await data(client.post(STUDIO + '/files/upload', files={'file': ('image.png', IMAGE, 'image/png')}), 201)
+    source_file_id = upload['id']
     await data(client.post(f'{actors}/{actor_id}/images', json={'file_id': source_file_id, 'view_angle': 'FRONT'}), 201)
     role = await data(client.post(characters + '/image-source', json={
         'id': character_id, 'name': '项目角色', 'source_id': actor_id, 'project_id': project_id,
@@ -168,6 +172,8 @@ async def publish_character(client, project_id, suffix, source_file_id):
 
 async def check_production(client, sessions, worker, project_id, sequence_id, text_id, video_id, reference_file_id):
     """Verify fixed production records, Worker delivery, and the current file API."""
+    from tests.support.tenant import business_sessions
+    sessions = await business_sessions(sessions.kw['bind'])
     text_request = AIRequest(model_id=text_id)
     async with sessions.begin() as db:
         design_job = await ProductionService(db, project_id).submit_ai(

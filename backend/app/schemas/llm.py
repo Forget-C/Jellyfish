@@ -241,7 +241,7 @@ class ModelRead(ModelBase):
 
 
 class ModelSettingsBase(BaseModel):
-    """模型全局设置通用字段。"""
+    """租户模型设置通用字段。"""
 
     default_text_model_id: str | None = Field(None, description="默认文本模型 ID")
     default_check_model_id: str | None = Field(None, min_length=1, max_length=64, description="默认验收模型 ID")
@@ -252,14 +252,14 @@ class ModelSettingsBase(BaseModel):
 
 
 class ModelSettingsUpdate(ModelSettingsBase):
-    """更新或保存模型全局设置请求体。"""
+    """更新或保存租户模型设置请求体。"""
 
     pass
 
 
 class ModelSettingsRead(ModelSettingsBase):
-    """对外返回的模型全局设置。"""
+    """当前成员可见的租户模型设置。"""
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: int = Field(..., description="设置行 ID（通常为 1）")
+    id: int = Field(..., description="当前租户的设置行 ID")

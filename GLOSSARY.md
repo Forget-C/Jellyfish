@@ -41,7 +41,7 @@ _Avoid_：模型目录导入、接口连通性检查
 
 ### 用户身份与授权
 
-以下概念对应[用户身份、租户隔离与权限基础](docs/development/design/identity-and-access.md)的已确认设计，待实施。
+以下概念对应[用户身份、租户隔离与权限基础](docs/development/design/identity-and-access.md)的已确认设计，当前采用内置单用户绑定。
 
 **用户身份**：
 发起创作操作或作出决定的用户在 Jellyfish 中的标识。由助手代为执行的**业务任务**仍归于发起用户。

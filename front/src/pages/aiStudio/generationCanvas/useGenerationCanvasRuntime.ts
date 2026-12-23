@@ -32,6 +32,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const [preview, setPreview] = useState<CanvasPrecheck>()
   const [checking, setChecking] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
+  const [checkedReceipt, setCheckedReceipt] = useState<boolean>()
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [pending, setPending] = useState<Pending>()
   const [error, setError] = useState('')
@@ -59,7 +60,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     const s = { scope, generation: 0, snapshotRequest: 0, previewGeneration: -1, checking: false, submitting: false, pending: undefined as Pending | undefined }
     state.current = s
     cancelRequests.current = new Set(); setCancelling(new Set())
-    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setUnconfirmed(false); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
+    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setCheckedReceipt(undefined); setUnconfirmed(false); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
     if (!canvasId) return
     try {
       const saved = readCanvasItem<Pending>(key, `jellyfish:generation-run:${scope}`, item =>
@@ -125,11 +126,13 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   }
   const submit = async (resubmit = false) => {
     const s = state.current
-    if (!canvasId || s.scope !== scope || s.submitting || storageBlocked || !canEdit()) return
+    const checkingReceipt = !!s.pending && !(resubmit && unconfirmed)
+    const checkingOnly = !canEdit()
+    if (!canvasId || s.scope !== scope || s.submitting || storageBlocked || (!checkingReceipt && checkingOnly)) return
+    setCheckedReceipt(undefined)
     if (!s.pending && (s.previewGeneration !== s.generation || !preview?.can_run || !preview.preview_token)) return
     const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token! } }
     s.submitting = true; setSubmitting(true); setError(''); setStaleIssue(undefined)
-    const checkingReceipt = !!s.pending && !(resubmit && unconfirmed)
     try {
       const params = { projectId, canvasId, requestBody: command.command }
       if (!checkingReceipt) {
@@ -137,7 +140,11 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
         s.pending = command; setPending(command)
       }
       const response = await (checkingReceipt ? Canvases.canvasRunReceipt(params) : Canvases.canvasRunSubmit(params))
-      if (s !== state.current || !canEdit()) return
+      if (s !== state.current) return
+      if (checkingOnly || !canEdit()) {
+        if (checkingReceipt) setCheckedReceipt(!!response.data)
+        return
+      }
       if (checkingReceipt && !response.data) {
         setUnconfirmed(true)
         return
@@ -180,5 +187,5 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const nodes = snapshot.runs.flatMap(run => run.nodes)
   const latestNodes = Object.fromEntries(nodes.map(node => [node.card_id, node])) as Record<string, CanvasNodeRead>
   const busyCards = new Set(nodes.filter(activeNode).map(node => node.card_id))
-  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
+  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, checkedReceipt, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
 }

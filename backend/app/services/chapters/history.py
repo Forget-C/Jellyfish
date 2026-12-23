@@ -8,6 +8,9 @@ import json
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+
+from app.services.studio.project_access import require_project
 
 from app.services.chapters.reference_support import retain_support
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
@@ -17,7 +20,7 @@ from app.services.chapters.analysis_scope import automatic_classification, gaps,
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead, ChapterUpdate
 from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
-                                 flush_and_refresh, get_or_404, patch_model, require_entity)
+                                 flush_and_refresh, get_or_404, patch_model)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
@@ -679,14 +682,22 @@ async def chapter_creation_values(db, body, readable_project):
     return values
 
 
+async def _creation_project(db, body, *, lock=False):
+    project = await require_project(db, body.project_id, "create", lock=lock)
+    if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
+        raise HTTPException(409, "原项目已删除，请重新打开新建稿")
+
+
 async def preview_creation(db, body, readable_project=None):
     """预演新章节身份调整。"""
+    await _creation_project(db, body)
     values = await chapter_creation_values(db, body, readable_project)
     return apply_roles(values, preview=True) or apply_changes(values, preview=True)
 
 
 async def create(db, body, readable_project=None):
     """同一事务内创建章节、归档并持久化回执。"""
+    await _creation_project(db, body, lock=True)
     if body.request_id and (prior := await prepare_creation(db, body)):
         return prior
     await ensure_not_exists(
@@ -695,16 +706,6 @@ async def create(db, body, readable_project=None):
         body.id,
         detail=entity_already_exists("Chapter"),
     )
-    await require_entity(
-        db,
-        Project,
-        body.project_id,
-        detail=entity_not_found("Project"),
-        status_code=400,
-    )
-    # 与草稿任务受理共用项目锁。取消请求仍可能在执行，只有终态才能交接。
-    if not body.request_id:
-        await db.get(Project, body.project_id, with_for_update=True)
     operations = {'text_consistency_check': '原文一致性检查', 'text_optimization': '修复建议生成',
                   'chapter_draft_analysis': '原文分析'}
     owner = Task.input_snapshot['task_public_metadata']
@@ -719,7 +720,15 @@ async def create(db, body, readable_project=None):
     apply_roles(values)
     apply_changes(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
-    obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
+    try:
+        obj = await create_and_refresh(db, Chapter(**values, draft_instance_id=uuid4().hex))
+    except IntegrityError as exc:
+        # 共享库仍保留全局主键。冲突不返回其他租户的章节内容或实际项目。
+        if "UNIQUE constraint failed: chapters.id" in str(exc.orig) or (
+            exc.orig.args[:1] == (1062,) and "PRIMARY" in str(exc.orig)
+        ):
+            raise HTTPException(400, entity_already_exists("Chapter")) from exc
+        raise
     await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis),
                   initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)

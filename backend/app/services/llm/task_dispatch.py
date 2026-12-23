@@ -77,9 +77,21 @@ async def _verify_current(worker, task):
         raise DispatchDenied() from error
 
 
+def on_dispatch_loop(verify):
+    """让模型线程的授权回调回到创建它的事件循环，共用原连接池。"""
+    loop = asyncio.get_running_loop()
+
+    async def authorize(body):
+        if asyncio.get_running_loop() is loop:
+            await verify(body)
+        else:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+
+    return authorize
+
+
 def text_dispatch(worker, task, basis, config, budget=None):
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
-    loop = asyncio.get_running_loop()
 
     editor = active_editor_usage.get()
 
@@ -112,10 +124,4 @@ def text_dispatch(worker, task, basis, config, budget=None):
                 editor.stage.unavailable -= 1
             raise
 
-    async def authorize(body):
-        if asyncio.get_running_loop() is loop:
-            await verify(body)
-        else:
-            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
-
-    return authorize
+    return on_dispatch_loop(verify)

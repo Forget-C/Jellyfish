@@ -124,3 +124,24 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             assert legacy_replay.json()['data'] == {'task_id': check_id, 'status': 'succeeded', 'reused': True}
             legacy_conflict = await client.post(CHAPTER + '/shooting-checks/tasks', json={**check, 'model_id': 'other'})
             assert legacy_conflict.status_code == 409
+
+            # 同号新章不能在工作台、历史、预览或拍摄检查中取得旧任务。
+            chapters = '/api/v1/studio/chapters'
+            for text in ('另一份正文', SOURCE):
+                assert (await client.delete(chapters + '/ch1')).is_success
+                created = await client.post(chapters, json={
+                    'project_id': 'p1', 'id': 'ch1', 'title': '重建', 'index': 1, 'raw_text': text})
+                assert created.is_success, created.text
+                assert (await client.get(CHAPTER)).json()['data']['task_ids'] == []
+                assert (await client.get(CHAPTER + '/division/history')).json()['data']['total'] == 0
+                for path in (f'/division/analyses/{division_id}', f'/shooting-checks/{check_id}'):
+                    assert (await client.get(CHAPTER + path)).status_code in (404, 422)
+                latest = await client.get(CHAPTER + '/shooting-checks', params={'source_version': source_version})
+                assert latest.json()['data'] is None
+            draft = {'source_version': source_version, 'source_task_id': division_id, 'baseline': [],
+                     'members': [{'key': 'one', 'title': '新场', 'span': {'start': 0, 'end': len(SOURCE)}}],
+                     'lineage': [], 'exited_sequence_ids': []}
+            assert (await client.post(CHAPTER + '/division/preview', json=draft)).status_code == 422
+            fresh = await client.post(CHAPTER + '/division/tasks', json={**analysis, 'request_id': 'new'})
+            assert fresh.status_code == 201, fresh.text
+            assert fresh.json()['data']['task_id'] != division_id

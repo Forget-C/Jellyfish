@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { LogLevel } from './LogLevel';
 /**
- * 对外返回的模型全局设置。
+ * 当前成员可见的租户模型设置。
  */
 export type ModelSettingsRead = {
     /**
@@ -32,7 +32,7 @@ export type ModelSettingsRead = {
      */
     log_level?: LogLevel;
     /**
-     * 设置行 ID（通常为 1）
+     * 当前租户的设置行 ID
      */
     id: number;
 };

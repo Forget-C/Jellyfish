@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.tenant import get_tenant_db
-from app.services.studio.experiment_access import require_experiment, visible_experiments
+from app.services.studio.experiment_access import create_experiment, list_experiments, require_experiment
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.schemas.common import ApiResponse, created_response, empty_response, success_response
 from app.schemas.interaction import ConversationGenerationHeader
@@ -48,18 +46,14 @@ async def _serialize_experiment_session(session: ExperimentSession, db: AsyncSes
 @router.post("", response_model=ApiResponse[ExperimentSessionRead], status_code=status.HTTP_201_CREATED)
 async def create_experiment_session(body: ExperimentSessionCreate, db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[ExperimentSessionRead]:
     """创建仅用于展示历史的新实验会话。"""
-    session = ExperimentSession(id=str(uuid.uuid4()), lab_type=body.lab_type, title=body.title.strip(),
-                                owner_user_id=db.access.principal.user.user_id)
-    db.add(session)
-    await db.commit()
-    await db.refresh(session)
+    session = await create_experiment(db, body)
     return created_response(ExperimentSessionRead.model_validate(session))
 
 
 @router.get("", response_model=ApiResponse[list[ExperimentSessionRead]])
 async def list_experiment_sessions(lab_type: LabType = Query(...), db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[list[ExperimentSessionRead]]:
     """按实验室类型读取最近更新的会话列表。"""
-    rows = (await db.execute(visible_experiments(db).where(ExperimentSession.lab_type == lab_type).order_by(ExperimentSession.updated_at.desc()))).scalars().all()
+    rows = await list_experiments(db, lab_type)
     return success_response([await _serialize_experiment_session(row, db) for row in rows])
 
 

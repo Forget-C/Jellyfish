@@ -1,5 +1,7 @@
 """实验历史、试模及聊天共同使用的会话归属检查。"""
 
+from uuid import uuid4
+
 from fastapi import HTTPException
 from sqlalchemy import LargeBinary, cast, select
 
@@ -24,3 +26,19 @@ async def require_experiment(db: TenantAsyncSession, session_id: str, kind: str 
     if not session or session.id != session_id or (kind and session.lab_type != kind):
         raise HTTPException(404, "Experiment session not found")
     return session
+
+
+async def create_experiment(db: TenantAsyncSession, body):
+    """以受理时的用户绑定新会话，不接受调用方指定的所有人。"""
+    session = ExperimentSession(id=str(uuid4()), lab_type=body.lab_type, title=body.title.strip(),
+                                owner_user_id=db.access.principal.user.user_id)
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+    return session
+
+
+async def list_experiments(db: TenantAsyncSession, lab_type):
+    """按最近更新顺序返回当前用户可见的同类型会话。"""
+    query = visible_experiments(db).where(ExperimentSession.lab_type == lab_type)
+    return (await db.scalars(query.order_by(ExperimentSession.updated_at.desc()))).all()

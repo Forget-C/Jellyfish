@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker
 from tests.directing.test_api import client_for
-from tests.directing.test_store import database
+from tests.directing.test_store import database, workbench_sessions
 
 
 @pytest.mark.asyncio
@@ -22,7 +22,8 @@ async def test_retired_script_task_is_rejected_and_historical_result_remains_rea
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', unexpected_model)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
-        async with sessions.begin() as db:
+        scoped = await workbench_sessions(sessions)
+        async with scoped.begin() as db:
             db.add(Provider(tenant_id='default', id='legacy-provider', provider_key='openai', name='OpenAI', api_key='fixture',
                             base_url='https://model.invalid/v1'))
             await db.flush()
