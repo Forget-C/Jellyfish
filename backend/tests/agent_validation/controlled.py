@@ -82,7 +82,7 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -151,6 +151,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         print('初态', before, '历史条数', len(history), flush=True)
         assert history and before['raw_text'] == basis.raw_text
         assert [row['name'] for row in before['source_identities']] == [i['name'] for i in basis.identities]
+        def check_resources():
+            for kind in ('actor', 'prop', 'scene', 'costume'):
+                assert not get(f'/api/v1/studio/entities/{kind}?project_id=project')['items']
+
+        if verify_scope:
+            check_resources()
         started = monotonic()
         request = dict(request_id=key)
         endpoint = CHAPTER + '/analysis/tasks'
@@ -211,6 +217,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         result = get(task + '/result')
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
+        if verify_scope:
+            count = len(receipts)
+            assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == result['task_id']
+            assert get(task + '/result') == result and get(CHAPTER) == after
+            check_resources()
+            assert len(receipts) == count
         print('请求数', len(receipts), '提供方用量未知')
         if change_source:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))

@@ -100,7 +100,7 @@ class EventTools:
             return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
         for issue in issues:
             for side, reason in issue.reasons.items():
-                if reason == '本事件缺少参与者' and issue.link[side] == participant.name:
+                if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
                     if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
                         return '所属变更缺少复核依据'
                     return None
@@ -121,7 +121,7 @@ class EventTools:
         if link.subject != link.target and issue.link != link.model_dump():
             keys = [path[:2] for path in receipt.refs.values() if path[2] == 'event']
             event = receipt.report.verified.events[keys.index((i, j))]
-            names = {p.name for p in event.participants}
+            names = {p.ref or p.name for p in event.participants}
             if {link.subject, link.target} <= names:
                 return f'{link.kind}变更缺少复核依据'
         return None
