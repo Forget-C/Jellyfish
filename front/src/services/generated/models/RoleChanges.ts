@@ -9,6 +9,10 @@ import type { RoleEdit } from './RoleEdit';
 export type RoleChanges = {
     edits: Record<string, Array<RoleEdit>>;
     /**
+     * 原故事角色编号。edits 指定拆分结果、同身份合并目标或原编号的新归属。
+     */
+    reassignment?: (string | null);
+    /**
      * 已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。
      */
     project_matches?: (Record<string, string> | null);

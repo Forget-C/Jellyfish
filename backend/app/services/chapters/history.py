@@ -20,7 +20,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
-from app.services.chapters.role_changes import apply_roles, match_project
+from app.services.chapters.role_changes import apply_roles, match_project, plan_choices
 from app.services.chapters.source_lookup import summarize
 
 
@@ -476,7 +476,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if (update.get('role_changes') or {}).get('project_matches'):
         if impact := await match_project(db, update, chapter, preview, readable_project):
             return impact
-    if impact := apply_roles(update, chapter, preview):
+    choices = ()
+    if (update.get('role_changes') or {}).get('reassignment'):
+        if update.get('project_id', chapter.project_id) != chapter.project_id:
+            raise HTTPException(422, '角色调整不能更换项目')
+        choices = await plan_choices(db, chapter, readable_project)
+    if impact := apply_roles(update, chapter, preview, choices):
         return impact
     if preview and not update.get('identity_changes'):
         return dict(reason='改稿影响', evidence=[], conflicts=[], confirmation=None,
