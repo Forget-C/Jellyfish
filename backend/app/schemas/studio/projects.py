@@ -158,6 +158,8 @@ class RoleChanges(BaseModel):
 class ChapterRelationDecision(BaseModel):
     """按预览时的完整判断组核对，不能只采用其中一条重复依据。"""
     model_config = ConfigDict(extra='forbid', strict=True)
+    subject: Literal['relation', 'event', 'cognition', 'statement', 'reception', 'transfer'] = Field(
+        'relation', description='关系提交完整依据组。事件及其独立判断提交含参与者和原判的单条完整事件。')
     evidence: list[dict] = Field(min_length=1)
     action: Literal['确认当前判断', '分期保留', '纠正理解', '有意留白', '暂缓', '明确排除']
     reason: str = Field(pattern=r'\S', max_length=1000)

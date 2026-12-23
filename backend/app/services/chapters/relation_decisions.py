@@ -1,9 +1,28 @@
-"""创作者对本章关系的判断与自动证据分开保存。"""
+"""创作者对本章事实的判断与自动证据分开保存。"""
 from copy import deepcopy
 
 from fastapi import HTTPException
 
 from app.services.chapters.source_lookup import summarize
+
+
+def _event_decision(state, original, change, decisions):
+    """同一事件可分别处理陈述、接收与认知。各项都以提交前的完整事件为准。"""
+    subject = change['subject']
+    basis = change['evidence'][0]
+    indexes = [i for i, row in enumerate(original) if row == basis]
+    if (len(indexes) != 1 or len(change['evidence']) != 1 or basis.get('needs_review')
+            or any(person.get('needs_review') for person in basis.get('participants', []))
+            or (subject != 'event' and not basis.get(subject))):
+        raise HTTPException(409, '事件或依据已变化，请重新核对')
+    if change['action'] == '分期保留':
+        raise HTTPException(422, '事件判断不支持分期保留')
+    judgments = state['events'][indexes[0]].setdefault('judgments', {})
+    if subject in judgments:
+        raise HTTPException(409, '该判断已有决定，请重新核对')
+    decision = dict(action=change['action'], reason=change['reason'].strip())
+    decisions.append(dict(decision, kind='chapter_event', subject=subject, evidence=change['evidence']))
+    judgments[subject] = dict(decision, pending_review=decision['action'] != '确认当前判断')
 
 
 def apply_relation_decisions(update, chapter=None):
@@ -15,7 +34,11 @@ def apply_relation_decisions(update, chapter=None):
     state = deepcopy(update.get('understanding', chapter.understanding if chapter else None))
     state = summarize(state, text) or {}
     decisions = list(update.get('manual_decisions', chapter.manual_decisions if chapter else None) or [])
+    original = deepcopy(state.get('events', []))
     for change in changes:
+        if change.get('subject', 'relation') != 'relation':
+            _event_decision(state, original, change, decisions)
+            continue
         basis = change['evidence'][0]
         fields = ('code', 'source', 'target', 'scope', 'restriction', 'qualifiers', 'period', 'basis',
                   'pending_review', 'review_reason')
