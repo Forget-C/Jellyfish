@@ -1118,10 +1118,10 @@ async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
         # 仅重命名不会改变分析修订。同步理解或退回重划后旧结果不能覆盖人工选择。
         inputs = current.input_snapshot['agent_input']
         explanations = [item.model_dump(mode='json') for item in read_draft(draft).current_explanations]
-        if (draft.stage not in ('division', 'configure') or explanations != inputs['source_explanations']
-                or draft.analysis_revision != meta['revision'] or current.target_id != f'{draft.id}:{draft.analysis_revision}'
-                or draft.raw_text != inputs['script_text']
-                or (draft.adopted_understanding or {}) != inputs['understanding']):
+        basis = (draft.raw_text, draft.adopted_understanding or {}, explanations)
+        if (draft.stage not in ('division', 'configure') or draft.analysis_revision != meta['revision']
+                or current.target_id != f'{draft.id}:{draft.analysis_revision}'
+                or basis != (inputs['script_text'], inputs['understanding'], inputs['source_explanations'])):
             raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
         analysis = (current.storyboard_interaction or {}).get('analysis') or {}
         if 'completed' in analysis:
