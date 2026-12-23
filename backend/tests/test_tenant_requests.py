@@ -1,5 +1,6 @@
 """复用正式章节和制作服务，在独立事务核实请求号及回执。"""
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from uuid import uuid4
 
@@ -7,9 +8,21 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.identity import Principal, UserIdentity
+from app.core.permissions import ProjectPermissionPolicy, ProjectAccess
 from app.schemas.studio.projects import ChapterCreate
 from app.services.chapters import history
 from tests.test_tenant_access import engine, project, shared
+
+
+class Operator(ProjectPermissionPolicy):
+    async def access_for(self, principal, project_id):
+        return ProjectAccess.OPERATE
+
+
+@asynccontextmanager
+async def operators(engine):
+    async with shared(engine) as tenants:
+        yield tuple(replace(access, policy=Operator()) for access in tenants)
 
 
 def colleague(access):
@@ -33,7 +46,7 @@ async def save(access, body):
 
 
 async def test_chapter_request_scope(engine):
-    async with shared(engine) as tenants:
+    async with operators(engine) as tenants:
         request_id = uuid4().hex
         bodies = [await draft(access, request_id) for access in tenants]
         for access, body in zip(tenants, bodies):
@@ -89,7 +102,7 @@ async def compile_prompt(access, inputs, request_id, unit="u2"):
 
 
 async def test_production_request_scope(engine):
-    async with shared(engine) as tenants:
+    async with operators(engine) as tenants:
         request_id = uuid4().hex
         for access in tenants:
             inputs = await production_inputs(access)
@@ -129,7 +142,6 @@ async def shoot(access, inputs, prompt, review, request_id):
 
 
 async def test_mysql_rollback_before_receipt_and_concurrent_retry(engine):
-    from contextlib import asynccontextmanager
     from sqlalchemy.exc import DBAPIError
     from app.services.directing.production import ProductionService
     from app.services.task_queries import TaskQueries
@@ -151,14 +163,7 @@ async def test_mysql_rollback_before_receipt_and_concurrent_retry(engine):
             finally:
                 await conn.exec_driver_sql(f"DROP TRIGGER {trigger}")
 
-    from app.core.permissions import ProjectPermissionPolicy, ProjectAccess
-
-    class Operator(ProjectPermissionPolicy):
-        async def access_for(self, principal, project_id):
-            return ProjectAccess.OPERATE
-
-    async with shared(engine) as (first, second):
-        first = replace(first, policy=Operator())
+    async with operators(engine) as (first, second):
         async with fail_insert("chapter_save_receipts") as request:
             body = await draft(first, request)
             await save(first, body)
@@ -226,7 +231,7 @@ async def test_mysql_same_number_on_different_parents(engine):
             await contender
 
     engine = create_async_engine(engine.url, isolation_level="READ COMMITTED")
-    async with shared(engine) as (access, _):
+    async with operators(engine) as (access, _):
         key = uuid4().hex
         left, right = await draft(access, key), await draft(access, key)
         with pytest.raises(HTTPException) as error:
@@ -249,8 +254,10 @@ async def test_unbound_chapter_request_cannot_reuse_or_create_receipts(engine):
     from sqlalchemy.ext.asyncio import AsyncSession
     from app.core.permissions import PermissionUnavailable
 
-    async with shared(engine) as (owner, _):
+    async with operators(engine) as (owner, _):
         body = await draft(owner, uuid4().hex)
+        with pytest.raises(PermissionUnavailable):
+            await save(replace(owner, policy=None), body)
         async with AsyncSession(engine) as db:
             with pytest.raises(PermissionUnavailable):
                 await history.create(db, body)

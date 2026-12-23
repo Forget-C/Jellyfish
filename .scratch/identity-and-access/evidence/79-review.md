@@ -60,3 +60,10 @@
 ### 追加复验
 
 [浏览器复验](79-browser.md)补齐了分镜及审批回执正反样本。独立场次画布只在重新聚焦等事件后核实项目权限，导致只读用户直入时看不到核实入口。canvasDraftOwnership 新增直入断言，修复前等待核实按钮超时。现于身份就绪后检查项目权限，结果返回前保持只读。原条件复验通过，恢复写权后也可继续处理原稿。前端单测首次因临时端口副本未登记触发清单校验，移除临时副本后全量 test:unit 和 typecheck 均退出 0。后端未变，另见[迁移与执行复验](79-mysql.md)。
+
+### 建章请求回归
+
+在 `9165ed1d7` 的后端全量中，2413 通过、238 跳过、3 失败、5 警告。失败均在 test_tenant_requests。建章项目核权下移后，章节与制作请求夹具遗漏显式策略，另有未绑定的 AsyncSession 在核验主体前查询项目，随后访问不存在的 access 属性。
+
+- 建章预览与正式建章共用的项目检查在查库前调用 request_initiator，未绑定即拒绝。仍在项目锁内核实创建资格。仅该文件的测试主体显式复用原有操作策略，并补测策略缺失时拒绝。未改全局策略、数据库结构或其他服务。
+- SQLite 下 test_tenant_requests、test_tenant_access、test_chapter_access 和 test_chapter_save_mysql 合计 13 通过、8 跳过。独占临时 MySQL 8.0.39 READ COMMITTED 从空库正式迁移至 69ad3f92bc11，test_tenant_requests 5 通过。再用新空库联跑 test_chapter_save_mysql 与 test_tenant_requests，11 通过，含前述 8 个跳过项。两轮容器均已清理。Pylint app 10.00。最终全量另见集成票据。

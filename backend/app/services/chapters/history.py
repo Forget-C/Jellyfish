@@ -683,6 +683,7 @@ async def chapter_creation_values(db, body, readable_project):
 
 
 async def _creation_project(db, body, *, lock=False):
+    request_initiator(db)  # 在查询项目和加锁前拒绝未绑定主体的会话。
     project = await require_project(db, body.project_id, "create", lock=lock)
     if "project_instance_id" in body.model_fields_set and project.draft_instance_id != body.project_instance_id:
         raise HTTPException(409, "原项目已删除，请重新打开新建稿")
