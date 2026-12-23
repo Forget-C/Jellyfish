@@ -1,3 +1,7 @@
+import {
+  readChapterDraft, legacyNewDrafts, canResumeDraft, legacyChapter, hasLegacyChapter,
+  adoptSimplification, adoptChapterDraft, independentChanges, damagedText, type DraftReadIssue,
+} from './chapterDraft'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { loadCurrentUser, useCurrentUser } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
@@ -81,7 +85,7 @@ type SourceReceipts = {
   rejection?: { id: string; requestId: string; position?: number }
   simplify?: { id: string; pending: boolean; source: string }
 }
-type LocalChapter = {
+export type LocalChapter = {
   selection?: SourceSpan
   unverifiedSimplify?: SimplificationSubmission
   receipts?: SourceReceipts
@@ -141,58 +145,16 @@ function sameAnalysisSource(original: ChapterRead | undefined, latest: ChapterRe
   return original && source(original) === source(latest)
 }
 
-type DraftReadIssue = 'unavailable' | 'damaged'
-
-function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void): LocalChapter | undefined {
-  try {
-    const draft = readWorkDraft(key)
-    if (draft === null) return
-    if (draft.base && (!key.endsWith(':' + encodeURIComponent(draft.base.project_id) + ':edit:' + draft.base.id))) {
-      warn?.('damaged')
-      return
-    }
-    if (typeof draft?.title === 'string' && typeof draft.raw === 'string' && typeof draft.condensed === 'string'
-      && (draft.idea === undefined || typeof draft.idea === 'string')
-      && (draft.fromIdea === undefined || typeof draft.fromIdea === 'boolean')
-      && (draft.identities === undefined || (Array.isArray(draft.identities)
-        && draft.identities.every((item: SourceIdentity) => typeof item?.id === 'string'
-          && typeof item.name === 'string' && typeof item.excerpt === 'string'
-          && Number.isInteger(item.start) && Number.isInteger(item.end)
-          && typeof item.mentioned_only === 'boolean' && item.source === 'manual')))
-      && (draft.classifications === undefined || (Array.isArray(draft.classifications)
-        && draft.classifications.every((item: SourceClassification) => typeof item?.id === 'string'
-          && typeof item.excerpt === 'string' && typeof item.category === 'string'
-          && Array.isArray(item.keep) && Array.isArray(item.exclude))))
-      && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
-        typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
-      const request = draft.unverifiedSimplify
-      if (request && (typeof request.source !== 'string' || typeof request.requestId !== 'string')) delete draft.unverifiedSimplify
-      const selection = draft.selection
-      if (selection && (!Number.isInteger(selection.start) || !Number.isInteger(selection.end)
-        || selection.start < 0 || selection.start >= selection.end || selection.end > Array.from(draft.raw).length)) {
-        delete draft.selection
-      }
-      const review = draft.review
-      if (review && (!Array.isArray(review.report?.issues)
-        || !review.report.issues.every((issue: { description: string }) => typeof issue?.description === 'string')
-        || ![review.decisions, review.intent].every(map => map && typeof map === 'object'
-          && Object.values(map).every(value => typeof value === 'string')))) delete draft.review
-      return draft
-    }
-  } catch (error) {
-    if (error instanceof DOMException) { warn?.('unavailable'); return }
-  }
-  warn?.('damaged')
-}
-
 function newChapterDrafts(prefix: string, warn: (reason: DraftReadIssue) => void) {
   try {
-    const drafts = workDraftKeys(prefix).flatMap(key => {
+    const keys = workDraftKeys(prefix)
+    const drafts = keys.flatMap(key => {
       const draft = readChapterDraft(key, warn)
       if (!draft) return []
       const preview = draft.raw.trim() || draft.idea?.trim() || ''
       return [{ key, name: (draft.title.trim() || preview).slice(0, 32), preview: preview.slice(0, 16) }]
     })
+    drafts.push(...legacyNewDrafts(prefix, keys))
     const counts = new Map<string, number>()
     for (const { name } of drafts) counts.set(name, (counts.get(name) ?? 0) + 1)
     return drafts.map(({ key, name, preview }) => ({
@@ -270,7 +232,7 @@ function IdentifiedChapter(props: IdentifiedProps) {
         <Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>
       </Space>} />
   }
-  if (props.newDraft && !readChapterDraft(draftKey)) {
+  if (props.newDraft && !canResumeDraft(draftKey)) {
     return <Alert type="warning" message={uiText("本机找不到原新建稿，可能已创建或清除")}
       action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />
   }
@@ -302,7 +264,75 @@ function ChapterWindow(props: ChapterWindowProps) {
   }, [prefix, projectId, chapterId, draftKey])
   const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
-  return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
+  return <DraftRecovery key={String(ownership.editable)} {...props} ownership={ownership}>
+    <ChapterEditor {...props} ownership={ownership} takeoverReceipt={takeoverReceipt} />
+  </DraftRecovery>
+}
+
+function DraftRecovery({ draftKey, ownership, onClose, children, chapterId, projectId, simplifySessionKey }: ChapterWindowProps & { ownership: CanvasEditOwnership; children: React.ReactNode }) {
+  const t = useUiText()
+  const [choice, setChoice] = useState<ReturnType<typeof legacyChapter>>()
+  const [text, setText] = useState<string[]>([])
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (ready || choice || text.length || failed) return
+    let active = true
+    const recover = async () => {
+      if (!ownership.canEdit()) return
+      if (chapterId) {
+        if (!hasLegacyChapter(draftKey, projectId, chapterId)) return
+        const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+        if (!active || !ownership.canEdit() || data?.id !== chapterId || data.project_id !== projectId) return
+        if (simplifySessionKey) adoptSimplification(simplifySessionKey, projectId, chapterId)
+      }
+      const legacy = legacyChapter(draftKey, chapterId)
+      if (!legacy) return damagedText(draftKey, chapterId)
+      if (legacy.current && independentChanges(legacy.draft, legacy.current)) return legacy
+      adoptChapterDraft(draftKey, legacy, legacy.current ?? legacy.draft)
+    }
+    void recover().then(result => {
+      if (!active) return
+      if (Array.isArray(result) && result.length) setText(result)
+      else if (result && !Array.isArray(result)) setChoice(result)
+      else setReady(true)
+    }).catch(error => {
+      if (!active) return
+      if (error instanceof DOMException && error.name === 'SecurityError') setReady(true)
+      else setFailed(true)
+    })
+    return () => { active = false }
+  }, [ready, choice, text, failed, draftKey, ownership.canEdit, chapterId, projectId, simplifySessionKey])
+  if (failed) return <Alert message={t("旧稿未能承接，原记录仍在本机。")} action={<Button onClick={onClose}>{t("返回章节列表")}</Button>} />
+  if (ready) return children
+  if (text.length) return <Modal open title={t("旧稿损坏，只能复制文字")} onCancel={onClose} footer={
+    <Button onClick={chapterId ? () => setReady(true) : onClose}>{t(chapterId ? "继续打开章节" : "返回章节列表")}</Button>
+  }>
+    {text.map((value, index) => <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }} key={index}>{value}</p>)}
+  </Modal>
+  if (!choice?.current) return null
+  const resolve = (selected: LocalChapter) => {
+    if (!ownership.canEdit()) return
+    try {
+      adoptChapterDraft(draftKey, choice, selected)
+      setReady(true)
+    } catch { setFailed(true) }
+  }
+  const current = choice.current
+  const compare = (draft: LocalChapter) => [draft.title, draft.idea, draft.raw, draft.condensed].filter(Boolean).join('\n\n')
+  return <Modal open title={t("旧稿有未承接的修改")} onCancel={onClose} footer={<Space>
+    <Button onClick={onClose}>{t("取消")}</Button>
+    <Button onClick={() => resolve(choice.draft)}>{t("改用旧稿")}</Button>
+    <Button type="primary" onClick={() => resolve(current)}>{t("保留当前暂存")}</Button>
+  </Space>}>
+    <p>{t("选择后只保留所选暂存，不会修改正式章节。取消会保留两份。")}</p>
+    <TextComparison title={t("查看差异")} beforeLabel={t("当前暂存")} afterLabel={t("旧稿")}
+      state={{ before: compare(current), after: compare(choice.draft) }} />
+    <details><summary>{t("查看完整暂存")}</summary>
+      <TextComparison title={t("查看完整暂存")} beforeLabel={t("当前暂存")} afterLabel={t("旧稿")}
+        state={{ before: JSON.stringify(current, null, 2), after: JSON.stringify(choice.draft, null, 2) }} />
+    </details>
+  </Modal>
 }
 
 function ChapterEditor({
@@ -2201,8 +2231,7 @@ function ChapterEditor({
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
             <Button key={key} disabled={actionsLoading} onClick={() => {
-              const draft = readChapterDraft(key)
-              if (!draft) { message.warning(uiText("暂存已不可用")); return }
+              if (!canResumeDraft(key)) { message.warning(uiText("暂存已不可用")); return }
               setDraftKey(key)
             }}>{uiText("续写 · {{name}}", { name: name || String(index + 1) })}</Button>)}
         </Space>}
