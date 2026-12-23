@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Input, Popconfirm, Space } from 'antd'
+import { Alert, Button, Input, Modal, Popconfirm, Space } from 'antd'
 import { ApiError, TextService, type IdeaRequest } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -7,9 +7,11 @@ import { useCancelableRelationTask } from '../../project/ProjectWorkbench/relati
 import { executeTaskCancel } from '../../components/taskActionHelpers'
 import { loadTaskResult } from '../../components/taskResultHelpers'
 
+import { TextComparison } from '../../../../components/TextComparison'
+
 export type IdeaWork = {
   suggestion?: string
-  candidates?: { text: string; basis: IdeaRequest }[]
+  candidates?: { text: string; edited?: string; basis: IdeaRequest }[]
   pending?: IdeaRequest
 }
 
@@ -69,12 +71,19 @@ export function useIdeaGeneration(enabled: boolean, projectId: string, draftId: 
   return { work, setWork, generate, cancel, task, submitting, error }
 }
 
-export function IdeaGeneration({ generation, idea, draft, disabled, hasDecisions, opinions }: {
+export function IdeaGeneration({ generation, idea, draft, applyDraft, disabled, hasDecisions, opinions }: {
   generation: ReturnType<typeof useIdeaGeneration>; idea: string; draft: string; disabled: boolean
+  applyDraft: (value: string) => void
   hasDecisions: boolean; opinions: string[]
 }) {
   const uiText = useUiText()
   const { work, setWork, generate, cancel, task, submitting, error } = generation
+  const [reviewId, setReviewId] = useState<string>()
+  const [preview, setPreview] = useState(false)
+  const [undo, setUndo] = useState<{ before: string; after: string }>()
+  const candidate = work.candidates?.find(row => row.basis.request_id === reviewId)
+  const edited = candidate?.edited ?? candidate?.text ?? ''
+  const close = () => { setReviewId(undefined); setPreview(false) }
   const confirm = !work.pending && hasDecisions && !!work.suggestion?.trim()
   return <>
     <label className="chapter-editor-field">{uiText('本次生成建议')}
@@ -97,13 +106,53 @@ export function IdeaGeneration({ generation, idea, draft, disabled, hasDecisions
       </Popconfirm>}
     </Space>
     {error && <Alert type="warning" message={error} />}
-    {work.candidates?.map(({ text, basis }) => <div key={basis.request_id} className="chapter-editor-field">
-      <details><summary>{uiText('生成依据')}</summary>
-        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{[basis.idea, basis.draft, basis.suggestion].join('\n\n')}</div>
-      </details>
-      <Input.TextArea readOnly aria-label={uiText('候选稿')} value={text} autoSize={{ minRows: 2, maxRows: 6 }} />
-      <Button disabled={disabled} onClick={() => setWork(old => ({ ...old,
-        candidates: old.candidates?.filter(row => row.basis.request_id !== basis.request_id) }))}>{uiText('不用此稿')}</Button>
-    </div>)}
+    {undo && draft === undo.after && <Button disabled={disabled} onClick={() => {
+      applyDraft(undo.before)
+      setUndo(undefined)
+    }}>{uiText('撤销整篇应用')}</Button>}
+    {work.candidates?.map(({ text, edited, basis }) => {
+      const discard = () => setWork(old => ({ ...old,
+        candidates: old.candidates?.filter(row => row.basis.request_id !== basis.request_id) }))
+      const changed = edited !== undefined && edited !== text
+      return <div key={basis.request_id} className="chapter-editor-field">
+        <details><summary>{uiText('生成依据')}</summary>
+          <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{[basis.idea, basis.draft, basis.suggestion].join('\n\n')}</div>
+        </details>
+        <Input.TextArea readOnly aria-label={uiText('候选稿')} value={edited ?? text} autoSize={{ minRows: 2, maxRows: 6 }} />
+        <Space wrap>
+          <Button onClick={() => setReviewId(basis.request_id)}>{uiText('核对候选稿')}</Button>
+          <Popconfirm disabled={!changed} title={uiText('放弃此稿会丢失候选编辑，保留当前正文和任务记录。')}
+            okText={uiText('放弃编辑')} cancelText={uiText('保留编辑')} onConfirm={discard}>
+            <Button disabled={disabled} onClick={() => { if (!changed) discard() }}>{uiText('不用此稿')}</Button>
+          </Popconfirm>
+        </Space>
+      </div>
+    })}
+    {candidate && <Modal open width={960} title={uiText('核对候选稿')} onCancel={close} footer={<Space wrap>
+      <Button onClick={close}>{uiText('关闭核对')}</Button>
+      {preview && <Button onClick={() => setPreview(false)}>{uiText('返回修改')}</Button>}
+      <Button type="primary" disabled={disabled || !edited.trim() || edited === draft} onClick={() => {
+        if (!preview) return setPreview(true)
+        setUndo({ before: draft, after: edited })
+        applyDraft(edited)
+        close()
+      }}>{uiText(preview ? '整篇应用' : '预览整篇替换')}</Button>
+    </Space>}>
+      {preview ? <>
+        <Alert type="warning" message={uiText('整篇应用会覆盖当前编辑中的全部正文，不会创建章节。')} />
+        <TextComparison title={uiText('预览整篇替换')} beforeLabel={uiText('当前手改')}
+          afterLabel={uiText('替换后正文')} state={{ before: draft, after: edited }} />
+      </> : <>
+        <label>{uiText('生成时依据')}<Input.TextArea readOnly value={candidate.basis.draft} /></label>
+        <TextComparison title={uiText('生成核对')} beforeLabel={uiText('当前手改')}
+          afterLabel={uiText('新结果')} state={{ before: draft, after: candidate.text }} />
+        <label>{uiText('编辑候选稿')}<Input.TextArea value={edited} readOnly={disabled} rows={6}
+          onChange={event => {
+            const value = event.target.value
+            setWork(old => ({ ...old, candidates: old.candidates?.map(row =>
+              row.basis.request_id === reviewId ? { ...row, edited: value } : row) }))
+          }} /></label>
+      </>}
+    </Modal>}
   </>
 }
