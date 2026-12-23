@@ -85,11 +85,17 @@ class SimplificationInput(BaseModel):
         return value
 
 
-class TextSimplificationRequest(SimplificationInput):
-    """提交或重放一次文本精简，章节身份仅用于任务归属。"""
+class EditorTarget(BaseModel):
+    """沿用无归属的旧请求，新建稿同时提供项目与本机稿标识。"""
 
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
+    project_id: str | None = Field(default=None, min_length=1, max_length=64)
+    draft_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class TextSimplificationRequest(SimplificationInput, EditorTarget):
+    """提交或重放一次文本精简，章节身份仅用于任务归属。"""
 
 
 class ChapterConsistencyInput(SimplificationInput):
@@ -98,11 +104,8 @@ class ChapterConsistencyInput(SimplificationInput):
     source_explanations: list[SourceExplanation] = Field(default_factory=list, description="本次检查的补充解释")
 
 
-class ChapterConsistencyRequest(ChapterConsistencyInput):
+class ChapterConsistencyRequest(ChapterConsistencyInput, EditorTarget):
     """原文一致性检查的提交回执标识和输入。"""
-
-    request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SelectedRepairIssue(ScriptConsistencyIssue):
@@ -124,11 +127,8 @@ class ChapterRepairInput(ChapterConsistencyInput):
     consistency: ChapterRepairBasis = Field(description="同一原文和解释版本的检查结果及修复选择")
 
 
-class ChapterRepairRequest(ChapterRepairInput):
+class ChapterRepairRequest(ChapterRepairInput, EditorTarget):
     """原文优化的提交回执标识和输入。"""
-
-    request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class AssetAnalysisInput(BaseModel):
