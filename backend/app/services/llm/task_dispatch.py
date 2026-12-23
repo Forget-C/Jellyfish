@@ -71,7 +71,8 @@ def text_dispatch(worker, task, basis, config, budget=None):
         if budget:
             budget.check()
             limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
-            if len(limits) != 1 or type(limits[0]) is not int or not 0 < limits[0] <= budget.options[budget.output_key]:
+            if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
+                    or not 0 < limits[0] <= budget.options[budget.output_key]):
                 raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
 
     async def verify(body):

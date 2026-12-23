@@ -7,7 +7,7 @@ from threading import Thread
 import pytest
 
 from app.core.permissions import ProjectAccess
-from app.models.llm import Provider
+from app.models.llm import Model, Provider
 from app.task_worker import TaskWorker
 from tests.agent_validation.controlled import provider
 from tests.chapter_save import save_chapter
@@ -21,6 +21,7 @@ from tests.test_task_worker_access import drain
     ("revoke", "task_access_denied"),
     ("disabled", "chapter_model_changed"),
     ("limit", "chapter_budget_exhausted"),
+    ("conflicting_limits", "task_limit_exceeded"),
     ("basis", "directing_output_invalid"),
     ("correction", "task_access_denied"),
 ])
@@ -56,6 +57,9 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
         try:
             async with sessions.begin() as db:
                 model_provider = await db.get(Provider, client.provider_id)
+                if change == 'conflicting_limits':
+                    model = await db.get(Model, client.model_id)
+                    model.params = {"extra_body": {"max_output_tokens": 9000000, "max_tokens": 9000000}}
                 model_provider.base_url = f"http://127.0.0.1:{server.server_port}/v1"
             saved = await save_chapter(client, client.chapter_path, json={'raw_text': '林渡出门。挥手。' if change == 'correction' else '林渡出门。'})
             assert saved.status_code == 200
@@ -64,6 +68,11 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             path = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
             await drain(worker)
             result = (await client.get(path + '/result')).json()['data']
+            if change == 'conflicting_limits':
+                assert not receipts
+                assert result["error_code"] == code, str(result)
+                assert not sum(stage["requests"] for stage in result["usage"]["stages"].values())
+                return
             assert len(receipts) == (1 if code else 2), str(result)
             assert all(row['request']['model'] == 'gpt-4o' for row in receipts)
             assert 'test-secret' not in str(receipts)
