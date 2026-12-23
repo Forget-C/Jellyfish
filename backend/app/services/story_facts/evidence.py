@@ -80,6 +80,7 @@ class EvidenceLink:
     expected: str | None = None
     pending: bool = False
     strength: Strength = '直接'
+    unavailable: Literal['not_readable', 'query_failed', 'unspecified'] | None = None
 
     def __post_init__(self):
         if self.strength not in _STRENGTHS:
@@ -93,6 +94,7 @@ def review_chapter_evidence(claim: str, scope: str | EvidenceScope, groups: list
     roots = {}
     for key, spans in citations.locations.items():
         roots[key] = canonical.setdefault(tuple(sorted(set(spans))), key)
+    denied = {key for key, parts in citations.parts.items() if 'not_readable' in parts}
     resolved = {}
     breaks = {}
     checked = []
@@ -102,6 +104,8 @@ def review_chapter_evidence(claim: str, scope: str | EvidenceScope, groups: list
         weakest = group.strength
         for key in group.origins:
             root, reason, strength = _trace_origin(key, links, roots)
+            if reason == 'invalid_citation' and root in denied:
+                reason = 'not_readable'
             if reason:
                 breaks[key] = (root, reason)
             else:
@@ -123,6 +127,8 @@ def _trace_origin(key, links, roots):
         link = links.get(key)
         if link is None:
             return key, 'missing', strength
+        if link.unavailable:
+            return key, link.unavailable, strength
         if link.target != link.expected:
             return key, 'wrong_target', strength
         if link.pending:

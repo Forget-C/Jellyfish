@@ -79,6 +79,13 @@ def relocate(data, before, after):
     def relation(row):
         # 关系依据和支持它的事件可能在不同位置，各自定位后平移事件内的两端。
         item = local_fact(row)
+        if row.get('joint_sources'):
+            item['joint_sources'] = []
+            for origin in row['joint_sources']:
+                moved = local_fact(dict(origin, end=origin['start'] + len(origin['excerpt'])))
+                if moved.get('needs_review'):
+                    item['needs_review'] = True
+                item['joint_sources'].append(dict(origin, start=moved['start']))
         if row.get('event_links'):
             item['event_links'] = []
             for ref in row['event_links']:

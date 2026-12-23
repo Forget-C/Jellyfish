@@ -19,18 +19,18 @@ const causeLabels: Record<string, string> = {
 type Participant = NonNullable<AutomaticReading['events']>[number]['participants'][number]
 
 /** 只沿用此处实际指向该身份的决定，不能按姓名或相同文句查找替身。 */
-function citations(person: Participant, identities: SourceIdentity[], reading?: AutomaticReading | null) {
-  if (!person.identity_id) return []
+function citation(person: Participant, identities: SourceIdentity[], reading?: AutomaticReading | null) {
+  if (!person.identity_id) return undefined
   const matches = (item: ReferenceEvidence) => sameSpan(item, person) && item.excerpt === person.excerpt
   const manual = identities.flatMap(owner => (owner.references ?? [])
     .filter(item => matches(item) && (!item.origin || item.origin === '人工决定'))
     .map(item => ({ ...item, targets: item.targets ?? [owner.id] })))
   const rows = manual.length ? manual : reading?.references?.filter(matches)
-  if (rows?.length !== 1) return []
+  if (rows?.length !== 1) return undefined
   const [row] = rows
   if (row.needs_review || (row.certainty && row.certainty !== '已确定')
-    || row.targets?.length !== 1 || row.targets[0] !== person.identity_id) return []
-  return row.evidence ?? []
+    || row.targets?.length !== 1 || row.targets[0] !== person.identity_id) return undefined
+  return { ...row, origin: row.origin ?? (manual.length ? '人工决定' : '模型推断') }
 }
 
 /** 原文选区只过滤当前视图，不在正文中插入注解。 */
@@ -61,7 +61,9 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
         ?? reading?.identity_reading?.identities.find(item => item.id === owner)?.roles)
       const stage = owner && person.role_id && roles
         ? roles.find(role => role.id === person.role_id && !role.needs_review)?.name : undefined
-      return { person, active, stage, sources: active ? citations(person, identities, reading) : [] }
+      const reference = active ? citation(person, identities, reading) : undefined
+      const sources: (ReferenceEvidence & { purpose?: string; group?: number })[] = reference?.evidence ?? []
+      return { person, active, stage, reference, sources }
     })
     const name = (id: string) => participants.find(({ person, active }) => active && person.identity_id === id)?.person.name
     const transfer = row.transfer
@@ -172,7 +174,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{holding}</Button>}
       {row.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
-      {participants.map(({ person, active, stage, sources }, j) => {
+      {participants.map(({ person, active, stage, reference, sources }, j) => {
         const owner = person.identity_id
         const label = person.name + '（' + [stage, person.role, ...(person.additional_roles ?? [])].filter(Boolean).join(' · ') + '）'
         if (!person.identity_id) return <div key={j}>{label}</div>
@@ -189,7 +191,11 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
             </Button>
             {active && valid(state) && state.change === 'ended' && uiText('结束前曾成立，起点未定')}
           </div>)}
+          {reference && <div>{[uiText(reference.origin), reference.origin === '模型推断' && uiText('间接支持'),
+            reference.origin === '原文明示' && uiText('直接支持'), reference.reason].filter(Boolean).join(' · ')}</div>}
           {sources.map((item, k) => <div key={k}>
+            {item.group && uiText('依据组 {{group}}', { group: item.group }) + ' · '}
+            {item.purpose && uiText(item.purpose) + ' · '}
             {uiText('引用依据：')} <Button type="link" disabled={!valid(item)} onClick={() => locate(item)}
               style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>
               {item.excerpt} · {item.start + 1}–{item.end}

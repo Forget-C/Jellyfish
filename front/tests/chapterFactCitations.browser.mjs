@@ -55,6 +55,7 @@ try {
   await choose(raw.indexOf('甲乙'), 2)
   await page.getByText('所选原文的行动').waitFor()
   assert.equal(await button('坐下').count(), 2)
+  assert.equal(await page.getByText('模型推断 · 间接支持 · 承接本场人物', { exact: true }).count(), 2)
   await choose(raw.indexOf('窗外'), 2)
   await page.getByText('暂无对应行动').waitFor()
   await choose(raw.lastIndexOf(title), title.length)
