@@ -11,6 +11,7 @@ from app.dependencies import get_db
 from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead, TaskEventRead
+from app.services.event_access import guarded_events
 from app.services.task_events import stream_task_events
 from app.services.task_queries import TaskQueries, remote_cancellation_view, timestamp
 from app.services.task_service import TaskService
@@ -90,8 +91,7 @@ async def task_events(
     after = cursor if cursor is not None else last_event_id
     if after is not None and after > head:
         raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
-    sessions = db.access.sessions()
-    return TaskEventStream(stream_task_events(sessions, task_id, after),
+    return TaskEventStream(guarded_events(stream_task_events(db.access, task_id, after)),
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 

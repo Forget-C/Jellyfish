@@ -5505,6 +5505,7 @@
   "运行设置": "Runtime settings",
   "运行请求结果待核实；将使用原请求身份取得回执": "Run outcome unknown. The original request ID will be used to retrieve its receipt.",
   "运行连接": "Run connection",
+  "无法继续读取运行事件，请重新打开画布": "Cannot read more run events. Reopen the canvas.",
   "运行连接恢复中，保留已接收内容": "Reconnecting to the run. Received content was retained.",
   "运行预检": "Run precheck",
   "运行预检 · revision": "Run precheck · Revision",

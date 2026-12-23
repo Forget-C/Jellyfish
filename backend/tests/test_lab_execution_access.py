@@ -45,10 +45,10 @@ async def test_tool_response_requires_original_member(lab, local_agent):
     cases.extend([(revoke, 'tool_calls'), ('不得发布', 'stop'), ('不得继续', 'stop')])
     result = await client.post(url + '/turns', json={'request_id': 'lost', 'text': '精简脚本'})
     assert result.status_code == 202
+    await identity.restore_for_replay()
     event = await wait_for_chat_event(client, url, 'lost', 'turn.failed', 'turn.completed')
     assert len(receipts) == 1
     assert event['type'] == 'turn.failed'
-    identity.valid = True
     history = (await client.get(url + '/snapshot')).json()['data']['history']['messages']
     assert not any('不得' in msg['content'] for msg in history)
 

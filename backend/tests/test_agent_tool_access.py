@@ -1,7 +1,8 @@
 """实际画布 Agent、专业 Skill、子任务和回环提供方的取材边界。"""
 from http.server import ThreadingHTTPServer
 import json
-from threading import Thread
+from threading import Event, Thread
+import asyncio
 
 import pytest
 
@@ -9,15 +10,23 @@ from app.api.identity import get_identity_provider
 from app.core.identity import InvalidMembership, SingleUserIdentityProvider
 from app.models.llm import Model, ModelSettings, Provider
 from tests.agent_validation.controlled import provider
-from tests.chat_events import observe_canvas_turn
+from tests.chat_events import canvas_chat_url, observe_canvas_turn, wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store
 
 
 class Membership(SingleUserIdentityProvider):
-    valid = True
+    def __init__(self):
+        self.valid = True
+        self.denied = Event()
+
+    async def restore_for_replay(self):
+        """Wait for execution denial before restoring membership for a fresh subscription."""
+        assert await asyncio.to_thread(self.denied.wait, 5)
+        self.valid = True
 
     async def resolve(self, **binding):
         if not self.valid:
+            self.denied.set()
             raise InvalidMembership
         return await super().resolve(**binding)
 
@@ -67,9 +76,12 @@ async def test_membership_lost_before_delegation(canvas_client, local_agent):
         return delegate()
 
     cases.extend([(revoke, 'tool_calls'), ('不应委派', 'stop'), ('不应继续', 'stop')])
-    turn = await observe_canvas_turn(canvas_client, path, json=body)
+    chat = canvas_chat_url(path)
+    assert (await canvas_client.post(chat + '/turns', json=body)).status_code == 202
+    await identity.restore_for_replay()
+    event = await wait_for_chat_event(canvas_client, chat, body['request_id'], 'turn.interrupted', 'turn.completed')
     assert len(receipts) == 1
-    assert turn.event['type'] == 'turn.interrupted'
+    assert event['type'] == 'turn.interrupted'
 
 
 def read(call_id, **options):
@@ -135,7 +147,6 @@ async def test_specialist_receives_only_selected_card_and_no_tools(canvas_client
 
 
 async def test_resume_rechecks_origin_of_cross_canvas_evidence(canvas_client, local_agent):
-    from tests.chat_events import canvas_chat_url, wait_for_chat_event
     _, receipts, cases, url = local_agent
     path, body = await prepare(canvas_client, url)
     source = (await canvas_client.post('/canvases', json={'name': '原始依据'})).json()['data']
