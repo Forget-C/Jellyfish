@@ -30,6 +30,7 @@ class SourceDecision(BaseModel):
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
     classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
     suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -233,6 +234,7 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    identity_reading: dict | None = Field(None, exclude_if=lambda value: value is None)
     classifications: list[SourceClassification]
     references: list[dict] = []
     mentions: list[LocatedMention] = []

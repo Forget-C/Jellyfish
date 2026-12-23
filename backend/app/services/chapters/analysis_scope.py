@@ -28,9 +28,9 @@ def authorized_ranges(chapter, body):
     """草稿直接冻结提交正文，正式稿在调用前另核对保存版本。"""
     if body.scope == 'first' and not body.spans:
         return []
-    if body.scope in ('full', 'classification') and not body.spans:
+    if body.scope in ('full', 'classification', 'identity_reading') and not body.spans:
         return [[0, len(chapter.raw_text)]]
-    if body.scope in ('first', 'full', 'classification') or not body.spans:
+    if body.scope in ('first', 'full', 'classification', 'identity_reading') or not body.spans:
         raise HTTPException(422, '请选择分析范围')
     spans = []
     for span in sorted(body.spans, key=lambda s: s.start):
