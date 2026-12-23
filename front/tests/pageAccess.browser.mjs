@@ -14,8 +14,12 @@ try {
   const id = crypto.randomUUID()
   await send(studio + '/chapters', { project_id: project, id, index: 0, title: '航行记录', raw_text: '正式正文' })
   const url = origin + '/projects/' + project + '?tab=chapters&edit=' + id
+  await page.goto(origin + '/projects?q=local-search')
+  await page.getByText('暂无项目，点击「新建项目」开始').or(page.getByText('没有匹配的项目')).first().waitFor()
+  const projectsLink = page.getByRole('navigation', { name: '主导航' }).locator('a[href^="/projects"]')
   await page.goto(url)
   const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
+  await page.locator('nav a[href*="local-search"]').first().waitFor()
   await raw.fill('本人尚未保存的续写')
   await page.getByText(/已暂存到本浏览器/).first().waitFor()
   const resume = async options => {
@@ -55,6 +59,7 @@ try {
   await page.goto(url)
   await raw.waitFor()
   assert.equal(await raw.inputValue(), '正式正文')
+  assert.equal(await projectsLink.getAttribute('href'), '/projects')
   await raw.fill('另一位成员的草稿')
   await send(controls, { subject: ['default', 'other'], denied_projects: [project] })
   await page.getByRole('button', { name: '保存', exact: true }).click()

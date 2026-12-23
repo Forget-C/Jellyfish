@@ -63,7 +63,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       if (latestDraft.current?.id === draftId) update(data ? { ...draft, delivered: true, canvas_id: data.canvas_id }
         : { ...draft, delivering: true, delivery_failed: false })
     } catch (cause) {
-      if (storyboardWriteRejected(cause)) {
+      if (storyboardWriteRejected(cause) && ![401, 403, 404].includes(cause.status)) {
         clear()
         if (cause.status === 409 && latestDraft.current?.id === draftId) {
           const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })

@@ -17,8 +17,6 @@ import { activeMainNavigation, mainNavigation } from './navigation'
 import { useNavigationTitles } from './pageTitle'
 import './shell.css'
 
-const projectQueryStorageKey = 'jellyfish_project_list_query'
-
 const ordinaryPageTheme = {
   token: {
     colorPrimary: '#245FC5', colorPrimaryBg: '#E4EDFB', colorBgLayout: '#F7F8FB',
@@ -52,22 +50,19 @@ function OrdinaryLayout() {
   const projectIndex = !!projectId && pathname.split('/').filter(Boolean).length === 2
   const activeNavigation = activeMainNavigation(pathname)
   const lastManagementPage = useLastManagementPage(pathname)
-  const [lastProjectQuery, setLastProjectQuery] = useState(() => {
-    try {
-      return sessionStorage.getItem(projectQueryStorageKey) ?? ''
-    } catch {
-      return ''
-    }
-  })
+  const [lastProjectQuery, setLastProjectQuery] = useState('')
+  const queryKey = identity.user && 'jellyfish_project_list_query:' + JSON.stringify([identity.user.tenant_id, identity.user.user_id])
   useEffect(() => {
-    if (pathname !== '/projects') return
-    setLastProjectQuery(search)
+    if (!queryKey) return
     try {
-      sessionStorage.setItem(projectQueryStorageKey, search)
+      if (pathname === '/projects') {
+        setLastProjectQuery(search)
+        sessionStorage.setItem(queryKey, search)
+      } else setLastProjectQuery(sessionStorage.getItem(queryKey) ?? '')
     } catch {
       // 当前会话仍可使用内存中的查询条件。
     }
-  }, [pathname, search])
+  }, [pathname, search, queryKey])
   const projectsLink = projectId ? { pathname: '/projects', search: lastProjectQuery } : '/projects'
   const routeContent = <main className="app-route-viewport" id="main-content">
     <Outlet />

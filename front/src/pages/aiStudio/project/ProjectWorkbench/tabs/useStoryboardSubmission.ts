@@ -1,3 +1,4 @@
+import { uiText } from '../../../../../uiText'
 import { useContext, useEffect, useState } from 'react'
 import { StudioChaptersService, type GenerationRequest } from '../../../../../services/generated'
 import { useIdentityStore } from '../../../../../store/useCurrentUser'
@@ -25,7 +26,7 @@ export function useStoryboardSubmission(projectId: string, chapterId: string, dr
     } catch { /* 存储不可用时只在本页保留。 */ }
   }
   const send = async (requestBody: GenerationRequest, xStoryboardModel?: string) => {
-    if (!key || readOnly) throw new Error('当前项目不可编辑')
+    if (!key || readOnly) throw new Error(uiText('项目只读，可复制自己的输入。'))
     try { writeWorkDraft(key, { body: requestBody }) } catch { /* 不阻断发起。 */ }
     try {
       const response = await StudioChaptersService.generateChapterStoryboard({
