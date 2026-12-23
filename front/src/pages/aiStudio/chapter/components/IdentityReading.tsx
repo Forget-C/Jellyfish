@@ -18,6 +18,7 @@ export type IdentityReading = {
   complete: boolean
   identities: (Basis & { id: string; roles?: StoryRole[]; role_questions?: Basis[]
     evidence?: Basis[]; aliases?: Alias[]; name: string; attributes: { kind: keyof typeof catalog.kinds | null } })[]
+  withdrawn?: (Basis & { name: string })[]
   empty?: Basis[]
   questions?: Basis[]
 }
@@ -114,7 +115,7 @@ export function IdentityRoster({ reading, data, locate }: { reading: IdentityRea
         <p>{t(visible.length ? '仅供候选，当前位置所指待核对' : '没有匹配的故事身份')}</p>
       </>}
       {visible.map(row => <article key={row.id}>
-        <p>{row.name} · {t(row.attributes.kind ? catalog.kinds[row.attributes.kind] : '待定')} · {citation(row)}</p>
+        <p>{row.needs_review && t('待核对')} {row.name} · {t(row.attributes.kind ? catalog.kinds[row.attributes.kind] : '待定')} · {citation(row)}</p>
         {row.roles?.map(role => <section key={role.id}>
           <strong>{role.name}</strong> · {role.scope} · {role.traits.length > 0 && role.traits.join('、') + ' · '}
           {role.needs_review && t('待更新')} {citation(role)}
@@ -128,6 +129,7 @@ export function IdentityRoster({ reading, data, locate }: { reading: IdentityRea
         <MentionList data={data} people={[row]} person={row.id}
           locate={span => { setTarget(span); setOpen(false) }} />
       </article>)}
+      {reading.withdrawn?.map((row, index) => <p key={index}>{t('已撤回')} · {row.name} · {citation(row)}</p>)}
       {reading.questions?.map((row, index) => <p key={index}>{t('待核对')} · {citation(row)}</p>)}
       {reading.empty?.map(row => <p key={row.unit}>{citation(row)}</p>)}
     </Modal>

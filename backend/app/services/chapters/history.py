@@ -10,14 +10,14 @@ from sqlalchemy import select
 
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.task import Task
-from app.services.chapters.analysis_scope import automatic_classification, gaps
+from app.services.chapters.analysis_scope import automatic_classification, gaps, withdrawal_conflict
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead, ChapterUpdate
 from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
                                  flush_and_refresh, get_or_404, patch_model, require_entity)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
-from app.services.chapters.explanations import validate_explanations
+from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
 from app.services.chapters.role_changes import apply_roles
 from app.services.chapters.source_lookup import summarize
@@ -247,6 +247,8 @@ async def adopt_draft_analysis(db, values, chapter=None):
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
+    if withdrawal_conflict(current or {}, task.result.get('identity_reading') or {}):
+        raise HTTPException(409, '旧身份存在人工确认或关联，请先核对')
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),
@@ -435,6 +437,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     if text != chapter.raw_text and understanding:
         understanding = relocate(understanding, chapter.raw_text, text)
         update['understanding'] = understanding
+    if reading := understanding.get('identity_reading'):
+        candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
+        if (storyboard_explanations(candidate) != storyboard_explanations(chapter)
+                or update.get('source_identities', chapter.source_identities) != chapter.source_identities):
+            understanding = dict(understanding, identity_reading=dict(reading, complete=False))
+            update['understanding'] = understanding
     if understanding.get('references') and any(
             key in update and (update[key] or []) != (getattr(chapter, key) or [])
             for key in ('source_identities', 'source_explanations', 'source_classifications')):

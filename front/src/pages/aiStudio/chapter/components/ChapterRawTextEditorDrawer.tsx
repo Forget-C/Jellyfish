@@ -844,7 +844,7 @@ function ChapterEditor({
       const id = creating ? draftId : draftReading?.id ?? request_id
       // 最近一次授权与可采用的成果分开。停止或失败后，前者可能没有交付成果。
       let previous = creating || hasUnsavedChanges ? draftReading?.latest ?? receipt?.task_id : lastFormalAnalysis
-      const independent = options.scope === 'references' || options.scope === 'classification' || options.scope === 'identity_reading'
+      const independent = options.scope && options.scope !== 'first'
       if (independent && chapterId && !hasUnsavedChanges && !previous) {
         // 重开正式章后仅查上次任务标识。仍在途时由受理端拒绝，不代为确认重复计费。
         const history = await FilmService.listTasksApiV1FilmTasksGet({
@@ -1589,7 +1589,11 @@ function ChapterEditor({
     ? analysisSource === JSON.stringify([restore.raw_text, restore.understanding?.classifications ?? [],
       restore.source_explanations, restore.understanding?.identities ?? []])
     : !rawChanged && !identitiesChanged && !classificationsChanged && JSON.stringify(explanations) === JSON.stringify(savedExplanations)
-  const reading = receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined
+  const reading = identityDraft?.impact.understanding ?? (receipt ? draftReading?.reading : readingMatches ? (restore ?? base)?.understanding : undefined)
+  const previousIdentity = draftReading?.reading?.identity_reading ?? (restore ?? base)?.understanding?.identity_reading
+  const identityAction = previousIdentity
+    ? (readingMatches || receipt) && previousIdentity.complete ? '重新分析全文身份' : '更新全文身份'
+    : '仅全文身份'
   const identityBasis = {
     restore_record_id: restore?.id,
     role_changes: roleDraft?.changes,
@@ -2014,10 +2018,10 @@ function ChapterEditor({
                   onClick={() => submitAnalysis({ scope: 'classification' })}>{uiText('仅内容分类')}</Button>
                 <p>{uiText('读取全文并更新自动分类，保留人工分类和已有身份。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
-                  onClick={() => submitAnalysis({ scope: 'identity_reading' })}>{uiText('仅全文身份')}</Button>
-                <p>{uiText('按原文顺序辨认故事身份，保留人工决定与已有分类。')}</p>
+                  onClick={() => submitAnalysis({ scope: 'identity_reading' })}>{uiText(identityAction)}</Button>
+                <p>{uiText('重读获准全文，仅更新核实的自动身份，保留人工决定与分类。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict
-                  || (!identities.length && !reading?.identity_reading?.identities.length)}
+                  || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
                 <label>{uiText('本次生成建议')}
@@ -2222,7 +2226,7 @@ function ChapterEditor({
               restored: !!identityDraft && identityDraft === local?.identityDraft,
               draft: identityDraft,
               stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },
-              disabled: actionsLoading || analysisBusy || !!conflict || !!roleDraft,
+              disabled: !ownership.editable || actionsLoading || analysisBusy || !!conflict || !!roleDraft || !!pending,
               preview: async change => {
                 const response = chapterId
                   ? await StudioChaptersService.chapterIdentityPreview({ chapterId, requestBody: { ...identityBasis, identity_changes: [change] } })
