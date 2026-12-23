@@ -19,13 +19,16 @@ export function StoryRoles({ identity, draft, change }: {
   return <fieldset>
     <strong>{t('故事角色')} · {identity.attributes.display_name}</strong>
     <small>{t('身份已确认')}</small>
-    {roles.map(({ id, name, stage, identification, plot_scope, evidence, traits, confirmation }) =>
+    {roles.map(({ id, name, stage, identification, plot_scope, evidence, traits, confirmation, notes }) =>
       <article key={id} className="story-search">
         <strong>{name} · {t(confirmation === 'confirmed' ? '阶段已确认' : '阶段待核对')}</strong>
         <small>{id}</small>
         <div>{[stage, identification, ...(traits ?? [])].filter(Boolean).join(' · ')}</div>
         {plot_scope && <div>{plot_scope}</div>}
         <div>{t('角色依据')} · <span>{evidence}</span></div>
+        {notes?.map((note, index) => <small key={index}>
+          {t(note.pending ? '归属待核对' : '保留资料')} · {t(note.label)} · {note.value} · {note.evidence}
+        </small>)}
         <Button disabled={!!role} onClick={() => edit({ id, name, stage, identification, plot_scope, evidence, traits, confirmation })}>
           {t('编辑故事角色')}
         </Button>

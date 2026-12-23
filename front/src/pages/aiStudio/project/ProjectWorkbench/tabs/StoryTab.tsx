@@ -10,6 +10,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { WorkspaceDrafts, useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
 import { AliasContext, conditions, StoryAliases } from './StoryAliases'
+import { StoryRoleChange } from './StoryRoleChange'
 import { StoryRoles } from './StoryRoles'
 import { StorySplits } from './StorySplits'
 import { StorySearch } from './StorySearch'
@@ -175,6 +176,8 @@ function StoryEditor({ projectId }: { projectId: string }) {
         <StoryAliases draft={draft} change={setDraft} />
         <StoryAttributes key={draft.identity_id + kind} draft={draft} definitions={definitions} update={setDraft} />
         {selected && <StoryRoles identity={selected} draft={draft} change={setDraft} />}
+        {selected && <StoryRoleChange key={"roles-" + selected.id} current={selected} disabled={dirty || saving}
+          saved={item => { open(item); setQuery({ ...query, cursor: undefined }); refreshReviews(n => n + 1) }} />}
         <Button type="primary" aria-label={t('保存设定')} loading={saving} disabled={!dirty} onClick={() => void save()}>{t('保存设定')}</Button>
         {selected && <details><summary>{t('已保存的创作者决定')}</summary>
           {selected.facts.map(fact => <p key={fact.id}>{t(labels[fact.field] ?? definitions[fact.field]?.label ?? fact.field)} · {

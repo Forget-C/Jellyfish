@@ -37,3 +37,4 @@
 .story-relations .story-source { min-height: 44px; min-width: 44px; }
 .story-relations .story-source:focus-visible,
 .story-relations .story-preview:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
+.story-preview label > select { min-width: 0; max-width: 100%; }

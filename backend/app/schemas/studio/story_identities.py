@@ -37,6 +37,17 @@ class RoleWrite(BaseModel):
     confirmation: Literal["pending", "confirmed"]
 
 
+class RoleNote(BaseModel):
+    """Source-bound snapshot, never an assertion about a later relation revision."""
+
+    key: str
+    label: str
+    value: str
+    evidence: str
+    decision: str
+    pending: bool = False
+
+
 class StoryRole(RoleWrite):
     """A stage is owned by one identity. Its confirmation covers only this stage."""
 
@@ -44,6 +55,7 @@ class StoryRole(RoleWrite):
     identity_id: str
     decision_id: str
     created_by_decision: str
+    notes: list[RoleNote] = Field(default_factory=list)
 
 
 class StoryWrite(BaseModel):

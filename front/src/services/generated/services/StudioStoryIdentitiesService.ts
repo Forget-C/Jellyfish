@@ -5,10 +5,14 @@
 import type { ApiResponse_CandidateResults_ } from '../models/ApiResponse_CandidateResults_';
 import type { ApiResponse_MergePreview_ } from '../models/ApiResponse_MergePreview_';
 import type { ApiResponse_MergeReceipt_ } from '../models/ApiResponse_MergeReceipt_';
+import type { ApiResponse_RolePreview_ } from '../models/ApiResponse_RolePreview_';
+import type { ApiResponse_RoleReceipt_ } from '../models/ApiResponse_RoleReceipt_';
 import type { ApiResponse_StoryIdentity_ } from '../models/ApiResponse_StoryIdentity_';
 import type { ApiResponse_StoryList_ } from '../models/ApiResponse_StoryList_';
 import type { MergeCommand } from '../models/MergeCommand';
 import type { MergePair } from '../models/MergePair';
+import type { RoleCommand } from '../models/RoleCommand';
+import type { RolePlan } from '../models/RolePlan';
 import type { StorySearchBatch } from '../models/StorySearchBatch';
 import type { StoryWrite } from '../models/StoryWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -174,6 +178,56 @@ export class StudioStoryIdentitiesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-identities/merge',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 核对故事角色及关联范围
+     * @returns ApiResponse_RolePreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewRoleChange({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RolePlan,
+    }): CancelablePromise<ApiResponse_RolePreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/role-change/preview',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 确认故事角色拆并或改派
+     * @returns ApiResponse_RoleReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static commitRoleChange({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: RoleCommand,
+    }): CancelablePromise<ApiResponse_RoleReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-identities/role-change',
             path: {
                 'project_id': projectId,
             },

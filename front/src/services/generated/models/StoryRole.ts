@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { RoleNote } from './RoleNote';
 /**
  * A stage is owned by one identity. Its confirmation covers only this stage.
  */
@@ -17,4 +18,5 @@ export type StoryRole = {
     identity_id: string;
     decision_id: string;
     created_by_decision: string;
+    notes?: Array<RoleNote>;
 };

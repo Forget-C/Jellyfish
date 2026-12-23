@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
-from app.services.studio import story_merge
+from app.services.studio import story_merge, story_role_change
+from app.schemas.studio.story_role_change import RoleCommand, RolePlan, RolePreview, RoleReceipt
 from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -53,3 +54,13 @@ async def preview_merge(pair: MergePair, graph: ProjectStoryGraph = Depends(proj
 @router.post("/merge", operation_id="commitIdentityMerge", summary="确认合并项目身份")
 async def merge(change: MergeCommand, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[MergeReceipt]:
     return success_response(await story_merge.commit(graph, change))
+
+
+@router.post("/role-change/preview", operation_id="previewRoleChange", summary="核对故事角色及关联范围")
+async def role_preview(plan: RolePlan, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[RolePreview]:
+    return success_response(await story_role_change.preview(graph, plan))
+
+
+@router.post("/role-change", operation_id="commitRoleChange", summary="确认故事角色拆并或改派")
+async def role_change(change: RoleCommand, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[RoleReceipt]:
+    return success_response(await story_role_change.commit(graph, change))
