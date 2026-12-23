@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.story_relations import Endpoint, assess, relations
 from app.models import StoryDecision
 from app.models import StoryRelationDecision as Decision
-from app.schemas.studio.story_relations import RelationWrite, StoryRelation
+from app.schemas.studio.story_relations import DirectQuery, RelationWrite, StoryRelation
+from app.services.studio.relation_query import matching
 
 
 async def _endpoint(db: AsyncSession, project: str, identity: UUID):
@@ -53,6 +54,28 @@ async def _validate(db: AsyncSession, project: str, change: RelationWrite):
         raise HTTPException(422, "该关系不适用于项目")
 
 
+async def _equivalent(db, project, values, editing):
+    """Compare current assertions for this pair under the project write lock."""
+    query = matching(project, DirectQuery(identity=values["source_id"], peer=values["target_id"]))
+    fields = set(values) - {"request_id", "evidence", "confirmed_setting"}
+    for row in await db.scalars(query):
+        item = StoryRelation.model_validate(row)
+        if all(getattr(item, key) == values[key] for key in fields):
+            if item.id == editing:
+                raise HTTPException(409, "关系内容未变化，请在原事实下补充独立依据")
+            if editing:
+                raise HTTPException(409, "修改后与已有关系重复，请核对关系编号")
+            return item
+        if item.id == editing:
+            continue
+        scope_fields = ("scope", "condition", "start_year", "end_year")
+        if (values["semantic"] == "unspecified_kin" and item.category == "kinship"
+                and item.semantic != "unspecified_kin"
+                and all(getattr(item, key) == values[key] for key in scope_fields)):
+            raise HTTPException(409, "已有更具体的亲属关系，请核对原有依据")
+    return None
+
+
 async def write_relation(db: AsyncSession, project: str, change: RelationWrite) -> StoryRelation:
     """Serialize replay and revisions under the caller's project lock."""
     definition = relations()[change.semantic]
@@ -64,9 +87,10 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
     ).with_for_update())
     if prior:
         original = StoryRelation.model_validate(prior)
+        appended = original.evidence_start is not None
         if (original.model_dump(include=set(values)) != values
-                or original.revision != change.expected_revision + 1
-                or change.relation_id != (original.id if original.revision > 1 else None)):
+                or (0 if appended else original.revision - 1) != change.expected_revision
+                or change.relation_id != (original.id if original.revision > 1 and not appended else None)):
             raise HTTPException(409, "请求标识已用于其他关系设定")
         return original
     await _validate(db, project, change)
@@ -79,8 +103,14 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
             raise HTTPException(404, "关系不存在")
     if revision != change.expected_revision:
         raise HTTPException(409, "关系已变化，请重新核对")
-    receipt = StoryRelation(**values, project_id=project, id=change.relation_id or uuid4(),
-                            category=definition.category, symmetric=definition.symmetric, revision=change.expected_revision + 1)
+    existing = await _equivalent(db, project, values, change.relation_id)
+    if existing:
+        revision = existing.revision
+    receipt = StoryRelation(
+        **values, project_id=project, id=existing.id if existing else change.relation_id or uuid4(),
+        category=definition.category, symmetric=definition.symmetric, revision=revision + 1,
+        evidence_start=(existing.evidence_start or revision) if existing else None,
+    )
     db.add(Decision(project_id=project, request_id=str(receipt.request_id), relation_id=str(receipt.id),
                     source_id=str(receipt.source_id), target_id=str(receipt.target_id),
                     revision=receipt.revision, receipt=receipt.model_dump(mode="json")))

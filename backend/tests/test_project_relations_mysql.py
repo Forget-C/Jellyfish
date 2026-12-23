@@ -116,3 +116,74 @@ async def test_organization_periods(studio):
     assert (await query(year_from=3)).status_code == 422
     page = (await query(year_from=1, year_to=1, limit=1)).json()['data']
     assert (await query(year_from=2, year_to=2, limit=1, cursor=page['next_cursor'])).status_code == 409
+
+
+async def test_parallel_sources(studio):
+    client, _ = studio
+    path, kin = await setup_relation(client)
+    first = (await client.post(path, json=kin)).raise_for_status().json()['data']
+    partner = {**kin, 'semantic': 'partner', 'term': None, 'kinship_type': None,
+               'request_id': str(uuid4()), 'condition': '现实线'}
+    reverse = {**partner, 'source_id': partner['target_id'], 'target_id': partner['source_id'],
+               'request_id': str(uuid4()), 'evidence': '第二次独立确认'}
+    from httpx import ASGITransport, AsyncClient
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=client.base_url) as second:
+        responses = await asyncio.gather(client.post(path, json=partner), second.post(path, json=reverse))
+    a, b = [response.raise_for_status().json()['data'] for response in responses]
+    assert a['id'] == b['id'] != first['id']
+    assert a['category'] == 'social' and a['symmetric']
+    assert (await client.post(path, json=reverse)).json()['data'] == b
+    report = path.replace('story-relations', 'story-evidence/relation/') + a['id']
+    facts = (await client.get(report)).raise_for_status().json()['data']['items']
+    assert {fact['field'] for fact in facts} == {'semantic', 'scope', 'condition'}
+    for fact in facts:
+        assert {group['sources'][0]['request_id'] for group in fact['groups']} == {a['request_id'], b['request_id']}
+    duplicate = dict(fact_id=facts[0]['id'], request_id=str(uuid4()), stance='support',
+                     sources=[dict(kind='relation', request_id=b['request_id'])])
+    assert (await client.post(report, json=duplicate)).status_code == 409
+    items = (await client.get(path + '/' + partner['source_id'])).json()['data']['items']
+    assert len(items) == 2 and first in items
+
+
+async def test_scoped_parallel_relations(studio):
+    client, _ = studio
+    path, kin = await setup_relation(client)
+
+    async def submit(**patch):
+        return await client.post(path, json=kin | dict(request_id=str(uuid4())) | patch)
+
+    older = (await submit()).raise_for_status().json()['data']
+    assert (await submit(semantic='unspecified_kin', term=None, kinship_type=None)).status_code == 409
+    other = (await submit(kinship_type='继亲')).raise_for_status().json()['data']
+    assert (await submit(relation_id=other['id'], expected_revision=1)).status_code == 409
+    mentor = dict(semantic='mentor', term=None, kinship_type=None)
+    assert (await submit(semantic='partner', term=None)).status_code == 422
+    saved = [(await submit(**mentor, **patch)).raise_for_status().json()['data']
+             for patch in [{}, dict(condition='梦中'), dict(scope='童年'),
+                           dict(source_id=kin['target_id'], target_id=kin['source_id'])]]
+    assert len({item['id'] for item in [older, other, *saved]}) == 6
+    query = dict(identity=kin['source_id'], category='social', semantic='mentor', direction='reverse')
+    assert (await client.post(path + '/query', json=query)).json()['data']['items'] == saved[-1:]
+    current = (await client.get(path + '/' + kin['target_id'])).json()['data']['items']
+    assert older in current and other in current
+
+
+async def test_same_source_preserved_when_another_decision_arrives(studio):
+    client, _ = studio
+    path, change = await setup_relation(client)
+    earlier = (await client.post(path, json=change)).raise_for_status().json()['data']
+    other = change | dict(scope='少年时期', request_id=str(uuid4()))
+    later = (await client.post(path, json=other)).raise_for_status().json()['data']
+    evidence = path.replace('story-relations', 'story-evidence/relation/')
+    source = dict(kind='relation', request_id=earlier['request_id'])
+    fact = (await client.get(evidence + later['id'])).json()['data']['items'][0]
+    group = dict(request_id=str(uuid4()), fact_id=fact['id'], stance='support', sources=[source])
+    (await client.post(evidence + later['id'], json=group)).raise_for_status()
+    supplement = other | dict(request_id=str(uuid4()), evidence='另一次创作者确认')
+    result = (await client.post(path, json=supplement)).raise_for_status().json()['data']
+    assert result['id'] == later['id'] != earlier['id']
+    updated = (await client.get(evidence + later['id'])).json()['data']['items'][0]
+    assert updated['id'] == fact['id'] and len(updated['groups']) == 3
+    assert any(item['sources'] == [source] for item in updated['groups'])

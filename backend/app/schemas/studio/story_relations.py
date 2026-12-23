@@ -10,8 +10,8 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 Semantic = Literal["older_sibling", "parent", "sibling", "spouse", "relative", "unspecified_kin",
-                   "member", "employed", "subordinate"]
-Category = Literal["kinship", "organization"]
+                   "mentor", "partner", "member", "employed", "subordinate"]
+Category = Literal["kinship", "social", "organization"]
 Year = Annotated[int, Field(ge=-999999, le=999999)]
 
 
@@ -48,6 +48,8 @@ class StoryRelation(RelationSetting):
     id: UUID
     revision: int
     category: Category
+    # First revision of the current fact when subsequent decisions only add support.
+    evidence_start: int | None = None
     symmetric: bool
 
 

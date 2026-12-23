@@ -105,7 +105,7 @@ async def direct(db, project, request, identities, access):
     names = {row["id"]: row["attributes"]["display_name"] for row in people}
     if names.keys() != keys:
         raise HTTPException(404, "找不到本项目的关系端点")
-    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "organization")}
+    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "social", "organization")}
     items = [StoryRelation.model_validate(row) for row in rows]
     times = {}
     if request.year_from is not None:

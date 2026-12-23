@@ -11,7 +11,7 @@ from app.services.studio.story_identities import ProjectStoryGraph
 
 
 async def _facts(graph, kind, subject_id):
-    """Read the current revision only. Each relation revision is an explicit reconfirmation."""
+    """Read the current revision only. Equivalent assertions keep their original fact IDs."""
     model, key = ((StoryDecision, StoryDecision.identity_id) if kind == "identity"
                   else (StoryRelationDecision, StoryRelationDecision.relation_id))
     row = await graph.db.scalar(select(model.receipt).where(
@@ -22,14 +22,25 @@ async def _facts(graph, kind, subject_id):
     if kind == "identity":
         facts = [StoryFact.model_validate(item) for item in row["facts"]]
     else:
-        facts = [StoryFact(id=str(uuid5(UUID(row["request_id"]), field)), field=field,
-                           value=str(row[field]), decision_id=row["request_id"])
+        decisions = [row["request_id"]]
+        if row.get("evidence_start"):
+            decisions = list(await graph.db.scalars(select(model.request_id).where(
+                model.project_id == graph.project_id, key == str(subject_id),
+                model.revision.between(row["evidence_start"], row["revision"]),
+            ).order_by(model.revision)))
+        facts = [StoryFact(id=str(uuid5(UUID(decisions[0]), field)), field=field,
+                           value=str(row[field]), decision_id=decisions[0])
                  for field in ("semantic", "term", "kinship_type", "scope", "position", "start_year", "end_year", "condition")
                  if row.get(field) is not None]
-    return [EvidenceFact(**fact.model_dump(), scope=row.get("scope", "项目设定"), groups=[
+    result = [EvidenceFact(**fact.model_dump(), scope=row.get("scope", "项目设定"), groups=[
         EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=key)
                                                    for key in [fact.decision_id, *fact.sources]])
     ]) for fact in facts]
+    if kind == "relation":
+        for item in result:
+            item.groups.extend(EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=source)])
+                               for source in decisions[1:])
+    return result
 
 
 async def _decisions(graph, refs):

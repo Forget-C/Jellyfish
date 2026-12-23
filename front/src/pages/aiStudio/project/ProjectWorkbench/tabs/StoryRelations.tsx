@@ -9,6 +9,7 @@ import {
 } from '../../../../../services/generated'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
+const social = new Set(['mentor', 'partner'])
 const organization: Record<string, string> = { member: '成员', employed: '任职', subordinate: '组织隶属' }
 const statuses = { match: '明确匹配', disjoint: '不重叠', unknown: '时间依据不足' }
 function savedQuery(key: string, identity: string): DirectQuery {
@@ -124,6 +125,8 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
   if (retained && !choices.some(item => item.id === retained.id)) choices.unshift(retained)
   const roles = draft ? result.roles[draft.semantic] : []
   const org = draft && !!organization[draft.semantic]
+  const isSocial = draft && social.has(draft.semantic)
+  const label = org ? '组织关系' : isSocial ? '社会关系' : '亲属关系'
   const unusual = identities.some(item => [draft?.source_id, draft?.target_id].includes(item.id) &&
     item.attributes.kind && !(org && (item.id === draft?.target_id || draft?.semantic === 'subordinate')
       ? ['group'] : ['person', 'creature']).includes(String(item.attributes.kind)))
@@ -134,6 +137,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       onChange={e => filter({ category: e.target.value || null })}>
       <option value="">{t('全部类型')}</option>
       <option value="organization">{t('组织关系')}</option>
+      <option value="social">{t('社会关系')}</option>
       <option value="kinship">{t('亲属')}</option>
     </select></label>
     <label>{t('具体含义')}<select aria-label={t('具体含义')} value={query.semantic ?? ''}
@@ -168,6 +172,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       const peer = forward ? item.target_id : item.source_id
       return <button key={item.id} type="button" className="story-source" onClick={() => transition(() => open(item))}>
         {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
+        {item.kinship_type && ' · ' + item.kinship_type}
         {item.position && ' · ' + item.position}
         {item.condition && ' · ' + item.condition}
         {(item.start_year != null || item.end_year != null || query.year_from != null) &&
@@ -179,9 +184,11 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     {result.status === 'limited' && <Alert type="warning" message={t('已达关系读取上限，结果不完整，请缩小筛选范围')} />}
     </>}
     <Button onClick={() => transition(() => open())}>{t('新建亲属关系')}</Button>
+    <Button onClick={() => transition(() => open(undefined, 'partner'))}>{t('新建社会关系')}</Button>
     <Button onClick={() => transition(() => open(undefined, 'employed'))}>{t('新建组织关系')}</Button>
     {draft && <>
       {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} />}
+      {receipt?.evidence_start && <small>{t('已在原关系上补充独立依据')}</small>}
       {receipt && <small>{t('人工设定 · 已确认 · 依据有效')} · {receipt.id} · {receipt.request_id}</small>}
       <label>{t('另一端身份')}<select aria-label={t('另一端身份')} value={draft[other]}
         onChange={event => {
@@ -197,9 +204,9 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       {page?.previous_cursor && <Button onClick={() => setCursor(page.previous_cursor)}>{t('上一页')}</Button>}
       {page?.next_cursor && <Button onClick={() => setCursor(page.next_cursor)}>{t('下一页')}</Button>}
       {page?.status === 'limited' && <Alert type="warning" message={t('已达读取上限，结果不完整')} />}
-      <label>{t(org ? '组织关系' : '亲属关系')}<select aria-label={t(org ? '组织关系' : '亲属关系')} value={draft.semantic}
+      <label>{t(label)}<select aria-label={t(label)} value={draft.semantic}
         onChange={event => edit({ semantic: event.target.value as RelationWrite['semantic'], position: null })}>
-        {Object.entries(result.roles).filter(([key]) => !!organization[key] === org).map(([key, [left, right]]) =>
+        {Object.entries(result.roles).filter(([key]) => !!organization[key] === org && social.has(key) === isSocial).map(([key, [left, right]]) =>
           <option key={key} value={key}>{organization[key] ? t(organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
       </select></label>
       {draft[other] && <div aria-live="polite">
@@ -209,10 +216,11 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       <Button disabled={!draft[other]} onClick={() => edit({ source_id: draft.target_id, target_id: draft.source_id })}>
         {t('交换端点')}
       </Button>
+      {draft.semantic === 'mentor' && <small>{t('交换端点会改变导师和学生的职责，请核对双方读法。')}</small>}
       {unusual && <Alert type="warning" message={t('此类型组合少见，请核对设定')} />}
       {draft.semantic === 'employed' && <label>{t('职务')}<Input maxLength={255} value={draft.position ?? ''}
         onChange={e => edit({ position: e.target.value || null })} /></label>}
-      {!org && <>
+      {!org && !isSocial && <>
         <small>{t('只记录确定的亲属关系。仅有称呼不能确立亲属关系，亲等未知时选择亲属未细分。')}</small>
         <label>{t('原始称呼')}<Input maxLength={255} value={draft.term ?? ''} onChange={e => edit({ term: e.target.value || null })} /></label>
         <label>{t('亲属细节')}<Input maxLength={255} value={draft.kinship_type ?? ''} placeholder={t('如收养、继亲')}
@@ -230,7 +238,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       <label>{t('适用范围')}<Input maxLength={255} value={draft.scope} onChange={e => edit({ scope: e.target.value })} /></label>
       <label>{t('独立设定依据')}<Input.TextArea aria-label={t('独立设定依据')} maxLength={255} value={draft.evidence} onChange={e => edit({ evidence: e.target.value })} /></label>
       <Checkbox checked={draft.confirmed_setting} onChange={e => edit({ confirmed_setting: e.target.checked })}>
-        {t(org ? '确认独立组织设定' : '确认独立亲属设定')}
+        {t(org ? '确认独立组织设定' : isSocial ? '确认独立社会关系设定' : '确认独立亲属设定')}
       </Checkbox>
       {error && <Alert type="error" message={error} />}
       <Button type="primary" disabled={!draft.confirmed_setting || !draft[other] || !draft.scope.trim() || !draft.evidence.trim()}
