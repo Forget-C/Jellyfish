@@ -12,6 +12,7 @@ export type SourceIdentity = {
     name: string;
     mentioned_only: boolean;
     source: string;
+    attributes?: Record<string, (string | Array<string> | null)>;
     references?: Array<SourceReference>;
     aliases?: Array<SourceAlias>;
     start: number;

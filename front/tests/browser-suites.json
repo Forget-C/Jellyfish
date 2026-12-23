@@ -42,6 +42,7 @@
     "chapter-explanations": { "file": "chapterExplanations.browser.mjs", "ports": [4993, 8993], "timeoutMs": 180000 },
     "chapter-fixed-source": { "file": "chapterFixedSource.browser.mjs", "ports": [49270, 49271], "timeoutMs": 180000 },
     "chapter-history": { "file": "chapterHistory.browser.mjs", "ports": [4907, 8907], "timeoutMs": 180000 },
+    "chapter-profiles": { "file": "chapterProfiles.browser.mjs", "ports": [15103, 18103], "timeoutMs": 180000 },
     "chapter-identities": { "file": "chapterIdentities.browser.mjs", "ports": [49110, 49111], "timeoutMs": 180000 },
     "chapter-local-drafts": { "file": "chapterLocalDrafts.browser.mjs", "ports": [16109, 17109], "timeoutMs": 180000 },
     "chapter-references": { "file": "chapterReferences.browser.mjs", "ports": [49210, 49211], "timeoutMs": 180000 },
@@ -360,7 +361,7 @@
       "chapter-stop-analysis", "chapter-storage", "chapter-task-receipts", "chapter-task-recovery",
       "chapter-whole-check"
     ],
-    "chapter-editor": ["chapter-analysis", "chapter-classifications", "chapter-manual-classifications", "chapter-editor-layouts", "chapter-source-layouts", "chapter-explanations", "chapter-fixed-source", "chapter-history", "chapter-identities", "chapter-local-drafts", "chapter-references", "chapter-relocation", "chapter-review", "chapter-save", "chapter-understanding-history"],
+    "chapter-editor": ["chapter-analysis", "chapter-classifications", "chapter-manual-classifications", "chapter-editor-layouts", "chapter-source-layouts", "chapter-explanations", "chapter-fixed-source", "chapter-history", "chapter-identities", "chapter-profiles", "chapter-local-drafts", "chapter-references", "chapter-relocation", "chapter-review", "chapter-save", "chapter-understanding-history"],
     "storyboard-semantic-regression": ["storyboard-semantic-regression"],
     "storyboard-scale": ["storyboard-scale"],
     "storyboard-shooting": ["storyboard-organization-recovery", "storyboard-production-value", "storyboard-voice", "storyboard-original-timing", "storyboard-shooting-strategy", "storyboard-original-division", "storyboard-coverage", "storyboard-detail-review", "storyboard-organization-preview", "storyboard-organization-repair", "storyboard-organization-links", "storyboard-production-timing"],

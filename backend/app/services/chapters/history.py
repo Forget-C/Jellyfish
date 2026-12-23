@@ -185,6 +185,8 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
         if not item['name'].strip() or not item['id'].strip():
             raise HTTPException(422, '故事身份名称和编号不能为空')
         old = previous.get(item['id'])
+        if old and old.get('attributes') and 'attributes' not in item:
+            raise HTTPException(422, f"故事身份 {item['id']} 缺少已有属性，请保留主类型或明确设为待定")
         validate_references(item, old, text, identities)
         validate_mention(item, text, {(old['start'], old['end'], old['excerpt'])} if old else set())
         previous_mentions = {(row['start'], row['end'], row['excerpt'])
