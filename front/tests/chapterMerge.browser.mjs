@@ -96,7 +96,9 @@ try {
   await button('取消预览').click()
   assert.deepEqual((await send(path)).understanding, before.understanding)
   await preview()
-  await button('#3「林渡」').first().click()
+  const projectMatch = page.getByRole('dialog', { name: '合并身份' }).getByRole('paragraph')
+    .filter({ hasText: '项目对应' }).filter({ hasText: projectPeople[0].id })
+  await projectMatch.getByRole('button', { name: '#3「林渡」', exact: true }).click()
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el =>
     el.selectionStart === 2 && el.value.slice(el.selectionStart, el.selectionEnd) === '林渡'))
   await preview()
