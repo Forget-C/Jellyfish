@@ -808,6 +808,7 @@ function ChapterEditor({
   }
   const pendingCancel = useRef<{ taskId: string; result: Promise<boolean> }>()
   const cancelAnalysis = async () => {
+    if (!canWrite()) return false
     if (!analysis.task || analysis.task.cancelRequested) return true
     const { taskId } = analysis.task
     if (pendingCancel.current?.taskId === taskId) return pendingCancel.current.result
@@ -1865,7 +1866,7 @@ function ChapterEditor({
             </Space>}
             {(analysis.task ? <Space>
               <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
-              <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+              <Button disabled={!ownership.editable || analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
               {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
                 <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
                   if (!analysis.task || !canWrite()) return
