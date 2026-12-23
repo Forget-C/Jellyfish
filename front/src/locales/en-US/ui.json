@@ -45,6 +45,8 @@
   "分期保留": "Keep for this period",
   "决定理由": "Reason for decision",
   "决定理由尚未采用，请先采用或清空。": "Apply the decision or clear the reason first.",
+  "未采用的决定理由": "Unapplied decision reasons",
+  "清除此理由": "Clear this reason",
   "采用本章决定": "Apply chapter decision",
   "补充原意解释": "Clarify original intent",
   "撤回待保存决定": "Discard unsaved decision",

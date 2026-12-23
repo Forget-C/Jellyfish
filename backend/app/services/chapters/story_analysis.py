@@ -1,5 +1,6 @@
 """剧情事实只使用已经成立的本章身份和当前逐处所指。"""
 import json
+import re
 from collections import Counter
 
 from langchain_core.tools import tool
@@ -200,7 +201,32 @@ def _check_delivery(start, end, action, participants):
             raise DirectingOutputError(f'事件 [{start},{end}) {error}') from error
 
 
-def _transfer(item, participants, identities):
+def _handover_result(item, participants, text):
+    """结果须落在本接收方的谓语上。直接交付只认完整陈述，不能截去后续结果。"""
+    points = {p['start']: p for p in participants}
+    claim = item['transfer']
+    recipient = points[claim['recipient']]
+    outcome = item['outcome']
+    # 从此处接收方读到谓语，不能从“未接住”中间起读。其他分句不改变肯定性。
+    start = recipient['end']
+    received = re.match(r'(?:(?:稳稳|牢牢|轻轻)地?|一把|伸手|顺手)?(接住|接过|收下|收到|签收)',
+                        text[start:item['start'] + len(item['excerpt'])])
+    if received and outcome['start'] <= start + received.start(1) and start + received.end(1) <= outcome['end']:
+        return True
+
+    # “把物件递给某人”本身可以构成完整交付。后续仍有结果分句时，必须另有接收证据。
+    obj = points[claim['item']]
+    giver = points[claim['giver']]
+    if (outcome['end'] != start or outcome['start'] != obj['end']
+            or text[obj['end']:recipient['start']] not in ('递给', '交给', '交还')
+            or not re.fullmatch(r'(?:替[^，。；]+)?[把将](?:[^，。；]+的)?', text[giver['end']:obj['start']])):
+        return False
+    # 逗号后若是另一件把字交接，单独核对，不把后件结果算到前件。
+    return bool(re.match(r'(?:$|[。！；\n]|[，,][^，。！？；\n把将]+[把将][^，。！？；\n]+(?:交给|递给|交还))',
+                         text[start:]))
+
+
+def _transfer(item, participants, identities, text):
     """只接收有结果的实际交接，按原文位置绑定本次行动中的三方。"""
     claim = item['transfer']
     roles = {'giver': '递交者', 'recipient': '接收方', 'item': '被递交物'}
@@ -222,19 +248,7 @@ def _transfer(item, participants, identities):
         endpoints[key] = Endpoint(identity, kinds[identity])
     if len(set(endpoints.values())) != 3:
         raise ValueError('持有转移须区分三方')
-    # 不能断取“没接住”中的“接住”。只认可定位到本接收方的直接交付或明确接收。
-    recipient = next(p for p in participants if p['start'] == claim['recipient'])
-    outcome = item['outcome']
-    word = recipient['excerpt']
-    line = item['excerpt']
-    local = recipient['start'] - item['start']
-    received = any(line.startswith(word + verb, local) and verb in outcome['excerpt']
-                   and outcome['start'] <= recipient['end'] < outcome['end']
-                   for verb in ('接住', '接过', '收下', '收到', '签收'))
-    delivered = any(outcome['excerpt'] == verb + word and outcome['end'] == recipient['end']
-                    for verb in ('交给', '递给', '交还'))
-    if (not (received or delivered)
-            or any(term in line for term in ('拒', '未', '没', '不接', '不收', '差点', '险些', '打算', '准备', '试图'))):
+    if not _handover_result(item, participants, text):
         return None
     old, new = handover('交接完成', StoryTime(None), **endpoints).periods
     if any(period.relation.status != 'confirmed' for period in (old, new)):
@@ -278,7 +292,7 @@ def _event(inputs, item, waits):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     _check_delivery(start, end, item['action'], participants)
     if 'transfer' in item:
-        item['transfer'] = _transfer(item, participants, inputs.identities)
+        item['transfer'] = _transfer(item, participants, inputs.identities, inputs.raw_text)
     event = LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 
@@ -418,7 +432,16 @@ def _verify(inputs, body):
         if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
             raise ValueError('返回格式错误')
         waits = []
-        events = [event for item in body.get('events', []) if (event := _event(inputs, item, waits))]
+        events = []
+        missing_transfers = []
+        for item in body.get('events', []):
+            if event := _event(inputs, item, waits):
+                events.append(event)
+                if 'transfer' in item and not event.transfer:
+                    outcome = event.outcome
+                    unresolved = dict(start=outcome.start, excerpt=outcome.excerpt, need='核对交接结果')
+                    if unresolved not in missing_transfers:
+                        missing_transfers.append(unresolved)
         for item in body.get('waits', []):
             wait = declared_wait(inputs, item)
             if wait not in waits:
@@ -459,6 +482,7 @@ def _verify(inputs, body):
                                      transfers=sum('transfer' in row for row in submitted)),
                      validated_transfers=[event.start for event in events if event.transfer],
                      semantic_checked=False)
+        deferred.extend(missing_transfers)
         if deferred:
             stage['questions'].extend(deferred)
             stage['complete'] = False

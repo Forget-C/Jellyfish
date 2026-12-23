@@ -307,6 +307,7 @@ def test_targeted_repair_and_repeated_error(case):
 
 
 @pytest.mark.parametrize('ending,outcome,accepted', [
+    ('稳稳接住', '接住', True), ('接住，旁人没动', '接住', True),
     ('接住了', '接住', True), ('没有接住', '没有接住', False),
     ('未接住', '接住', False), ('拒收', '拒收', False), ('转身', '转身', False),
 ])
@@ -322,6 +323,30 @@ def test_transfer_needs_a_positive_result(ending, outcome, accepted):
                  participants=[dict(start=p['start'], excerpt=p['name'], identity_id=p['id'], role=role)
                                for p, role in zip(basis.identities, ['递交者', '被递交物', '接收方'])],
                  transfer=dict(giver=0, item=4, recipient=7))
-    delivery, = FactBatches(basis).submit(json.dumps(dict(events=[event]))).events
+    result = FactBatches(basis).submit(json.dumps(dict(events=[event])))
+    delivery, = result.events
+    assert result.stages[0]['complete'] == accepted
     assert delivery.action == '递出'
     assert bool(delivery.transfer) == accepted
+
+
+@pytest.mark.parametrize('suffix', ['，阿旧缩手躲开，铜表掉在地上', '，铜表却落在地上', ''])
+def test_direction_alone_cannot_override_a_following_result(suffix):
+    from app.services.chapters.story_analysis import FactBatches
+    from .test_chapter_relations import chapter
+
+    raw = '林渡把铜表递给阿旧' + suffix + '。'
+    basis = chapter(raw)
+    basis.identities.append(dict(id='a', name='阿旧', start=7, end=9, excerpt='阿旧', attributes=dict(kind='person')))
+    event = dict(start=0, excerpt=raw, action='递给', nature='实际发生', layer='现实',
+                 story_time='待定', audience='可见', outcome=dict(start=5, excerpt='递给阿旧'),
+                 participants=[dict(start=p['start'], excerpt=p['name'], identity_id=p['id'], role=role)
+                               for p, role in zip(basis.identities, ['递交者', '被递交物', '接收方'])],
+                 transfer=dict(giver=0, item=3, recipient=7))
+    result = FactBatches(basis).submit(json.dumps(dict(events=[event])))
+    delivery, = result.events
+    assert delivery.action == '递给'
+    assert bool(delivery.transfer) == (not suffix)
+    assert result.stages[0]['complete'] == (not suffix)
+    if suffix:
+        assert result.stages[0]['questions'] == [dict(start=5, excerpt='递给阿旧', need='核对交接结果')]

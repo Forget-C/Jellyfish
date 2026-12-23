@@ -2261,6 +2261,22 @@ function ChapterEditor({
             <Input.TextArea aria-label={uiText('决定理由')} readOnly value={note.reason} />
           </label>)}
           action={ownership.state !== 'unsupported' && <Button loading={ownership.state === 'waiting'} onClick={ownership.takeEditing}>{uiText("接管编辑")}</Button>} />}
+        {/* 保存同一事件的另一项决定会改变原判，旧意见只能查看或清除，不能套用到新证据。 */}
+        {ownership.editable && hasReasons && <details>
+          <summary>{uiText('未采用的决定理由')}</summary>
+          <div style={{ maxHeight: '24vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+            {[...unsubmitted].map(([id, note]) => <div key={id}>
+              <strong>{note.label}</strong>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{note.reason}</p>
+              <Button size="small" disabled={actionsLoading} onClick={() => {
+                if (!canWrite()) return
+                const next = new Map(unsubmitted)
+                next.delete(id)
+                updateReasons(next)
+              }}>{uiText('清除此理由')}</Button>
+            </div>)}
+          </div>
+        </details>}
         {creating && !hasUnsavedChanges && available.length > 0 && <Space wrap>
           {available.filter(item => item.key !== draftKey).map(({ key, name }, index) =>
             <Button key={key} disabled={actionsLoading} onClick={() => {
