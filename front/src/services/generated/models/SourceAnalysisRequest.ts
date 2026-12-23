@@ -11,6 +11,7 @@ import type { SourceSpan } from './SourceSpan';
 export type SourceAnalysisRequest = {
     request_id: string;
     followup?: (AnalysisFollowup | null);
+    suggestion?: string;
     interactive?: boolean;
     decision?: (SourceDecision | null);
     scope?: 'first' | 'update' | 'selection' | 'identity' | 'full';

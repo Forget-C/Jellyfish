@@ -30,6 +30,7 @@ class SourceDecision(BaseModel):
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
     raw_text: str
     explanations: list[dict]

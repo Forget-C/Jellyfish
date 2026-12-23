@@ -119,6 +119,10 @@ async def create_one_shot_task(
             if accepted and not unresolved:
                 raise HTTPException(409, '原请求没有待确认的重复计费风险')
             prior_request = previous.input_snapshot.get('agent_request') or {}
+            # 技术重试复用原建议。显式改写仍由下方的完整依据比较拒绝。
+            if followup['intent'] == 'retry' and 'suggestion' not in payload:
+                if advice := previous.input_snapshot['agent_input'].get('suggestion'):
+                    payload['suggestion'] = advice
             same_basis = (previous.input_snapshot['agent_input'] == payload
                           and previous.input_snapshot['model_execution_basis'] == snapshot['model_execution_basis']
                           and prior_request.get('scope', 'first') == request_payload.get('scope', 'first')

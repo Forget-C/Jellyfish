@@ -1,4 +1,5 @@
 """章节正式保存与只读历史。"""
+from copy import deepcopy
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -204,7 +205,7 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
 
 async def adopt_draft_analysis(db, values, chapter=None):
     """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
-    from app.services.chapters.analysis import basis
+    from app.services.chapters.analysis import basis, merge_reading
 
     receipt = values.pop('draft_analysis', None)
     if not receipt:
@@ -224,17 +225,19 @@ async def adopt_draft_analysis(db, values, chapter=None):
                         manual_decisions=chapter.manual_decisions if chapter else [],
                         understanding={'classifications': inputs['classifications'],
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
-    if (basis(candidate, chapter).model_dump(mode='json') != inputs
+    # 建议和授权范围只约束本次执行，不进入章节事实。
+    if (basis(candidate, chapter).model_dump(mode='json') != {
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     values['understanding'] = {**(current or {}), 'analyzed': True}
     values['understanding'].pop('needs_update', None)
-    for key in ('mentions', 'events', 'features', 'references'):
-        if task.result.get(key):
-            values['understanding'][key] = task.result[key]
-        else:
-            values['understanding'].pop(key, None)
+    spans = inputs.get('authorized', [])
+    if task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
+        spans = []  # 任务已合并同一份草稿的旧结果。
+    merge_reading(values['understanding'], deepcopy(task.result), spans,
+                  inputs['identities'], inputs['raw_text'], False)
 
 
 def review_references(chapter, update, understanding):
