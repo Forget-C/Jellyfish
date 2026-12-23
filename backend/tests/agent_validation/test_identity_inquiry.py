@@ -1,5 +1,6 @@
 """三请求内分别核对查到新材料和找回原句。"""
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -41,7 +42,8 @@ def correct(request):
     return json.dumps(dict(comparisons=[link]))
 
 
-@pytest.mark.parametrize('mode', ['new', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing'])
+@pytest.mark.parametrize('mode', ['new', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
+                                  'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation'])
 def test_inquiry(mode):
     assert not (BACKEND / '.env').exists()
     raw = '林渡失踪。护士值守。\n黑衣人佩戴编号九。\n编号规则见第2章。'
@@ -78,9 +80,50 @@ def test_inquiry(mode):
         client.post('/api/v1/studio/chapters', json=dict(id='other', project_id='project', index=2, title='规则',
                     summary=note, raw_text='不可见正文')).raise_for_status()
         client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
-        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-            request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
+        endpoint = CHAPTER + '/analysis/tasks'
+        payload = dict(request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'])
+        accepted = client.post(endpoint, json=payload).raise_for_status()
+        task_id = accepted.json()['data']['task_id']
+        path = '/api/v1/film/tasks/' + task_id
+        before = read()
+        if mode == 'adopted':
+            assert launch(interrupt=mode).wait(timeout=40) == 82
+            applied = read()
+            assert applied['understanding']['identity_reading']['complete']
+            assert client.post(endpoint, json=payload).raise_for_status().json()['data']['task_id'] == task_id
+            cancelled = client.post(path + '/cancel', json={}).raise_for_status().json()['data']
+            assert cancelled['status'] == 'succeeded' and not cancelled['effective_immediately']
+            assert read() == applied
+        elif mode.startswith(('call-', 'return-')) or mode in ('changed', 'manual', 'explanation'):
+            point = 'call-3' if mode in ('changed', 'manual', 'explanation') else mode
+            assert launch(interrupt=point).wait(timeout=40) == 81
+            assert len(receipts) == int(point[-1]) - int(point.startswith('call'))
+            assert client.get(path + '/status').raise_for_status().json()['data']['status'] == 'running'
+            assert read() == before
+            if mode == 'explanation':
+                note_edit = dict(id='note', source_version=sha256(raw.encode()).hexdigest(), policy_version=2,
+                                 text='编号仅表示值班顺序。')
+                client.patch(CHAPTER, json=dict(source_explanations=[note_edit],
+                                                expected_basis_version=before['basis_version'])).raise_for_status()
+                before = read()
+                assert before['raw_text'] == raw and before['source_explanations'][0]['text'] == note_edit['text']
+            if mode == 'manual':
+                manual = dict(id='lin', name='林渡', excerpt='林渡', start=0, end=2, mentioned_only=False, source='manual')
+                client.patch(CHAPTER, json=dict(source_identities=[manual],
+                                                expected_basis_version=before['basis_version'])).raise_for_status()
+                before = read()
+                assert before['source_identities'][0]['id'] == 'lin'
+            if mode == 'changed':
+                other = CHAPTER.removesuffix('/chapter') + '/other'
+                version = client.get(other).raise_for_status().json()['data']['basis_version']
+                client.patch(other, json=dict(summary='编号九的黑衣人并非林渡。',
+                                               expected_basis_version=version)).raise_for_status()
         task = execute(client, launch(), accepted)
+        if mode in ('changed', 'manual', 'explanation'):
+            assert len(receipts) == 2 and read() == before
+            assert task['status'] == 'failed' and '依据' in task['error']
+            assert task['result']['budget']['task']['used']['tools'] == 1
+            return
         assert task['status'] == 'succeeded', task.get('error')
         saved = read()['understanding']['identity_reading']
         assert task['result']['applied'] and task['result']['identity_reading'] == saved
@@ -97,7 +140,7 @@ def test_inquiry(mode):
             assert used['requests'] == len(receipts) == 2 + tools
             assert used['tools'] == tools and used['corrections'] == saved['rounds_used'] == 1
         names = [row['name'] for row in saved['identities']]
-        if mode not in ('new', 'counter'):
+        if mode in ('skip', 'wrong', 'repeat', 'budget', 'missing'):
             assert not saved['complete'] and saved['questions']
             assert names == ['林渡', '黑衣人', '护士']
             return
@@ -106,5 +149,5 @@ def test_inquiry(mode):
         assert correct(dict(messages=receipts[2]['request']['messages'][:-1])) == '{}'
         assert saved['corrections'][0]['resolved'][0]['summary_index'] == 2
         assert saved['comparisons'][0]['reason'] == note
-        assert names == (['林渡', '护士'] if mode == 'new' else ['林渡', '黑衣人', '护士'])
+        assert names == (['林渡', '护士'] if mode != 'counter' else ['林渡', '黑衣人', '护士'])
         assert saved['complete'] and saved['end_reason'] == 'resolved'
