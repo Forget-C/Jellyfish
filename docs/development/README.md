@@ -21,6 +21,7 @@
 - [章节创作、拍摄制作与 Agent 执行的需求共识（本轮已确认，待实施）](design/chapter-agent-workflow.md#本轮共识与首期范围)
 - [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
 - [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
+- [用户身份、租户隔离与权限基础（S02d 已确认，待实施）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
 - [Agent 开发观测范围与插桩边界（已确认，待实施）](design/agent-development-observability.md)
 - [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [章节画布创建方案](design/chapter-canvas-creation.md)
@@ -153,6 +154,11 @@
 - [章节正式保存同步维护依据，项目资料按明确选择更新（已确认，待实施）](adr/0103-story-evidence-and-publication.md)
 - [按独立事实核验风险和采用范围，模型请求可以合并（已确认，待实施）](adr/0104-fact-validation-and-adoption.md)
 - [剧本固定必要剧情事实，手动改稿核对关联差异（已确认，待实施）](adr/0105-script-facts-and-edits.md)
+- [租户限定资源范围，项目统一授予读取或操作资格（已确认，待实施）](adr/0106-tenant-and-project-access.md)
+- [数据访问层绑定租户，业务事务保持单库（已确认，待实施）](adr/0107-tenant-data-access.md)
+- [任务保留原发起人和实际目标，按当前资格执行（已确认，待实施）](adr/0108-task-ownership-and-authorization.md)
+- [文件按有效依据访问，独立副本按自身归属使用（已确认，待实施）](adr/0109-file-access-and-reuse.md)
+- [内置管理员承接旧单用户资料和仍有效的授权（已确认，待实施）](adr/0110-single-user-upgrade.md)
 
 ## 开发与维护指南
 
