@@ -1,4 +1,4 @@
-"""全文身份初判。只向模型开放本次授权的原文查询。"""
+"""全文身份初判。仅开放授权的查证工具。"""
 import json
 from pathlib import Path
 import re
@@ -15,6 +15,7 @@ from app.core.contracts.source_analysis import AnalysisResult
 from app.core.story_attributes import validate
 from app.schemas.source_explanations import PRONOUNS
 from app.services.chapters.analysis_scope import automatic_classification, covered, restrict
+from app.services.chapters.identity_clues import IdentityClues
 from app.services.chapters.identity_groups import resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence
@@ -196,19 +197,27 @@ def read_identities(llm, inputs):
 
     skill = skill_catalog(Path(__file__).with_name('skills'))['identity-reading']
     system = SystemMessage(content=skill.instructions())
-    schemas = [convert_to_openai_tool(search_source)]
+    clues = IdentityClues(llm, inputs, spans)
+    tools = [search_source, clues.as_tool()]
+    schemas = [convert_to_openai_tool(item) for item in tools]
+
+    active = schemas
 
     @wrap_model_call
     def decide(request, _handler):
-        response = llm.invoke([system, *request.messages], tools=schemas)
+        clues.observe(request.messages)
+        response = llm.invoke([system, *request.messages], tools=active)
         expected = 'tool_calls' if response.tool_calls else 'stop'
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
-                or any(call['name'] != 'search_source' for call in response.tool_calls)):
+                or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
             raise DirectingOutputError('身份分析输出截断或工具调用无效')
         return ModelResponse(result=[response])
 
-    agent = build_chat_agent(llm.model, tools=[search_source], middleware=[decide], system_prompt=system.content)
+    agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)
+
     def ask(data):
+        nonlocal active
+        active = schemas[:1] if data.get("batch") else schemas
         return agent.invoke({'messages': [message(data)]})['messages'][-1].text
 
     try:
@@ -252,20 +261,26 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         remaining = {key: min(view[k]['remaining'][key] for k in ('task', 'operation'))
                      for key in ('input', 'output', 'requests')}
         envelope = dict(payload, units=[], batch=True)
-        cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), schemas))
-        capacity = min(budget.input_cap, remaining['input']) - cost
-        size = 0
-        stop = cursor
-        for unit in units[cursor:]:
-            size += len(message(unit).content.encode()) + 1
-            # 每个单元可能提供独立身份，人工指定的对象也需预留输出。
-            output = max(stop - cursor + 1, len(inputs.identities)) * 160
-            if (size > capacity or output > min(budget.output_cap, remaining['output'])
-                    or budget.context_window and cost + size + output > budget.context_window):
-                break
-            stop += 1
-        if cursor == 0 and stop == len(units):
+        def fitting_end(definitions):
+            """按本次实际开放的工具估算单元上界。"""
+            cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), definitions))
+            capacity = min(budget.input_cap, remaining['input']) - cost
+            size = 0
+            stop = cursor
+            for unit in units[cursor:]:
+                size += len(message(unit).content.encode()) + 1
+                # 每个单元可能提供独立身份，人工指定的对象也需预留输出。
+                output = max(stop - cursor + 1, len(inputs.identities)) * 160
+                if (size > capacity or output > min(budget.output_cap, remaining['output'])
+                        or budget.context_window and cost + size + output > budget.context_window):
+                    break
+                stop += 1
+            return stop
+
+        if cursor == 0 and fitting_end(schemas) == len(units):
             return verify_roster(inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
+        # 分段初判只查原文，待全章候选齐备后再开放项目查证。
+        stop = fitting_end(schemas[:1])
         if stop == cursor or remaining['requests'] < 2:
             raise DirectingOutputError('容量不足，身份分段阅读或首尾核对未完成')
         roster = Roster.model_validate_json(ask(dict(envelope, units=units[cursor:stop])))

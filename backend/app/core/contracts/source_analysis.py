@@ -30,6 +30,7 @@ class SourceDecision(BaseModel):
 
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
+    clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
     classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
     suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)

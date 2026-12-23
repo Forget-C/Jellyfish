@@ -420,6 +420,7 @@ def matches_analysis_basis(chapter, task):
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
     snapshot.pop('authorized', None)
+    snapshot.pop('clue_project', None)
     if snapshot.pop('identity_only', False) and snapshot.get('prior'):
         prior = snapshot.pop('prior')
         if chapter is None or prior.get('identity_reading') != (chapter.understanding or {}).get('identity_reading', {}).get('identities', []):

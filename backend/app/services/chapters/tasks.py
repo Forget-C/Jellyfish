@@ -271,7 +271,7 @@ class SourceAnalysisRequest(TaskRetryRequest):
     basis_version: str | None = None
 
 
-async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
+async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_project=None):
     """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis
     from app.services.one_shot_agents import SOURCE_ANALYSIS
@@ -291,6 +291,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
     inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and clue_project == chapter.project_id:
+        inputs.clue_project = clue_project
     if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
         inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     inputs.classification_only = body.scope == 'classification'
@@ -309,7 +311,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest):
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
             if (original.authorized != inputs.authorized or original.classification_only != inputs.classification_only
-                    or original.identity_only != inputs.identity_only):
+                    or original.identity_only != inputs.identity_only or original.clue_project != inputs.clue_project):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
                 raise HTTPException(409, '重试不能改变本次生成建议')
@@ -338,7 +340,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     source_identities: list[SourceIdentity] = []
 
 
-async def submit_draft_analysis(db, body: DraftAnalysisRequest):
+async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=None):
     """仅冻结任务输入，不建立服务端编辑草稿。"""
     from app.services.chapters.analysis import basis
     from app.services.one_shot_agents import SOURCE_ANALYSIS
@@ -360,6 +362,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest):
     inputs = basis(draft, chapter)
     inputs.authorized = authorized_ranges(draft, body)
     inputs.identity_only = body.scope == 'identity_reading'
+    if inputs.identity_only and clue_project == body.project_id:
+        inputs.clue_project = clue_project
     if inputs.identity_only and chapter and chapter.raw_text == inputs.raw_text:
         inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     inputs.classification_only = body.scope == 'classification'
