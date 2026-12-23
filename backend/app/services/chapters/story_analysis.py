@@ -11,6 +11,7 @@ from app.services.chapters.analysis_scope import covered
 from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
+from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
     Anchor, check_reference, declared_wait, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
 )
@@ -270,6 +271,7 @@ def read_facts(llm, inputs):
     inputs.identities = reading_identities(inputs)
     _, _, ask = reading_agent(llm, inputs, 'story-facts')
     resolved = list(resolved_waits(inputs))
+    units = source_units(inputs)
     reply = ask(dict(raw_text=inputs.raw_text, classifications=inputs.classifications,
                      identities=inputs.identities, references=inputs.prior.get('references', []),
                      source_mentions=inputs.prior.get('source_mentions', []), explanations=inputs.explanations,
@@ -277,7 +279,7 @@ def read_facts(llm, inputs):
                      resolved_waits=resolved, suggestion=inputs.suggestion))
     try:
         body = json.loads(reply)
-        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits'}:
+        if not isinstance(body, dict) or set(body) - {'events', 'relations', 'waits', 'no_additions'}:
             raise ValueError('返回格式错误')
         waits = []
         events = [event for item in body.get('events', []) if (event := _event(inputs, item, waits))]
@@ -287,7 +289,8 @@ def read_facts(llm, inputs):
             if wait not in waits:
                 waits.append(wait)
         relations = read_relations(body, inputs, waits, events=[event.model_dump() for event in events])
-        if not events and not relations and not waits:
+        empty = body.get('no_additions', [])
+        if not events and not relations and not waits and not empty:
             raise ValueError('未提供剧情事实')
         if any(not in_scope(inputs, row) for row in waits):
             raise ValueError('待辨项超出事实目标')
@@ -312,7 +315,8 @@ def read_facts(llm, inputs):
             else:
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         return AnalysisResult(classifications=[], events=events, relations=relations, fact_target=target,
-                              fact_waits=waits, settled_waits=settled)
+                              fact_waits=waits, settled_waits=settled,
+                              stages=[fact_stage(inputs, units, events, relations, waits, empty)])
     except DirectingOutputError:
         raise
     except (KeyError, TypeError, ValueError) as error:
@@ -353,6 +357,9 @@ def merge_facts(current, result):
                     result['adopted_events'].append([row['start'], row['end']])
         if items:
             current[key] = items
+    if result.get('stages'):
+        result['goal'] = dict(complete=all(stage['complete'] for stage in result['stages']),
+                              adopted_events=result['adopted_events'])
 
 
 async def deliver_draft_facts(db, task, inputs, result):

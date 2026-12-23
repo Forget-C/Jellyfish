@@ -202,7 +202,11 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
         first = delivery(0, '林渡', '钥匙', '江涛')
         second = delivery(10, '小陈', '眼镜', '阿旧')
         replies.append((json.dumps(dict(events=[first])), 'stop'))
-        assert analyze('story_facts')['status'] == 'succeeded'
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded'
+        assert not task['result']['goal']['complete']
+        assert task['result']['stages'][0]['questions'] == [
+            dict(start=15, excerpt='交给', need='交接行动')]
         saved = read()['understanding']['events']
         assert [row['excerpt'] for row in saved] == ['林渡把钥匙交给江涛']
         followup['fact_target'] = dict(mode='full')
@@ -312,3 +316,66 @@ def test_reporting_does_not_certify_truth_or_supply_its_own_evidence_of_lying():
             replies.append((json.dumps(dict(events=[dict(listening, **invalid)])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed', invalid
             assert read()['understanding']['events'] == saved
+
+
+def test_first_delivery_checks_source_before_counting_candidates():
+    line = '林渡把钥匙和工程师的眼镜递给阿旧。'
+    blank = '姓名有意不写。'
+    raw = line + blank + '切近景。'
+    replies = [(json.dumps(value), 'stop') for value in (
+        dict(classifications=[dict(excerpt=line + blank, category='剧情正文'),
+                              dict(excerpt='切近景。', category='拍摄要求', marker='明示拍法')]),
+        dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
+                              attributes=dict(kind='object' if name in ('钥匙', '眼镜') else 'person'))
+                         for name in ('林渡', '钥匙', '工程师', '眼镜', '阿旧')]))]
+    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        worker = launch()
+        followup = {}
+
+        def analyze(scope, response=None):
+            if response is not None:
+                replies.append((json.dumps(response), 'stop'))
+            task = execute(client, worker, client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, basis_version=read()['basis_version'], **followup)))
+            followup['followup'] = dict(task_id=task['task_id'], intent='reanalyze_with_new_budget')
+            return task
+
+        assert analyze('classification')['status'] == 'succeeded'
+        ids = {p['name']: p['id'] for p in analyze('identity_reading')['result']['identity_reading']['identities']}
+
+        def role(name, kind):
+            return dict(start=raw.index(name), excerpt=name, identity_id=ids[name], role=kind)
+
+        event = dict(start=0, excerpt=line, action='递给', nature='实际发生', layer='现实',
+                     story_time='待定', audience='可见', participants=[
+                         role('林渡', '递交者'), role('钥匙', '被递交物'), role('阿旧', '接收方')])
+        empty = dict(start=len(line), excerpt=blank, reason='有意留白')
+        body = dict(events=[event], no_additions=[empty])
+        task = analyze('story_facts', body)
+        assert task['status'] == 'succeeded', task
+        stage, = task['result']['stages']
+        assert stage['questions'] == [dict(start=10, excerpt='眼镜', need='被递交物')]
+        assert stage['no_additions'] == [empty]
+        assert not task['result']['goal']['complete']
+        assert read()['understanding']['events'] == task['result']['events']
+        assert json.loads(receipts[-1]['request']['messages'][-1]['content'])['raw_text'] == raw
+
+        followup['fact_target'] = dict(mode='full')
+        event['participants'].append(role('眼镜', '被递交物'))
+        result = analyze('story_facts', body)['result']
+        assert result['stages'][0]['questions'] == [dict(start=6, excerpt='工程师的眼镜', need='归属限定')]
+        assert not read()['understanding'].get('relations')
+
+        followup['fact_target'] = dict(mode='selection', span=dict(start=len(line), end=len(line + blank)))
+        result = analyze('story_facts', dict(no_additions=[empty]))['result']
+        assert result['goal']['complete'] and not result['adopted_events']
+        assert analyze('story_facts', dict(no_additions=[dict(empty, reason='无新增')]))['result']['goal']['complete']
+        before = read()['understanding']
+        for invalid in ({}, dict(no_additions=[dict(empty, start=0)]), dict(no_additions=[dict(empty, reason='失败')])):
+            assert analyze('story_facts', invalid)['status'] == 'failed'
+            assert read()['understanding'] == before
