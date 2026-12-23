@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.tenant_access import TenantAsyncSession
+from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
 
 Key = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r'\S')]
@@ -134,6 +134,12 @@ class ApprovalService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
+    async def require_initiator(self, request_id: str) -> None:
+        """答复、改版及接管后的本地执行均须核实原授权人。"""
+        request = await self.db.get(ApprovalRequest, request_id)
+        if not request or request.initiator_user_id != request_initiator(self.db):
+            raise ApprovalError('forbidden', '只能操作本人发起的审批')
+
     async def submit(self, access: ApprovalAccess, command: ApprovalSubmission, *,
                      idempotency_key: str) -> ApprovalRequestView:
         """存下指定不可变版本；仅允许在已核对的当前版本之上提交替代版本。"""
@@ -150,16 +156,19 @@ class ApprovalService:
         replay = await self.db.scalar(select(ApprovalRequest).where(
             ApprovalRequest.submission_key == submission_key).with_for_update())
         if replay:
-            if replay.submission_hash != digest:
+            if replay.initiator_user_id != request_initiator(self.db) or replay.submission_hash != digest:
                 raise ApprovalError('idempotency_conflict', '该幂等键已用于另一份申请')
             return _request_view(subject, replay)
         request_id = _hash(subject_id, command.version)
         if subject.active_request_id != command.supersedes_request_id:
             raise ApprovalError('version_conflict', '申请所依据的审批版本已变化')
+        if command.supersedes_request_id:
+            await self.require_initiator(command.supersedes_request_id)
         if await self.db.get(ApprovalRequest, request_id, with_for_update=True):
             raise ApprovalError('version_conflict', '审批对象版本已经存在')
         row = ApprovalRequest(
             id=request_id, subject_id=subject_id, version=command.version,
+            initiator_user_id=request_initiator(self.db),
             submission_key=submission_key, submission_hash=digest, applicant_id=access.actor_id,
             snapshot_ref=command.snapshot_ref, group_ids=list(command.group_ids),
             group_states=dict.fromkeys(command.group_ids, 'pending'),
@@ -195,7 +204,7 @@ class ApprovalService:
         if row is None:
             return None
         subject, request = row
-        if request.applicant_id != access.actor_id:
+        if request.applicant_id != access.actor_id or request.initiator_user_id != request_initiator(self.db):
             raise ApprovalError('idempotency_conflict', '该幂等键已用于另一份申请')
         return _request_view(subject, request)
 
@@ -217,6 +226,11 @@ class ApprovalService:
         if not group_ids or len(set(group_ids)) != len(group_ids):
             raise ApprovalError('invalid_groups', '请选择非空且互异的审批组')
         subject, request = await self._request_in_scope(access, request_id, lock=True)
+        initiator = request_initiator(self.db)
+        if request.initiator_user_id != initiator:
+            raise ApprovalError('forbidden', '只能答复本人发起的审批')
+        if initiator and access.source == 'human':
+            access = access.model_copy(update={'actor_id': initiator})
         if set(group_ids) - set(request.group_ids):
             raise ApprovalError('invalid_groups', '所选组不属于所见审批版本')
         selection = [group_id for group_id in request.group_ids if group_id in group_ids]

@@ -42,14 +42,14 @@ async def send(db, session_id, owner, command, idempotency_key, conversation_gen
     if kind == 'canvas':
         turn_id = command.request_id
         await db.rollback()
-        cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').send(
+        cursor = await admit_turn(db.access.sessions(), lambda worker_db, accept: CanvasAssistant(worker_db, project or '').send(
             session_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         if cursor is None:
             cursor = await CanvasAssistant(db, project or '').turn_replay_cursor(session_id, turn_id)
     elif kind == 'chat':
         turn_id = command.request_id
         await db.rollback()
-        await admit_turn(db.bind, lambda worker_db, accept: laboratory.send(
+        await admit_turn(db.access.sessions(), lambda worker_db, accept: laboratory.send(
             worker_db, session_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         cursor = await turn_replay_cursor(db, session_id, turn_id)
     elif kind == 'text':
@@ -78,14 +78,14 @@ async def answer(db, session_id, turn_id, owner, command, conversation_generatio
         return ChatTurnReceipt(session_id=session_id, turn_id=turn_id, cursor=cursor)
     await db.rollback()
     if kind == 'canvas':
-        cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
+        cursor = await admit_turn(db.access.sessions(), lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
             session_id, turn_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         if cursor is None:
             turn_id, cursor = await CanvasAssistant(db, project or '').answer_replay(session_id, turn_id, command)
         elif isinstance(cursor, tuple):
             turn_id, cursor = cursor
     elif kind == 'chat':
-        cursor = await admit_turn(db.bind, lambda worker_db, accept: laboratory.answer_turn(
+        cursor = await admit_turn(db.access.sessions(), lambda worker_db, accept: laboratory.answer_turn(
             worker_db, session_id, turn_id, command, on_accepted=accept, conversation_generation=conversation_generation))
     else:
         raise HTTPException(404, 'Chat session does not accept answers')

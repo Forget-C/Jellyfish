@@ -15,6 +15,7 @@ async def canvas_snapshot(db, session_id, project_id):
 async def stop_canvas_snapshot(db, session_id, project_id, turn_id, conversation_generation=0):
     """Stop the turn before reporting its authoritative history and event position."""
     await CanvasAssistant(db, project_id).stop(session_id, turn_id, conversation_generation=conversation_generation)
+    await db.flush()
     return await canvas_snapshot(db, session_id, project_id)
 
 

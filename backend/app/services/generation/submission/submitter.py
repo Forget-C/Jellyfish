@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
-from app.core.contracts.task import TaskExecutionMode, TaskStatus
+from app.core.contracts.task import OperationSource, TaskExecutionMode, TaskStatus
 from app.core.contracts.generation import GenerationTargetKind
 from app.core.integrations.media_validation import validate_media_parameters
 from app.models.llm import Model, ModelCategoryKey, Provider
@@ -44,10 +44,12 @@ class GenerationSubmitter:
 
     def __init__(
         self, *, entity_gate: GenerationEntityGate,
+        operation_source: OperationSource = OperationSource.user,
         capability_registry: GenerationCapabilityRegistry = generation_capability_registry,
     ) -> None:
         """注入实体门禁和允许的生成组合。"""
         self._entity_gate = entity_gate
+        self._operation_source = operation_source
         self._capability_registry = capability_registry
 
     async def submit_async(self, db: AsyncSession, command: GenerationCommand, *, retry_of_task_id: str | None = None, receipt: dict | None = None) -> GenerationAccepted:
@@ -111,7 +113,7 @@ class GenerationSubmitter:
             )])).get("submission")
             project_id = source.project_id if source else None
         task = await TaskService(db).submit(
-            kind=kind, snapshot=data, title=kind, target_type=target_type, target_id=target_id,
+            operation_source=self._operation_source, kind=kind, snapshot=data, title=kind, target_type=target_type, target_id=target_id,
             expected_target_version=snapshot.expected_version_id, provider_id=provider_id, public_text_field=public_text_field,
             execution_mode=mode, inputs=inputs, project_id=project_id, retry_of_task_id=retry_of_task_id,
         )

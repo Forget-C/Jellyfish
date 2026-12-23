@@ -4,8 +4,6 @@ from hashlib import sha256
 import json
 import logging
 
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 logger = logging.getLogger(__name__)
 _running = set()
 
@@ -16,7 +14,7 @@ def command_digest(command):
     return sha256(value.encode()).hexdigest()
 
 
-async def admit_turn(bind, execute):
+async def admit_turn(sessions, execute):
     """Wait for validation and committed admission, leaving execution in its own session."""
     admitted = asyncio.get_running_loop().create_future()
 
@@ -26,7 +24,8 @@ async def admit_turn(bind, execute):
 
     async def run():
         try:
-            async with async_sessionmaker(bind, expire_on_commit=False)() as db:
+            # Assistant turns relock their pending command after updating its input.
+            async with sessions(autoflush=True) as db:
                 await execute(db, accept)
                 await db.commit()
             accept()

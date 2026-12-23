@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import ToolException, tool
 from pydantic import ConfigDict, Field, ValidationError
 from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chat.admission import command_digest
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
@@ -72,6 +72,7 @@ from app.services.generation_canvas.assistant_queue import (
     complete_queued_turn, pending_queue, queue_item,
 )
 from app.services.generation_canvas.assistant_layout import CanvasAssistantLayoutDraft, decide_assistant_layout, issue_canvas_layout_approval
+from app.core.tenant_access import request_initiator
 from app.services.generation_canvas.assistant_generation_approvals import stop_assistant_generation
 from app.services.generation_canvas.assistant_generation import (
     freeze_generation_basis, generation_authorization, read_generation, update_generation_for_decision,
@@ -1004,7 +1005,7 @@ class CanvasAssistant:
                     scoped = CanvasAssistantReadContext.model_validate(context) if context else None
                     if scoped and edit_draft:
                         model_adapter = CanvasModelAdapter(
-                            CanvasPlanningTools(async_sessionmaker(bind=self.db.bind, expire_on_commit=False), self.store.project_id,
+                            CanvasPlanningTools(self.db.access.sessions(), self.store.project_id,
                                                 canvas_id, scoped, edit_draft),
                             CanvasModelApprovalScope(
                                 access=canvas_operator_access(canvas_id, permissions=frozenset({'read'})),
@@ -1218,6 +1219,7 @@ class CanvasAssistant:
                     canvas = await self.store.get(canvas_id)
                     authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
                     if authorization is not None:
+                        authorization.initiator_user_id = request_initiator(self.db)
                         self.db.add(authorization)
                         await self.db.flush()
                         if authorization.state == 'queued':

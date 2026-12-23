@@ -13,13 +13,14 @@ from app.services.generation_canvas.approved_edits import CanvasEditApprovals, a
 from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
 from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
 from app.task_worker import TaskWorker
-from tests.directing.test_store import database
+from tests.directing.test_store import database, workbench_sessions
 from tests.services.test_task_mysql import isolated_database_url
 
 
 @pytest.mark.asyncio
 async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_path):
     async with database(tmp_path) as sessions:
+        sessions = await workbench_sessions(sessions)
         async with sessions.begin() as db:
             lifecycle = free_canvas_lifecycle(db)
             canvas = await lifecycle.create_free(CanvasCreate(name='雨夜'))
@@ -66,6 +67,7 @@ async def test_worker_restarts_after_approval_and_recovers_original_receipt(tmp_
 @pytest.mark.asyncio
 async def test_stale_source_keeps_original_decision_and_other_approved_group_executes(tmp_path):
     async with database(tmp_path) as sessions:
+        sessions = await workbench_sessions(sessions)
         async with sessions.begin() as db:
             lifecycle = free_canvas_lifecycle(db)
             canvas = await lifecycle.create_free(CanvasCreate(name='海边'))
@@ -120,6 +122,7 @@ async def test_stale_source_keeps_original_decision_and_other_approved_group_exe
 @pytest.mark.asyncio
 async def test_canvas_deletion_waits_for_approved_edit_and_preserves_its_receipt(tmp_path):
     async with database(tmp_path) as sessions:
+        sessions = await workbench_sessions(sessions)
         async with sessions.begin() as db:
             lifecycle = free_canvas_lifecycle(db)
             canvas = await lifecycle.create_free(CanvasCreate(name='旧稿'))
@@ -158,7 +161,7 @@ async def test_canvas_deletion_waits_for_approved_edit_and_preserves_its_receipt
 @pytest.mark.asyncio
 async def test_mysql_concurrent_workers_execute_group_at_most_once():
     engine = create_async_engine(isolated_database_url(), isolation_level='READ COMMITTED')
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = await workbench_sessions(async_sessionmaker(engine, expire_on_commit=False))
     try:
         async with sessions.begin() as db:
             canvas = await free_canvas_lifecycle(db).create_free(CanvasCreate(name='重放实验'))
