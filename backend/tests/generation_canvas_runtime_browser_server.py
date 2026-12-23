@@ -148,6 +148,13 @@ class ControlledModel:
                     if monotonic() >= deadline:
                         raise TimeoutError('analysis gate')
                     sleep(.03)
+            if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
+                payload = json.loads(messages[1].content)
+                if 'references' in payload:
+                    refs = json.loads(fixture)
+                    for ref in refs:
+                        ref['targets'] = [payload['identities'][i]['id'] for i in ref['targets']]
+                    return AIMessage(content=json.dumps(dict(references=refs)), response_metadata={'finish_reason': 'stop'})
             return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)

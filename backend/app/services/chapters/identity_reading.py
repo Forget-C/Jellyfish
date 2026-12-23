@@ -221,44 +221,8 @@ def read_identities(llm, inputs):
     units = [dict(unit=i, text=inputs.raw_text[a:b]) for i, (a, b) in enumerate(spans, 1)]
     payload = dict(identities=inputs.identities, explanations=compact_explanations(inputs.explanations),
                    decisions=inputs.decisions, suggestion=inputs.suggestion)
-    evidence = Evidence(inputs)
-
-    @tool(args_schema=SearchArgs)
-    def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
-        """按 query 查授权原文或按 reference 回读。"""
-        if llm.budget.source_agent:
-            return llm.search(evidence, query, reference, offset)
-        llm.tool()
-        return evidence.query(query, reference, offset)
-
-    skill = skill_catalog(Path(__file__).with_name('skills'))['identity-reading']
-    system = SystemMessage(content=skill.instructions())
     clues = IdentityClues(llm, inputs, spans)
-    tools = [search_source, clues.as_tool()]
-    schemas = [convert_to_openai_tool(item) for item in tools]
-
-    active = schemas
-    correcting = False
-
-    @wrap_model_call
-    def decide(request, _handler):
-        clues.observe(request.messages)
-        response = llm.invoke([system, *request.messages], tools=active,
-                              identity_round=correcting and len(request.messages) == 1)
-        expected = 'tool_calls' if response.tool_calls else 'stop'
-        if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
-                or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
-            raise DirectingOutputError('身份分析输出截断或工具调用无效')
-        return ModelResponse(result=[response])
-
-    agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)
-
-    def ask(data):
-        nonlocal active, correcting
-        correcting = "correction" in data
-        active = schemas[:1] if data.get("batch") else schemas
-        return agent.invoke({'messages': [message(data)]})['messages'][-1].text
-
+    system, schemas, ask = reading_agent(llm, inputs, 'identity-reading', clues)
     try:
         reading = read_batches(llm.budget, system, schemas, ask, inputs, spans, units, payload)
     except DirectingOutputError:
@@ -531,3 +495,46 @@ def reconsider(budget, ask, inputs, spans, roster):
         reading['complete'] = False
         reading['questions'].extend(issues)
     return dict(reading, rounds_used=rounds_used(budget), end_reason=reason, corrections=history)
+
+
+def reading_agent(llm, inputs, method, clues=None):
+    """共用受控查证和计量。只有全文身份阶段可携带项目查证工具。"""
+    evidence = Evidence(inputs)
+
+    @tool(args_schema=SearchArgs)
+    def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
+        """按 query 查授权原文或按 reference 回读。"""
+        if llm.budget.source_agent:
+            return llm.search(evidence, query, reference, offset)
+        llm.tool()
+        return evidence.query(query, reference, offset)
+
+    skill = skill_catalog(Path(__file__).with_name('skills'))[method]
+    system = SystemMessage(content=skill.instructions())
+    tools = [search_source, clues.as_tool()] if clues else [search_source]
+    schemas = [convert_to_openai_tool(item) for item in tools]
+
+    active = schemas
+    correcting = False
+
+    @wrap_model_call
+    def decide(request, _handler):
+        if clues:
+            clues.observe(request.messages)
+        response = llm.invoke([system, *request.messages], tools=active,
+                              identity_round=correcting and len(request.messages) == 1)
+        expected = 'tool_calls' if response.tool_calls else 'stop'
+        if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
+                or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
+            raise DirectingOutputError('原文分析输出截断或工具调用无效')
+        return ModelResponse(result=[response])
+
+    agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)
+
+    def ask(data):
+        nonlocal active, correcting
+        correcting = "correction" in data
+        active = schemas[:1] if data.get("batch") else schemas
+        return agent.invoke({'messages': [message(data)]})['messages'][-1].text
+
+    return system, schemas, ask
