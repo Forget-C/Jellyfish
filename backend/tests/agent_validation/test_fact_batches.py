@@ -12,10 +12,10 @@ from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw):
+def facts_task(raw, identities=None):
     replies = [(json.dumps(value), 'stop') for value in (
         dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
-        dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
+        dict(identities=identities or [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():

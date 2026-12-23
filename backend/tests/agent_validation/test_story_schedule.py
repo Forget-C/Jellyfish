@@ -43,3 +43,20 @@ def test_early():
     assert run.result['result']['references'][0]['targets'] == ['person-8']
     assert len(run.after['understanding']['features']) == 21
     assert run.before['manual_decisions'] == run.after['manual_decisions']
+
+
+def test_fragment_without_lookup_preserves_chapter():
+    """提前组的停止对照。尾段未送达便结束，前段候选不可冒充完整交付。"""
+    from .controlled import analyze
+    from .test_owner_correction import call, feedback
+
+    basis, body = sample()
+    partial = dict(classifications=body['classifications'][:-2])
+    submit = call('submit_events', request='partial', body=partial)
+    with analyze(basis, {}, shared=True, merge_owner=True, verify_scope=True, variant='E',
+                 staged='staged-203', candidate_requests=8, limits={'operation': {'requests': 8}},
+                 rounds=[(submit, 'tool_calls')], final_reply=lambda _: '{}') as run:
+        assert feedback(run.requests[1], 'submit_events') == {'blocked': '原文定位拒绝：gap [203,220)'}
+        assert '林渡自述他要走' not in str(run.requests)
+        assert run.before['understanding'] == run.after['understanding']
+        print('未补查', run.result['status'], run.result['result']['budget']['operation']['used'])
