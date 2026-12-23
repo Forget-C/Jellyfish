@@ -17,9 +17,13 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
     text = str(run_args.get("script_text") or "")
     explanations = run_args.get('source_explanations') or []
     validate_explanations(explanations, text)
-    current = [item for item in explanations if item['source_version'] == source_version(text)]
-    valid = [item for item in current if item.get('policy_version') == SOURCE_POLICY_VERSION]
-    result = agent.extract(script_text=text, explanations=json.dumps(explanations, ensure_ascii=False))
+    version = source_version(text)
+    valid, pending = [], []
+    for item in explanations:
+        adopted = item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION
+        (valid if adopted else pending).append(item)
+    scope = {'adopted': valid, 'review_only': pending}
+    result = agent.extract(script_text=text, explanations=json.dumps(scope, ensure_ascii=False))
     for issue in result.issues:
         if issue.issue_type == 'explanation_scope' and issue.target != 'explanation':
             raise ValueError('解释问题须定位到具体解释，不能作为正文问题')

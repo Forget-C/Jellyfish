@@ -2834,6 +2834,7 @@
   "已有后续处理结果；此历史任务仅供查看。": "A later result exists. This historical task is read-only.",
   "已有场次": "Scenes available",
   "已有明确状态时可选": "Optional when a state has been set",
+  "未采用的解释，仅供检查": "Excluded explanations, for review only",
   "已查看，全部确认": "Reviewed and confirmed",
   "已核对合并变化，确认审查本次方案": "I reviewed the merge changes and confirm this proposal for review",
   "已添加 {{createdCount}} 个模型{{value2}}": "Added {{createdCount}} models{{value2}}",

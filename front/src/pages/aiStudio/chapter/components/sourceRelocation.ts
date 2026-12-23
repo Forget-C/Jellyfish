@@ -11,7 +11,7 @@ function context(chars: string[], start: number, end: number) {
 /** 保留上次可靠的定位基准，逐字输入中暂时删掉的摘录仍可在改回时找回。 */
 export function sourceRelocation() {
   const anchors = new WeakMap<ReferenceEvidence, { raw: string; span: ReferenceEvidence }>()
-  const notes = new WeakMap<SourceExplanation, ReferenceEvidence>()
+  const notes = new WeakMap<SourceExplanation, { span: ReferenceEvidence; original: SourceExplanation }>()
   return (before: string, after: string, identities: SourceIdentity[], classifications: SourceClassification[],
     explanations: SourceExplanation[], version: string) => {
     const next = Array.from(after)
@@ -45,20 +45,23 @@ export function sourceRelocation() {
         if (!excerpt || typeof start !== 'number' || typeof end !== 'number') return note
         const original = notes.get(note)
         if (!original && (!version || note.source_version !== version)) return note
-        const moved = move(original ?? { start, end, excerpt })
-        const result = { ...note, excerpt: moved.excerpt, start: moved.start, end: moved.end, source_version: '' }
-        notes.set(result, moved)
+        const moved = move(original?.span ?? { start, end, excerpt })
+        // 平移只恢复坐标。本轮撤回所有正文修改时，恢复原解释的确认状态。
+        const prior = original?.original ?? note
+        const result = { ...note, policy_version: undefined, excerpt: moved.excerpt, start: moved.start, end: moved.end, source_version: '' }
+        notes.set(result, { span: moved, original: prior })
         return result
       }),
       bind: (note: SourceExplanation, hash: string) => {
-        const result = { ...note, source_version: hash }
         const anchor = notes.get(note)
+        if (anchor?.original.source_version === hash) return anchor.original
+        const result = { ...note, source_version: hash }
         if (anchor) notes.set(result, anchor)
         return result
       },
       canBind: (note: SourceExplanation) => {
         const anchor = notes.get(note)
-        return anchor && !anchor.needs_review
+        return anchor && !anchor.span.needs_review
       },
       classifications: classifications.map(move),
       identities: identities.map(identity => {
