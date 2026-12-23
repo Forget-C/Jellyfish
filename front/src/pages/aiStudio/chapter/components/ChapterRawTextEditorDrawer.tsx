@@ -1,5 +1,5 @@
 import { readWorkDraft, removeWorkDraft, workDraftKeys, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
-import { useCurrentUser } from '../../../../store/useCurrentUser'
+import { loadCurrentUser, useCurrentUser } from '../../../../store/useCurrentUser'
 import { useTranslation } from 'react-i18next'
 import { reviewIndex } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
@@ -69,7 +69,10 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
 type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
+type SourceRequestKind = 'check' | 'repair' | 'analysis'
+type SourceRequest = { input: string; id: string }
 type SourceReceipts = {
+  requests?: Partial<Record<SourceRequestKind, SourceRequest>>
   pendingCheck?: CheckBasis
   check?: string
   pendingRepair?: RepairReceipt
@@ -78,6 +81,8 @@ type SourceReceipts = {
   simplify?: { id: string; pending: boolean; source: string }
 }
 type LocalChapter = {
+  selection?: SourceSpan
+  unverifiedSimplify?: SimplificationSubmission
   receipts?: SourceReceipts
   review?: {
     taskId?: string
@@ -159,6 +164,13 @@ function readChapterDraft(key: string, warn?: (reason: DraftReadIssue) => void):
           && Array.isArray(item.keep) && Array.isArray(item.exclude))))
       && Array.isArray(draft.notes) && draft.notes.every((note: SourceExplanation) =>
         typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.source_version === 'string')) {
+      const request = draft.unverifiedSimplify
+      if (request && (typeof request.source !== 'string' || typeof request.requestId !== 'string')) delete draft.unverifiedSimplify
+      const selection = draft.selection
+      if (selection && (!Number.isInteger(selection.start) || !Number.isInteger(selection.end)
+        || selection.start < 0 || selection.start >= selection.end || selection.end > Array.from(draft.raw).length)) {
+        delete draft.selection
+      }
       const review = draft.review
       if (review && (!Array.isArray(review.report?.issues)
         || !review.report.issues.every((issue: { description: string }) => typeof issue?.description === 'string')
@@ -268,7 +280,24 @@ type ChapterWindowProps = IdentifiedProps & { draftKey: string; setDraftKey: (ke
 
 /** 复用画布的浏览器锁交接协议。拿到锁后重新读取暂存和正式章节，避免把只读快照写回。 */
 function ChapterWindow(props: ChapterWindowProps) {
-  const ownership = useCanvasEditOwnership(props.draftKey)
+  const { prefix, projectId, chapterId, draftKey } = props
+  const verifyTakeover = useCallback(async () => {
+    const user = await loadCurrentUser(true)
+    if (!user || workDraftPrefix('chapter', user, projectId) !== prefix) return false
+    if (!chapterId) {
+      await StudioChaptersService.checkChapterCreation({ projectId })
+      const draft = readChapterDraft(draftKey)
+      if (!draft) return false
+      if (draft.pending) {
+        // 请求可能仍在途中。接管只核对归属，保留原凭据，由本人确认如何继续。
+        const id = draftKey.slice((prefix + 'new:').length)
+        const { data } = await StudioChaptersService.chapterSaveReceipt({ chapterId: id, requestId: draft.pending.requestId })
+        if (data && (data.id !== id || data.project_id !== projectId)) return false
+      }
+    }
+    return true
+  }, [prefix, projectId, chapterId, draftKey])
+  const ownership = useCanvasEditOwnership(draftKey, verifyTakeover)
   if (ownership.state === 'checking') return null
   return <ChapterEditor key={String(ownership.editable)} {...props} ownership={ownership} />
 }
@@ -342,10 +371,10 @@ function ChapterEditor({
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean; summary?: string } | undefined>(creating && local?.condensed ? {} : undefined)
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
-  const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => readUnverifiedSimplification(simplifySessionKey))
+  const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => local?.unverifiedSimplify ?? readUnverifiedSimplification(simplifySessionKey))
   const appliedSimplify = useRef(false)
   const simplifySubmitting = useRef(false)
-  const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair' | 'analysis', { input: string; id: string }>>>({})
+  const pendingSourceRequests = useRef(local?.receipts?.requests ?? {})
   const [receipts, setReceipts] = useState<SourceReceipts>(local?.receipts ?? {})
   const [targetCandidate, setTargetCandidate] = useState<string>()
   const [historicalTask, setHistoricalTask] = useState<string>()
@@ -460,7 +489,10 @@ function ChapterEditor({
   }, [editingExplanation, expandedExplanation, pane])
   const [selectingFor, setSelectingFor] = useState<string>()
   const [selectionTarget, setSelectionTarget] = useState<{ span?: SourceSpan; fromStart: boolean }>()
-  const [rawSelection, setRawSelection] = useState<{ span: SourceSpan; whole: boolean; source: string }>()
+  const [rawSelection, setRawSelection] = useState(() => local?.selection ? {
+    span: local.selection, whole: local.selection.start === 0 && local.selection.end === Array.from(local.raw).length,
+    source: local.raw,
+  } : undefined)
   const [locationTrigger, setLocationTrigger] = useState<HTMLButtonElement>()
   const returnToLocation = useRef<HTMLButtonElement>()
   const reselectReturn = useRef<string>()
@@ -478,6 +510,14 @@ function ChapterEditor({
   const [rawText, setRawText] = useState(local?.raw ?? '')
   const [condensedText, setCondensedText] = useState(local?.condensed ?? '')
   const selectedRaw = rawSelection?.source === rawText ? rawSelection : undefined
+  // 仅为当前暂存正文恢复选段，避免主动聚焦打断标题或意见编辑。
+  useLayoutEffect(() => {
+    const input = rawInput.current?.resizableTextArea?.textArea
+    const span = local?.selection
+    if (!input || !span || !textFields || loading || rawText !== local.raw || selectedRaw?.span !== span) return
+    const prefix = sourceSlice(local.raw, { start: 0, end: span.start }).replace(/\r\n?/g, '\n')
+    input.setSelectionRange(prefix.length, prefix.length + sourceSlice(local.raw, span).replace(/\r\n?/g, '\n').length)
+  }, [local, textFields, loading, rawText, selectedRaw])
   const captureRawSelection = useCallback((input: HTMLTextAreaElement) => {
     if (document.activeElement !== input) return
     const { selectionStart, selectionEnd } = input
@@ -968,7 +1008,7 @@ function ChapterEditor({
       })
       if (!accepted || !canWrite()) return
       const { data } = accepted
-      if (data && pendingSourceRequests.current.analysis === request) delete pendingSourceRequests.current.analysis
+      if (data) acknowledgeRequest('analysis', request)
       setDraftReading(hasUnsavedChanges || creating
         ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
         : undefined)
@@ -1350,17 +1390,16 @@ function ChapterEditor({
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)
-    if (!simplifySessionKey) return
+    if (!canWrite() || !simplifySessionKey) return
     try {
-      if (request) writeWorkDraft(simplifySessionKey, request)
-      else removeWorkDraft(simplifySessionKey)
+      if (!request) removeWorkDraft(simplifySessionKey)
     } catch {
       // 缓存不可写时继续使用抽屉内的请求快照。
     }
   }
 
   const submitSimplification = async (previous?: SimplificationSubmission) => {
-    if (simplifySubmitting.current || (!previous && (!rawText.trim() || unverifiedSimplify))) return
+    if (!canWrite() || simplifySubmitting.current || (!previous && (!rawText.trim() || unverifiedSimplify))) return
     if (notifyExistingTask(simplifyTask, {
       cancellingMessage: uiText(simplifyTaskCopy.cancellingMessage),
       runningMessage: uiText(simplifyTaskCopy.runningMessage),
@@ -1369,6 +1408,8 @@ function ChapterEditor({
     const request = previous ?? { source: rawText, requestId: crypto.randomUUID() }
     simplifySubmitting.current = true
     setExtracting(true)
+    // 页面可在收到受理响应前关闭。凭据随当前工作稿保存，重开后只由本人主动核实。
+    flushSync(() => setUnverifiedSimplify(request))
     try {
       await executeAsyncTaskCreate({
         request: async () => {
@@ -1409,16 +1450,28 @@ function ChapterEditor({
     replaceRawDraft(condensedText)
   }
 
-  const sourceTaskRequest = (kind: 'check' | 'repair' | 'analysis', input: object) => {
+  // 仅保存判重所需的输入与编号。恢复后须由用户再次发起，授权和预算由后端重新核实。
+  const sourceTaskRequest = (kind: SourceRequestKind, input: object) => {
     const contents = JSON.stringify(input)
     const previous = pendingSourceRequests.current[kind]
     if (previous?.input === contents) return previous
     const request = { input: contents, id: crypto.randomUUID() }
-    pendingSourceRequests.current[kind] = request
+    const requests = { ...pendingSourceRequests.current, [kind]: request }
+    pendingSourceRequests.current = requests
+    flushSync(() => setReceipts(old => ({ ...old, requests })))
     return request
   }
 
+  const acknowledgeRequest = (kind: SourceRequestKind, request: SourceRequest) => {
+    if (pendingSourceRequests.current[kind] !== request) return
+    const requests = { ...pendingSourceRequests.current }
+    delete requests[kind]
+    pendingSourceRequests.current = requests
+    setReceipts(old => ({ ...old, requests }))
+  }
+
   const handleCheckConsistency = async () => {
+    if (!canWrite()) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -1446,7 +1499,7 @@ function ChapterEditor({
             pendingCheck.current = basis
             setReceipts(old => ({ ...old, check: id, pendingCheck: basis }))
           }
-          if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
+          if (response.data) acknowledgeRequest('check', request)
           return response
         },
         trackTaskData: trackConsistencyTaskData,
@@ -1478,6 +1531,7 @@ function ChapterEditor({
   }
 
   const handleOneClickOptimize = async () => {
+    if (!canWrite()) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -1515,7 +1569,7 @@ function ChapterEditor({
           })
           const id = response.data?.task_id
           if (id) setReceipts(old => ({ ...old, pendingRepair: { id, instructions: repairInstructions, requestId: request.id } }))
-          if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
+          if (response.data) acknowledgeRequest('repair', request)
           return response
         },
         trackTaskData: trackOptimizeTaskData,
@@ -1756,12 +1810,13 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
-  const needsDraft = !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
+  const needsDraft = !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
+    || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (leaving || loading || loadError || !open || !canWrite()) return
     try {
       if (needsDraft) {
-        writeWorkDraft(draftKey, { understanding, pane, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
+        writeWorkDraft(draftKey, { unverifiedSimplify, understanding, pane, selection: selectedRaw?.span, review, receipts, ...(creating ? { idea, fromIdea, ideaWork } : {}), roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications })
       } else if (stored.current) {
         removeWorkDraft(draftKey)
       }
@@ -1775,7 +1830,7 @@ function ChapterEditor({
       setStorageError(needsDraft ? reason + (readChapterDraft(draftKey) ? uiText("上一份暂存仍可恢复。") : "")
         : uiText("未能清除浏览器暂存"))
     }
-  }, [leaving, uiText, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [leaving, uiText, unverifiedSimplify, selectedRaw, review, receipts, creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, roleDraft, identityDraft, draftReading, analysisId, analysisSuggestion, base, pending, restore, open, loading, loadError, needsDraft, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => needsDraft && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, needsDraft, protectedLocally])
@@ -1916,15 +1971,18 @@ function ChapterEditor({
   }
   // 仅在用户核对后采用新基线。正文按整份选择，不自动合并段落。
   const [checkingConflict, setCheckingConflict] = useState(false)
-  const resolveConflict = async (latest: ChapterRead, keep: boolean, discardAdjustment = false) => {
+  const resolveConflict = async (reviewed: ChapterRead, keep: boolean, discardAdjustment = false) => {
     if (!canWrite() || !chapterId || checkingConflict) return
     // 对照期间可能再次改稿，不能用过时的选择清理本机决定。
     setCheckingConflict(true)
+    let latest: ChapterRead
     try {
-      const current = await readLatest(chapterId)
+      latest = await readLatest(chapterId)
       if (!canWrite() || currentText.current !== input) return
-      if (current.basis_version !== latest.basis_version) {
-        setConflict(current)
+      // 对端已改回完整原依据时，可以继续本机编辑。丢弃输入仍须核对最新内容。
+      const unchanged = keep && !discardAdjustment && latest.basis_version === base?.basis_version
+      if (!unchanged && latest.basis_version !== reviewed.basis_version) {
+        setConflict(latest)
         setSaveError(uiText("正式章节已更新，请先核对差异。"))
         return
       }
@@ -2277,7 +2335,7 @@ function ChapterEditor({
             {!simplifyOpen && simplifyTask && <Button danger disabled={!ownership.editable || simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
-            {!simplifyOpen && unverifiedSimplify && <Button disabled={actionsLoading}
+            {!simplifyOpen && unverifiedSimplify && !simplifyBusy && <Button disabled={actionsLoading}
               onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
           </Space>
         </div>}
@@ -2664,7 +2722,7 @@ function ChapterEditor({
             <Button loading={simplifyBusy} disabled={actionsLoading || !!unverifiedSimplify || !rawText.trim()}
               onClick={() => { if (!condensedText.trim()) void submitSimplification() }}>{uiText("再次发起")}</Button>
           </Popconfirm>}
-          {unverifiedSimplify && <Button disabled={actionsLoading}
+          {unverifiedSimplify && !simplifyBusy && <Button disabled={actionsLoading}
             onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
           <Button aria-label={uiText("关闭")} onClick={() => setSimplifyOpen(false)}>{uiText("关闭")}</Button>
           <Popconfirm title={uiText("确认用精简稿替换当前原文？")} okText={uiText("确认替换")} cancelText={uiText("取消")}
