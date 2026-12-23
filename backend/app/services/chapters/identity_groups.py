@@ -84,6 +84,8 @@ def resolve_groups(rows, comparisons, manual, prior):
         for row in others:
             if row['name'] == row['excerpt']:
                 first['aliases'].append({k: row[k] for k in ('unit', 'excerpt', 'start', 'end')} | dict(conditions={}))
+            first['roles'].extend(row['roles'])
+            first['role_questions'].extend(row['role_questions'])
             first['aliases'].extend(row['aliases'])
             first['evidence'].extend([{k: row[k] for k in ('unit', 'excerpt', 'start', 'end', 'reason')}, *row['evidence']])
         identities.append(first)
