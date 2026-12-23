@@ -1524,6 +1524,21 @@ function ChapterEditor({
     : pending && !pending.rejected ? uiText('提交结果待核实')
     : saveError || pending?.rejected ? uiText(creating ? '创建失败' : '保存失败')
     : creating || hasUnsavedChanges || base?.understanding_unsaved ? uiText('未保存') : uiText('已保存')
+  const [stopForCreation, setStopForCreation] = useState<{ taskId: string; input: string }>()
+  // 取消请求并非终态。仅在原任务确认取消且稿件未再变化时延续用户的创建操作。
+  useEffect(() => {
+    if (!stopForCreation) return
+    if (!open || !canWrite() || stopForCreation.input !== input || actionsLoading) {
+      setStopForCreation(undefined)
+      return
+    }
+    if (analysisBusy) return
+    setStopForCreation(undefined)
+    if (analysis.settledTask?.taskId !== stopForCreation.taskId || analysis.settledTask.status !== 'cancelled') return
+    if (ideaWarning) setConfirmCreation(true)
+    else void createChapter(true)
+  }, [stopForCreation, open, canWrite, input, actionsLoading, analysisBusy, analysis.settledTask, ideaWarning, createChapter])
+
   const createLabel = uiText(pending && !saving ? "核实创建结果" : "创建并继续")
   const saveLabel = uiText(pending && !saving ? "核实保存结果" : "保存")
   /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
@@ -1812,13 +1827,21 @@ function ChapterEditor({
               } catch { message.warning(uiText("复制失败，可选中正文手动复制")) }
             }}>{uiText("复制当前文字")}</Button>} />}
           <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+            {creating && (consistencyBusy || repairBusy) &&
+              <span role="status">{uiText(consistencyBusy ? '请等待原文一致性检查结束或取消后创建' : '请等待修复建议生成结束或取消后创建')}</span>}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
             </Space>}
             {(analysis.task ? <Space>
-              <span role="status">{uiText('分析中')} {analysis.task.progress}%</span>
+              <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
               <Button disabled={analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
+              {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
+                <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
+                  if (!analysis.task || !canWrite()) return
+                  setStopForCreation({ taskId: analysis.task.taskId, input })
+                  if (!await cancelAnalysis()) setStopForCreation(undefined)
+                }}>{uiText('停止分析并创建')}</Button>}
             </Space> : oldAnalysis ? <Button onClick={() => setShowOldAnalysis(true)}>{uiText('查看旧分析')}</Button>
               : receipt || (restore ?? base)?.understanding?.analyzed ? <Space>
               <span>{uiText((readingTextChanged || (restore ?? base)?.understanding?.needs_update) && !receipt ? '待更新' : '已完成')}</span>
