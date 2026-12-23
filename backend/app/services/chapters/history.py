@@ -226,11 +226,17 @@ async def adopt_draft_analysis(db, values, chapter=None):
                         understanding={'classifications': inputs['classifications'],
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
     # 建议和授权范围只约束本次执行，不进入章节事实。
-    if (basis(candidate, chapter).model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only')}
+    expected = basis(candidate, chapter)
+    if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
+        expected.prior['identity_reading'] = inputs['prior']['identity_reading']
+    if (expected.model_dump(mode='json') != {
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
+    if inputs.get('identity_only'):
+        values['understanding'] = {**(current or {}), 'identity_reading': task.result['identity_reading']}
+        return
     values['understanding'] = {**(current or {}), 'analyzed': True}
     values['understanding'].pop('needs_update', None)
     if inputs.get('classification_only') and not task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
