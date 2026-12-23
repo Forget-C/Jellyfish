@@ -5,7 +5,8 @@ const lines = ['林渡进门。', '他递出眼镜。']
 const raw = lines.join('\n')
 const candidate = raw + '\n废弃片段：海上大火。'
 const classifications = lines.map(excerpt => ({ excerpt, category: '剧情正文' }))
-const identities = ['林渡','眼镜'].map((name, i) => ({
+const identities = ['林渡', '眼镜'].map((name, i) => ({
+  roles: i ? [] : [{ name: '递送员', scope: '进门时', reason: '承担递送', unit: 1, excerpt: '林渡进门' }],
   unit: i + 1, name, excerpt: name, attributes: { kind: i ? 'object' : 'person' }, reason: '直接出现',
 }))
 const mentions = [{ unit: 2, excerpt: '眼镜', kind: '称谓', candidates: [
@@ -140,10 +141,23 @@ try {
     const calls = (await controls()).analysis_calls
     assert.equal(calls.length, 4 * (index + 1))
     const payload = JSON.parse(calls.at(-1))
+    assert.equal(payload.identities[0].roles[0].id, receipts[1].identity_reading.identities[0].roles[0].id)
     assert.deepEqual(payload.references, receipts[2].references)
     assert.deepEqual(payload.source_mentions, receipts[2].source_mentions)
     assert.deepEqual(payload.classifications, chapter.source_classifications)
   }
+  await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  await page.goto(url)
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await field('章节名称').fill('仅标题')
+  await button('故事理解').click()
+  await page.getByText('默认文本模型需支持文本输入输出、工具调用和工具结果回传', { exact: true }).first().waitFor()
+  await button('分析设置').click()
+  assert.ok(await button('分析剧情事实').isDisabled())
+  await button('分析设置').click()
+  assert.equal((await send(studio + '/chapters/' + await create(false))).raw_text, '')
+  assert.equal((await controls()).analysis_calls.length, 12)
 } finally {
   await cleanup()
 }

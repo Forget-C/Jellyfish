@@ -308,6 +308,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     inputs.classification_only = body.scope == 'classification'
     inputs.suggestion = body.suggestion
     inputs.authorized = authorize(chapter, body)
+    if inputs.facts_only:
+        require_fact_sources(inputs)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
     retry = body.followup and body.followup.intent == 'retry'
     if first_done or retry:
@@ -332,6 +334,18 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
                                       title={'first': '分析原文', 'update': '更新分析', 'classification': '内容分类', 'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实'}.get(body.scope, '重新分析'))
+
+
+def require_fact_sources(inputs):
+    """不替用户追加分类或身份任务。缺上游时在受理前说明原因。"""
+    def valid(row):
+        return not row.get('needs_review') and inputs.raw_text[row['start']:row['end']] == row['excerpt']
+
+    if not any(valid(row) and not row.get('question') and row['category'] in ('剧情正文', '背景设定')
+               for row in inputs.classifications):
+        raise HTTPException(422, '请先核对剧情事实所需的内容分类')
+    if not any(map(valid, [*inputs.identities, *inputs.prior.get('identity_reading', [])])):
+        raise HTTPException(422, '请先核对剧情事实所需的故事身份')
 
 
 class DraftAnalysisRequest(TaskRetryRequest):
@@ -413,6 +427,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
             inputs.prior = fact_basis(chapter.understanding or {})
         else:
             inputs.prior = {}
+        require_fact_sources(inputs)
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,

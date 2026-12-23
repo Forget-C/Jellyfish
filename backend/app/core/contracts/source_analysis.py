@@ -113,10 +113,10 @@ class StoryEvent(BaseModel):
 
 class LocatedParticipant(EventParticipant):
     """专项行动同时保留身份及该次出现的准确位置。"""
-    identity_id: str | None = Field(None, exclude_if=lambda value: value is None)
-    start: int | None = Field(None, exclude_if=lambda value: value is None)
-    end: int | None = Field(None, exclude_if=lambda value: value is None)
-    excerpt: str | None = Field(None, exclude_if=lambda value: value is None)
+    identity_id: str
+    start: int
+    end: int
+    excerpt: str
 
 
 class LocatedEvent(StoryEvent):
@@ -126,7 +126,7 @@ class LocatedEvent(StoryEvent):
     end: int
     excerpt: str
     is_fact: bool
-    participants: list[LocatedParticipant] = []
+    participants: list[EventParticipant | LocatedParticipant] = []
 
 
 class IdentityClue(BaseModel):
