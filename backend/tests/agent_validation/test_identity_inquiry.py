@@ -1,5 +1,6 @@
 """三请求内分别核对查到新材料和找回原句。"""
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -42,7 +43,7 @@ def correct(request):
 
 
 @pytest.mark.parametrize('mode', ['new', 'counter', 'skip', 'wrong', 'repeat', 'budget', 'missing',
-                                  'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual'])
+                                  'return-1', 'return-2', 'call-3', 'return-3', 'adopted', 'changed', 'manual', 'explanation'])
 def test_inquiry(mode):
     assert not (BACKEND / '.env').exists()
     raw = '林渡失踪。护士值守。\n黑衣人佩戴编号九。\n编号规则见第2章。'
@@ -93,12 +94,19 @@ def test_inquiry(mode):
             cancelled = client.post(path + '/cancel', json={}).raise_for_status().json()['data']
             assert cancelled['status'] == 'succeeded' and not cancelled['effective_immediately']
             assert read() == applied
-        elif mode.startswith(('call-', 'return-')) or mode in ('changed', 'manual'):
-            point = 'call-3' if mode in ('changed', 'manual') else mode
+        elif mode.startswith(('call-', 'return-')) or mode in ('changed', 'manual', 'explanation'):
+            point = 'call-3' if mode in ('changed', 'manual', 'explanation') else mode
             assert launch(interrupt=point).wait(timeout=40) == 81
             assert len(receipts) == int(point[-1]) - int(point.startswith('call'))
             assert client.get(path + '/status').raise_for_status().json()['data']['status'] == 'running'
             assert read() == before
+            if mode == 'explanation':
+                note_edit = dict(id='note', source_version=sha256(raw.encode()).hexdigest(), policy_version=2,
+                                 text='编号仅表示值班顺序。')
+                client.patch(CHAPTER, json=dict(source_explanations=[note_edit],
+                                                expected_basis_version=before['basis_version'])).raise_for_status()
+                before = read()
+                assert before['raw_text'] == raw and before['source_explanations'][0]['text'] == note_edit['text']
             if mode == 'manual':
                 manual = dict(id='lin', name='林渡', excerpt='林渡', start=0, end=2, mentioned_only=False, source='manual')
                 client.patch(CHAPTER, json=dict(source_identities=[manual],
@@ -111,7 +119,7 @@ def test_inquiry(mode):
                 client.patch(other, json=dict(summary='编号九的黑衣人并非林渡。',
                                                expected_basis_version=version)).raise_for_status()
         task = execute(client, launch(), accepted)
-        if mode in ('changed', 'manual'):
+        if mode in ('changed', 'manual', 'explanation'):
             assert len(receipts) == 2 and read() == before
             assert task['status'] == 'failed' and '依据' in task['error']
             assert task['result']['budget']['task']['used']['tools'] == 1

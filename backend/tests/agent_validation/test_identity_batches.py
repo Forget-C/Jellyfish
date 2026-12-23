@@ -62,7 +62,7 @@ def test_reconcile(same, profile):
         assert saved['identities'][-1]['start'] == len(first) + 1 + last.index('林渡')
 
 
-@pytest.mark.parametrize('failure', ['length', 'capacity', 'omission', 'empty_links'])
+@pytest.mark.parametrize('failure', ['length', 'capacity', 'omission', 'empty_links', 'retry', 'return-2', 'return-3'])
 def test_batch_gap(failure):
     assert not (BACKEND / '.env').exists()
     first = '黑衣人离开。' + '雨落。' * 680
@@ -72,6 +72,10 @@ def test_batch_gap(failure):
     answers = [(json.dumps(dict(identities=[start])), 'stop'),
                (json.dumps(dict(identities=[end])), 'length' if failure == 'length' else 'stop'),
                (json.dumps(dict(groups=[dict(members=[2], primary=2, reason='只返回结尾')])), 'stop')]
+    if failure in ('retry', 'return-2', 'return-3'):
+        answers[-1] = (json.dumps(dict(groups=[dict(members=[1, 2], primary=2, reason='结尾揭示')])), 'stop')
+        if failure == 'retry':
+            answers.insert(1, (None, 429))
     if failure == 'empty_links':
         answers[0] = (json.dumps(dict(identities=[], empty=[dict(unit=1, excerpt='黑衣人', reason='无对象')],
                                       comparisons=[dict(left=1, right=2, unit=1, excerpt='黑衣人',
@@ -86,8 +90,31 @@ def test_batch_gap(failure):
                                       expected_basis_version=read()['basis_version'])).raise_for_status()
         accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
             request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version']))
-        task = execute(client, launch(), accepted)
+        if failure.startswith('return-'):
+            assert launch(interrupt=failure).wait(timeout=40) == 81
+            assert len(receipts) == int(failure[-1])
+        worker = launch()
+        task = execute(client, worker, accepted)
+        if failure.startswith('return-'):
+            assert task['status'] == 'succeeded', task.get('error')
+            assert len(receipts) == 3
+            for scope in ('task', 'operation'):
+                used = task['result']['budget'][scope]['used']
+                assert (used['requests'], used['corrections']) == (3, 0)
+            assert read()['understanding']['identity_reading']['identities'][0]['name'] == '林渡'
+            return
         assert task['status'] == 'failed'
+        if failure == 'retry':
+            retry = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'],
+                followup=dict(intent='retry', task_id=task['task_id'])))
+            child = execute(client, worker, retry)
+            assert child['status'] == 'failed' and len(receipts) == 2
+            budget = child['result']['budget']
+            assert budget['task']['used']['requests'] == budget['operation']['used']['requests'] == 2
+            assert budget['verified']['identity_reading']['candidates'][0]['name'] == '黑衣人'
+            assert budget['unprocessed'] == [[len(first)+1, len(first)+1+len(last)]]
+            return
         if failure == 'empty_links':
             assert len(receipts) == 1
             assert not (read()['understanding'] or {}).get('identity_reading')
