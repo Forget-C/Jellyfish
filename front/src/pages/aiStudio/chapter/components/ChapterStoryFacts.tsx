@@ -62,7 +62,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
       {participants.map(({ person, active, sources }, j) => {
-        const label = person.name + '（' + person.role + '）'
+        const owner = person.identity_id
+        const roles = owner && (reading?.story_roles?.[owner]?.roles
+          ?? reading?.identity_reading?.identities.find(item => item.id === owner)?.roles)
+        const stage = owner && person.role_id && roles
+          ? roles.find(role => role.id === person.role_id && !role.needs_review)?.name : undefined
+        const label = person.name + '（' + [stage, person.role, ...(person.additional_roles ?? [])].filter(Boolean).join(' · ') + '）'
         if (!person.identity_id) return <div key={j}>{label}</div>
         return <div key={j}>
           <Button type="link" disabled={!active} onClick={() => locate(person)}>

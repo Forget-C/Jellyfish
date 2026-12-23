@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const raw = '青年林渡把信交给老年林渡。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落。'
+const identities = [
+  { unit: 1, name: '林渡', excerpt: '青年林渡', attributes: { kind: 'person' }, reason: '跨时相见',
+    roles: ['青年', '老年'].map(name => ({ name, scope: name, reason: '原注明示', unit: 1, excerpt: name + '林渡' })) },
+  { unit: 1, name: '信', excerpt: '信', attributes: { kind: 'object' }, reason: '直接出现' },
+  ...['搜救队', '队长', '队员', '箱子', '东站林先生', '站长', '小陈', '工程师', '左副眼镜', '右副眼镜', '西站林先生', '左镜腿'].map((excerpt, i) => ({
+    unit: 1, excerpt, name: ['东站林先生', '西站林先生'].includes(excerpt) ? '林先生'
+      : excerpt.includes('眼镜') ? '眼镜' : excerpt,
+    attributes: { kind: !i ? 'group' : [3, 8, 9, 11].includes(i) ? 'object' : 'person' }, reason: '原文分别出现',
+  })),
+]
+const mentions = [{ unit: 1, excerpt: '左镜腿', kind: '称谓', candidates: [
+  { target: 13, evidence: { unit: 1, excerpt: '左镜腿掉落' }, reason: '独立掉落', uncertainty: '未指明归属' },
+] }]
+const references = ['青年', '老年'].map((name, role_index) => ({
+  excerpt: '林渡', occurrence: role_index + 1, role_index, targets: [0], evidence: [name + '林渡'],
+  role: '行动者', certainty: '已确定', reason: '跨时相见',
+}))
+references.push({ excerpt: '他们', targets: [2], role: '行动者', scope: '群体本身', reason: '承接队伍',
+  certainty: '已确定', evidence: ['搜救队三人身着蓝衣抵达'] })
+const event = (excerpt, action, ...people) => ({
+  start: raw.indexOf(excerpt), excerpt, action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+  participants: people.map(([identity_id, word, role, offset = excerpt.indexOf(word), extra]) => ({
+    identity_id, role, start: raw.indexOf(excerpt) + offset, excerpt: word, ...extra,
+  })),
+})
+const events = [
+  event('青年林渡把信交给老年林渡', '交给', [0, '林渡', '接收方', 10], [1, '信', '被递交物'], [0, '林渡', '递交者', 2]),
+  event('他们列队', '列队', [2, '他们', '行动者']),
+  event('队长和队员共同搬箱子并由前者领路', '搬', [3, '队长', '搬运者', 0, { additional_roles: ['领路者'] }],
+    [4, '队员', '搬运者'], [5, '箱子', '搬运物']),
+  event(raw.slice(raw.indexOf('东站')), '交给', [6, '东站林先生', '递交者'], [7, '站长', '远程下令者'],
+    [8, '小陈', '仅被谈论'], [9, '工程师', '仅关联'], [10, '左副眼镜', '被递交物'],
+    [11, '右副眼镜', '被递交物'], [12, '西站林先生', '接收方'], [13, '左镜腿', '脱落部件']),
+]
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-participants-', port: 15312, apiPort: 18312,
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
+    CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions),
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
+  },
+})
+try {
+  const page = await device()
+  const { send } = storyboardRequests(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  await page.goto(url)
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('事件参与者')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const chapter = studio + '/chapters/' + (await (await created).json()).data.id
+  const open = async () => {
+    await page.goto(url)
+    await button(/事件参与者 · 编辑章节/).click()
+    await button('故事理解').click()
+  }
+  const analyze = async name => {
+    if (!await button(name).isVisible()) await button('分析设置').click()
+    const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+    await button(name).click()
+    const task = (await (await receipt).json()).data.task_id
+    await button('取消分析').waitFor({ state: 'hidden' })
+    const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(result.status, 'succeeded', result.error)
+    return result.result
+  }
+  await open()
+  await button('内容分类').click()
+  await analyze('仅内容分类')
+  await button('故事身份').click()
+  const roster = (await analyze('仅全文身份')).identity_reading.identities
+  await button('自动身份 14').waitFor()
+  const refs = (await analyze('逐处指代')).references
+  assert.equal(refs.length, 3, JSON.stringify(refs))
+  const first = await analyze('分析剧情事实')
+  const [older, letter, younger] = first.events[0].participants
+  assert.equal(older.identity_id, younger.identity_id)
+  assert.notEqual(letter.identity_id, older.identity_id)
+  assert.equal(older.role_id, refs.find(r => r.start === 10).role_id)
+  assert.equal(younger.role_id, refs.find(r => r.start === 2).role_id)
+  assert.notEqual(younger.role_id, older.role_id)
+  const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+  const payload = JSON.parse(controls.analysis_calls.at(-1))
+  assert.equal(payload.source_mentions[0].excerpt, '左镜腿')
+  assert.equal(payload.source_mentions[0].candidates[0].target, roster[13].id)
+  const [, group, team, delivery] = first.events
+  assert.deepEqual(group.participants.map(p => p.identity_id), [roster[2].id])
+  assert.deepEqual(team.participants.filter(p => p.role === '搬运者').map(p => p.name), ['队长', '队员'])
+  assert.deepEqual(team.participants[0].additional_roles, ['领路者'])
+  assert.deepEqual(delivery.participants.map(p => [p.name, p.role]), [
+    ['林先生', '递交者'], ['站长', '远程下令者'], ['小陈', '仅被谈论'], ['工程师', '仅关联'],
+    ['眼镜', '被递交物'], ['眼镜', '被递交物'], ['林先生', '接收方'], ['左镜腿', '脱落部件'],
+  ])
+  assert.deepEqual(delivery.participants.map(p => p.identity_id), roster.slice(6).map(p => p.id))
+  assert.deepEqual(first.relations ?? [], [])
+  await button('剧情事实').click()
+  await page.getByText(/林渡（老年 · 接收方）/).first().waitFor()
+  await page.getByText(/队长（搬运者 · 领路者）/).first().waitFor()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+} finally {
+  await cleanup()
+}

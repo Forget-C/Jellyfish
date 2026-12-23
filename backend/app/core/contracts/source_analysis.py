@@ -132,6 +132,8 @@ class StoryEvent(BaseModel):
 class LocatedParticipant(EventParticipant):
     """专项行动同时保留身份及该次出现的准确位置。"""
     identity_id: str
+    additional_roles: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    role_id: str | None = Field(None, exclude_if=lambda value: value is None)
     start: int
     end: int
     excerpt: str

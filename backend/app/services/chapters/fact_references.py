@@ -33,7 +33,9 @@ def fact_chapter(inputs):
 
 def check_reference(chapter, anchor, need):
     """指代优先。只有未作指代注解的直接称谓才可回到身份锚点。"""
-    use = reference_use(chapter, anchor, '具体阶段' if need == '具体阶段' else '唯一主体')
+    # 集体行动可指向群体本身。仍须只有一个目标，不能展开为成员或选择其中一人。
+    purpose = {'具体阶段': '具体阶段', '行动': '身份'}.get(need, '唯一主体')
+    use = reference_use(chapter, anchor, purpose)
     targets = set(use.targets)
     if use.status == '未处理' and need != '具体阶段':
         targets = {person['id'] for person in chapter['source_identities']
