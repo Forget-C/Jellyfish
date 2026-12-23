@@ -5174,6 +5174,8 @@
   "返回画布列表": "Back to canvas list",
   "本机找不到原新建稿，可能已创建或清除": "The original draft is unavailable on this device. It may have been created as a chapter or cleared.",
   "任务不可用或不属于当前稿，请返回章节列表": "Task unavailable or associated with another draft. Return to the chapter list.",
+  "原文已变更或选段无效，请返回章节列表": "The source has changed or the selection is invalid. Return to the chapter list.",
+  "指定问题已失效，请返回章节列表": "The selected issue is no longer available. Return to the chapter list.",
   "返回章节列表": "Return to chapter list",
   "返回章节：{{title}}": "Return to chapter: {{title}}",
   "返回编辑": "Return to editor",

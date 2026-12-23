@@ -100,7 +100,7 @@ function ChaptersContent() {
   const openCanvases = (id: string) => setParams({ tab: 'chapters', canvases: id })
   const closeEditor = () => setParams(previous => {
     const next = new URLSearchParams(previous)
-    for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask']) next.delete(key)
+    for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask', 'sourceIssue', 'sourceVersion', 'sourceStart', 'sourceEnd']) next.delete(key)
     return next
   }, { replace: true })
   const restoreFocus = () => {

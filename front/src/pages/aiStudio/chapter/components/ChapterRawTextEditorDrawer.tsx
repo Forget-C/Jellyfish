@@ -1,4 +1,5 @@
 import { TaskResultDialog } from '../../components/TaskResultDialog'
+import { useSearchParams } from 'react-router-dom'
 import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
@@ -55,6 +56,7 @@ type SourceReceipts = {
 type LocalChapter = {
   receipts?: SourceReceipts
   review?: {
+    taskId?: string
     report: ScriptConsistencyCheckResult
     decisions: Record<number, string>
     intent: Record<number, string>
@@ -255,6 +257,8 @@ function ChapterEditor({
   const [receipts, setReceipts] = useState<SourceReceipts>(local?.receipts ?? {})
   const [historicalTask, setHistoricalTask] = useState<string>()
   const [checkOpen, setCheckOpen] = useState(false)
+  const [params] = useSearchParams()
+  const issueNumber = params.get('sourceIssue')
   const [sourceTaskError, setSourceTaskError] = useState('')
   const [showRepairPreview, setShowRepairPreview] = useState(false)
   const checkTrigger = useRef<HTMLButtonElement>(null)
@@ -535,6 +539,7 @@ function ChapterEditor({
     })
     return () => { active = false }
   }, [rawText, explanations])
+  const [reportId, setReportId] = useState(local?.review?.taskId)
   const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(local?.review?.report ?? null)
 
   const [readingConsistency, setReadingConsistency] = useState(false)
@@ -551,6 +556,7 @@ function ChapterEditor({
           return
         }
         setReceipts(old => ({ ...old, check: taskId, repair: undefined }))
+        setReportId(taskId)
         setConsistencyResult(result)
         setRepairPreview(undefined)
         setRejectedRepair(undefined)
@@ -871,6 +877,26 @@ function ChapterEditor({
     }
   }, [open, checkOpen, actionsLoading])
 
+  // 选段按原文版本和 Unicode 码点定位。只在进入时定位一次，避免改稿时抢回光标。
+  const located = useRef<string>()
+  useEffect(() => {
+    if (!open || loading || loadError || !rawVersion || sourceTask || !drawerBody) return
+    const from = params.get('sourceStart'), to = params.get('sourceEnd')
+    if (from === null && to === null) return
+    const key = params.toString()
+    if (located.current === key) return
+    located.current = key
+    const start = Number(from), end = Number(to)
+    if (params.get('sourceVersion') !== rawVersion || !from || !to || !Number.isInteger(start)
+      || !Number.isInteger(end) || start < 0 || start >= end || end > Array.from(rawText).length) {
+      setSourceTaskError(uiText('原文已变更或选段无效，请返回章节列表'))
+      return
+    }
+    setUnderstanding(false)
+    setPane('body')
+    setSelectionTarget({ span: { start, end }, fromStart: false })
+  }, [params, sourceTask, open, loading, loadError, rawVersion, rawText, drawerBody, uiText])
+
   // 只接续本机受理的操作。历史回跳须先核实归属，不把旧结果写入现稿。
   useEffect(() => {
     if (!open || loading || loadError) return
@@ -886,7 +912,12 @@ function ChapterEditor({
       const terminal = !isActiveTaskStatus(data.status)
       const success = data.status === 'succeeded'
       if (data.operation_key === 'script_consistency' && saved?.check === taskId) {
-        if (!local?.review) trackConsistencyTaskData(data)
+        if (!local?.review || local.review.taskId !== taskId) trackConsistencyTaskData(data)
+        if (directed && issueNumber !== null && (!/^[1-9]\d*$/.test(issueNumber)
+          || !data.result?.issues?.[Number(issueNumber) - 1])) {
+          setSourceTaskError(uiText('指定问题已失效，请返回章节列表'))
+          return
+        }
         if (directed && success) { setShowRepairPreview(false); setCheckOpen(true) }
       } else if (data.operation_key === 'script_optimize' && saved?.repair?.id === taskId) {
         trackOptimizeTaskData(data)
@@ -907,7 +938,7 @@ function ChapterEditor({
       if (live) setSourceTaskError(uiText('任务不可用或不属于当前稿，请返回章节列表'))
     })
     return () => { live = false }
-  }, [open, loading, loadError, local, sourceTask, chapterId, draftId, projectId, uiText,
+  }, [open, loading, loadError, local, sourceTask, issueNumber, chapterId, draftId, projectId, uiText,
     trackConsistencyTaskData, trackOptimizeTaskData, trackSimplifyTaskData])
 
   const trackAnalysis = analysis.setTrackedTask
@@ -1321,7 +1352,7 @@ function ChapterEditor({
   const hasUnsavedChanges = hasIdea || sourceChanged || !!(draftReading && analysisId) || !!restore || !!pending || remaining.length > 0
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
-    ? { report: consistencyResult, decisions, intent } : undefined, [consistencyResult, decisions, intent])
+    ? { taskId: reportId, report: consistencyResult, decisions, intent } : undefined, [reportId, consistencyResult, decisions, intent])
   const needsDraft = hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
@@ -1829,6 +1860,11 @@ function ChapterEditor({
       </Modal>
       <Modal className="chapter-editor-result" title={consistencyResult && consistencyResult.check_scope !== 'source_consistency'
         ? uiText("角色混淆检查结果（旧版）") : uiText("原文一致性检查结果")}
+        afterOpenChange={visible => {
+          if (visible && issueNumber && sourceTask === reportId && /^[1-9]\d*$/.test(issueNumber)) {
+            checkContent.current?.querySelector<HTMLElement>(`[data-issue="${issueNumber}"]`)?.focus()
+          }
+        }}
         open={open && checkOpen} width={960} zIndex={2100} maskClosable={false}
         onCancel={() => setCheckOpen(false)} focusTriggerAfterClose={false}
         modalRender={node => <div className="chapter-check-dialog-content" onKeyDown={event => {
@@ -1907,7 +1943,7 @@ function ChapterEditor({
               size="small"
               dataSource={consistencyIssues}
               renderItem={(it, idx) => it.target === 'explanation' ? (
-                <List.Item><Space direction="vertical">
+                <List.Item data-issue={idx + 1} tabIndex={-1}><Space direction="vertical">
                   <Tag>{uiText("补充解释问题")}</Tag>
                   <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{explanations.find(item => item.id === it.explanation_id)?.text ?? uiText("条目已移除")}</div>
                   <div>{it.description}</div><div>{uiText("建议：")}{it.suggestion}</div>
@@ -1918,7 +1954,7 @@ function ChapterEditor({
                   <div>{uiText("若判断不成立，可保留解释；AI 疑点不会自动作废解释。需要修改时请在解释条目中编辑。")}</div>
                 </Space></List.Item>
               ) : (
-                <List.Item>
+                <List.Item data-issue={idx + 1} tabIndex={-1}>
                   <div className="min-w-0">
                     <div className="font-medium">
                       {uiText(({ language: '语言表达', semantics: '语义表达', character_confusion: '身份指代', spatial: '文字空间关系', action_time: '文字时序', prop_state: '道具描述', fact: '文本事实' } as Record<string, string>)[it.issue_type ?? ''] ?? "文字问题")} {uiText("· 问题")} {idx + 1}
