@@ -86,7 +86,12 @@ async def require_task_access(
     db: AsyncSession, project_id: str | None, *, task_id: str | None = None, action: Action = "execute",
 ) -> None:
     """真实目标由受理服务核实。项目内操作和原回执分别按执行与读取判断。"""
-    if not isinstance(db, TenantAsyncSession) or project_id is None:
+    if not isinstance(db, TenantAsyncSession):
+        return
+    if task_id is not None:
+        from app.services.studio.asset_task_access import verified_task_project
+        project_id = await verified_task_project(db, task_id, project_id, action)
+    if project_id is None:
         return
     access = db.access
     if access.policy is None:

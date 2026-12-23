@@ -29,18 +29,18 @@ async def asset_task_client(tmp_path, monkeypatch):
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions.begin() as db:
             db.add_all([
-                Project(id="project", name="项目", style="真人都市"),
-                Provider(id="provider", provider_key="openai", name="测试供应商",
+                Project(tenant_id="default", id="project", name="项目", style="真人都市"),
+                Provider(tenant_id="default", id="provider", provider_key="openai", name="测试供应商",
                          api_key="secret", base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
             db.add_all([
-                Actor(id="asset", name="人物", project_id="project"), Scene(id="asset", name="场景"),
-                Prop(id="asset", name="道具"), Costume(id="asset", name="服装"),
+                Actor(tenant_id="default", id="asset", name="人物", project_id="project"), Scene(tenant_id="default", id="asset", name="场景"),
+                Prop(tenant_id="default", id="asset", name="道具"), Costume(tenant_id="default", id="asset", name="服装"),
                 Model(id="model", provider_id="provider", name="gpt-4o", category="text"),
             ])
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id="model"))
+            db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id="model"))
 
         async with cutover_client(sessions, monkeypatch) as client:
             yield client, sessions

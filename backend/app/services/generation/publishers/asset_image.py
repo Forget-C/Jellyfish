@@ -48,11 +48,14 @@ class AssetImagePublisher(GenerationResultPublisher):
         result = await db.execute(
             update(model)
             .where(model.id == numeric_slot_id, parent_field == snapshot.canonical_target.entity_id, model.version_id == expected_version_id, model.file_id.is_(None))
-            .values(file_id=file_id, version_id=model.version_id + 1)
+            .values(version_id=model.version_id + 1)
         )
         if result.rowcount:
             from app.services.studio.entity_images import maintain_primary_image, maintain_view_defaults
             image = await db.get(model, numeric_slot_id, populate_existing=True)
+            # 版本 CAS 成功后仍持有写锁。让受限会话核实新文件与槽位两端的归属。
+            image.file_id = file_id
+            await db.flush()
             await maintain_primary_image(db, spec, snapshot.canonical_target.entity_id, image)
             await maintain_view_defaults(db, spec, snapshot.canonical_target.entity_id, image)
         return bool(result.rowcount)

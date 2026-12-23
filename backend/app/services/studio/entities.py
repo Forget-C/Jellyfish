@@ -10,6 +10,7 @@ from app.services.common import entity_not_found
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, AssetAnalysisInput, AssetAnalysisRequest
 from app.services.studio.entity_specs import entity_spec
+from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_crud import (
     create_entity as create_entity_service,
     delete_entity as delete_entity_service,
@@ -35,8 +36,9 @@ class StudioEntitiesService:
     async def create_analysis_task(self, entity_type: str, entity_id: str, body: AssetAnalysisRequest) -> TaskCreatedRead:
         """锁定资产后受理分析，固定任务所属资产和项目。"""
         asset = await self._db.get(entity_spec(entity_type).model, entity_id, with_for_update=True)
-        if asset is None:
+        if asset is None or asset.id != entity_id:
             raise HTTPException(404, detail=entity_not_found("Asset"))
+        await require_asset_scope(self._db, asset.project_id, "execute")
         receipt = await submit_one_shot_task(
             self._db, operation=ASSET_ANALYSIS_AGENTS[entity_type], request_id=body.request_id,
             inputs=AssetAnalysisInput(description=body.description, context=body.context),
