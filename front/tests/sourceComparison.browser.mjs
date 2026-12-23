@@ -20,7 +20,8 @@ const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) =>
 }))
 const { api, studio, origin, browser, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'source-review-', port: Number(process.env.SOURCE_REVIEW_PORT || 4933), apiPort: Number(process.env.SOURCE_REVIEW_API_PORT || 8933),
-  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
+  env: { CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
+    total_tokens: 200, input_token_details: { cache_read: 15 } }), CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues }, repair: incomplete ? { change_summary: '不可展示原始输出' } : { optimized_script_text: repaired, change_summary: '修正两处' },
   }) },
 })
@@ -62,7 +63,10 @@ async function check(creating = false) {
       return origin + "/projects/canvas-project?tab=chapters&edit=" + id
     })
   }
+  const checkReceipt = replay && page.waitForResponse(r =>
+    r.url().endsWith('/text/consistency-check/tasks') && r.request().method() === 'POST')
   await button('原文一致性检查').click()
+  const checkId = replay && (await (await checkReceipt).json()).data.task_id
   await button('检查结果').click()
   const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
   for (const [i, label] of ['原文异常，需要修复', '原文异常，需要修复', '正常表述，需要解释', '暂不确定'].entries()) {
@@ -260,6 +264,19 @@ async function check(creating = false) {
     assert.equal(calls.length, 2)
     assert.ok(calls.every(text => text.includes(source)))
     assert.ok(calls[1].includes('指车尾'))
+    const verifyReceipts = async () => {
+      for (const id of [checkId, task]) {
+        const value = await result(id)
+        assert.equal(value.status, 'succeeded')
+        assert.equal(creating ? value.metadata.draft_id : value.metadata.chapter_id, creating ? submitted.draft_id : 'review')
+        const stage = value.usage.stages[value.operation_key]
+        assert.deepEqual([stage.requests, stage.input_tokens, stage.output_tokens, stage.cached_tokens, stage.unavailable],
+          [1, 177, 23, 15, 0])
+        assert.equal(value.usage.plan.requests, 1)
+        console.log(id, value.operation_key, value.metadata, stage)
+      }
+    }
+    await verifyReceipts()
     console.log(creating || 'edit', task, 'replay protected')
     await button('返回报告').click()
     await send(controls, { fail_next: true })
@@ -310,6 +327,7 @@ async function check(creating = false) {
     }
     assert.equal((await send(final)).raw_text, manual)
     assert.deepEqual((await send(final + '/history')).map(item => item.raw_text), creating ? [manual] : [manual, source])
+    await verifyReceipts()
     console.log(creating || 'edit', valid, rejected, 'manual saved')
     return
   }
