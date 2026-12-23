@@ -22,8 +22,8 @@ def previous_references(data):
     return prior
 
 
-def read_references(llm, inputs):
-    inputs = readable(inputs)
+def reading_identities(inputs):
+    """指代与下游专项共享有效身份和人工角色，始终按本章编号区分。"""
     text = inputs.raw_text
 
     def valid(row):
@@ -47,7 +47,19 @@ def read_references(llm, inputs):
     for candidate in candidates:
         if stages := roles.get(candidate['id']):
             candidate['roles'] = list(filter(valid, stages))
-    inputs.identities = candidates
+    return candidates
+
+
+def read_references(llm, inputs):
+    inputs = readable(inputs)
+    text = inputs.raw_text
+
+    def valid(row):
+        return (not row.get('needs_review') and covered(row, inputs.authorized)
+                and text[row['start']:row['end']] == row['excerpt'])
+
+    inputs.identities = candidates = reading_identities(inputs)
+    ids = {row['id'] for row in candidates}
     previous = inputs.prior.get('references', [])
     reliable = [{k: v for k, v in r.items() if k != 'withdrawn_evidence'} for r in previous if valid(r) and all(map(valid, r.get('evidence', [])))
                 and r['certainty'] == '已确定' and set(r['targets']) <= ids]

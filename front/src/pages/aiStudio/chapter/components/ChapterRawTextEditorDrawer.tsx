@@ -2144,6 +2144,11 @@ function ChapterEditor({
                   || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
+                <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!roleDraft || !!conflict || !!pending
+                  || !ownership.editable || !rawText.trim() || !classifications.length
+                  || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
+                  onClick={() => submitAnalysis({ scope: 'story_facts' })}>{uiText('分析剧情事实')}</Button>
+                <p>{uiText('使用当前分类、故事身份和逐处指代核对行动与关系。')}</p>
                 <label>{uiText('本次生成建议')}
                   <Input.TextArea allowClear maxLength={2000} value={analysisSuggestion}
                     aria-label={uiText('本次生成建议')} placeholder={uiText('选填，仅指导本次生成')}

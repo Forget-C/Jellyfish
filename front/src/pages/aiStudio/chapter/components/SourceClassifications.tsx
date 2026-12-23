@@ -1,3 +1,4 @@
+import { ChapterStoryFacts } from './ChapterStoryFacts'
 import { ReviewNavigation, type reviewIndex } from './ReviewNavigation'
 import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -68,7 +69,7 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     : [uiText(item.category), item.marker && uiText(item.marker)].filter(Boolean).join(' · ')
   return <aside className="chapter-editor-explanations chapter-classifications" aria-label={uiText("理解结果")}>
     <Space wrap size={4}>
-      {['待核对', '故事身份', '内容分类'].map(name => <Button key={name} size="small"
+      {['待核对', '故事身份', '内容分类', '剧情事实'].map(name => <Button key={name} size="small"
         aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
         onClick={() => setTab(name)}>{uiText(name)}</Button>)}
     </Space>
@@ -126,7 +127,8 @@ export function SourceClassifications({ checks, classificationReceipt, identityA
     {tab === '故事身份' && !!visible.length && <p>{uiText("这里列出明确保留作故事身份依据的选段。")}</p>}
     {tab === '内容分类' && !visible.length && <p className="chapter-editor-meta">
       {uiText("选中原文中的词句后添加分类，同一处可多次选择。")}</p>}
-    {visible.map(item => {
+    {tab === '剧情事实' && <ChapterStoryFacts {...{ reading, raw, span, locate }} />}
+    {tab !== '剧情事实' && visible.map(item => {
       const patch = (change: Partial<SourceClassification>) =>
         onChange(items.map(row => row.id === item.id ? { ...row, ...change } : row))
       const located = matches(item)

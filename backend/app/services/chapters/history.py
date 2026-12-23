@@ -260,6 +260,16 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         candidate.understanding['identities'] = inputs['identities']
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
+    if inputs.get('facts_only'):
+        from app.services.chapters.story_analysis import fact_basis
+        previous_id = task.input_snapshot.get('agent_request', {}).get('previous_task_id')
+        if previous_id:
+            previous = await db.get(Task, previous_id)
+            expected.prior = fact_basis(previous.result)
+        elif chapter and chapter.raw_text == candidate.raw_text:
+            expected.prior = fact_basis(chapter.understanding or {})
+        else:
+            expected.prior = {}
     if inputs.get('references_only'):
         if chapter and chapter.raw_text == candidate.raw_text:
             from app.services.chapters.reference_reading import previous_references
@@ -275,12 +285,19 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         if confirmed := (values.get('understanding', chapter.understanding if chapter else None) or {}).get('confirmations'):
             expected.prior['confirmations'] = confirmed
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only', 'references_only', 'facts_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
     if withdrawal_conflict(current or {}, task.result.get('identity_reading') or {}):
         raise HTTPException(409, '旧身份存在人工确认或关联，请先核对')
+    if inputs.get('facts_only'):
+        values['understanding'] = {**(current or {}), **{key: task.result[key] for key in
+            ('identity_reading', 'source_mentions', 'references', 'mention_issues', 'reference_progress',
+             'events', 'relations', 'features', 'mentions') if key in task.result}}
+        if task.result.get('classification_progress'):
+            values['understanding']['analyzed'] = True
+        return
     if inputs.get('references_only'):
         current = {**(current or {}), 'references': task.result['references'],
                    'source_mentions': task.result.get('source_mentions', []),

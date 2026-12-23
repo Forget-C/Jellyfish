@@ -1,4 +1,9 @@
 {
+  "剧情事实": "Story facts",
+  "分析剧情事实": "Analyze story facts",
+  "所选原文的行动": "Actions in the selection",
+  "暂无对应行动": "No matching actions",
+  "使用当前分类、故事身份和逐处指代核对行动与关系。": "Check actions and relationships using the current classifications, identities and references.",
   "自动身份": "Automatic identities",
   "全文身份初判": "Initial identities across the chapter",
   "关闭清单": "Close list",
