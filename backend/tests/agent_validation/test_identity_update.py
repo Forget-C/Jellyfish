@@ -31,7 +31,9 @@ def test_authorized_identity_update():
         def patch(**values):
             client.patch(CHAPTER, json=dict(**values, expected_basis_version=read()['basis_version'])).raise_for_status()
 
-        patch(raw_text=first + '\n' + old)
+        fixed = dict(id='fixed', category='剧情正文', start=0, end=5, excerpt='黑衣人开门')
+        patch(raw_text=first + '\n' + old, source_classifications=[fixed])
+        classifications = read()['source_classifications']
         worker = launch()
         followup = {}
         for index in range(len(replies)):
@@ -46,6 +48,7 @@ def test_authorized_identity_update():
                 patch(source_identities=[dict(id='lin', name='林渡', excerpt='林渡', start=6, end=8,
                                               mentioned_only=False, source='manual')])
                 assert not read()['understanding']['identity_reading']['complete']
+            assert read()['source_classifications'] == classifications
             scope = (dict(scope='identity_reading') if index < 7 else
                      dict(scope='selection', spans=[dict(start=0, end=len(first))]))
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
@@ -58,7 +61,7 @@ def test_authorized_identity_update():
                 assert task['status'] == 'succeeded' and task['result']['applied'], task
                 updated = read()
                 assert updated['understanding']['identity_reading'] == saved
-                assert updated['source_classifications'][0]['excerpt'] == first
+                assert updated['source_classifications'][0]['excerpt'] == '黑衣人开门'
                 continue
             if index == 6:
                 assert payload['identities'][0]['id'] == 'lin'
@@ -76,6 +79,12 @@ def test_authorized_identity_update():
             if index == 3:
                 assert saved['withdrawn'][0]['id'] == initial[1]['id']
                 assert saved['identities'][1]['name'] == '哥哥'
+                patch(title='新章名不参与本轮判断')
+                assert read()['understanding']['identity_reading'] == saved
+                preview = client.post(CHAPTER + '/identity-preview', json=dict(raw_text=new + '\n' + first + '\n'))
+                changed = preview.raise_for_status().json()['data']['understanding']['identity_reading']
+                assert changed['identities'][1]['needs_review']
+                assert not changed['identities'][0].get('needs_review')
             if index >= 4:
                 assert payload['explanations'][0]['text'] == '哥哥名叫林远'
         assert len(receipts) == len(replies)
@@ -104,6 +113,16 @@ def test_ambiguous_quote_is_retained_for_review_only():
             reading = read()['understanding']['identity_reading']
             if raw == line:
                 previous = reading['identities'][0]
+                for revised in ['灯亮。' + line, '“林渡”走来。', '林渡。走来。', '林渡\n走来。', '林渡并未走来。']:
+                    preview = client.post(CHAPTER + '/identity-preview', json=dict(raw_text=revised))
+                    state = preview.raise_for_status().json()['data']['understanding']['identity_reading']
+                    item, = state['identities']
+                    assert item['id'] == previous['id'] and not state['complete']
+                    if revised.startswith('灯亮'):
+                        assert item['start'] == 3 and not item.get('needs_review')
+                    else:
+                        assert item['needs_review']
+                assert read()['understanding']['identity_reading'] == reading
             else:
                 assert 'previous' not in json.loads(receipts[-1]['request']['messages'][-1]['content'])
                 assert not reading['complete'] and reading['questions']

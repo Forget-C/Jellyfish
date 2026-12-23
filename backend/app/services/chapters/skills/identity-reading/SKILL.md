@@ -20,4 +20,3 @@ batch 仅返回本段候选，reason 保留同称谓、罕见反证和解释。�
 身份有独立叙事阶段或形态才列 roles，每项写 name、scope（适用剧情）、reason（辨识依据）、unit、excerpt，可列 traits（引文内逐字特征）。仅年龄数字、职业、换装、短伤或演员变化不拆分，默认角色省略。身份已知而阶段不明在该身份 role_questions 列 unit、excerpt、reason，不猜阶段或套默认。
 回溯列 recheck（left、right、unit、excerpt、reason，需取舍加 creator_choice:true）。correction 只返新增 comparisons 和未决 recheck，保留序号、反证，最多两轮，解决即停。
 需指定章摘要时在 recheck 填 summary_index，excerpt 取待查原词；回溯用 identity_clues 查该章，reason 引完整新增原句。无依据不改判。
-previous 是旧自动判断，仅供核对。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。

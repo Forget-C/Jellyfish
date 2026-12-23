@@ -138,7 +138,7 @@ def relocate(data, before, after):
                     link['role_id'] = None
             result['story_roles'][key] = dict(roles=roles, links=links)
     if reading := data.get('identity_reading'):
-        result['identity_reading'] = dict(reading, complete=False, needs_update=True,
+        result['identity_reading'] = dict(reading, complete=False,
                                           identities=[identity(row) for row in reading['identities']],
                                           questions=[move(row) for row in reading.get('questions', [])],
                                           empty=[move(row) for row in reading.get('empty', [])])

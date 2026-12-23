@@ -844,7 +844,7 @@ function ChapterEditor({
       const id = creating ? draftId : draftReading?.id ?? request_id
       // 最近一次授权与可采用的成果分开。停止或失败后，前者可能没有交付成果。
       let previous = creating || hasUnsavedChanges ? draftReading?.latest ?? receipt?.task_id : lastFormalAnalysis
-      const independent = options.scope === 'references' || options.scope === 'classification' || options.scope === 'identity_reading'
+      const independent = options.scope && options.scope !== 'first'
       if (independent && chapterId && !hasUnsavedChanges && !previous) {
         // 重开正式章后仅查上次任务标识。仍在途时由受理端拒绝，不代为确认重复计费。
         const history = await FilmService.listTasksApiV1FilmTasksGet({
@@ -2019,9 +2019,9 @@ function ChapterEditor({
                 <p>{uiText('读取全文并更新自动分类，保留人工分类和已有身份。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'identity_reading' })}>{uiText(identityAction)}</Button>
-                <p>{uiText('重读获准全文，仅更新核实的自动身份，保留人工决定与分类。会新增消耗，费用未知。')}</p>
+                <p>{uiText('重读获准全文，仅更新核实的自动身份，保留人工决定与分类。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict
-                  || (!identities.length && (reading?.identity_reading?.needs_update || !reading?.identity_reading?.identities.length))}
+                  || (!identities.length && !reading?.identity_reading?.identities.some((row: { needs_review?: boolean }) => !row.needs_review))}
                   onClick={() => submitAnalysis({ scope: 'references' })}>{uiText('逐处指代')}</Button>
                 <p>{uiText('按已有身份独立分析指代，会新增消耗，费用未知。')}</p>
                 <label>{uiText('本次生成建议')}

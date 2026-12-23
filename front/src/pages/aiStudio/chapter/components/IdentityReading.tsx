@@ -19,7 +19,6 @@ export type IdentityReading = {
   identities: (Basis & { id: string; roles?: StoryRole[]; role_questions?: Basis[]
     evidence?: Basis[]; aliases?: Alias[]; name: string; attributes: { kind: keyof typeof catalog.kinds | null } })[]
   withdrawn?: (Basis & { name: string })[]
-  needs_update?: boolean
   empty?: Basis[]
   questions?: Basis[]
 }

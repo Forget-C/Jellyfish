@@ -347,7 +347,7 @@
   "仅全文身份": "Read identities only",
   "更新全文身份": "Update chapter identities",
   "重新分析全文身份": "Reanalyze chapter identities",
-  "重读获准全文，仅更新核实的自动身份，保留人工决定与分类。会新增消耗，费用未知。": "Reread all authorized text and update verified automatic identities only. Keep manual decisions and classifications. Additional costs are unknown.",
+  "重读获准全文，仅更新核实的自动身份，保留人工决定与分类。": "Reread all authorized text and update verified automatic identities only. Keep manual decisions and classifications.",
   "局部补查只读所列原文和全章解释。跨段归属需另行授权重读全文身份。": "Local checks read only listed excerpts and chapter notes. Cross-passage identity decisions require separate authorization to reread the chapter.",
   "补查身份及关联依据": "Check identity and related evidence",
   "改写超过半章，建议全章重新分析。也可以只补查缺口。": "Over half the chapter has changed. Consider reanalyzing the full chapter or checking only the gaps.",

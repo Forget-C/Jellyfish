@@ -71,6 +71,7 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
       footer={<Button onClick={() => setOpen(false)}>{uiText('暂不分析')}</Button>}>
       <p>{uiText('仅重新判断所列范围内的自动结果，保留人工决定。全章解释会一同提供。')}</p>
       <Space direction="vertical" style={{ width: '100%', maxHeight: '55dvh', overflowY: 'auto' }}>
+        <p>{uiText('以下各项均独立分析，会新增消耗，费用未知。')}</p>
         {!!gaps.length && <>
           <strong>{uiText('未完成范围')}</strong>
           {gaps.map((row, index) => <Checkbox key={index} checked={checked.includes(index)}

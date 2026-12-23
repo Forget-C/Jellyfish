@@ -441,7 +441,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
         candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
         if (storyboard_explanations(candidate) != storyboard_explanations(chapter)
                 or update.get('source_identities', chapter.source_identities) != chapter.source_identities):
-            understanding = dict(understanding, identity_reading=dict(reading, complete=False, needs_update=True))
+            understanding = dict(understanding, identity_reading=dict(reading, complete=False))
             update['understanding'] = understanding
     if understanding.get('references') and any(
             key in update and (update[key] or []) != (getattr(chapter, key) or [])

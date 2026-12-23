@@ -9,8 +9,6 @@ from app.services.story_facts.source_units import source_units
 def previous_references(data):
     """快照同时绑定自动清单和原有逐处决定，重读时识别依据变化。"""
     reading = data.get('identity_reading', {})
-    if reading.get('needs_update'):
-        reading = {}
     participants = [dict(start=row['start'], end=row['end'], excerpt=row['excerpt'],
                          name=person['name'], role=person['role'])
                     for row in data.get('events', []) if not row.get('needs_review') and row.get('is_fact')

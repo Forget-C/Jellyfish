@@ -148,9 +148,11 @@ def verify_roster(inputs, spans, roster):
     """撤回必须逐项举证，且不能在未决、重复或仍保留同一判断时撤回。"""
     prior = previous_rows(inputs)
     withdrawn = {}
+    if roster.withdrawn and (roster.questions or roster.recheck):
+        raise ValueError('存在未决问题时不能撤回')
     for cite in roster.withdrawn:
         row = prior[cite.previous - 1]
-        if (row['source'] != 'automatic' or row['id'] in withdrawn or roster.questions or roster.recheck
+        if (row['source'] != 'automatic' or row['id'] in withdrawn
                 or inputs.decisions or row.get('roles')
                 or any(m['start'] < row['end'] and row['start'] < m['end'] for m in inputs.identities)):
             raise ValueError('不能撤回待核对或已有人工决定的身份')
@@ -580,7 +582,10 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None):
         return evidence.query(query, reference, offset)
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[method]
-    system = SystemMessage(content=skill.instructions())
+    instructions = skill.instructions()
+    if method == 'identity-reading' and previous_rows(inputs):
+        instructions += '\n' + 'previous 是旧自动判断，仅供核对。重读全文及结尾，不沿用旧归属。通读后核实旧判断不成立才可在 withdrawn 列 previous（旧清单序号从 1 起）、unit、excerpt、reason。分批、遗漏、未定或人工决定不可撤回。'
+    system = SystemMessage(content=instructions)
     tools = [search_source, clues.as_tool()] if clues else [search_source]
     if submissions:
         tools.append(submissions.as_tool(llm))
