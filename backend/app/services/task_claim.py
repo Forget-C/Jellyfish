@@ -66,9 +66,6 @@ async def _execution_target(db, task_id):
     if kind in SLOT_TARGETS or kind in ANALYSIS_TARGETS or kind == "experiment_session":
         # require_task_access 已逐项核实槽位、父资产、实验室及创建时间。
         return True
-    if kind.endswith("_image_slot"):
-        # 未登记的槽位没有可信的父资产映射，不能按普通导航解析。
-        return False
     if kind in {"storyboard_clues", "storyboard_notes", "storyboard_note_extraction", "storyboard_organization"}:
         return bool(await db.scalar(select(StoryboardDraft.id).join(Chapter).where(
             StoryboardDraft.id == task.target_id, Chapter.project_id == task.project_id,
@@ -84,6 +81,9 @@ async def _execution_target(db, task_id):
 
 async def _execution_source(db, task):
     """沿现有任务来源复核项目、章节、草稿及画布，不按相同标题恢复。"""
+    if task.target_type.endswith("_image_slot"):
+        # 未登记的槽位没有可信的父资产映射，不能按普通导航解析。
+        return False
     if task.target_type in {"canvas_node", "canvas_check_report"}:
         target = CanvasRunNode if task.target_type == "canvas_node" else CanvasCheckReport
         canvas_id = await db.scalar(select(target.canvas_id).where(target.id == task.target_id))
