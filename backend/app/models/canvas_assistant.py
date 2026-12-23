@@ -145,6 +145,8 @@ class CanvasAssistantPreview(Base):
     """A validated proposal awaiting explicit submission rather than a decision."""
 
     __tablename__ = 'canvas_assistant_previews'
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     canvas_id: Mapped[str] = mapped_column(String(64))

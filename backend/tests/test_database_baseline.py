@@ -41,7 +41,7 @@ def test_v110_database_upgrades_to_final_schema(tmp_path):
                 "VALUES ('existing', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'test', 'Old task', 'queued', 'queued', 'direct', '{}')"
             )
             db.exec_driver_sql("INSERT INTO model_settings (id, api_timeout, log_level) VALUES (1, 45, 'info')")
-        run("app.scripts.migrate_database")
+        run("app.scripts.migrate_database", "--confirm-single-user")
         with engine.connect() as db:
             assert db.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all() == [head]
             assert db.exec_driver_sql(

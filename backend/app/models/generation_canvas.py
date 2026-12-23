@@ -11,6 +11,8 @@ from app.models.base import HighPrecisionCurrentTimestamp, TimestampMixin
 class GenerationCanvas(Base, TimestampMixin):
     """当前文档，revision 只由完整文档 CAS 保存推进。"""
     __tablename__ = 'generation_canvases'
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    owner_user_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True).with_variant(DATETIME(fsp=6), 'mysql'), server_default=HighPrecisionCurrentTimestamp())
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

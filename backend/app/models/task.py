@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.contracts.task import TaskExecutionMode, TaskStatus
@@ -15,6 +15,10 @@ class Task(Base, TimestampMixin):
     """一次提交的一条执行与历史记录；远端状态是观察值，不是本地终态。"""
 
     __tablename__ = "tasks"
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
+    initiator_user_id: Mapped[str | None] = mapped_column(String(64))
+    # 仅升级前的任务置真，缺少可靠项目依据时限租户管理员核查。
+    is_legacy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     # 应用写入完整精度时间，避免 SQLite 默认秒级文本与游标绑定精度不同。

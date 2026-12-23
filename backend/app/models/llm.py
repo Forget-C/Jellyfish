@@ -59,6 +59,7 @@ class Provider(Base, TimestampMixin):
     """
 
     __tablename__ = "providers"
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="供应商 ID")
     provider_key: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -155,6 +156,7 @@ class ModelSettings(Base):
     """
 
     __tablename__ = "model_settings"
+    tenant_id: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True, comment="设置行 ID（通常为 1）")
     default_text_model_id: Mapped[str | None] = mapped_column(
