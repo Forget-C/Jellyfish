@@ -150,13 +150,15 @@ try {
   await page.getByText('待核对 1', { exact: true }).waitFor()
   assert.ok(await button('保存').isDisabled())
   assert.equal((await history()).length, 2)
-  assert.equal(await button('重新分析').count(), 1)
+  assert.equal(await button('更新分析').count(), 1)
   const beforePreview = requests
-  await button('重新分析').click()
+  await button('更新分析').click()
   await button('全章重新分析').waitFor()
+  // 分类保留了疑问，应允许补查该处，整章重新分析仍可单独发起。
+  await page.getByRole('checkbox', { name: /？/ }).waitFor()
   await button('暂不分析').click()
   assert.equal(requests, beforePreview)
-  await button('重新分析').click()
+  await button('更新分析').click()
   const renewed = page.waitForResponse(r => r.url().endsWith('/analysis/analysis/tasks'))
   await button('全章重新分析').click()
   const response = await renewed
