@@ -75,3 +75,13 @@ def test_issue80_independent_location_review():
 def test_unresolvable_body_points_to_submitted_row():
     result = check_coverage(SOURCE, UNITS, [*BODY, Selection('removed', TITLE)], {})
     assert result.invalid_rows == {4: 'unknown_unit'}
+
+
+def test_one_source_for_three_judgments():
+    text = '我以为镜子归你。'
+    line = Selection('line', text)
+    result = check_coverage(text, {'line': (0, 8)}, [line],
+                            {'动作': [line], '关系': [line], '认知': [line]})
+    assert not result.body_errors
+    assert result.locations == {'动作': [(0, 8)], '关系': [(0, 8)], '认知': [(0, 8)]}
+    assert result.checked == [(0, 8)]
