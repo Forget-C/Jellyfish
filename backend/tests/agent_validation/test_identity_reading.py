@@ -82,7 +82,7 @@ def test_incomplete_reanalysis_preserves_prior_judgments():
     doctor = dict(name='医生', unit=1, excerpt='医生', attributes=dict(kind='person'), reason='先行')
     nurse = dict(doctor, name='护士', excerpt='护士', reason='跟随')
     valid = json.dumps(dict(identities=[doctor, nurse]))
-    replies = [(valid, 'stop'), (valid, 'length'), (json.dumps(dict(identities=[])), 'stop'),
+    replies = [(valid, 'stop'), (valid, 'stop'), (valid, 'length'), (json.dumps(dict(identities=[])), 'stop'),
                (json.dumps(dict(identities=[doctor, dict(nurse, excerpt='别处')])), 'stop'),
                (json.dumps(dict(identities=[doctor])), 'stop'), (None, 400)]
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
@@ -101,6 +101,9 @@ def test_incomplete_reanalysis_preserves_prior_judgments():
             if index == 0:
                 assert task['status'] == 'succeeded'
                 original = read()['understanding']['identity_reading']
+            elif index == 1:
+                assert task['status'] == 'succeeded' and task['result']['applied']
+                assert read()['understanding']['identity_reading'] == original
             else:
                 assert task['status'] == 'failed' or not task['result']['identity_reading']['complete'], index
                 assert read()['understanding']['identity_reading'] == original
