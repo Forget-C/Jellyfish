@@ -13,7 +13,7 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
   queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
 }
 
-/** 按服务端游标查询全部历史，独立于短期活动快照，刷新失败保留已显示结果。 */
+/** 按服务端游标查询全部历史，独立于短期活动快照，失去访问资格时清除旧结果。 */
 export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => void }) {
   const uiText = useUiText()
   const navigate = useNavigate()
@@ -43,7 +43,11 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setRows([])
+      setResultTaskId(undefined)
+      return
+    }
     let active = true
     setLoading(true)
     setError(false)
@@ -57,7 +61,11 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
       setRows(response.data.items)
       setNextCursor(response.data.next_cursor ?? null)
     }).catch(() => {
-      if (active) setError(true)
+      if (active) {
+        setRows([])
+        setNextCursor(null)
+        setError(true)
+      }
     }).finally(() => {
       if (active) setLoading(false)
     })
@@ -106,7 +114,7 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
         <DatePicker.RangePicker getPopupContainer={trigger => trigger.parentElement!} value={dates} onChange={(value) => { setDates(value); resetPage() }} />
       </div>
       {projectError ? <Alert type="warning" showIcon message={uiText("项目列表加载失败，仍可按其他条件查询")} className="mb-2" /> : null}
-      {error ? <Alert type="error" showIcon message={uiText("历史加载失败，当前保留上次结果，请重试")} className="mb-2" /> : null}
+      {error ? <Alert type="error" showIcon message={uiText("历史加载失败，请重试")} className="mb-2" /> : null}
       <Table<TaskUiItem> rowKey="taskId" dataSource={resolved} loading={loading} pagination={false} size="small"
         scroll={{ x: 640, y: 'max(120px, calc(100vh - 330px))' }} columns={[
           { title: uiText("任务"), dataIndex: 'title', ellipsis: true, render: (title, item) => item.taskKind && TASK_KIND_TITLE_MAP[item.taskKind] === title ? uiText(title) : title },

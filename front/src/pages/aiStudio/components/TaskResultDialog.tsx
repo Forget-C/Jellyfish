@@ -74,6 +74,10 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
   </section>
 }
 
+const sourceLabels: Record<string, string> = {
+  user: '用户提交', assistant: '助手发起', system: '系统任务', mcp: 'MCP',
+}
+
 const stageLabels: Record<string, string> = {
   initial: '首次生成', tool: '工具循环', structure: '结构纠错', semantic: '语义修正', retry: '失败重试', additional: '用户追加',
 }
@@ -121,6 +125,11 @@ export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose:
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
+      {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
+        {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
+        {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
+        {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
+      </Descriptions> : null}
       {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>

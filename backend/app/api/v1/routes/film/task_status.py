@@ -32,7 +32,7 @@ TASK_EVENT_RESPONSES = {200: {"content": {"text/event-stream": {"itemSchema": {
 
 @router.get("/tasks", response_model=ApiResponse[TaskPageRead], summary="任务历史与活动任务列表")
 async def list_tasks(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
     statuses: list[TaskStatus] | None = Query(None),
     task_kind: str | None = Query(None),
     target_type: str | None = Query(None),
@@ -56,7 +56,7 @@ async def list_tasks(
 async def list_task_outputs(
     target_type: str = Query(...), target_id: str = Query(...),
     cursor: str | None = Query(None, max_length=512), limit: int = Query(100, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskOutputPageRead]:
     """业务面板按目标读取输出；实际采用操作仍由对应业务接口完成。"""
     return success_response(await TaskQueries(db).outputs(
@@ -66,7 +66,7 @@ async def list_task_outputs(
 
 @router.get("/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters", response_model=ApiResponse[ActorImageParametersRead | None], summary="读取资产图片已有生成参数")
 async def get_asset_image_parameters(
-    entity_type: str, entity_id: str, image_id: int, db: AsyncSession = Depends(get_db),
+    entity_type: str, entity_id: str, image_id: int, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ActorImageParametersRead | None]:
     """仅返回已有来源快照，类别与图片归属由服务校验。"""
     return success_response(await TaskQueries(db).asset_image_parameters(entity_type, entity_id, image_id))
