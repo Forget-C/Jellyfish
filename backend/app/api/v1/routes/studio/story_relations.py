@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.routes.studio.story_identities import project_graph
 from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.relation_paths import PathQuery, StoryPaths
 from app.schemas.studio.story_relations import DirectQuery, DirectRelations, RelationWrite, StoryRelation
 from app.services.studio.story_identities import ProjectStoryGraph
 from app.services.studio.relation_query import direct, RelationAccess
@@ -31,3 +32,8 @@ async def query_relations(query: DirectQuery, graph: ProjectStoryGraph = Depends
 async def paused(query: DirectQuery, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[DirectRelations]:
     return success_response(await direct(graph.db, graph.project_id, query, graph.current_receipts(),
                                          RelationAccess(), paused=True))
+
+
+@router.post("/paths", operation_id="findStoryPaths", summary="查阅限定跳数内的最短关系路径")
+async def paths(query: PathQuery, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryPaths]:
+    return success_response(await graph.paths(query))

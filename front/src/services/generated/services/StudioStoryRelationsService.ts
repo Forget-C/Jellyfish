@@ -3,8 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_DirectRelations_ } from '../models/ApiResponse_DirectRelations_';
+import type { ApiResponse_StoryPaths_ } from '../models/ApiResponse_StoryPaths_';
 import type { ApiResponse_StoryRelation_ } from '../models/ApiResponse_StoryRelation_';
 import type { DirectQuery } from '../models/DirectQuery';
+import type { PathQuery } from '../models/PathQuery';
 import type { RelationWrite } from '../models/RelationWrite';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -99,6 +101,31 @@ export class StudioStoryRelationsService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/story-relations/paused',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 查阅限定跳数内的最短关系路径
+     * @returns ApiResponse_StoryPaths_ Successful Response
+     * @throws ApiError
+     */
+    public static findStoryPaths({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: PathQuery,
+    }): CancelablePromise<ApiResponse_StoryPaths_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-relations/paths',
             path: {
                 'project_id': projectId,
             },

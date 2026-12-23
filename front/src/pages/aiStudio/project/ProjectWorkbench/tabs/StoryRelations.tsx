@@ -1,3 +1,4 @@
+import { StoryPathSearch } from './StoryPathSearch'
 import { StoryEvidence } from './StoryEvidence'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Input } from 'antd'
@@ -164,6 +165,7 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     {retry}
     <Button onClick={() => { setPaused(!paused); filter() }}>{t(paused ? '返回正式关系' : '查阅暂停关系')}</Button>
     {paused && <small>{t('暂停关系仅供核对，请检查关系事实及两端身份成立依据。')}</small>}
+    {!paused && !draft && !loading && !readError && <StoryPathSearch projectId={projectId} query={query} roles={result.roles} />}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
     <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
     <small title={result.basis}>{t('读取依据')} · {result.basis.slice(0, 12)}</small>

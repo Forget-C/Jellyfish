@@ -144,6 +144,7 @@ export type { ApiResponse_StoryboardRetryBasis_ } from './models/ApiResponse_Sto
 export type { ApiResponse_StoryboardTaskRead_ } from './models/ApiResponse_StoryboardTaskRead_';
 export type { ApiResponse_StoryIdentity_ } from './models/ApiResponse_StoryIdentity_';
 export type { ApiResponse_StoryList_ } from './models/ApiResponse_StoryList_';
+export type { ApiResponse_StoryPaths_ } from './models/ApiResponse_StoryPaths_';
 export type { ApiResponse_StoryRelation_ } from './models/ApiResponse_StoryRelation_';
 export type { ApiResponse_SyncPreview_ } from './models/ApiResponse_SyncPreview_';
 export type { ApiResponse_SyncReceipt_ } from './models/ApiResponse_SyncReceipt_';
@@ -552,6 +553,8 @@ export type { PaginatedData_PromptTemplateRead_ } from './models/PaginatedData_P
 export type { PaginatedData_PromptTemplateSummary_ } from './models/PaginatedData_PromptTemplateSummary_';
 export type { PaginatedData_ProviderRead_ } from './models/PaginatedData_ProviderRead_';
 export type { Pagination } from './models/Pagination';
+export type { PathQuery } from './models/PathQuery';
+export type { PathStep } from './models/PathStep';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanDecision } from './models/PlanDecision';
@@ -713,6 +716,7 @@ export type { StoryGroupDeletion } from './models/StoryGroupDeletion';
 export type { StoryIdentity } from './models/StoryIdentity';
 export type { StoryList } from './models/StoryList';
 export type { StoryNameEdit } from './models/StoryNameEdit';
+export type { StoryPaths } from './models/StoryPaths';
 export type { StoryRelation } from './models/StoryRelation';
 export type { StoryRole } from './models/StoryRole';
 export type { StorySearchBatch } from './models/StorySearchBatch';
