@@ -23,7 +23,7 @@ const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) =>
 }))
 const { api, studio, origin, browser, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'source-review-', port: Number(process.env.SOURCE_REVIEW_PORT || 4933), apiPort: Number(process.env.SOURCE_REVIEW_API_PORT || 8933),
-  env: { CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
+  env: { ...(replay && { CHAPTER_IDENTITY_TEST: '1' }), CANVAS_TEST_SOURCE_USAGE: JSON.stringify({ input_tokens: 177, output_tokens: 23,
     total_tokens: 200, input_token_details: { cache_read: 15 } }), CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
     check: { has_issues: true, issues }, repair: incomplete ? { change_summary: '不可展示原始输出' } : { optimized_script_text: repaired, change_summary: '修正两处' },
   }) },
@@ -210,6 +210,31 @@ async function check(creating = false) {
     await verify()
     await report.getByText(/修改超出所选范围，整份建议未应用且不可应用/).waitFor()
     assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+    if (replay) {
+      const request = { params, headers }
+      const unavailable = async path => {
+        const denied = await page.request.get(path, request)
+        assert.equal(denied.status(), 404)
+        assert.doesNotMatch(await denied.text(), /李哥好|她开口|指车尾/)
+      }
+      await unavailable(url.replace(task, checkId))
+      const mismatch = await page.request.post(response.url(), { data: { ...submitted, script_text: source + '改文' } })
+      assert.equal(mismatch.status(), 409)
+      // 同一凭据只允许仍有读权的原发起人查回。受控主体仅在独立浏览器服务切换。
+      const author = ['default', 'admin']
+      for (const state of [
+        { subject: ['default', 'reader'] }, { subject: ['default', 'other'] },
+        { subject: ['next', 'admin'] }, { subject: author, denied_projects: ['canvas-project'] },
+      ]) {
+        await send(controls, state)
+        await unavailable(url)
+      }
+      await send(controls, { subject: author, read_only: true })
+      assert.deepEqual((await (await page.request.get(url, request)).json()).data, comparison)
+      assert.equal((await page.request.post(response.url(), { data: submitted })).status(), 403)
+      await send(controls, { subject: author })
+      assert.equal((await send(controls)).source_calls.length, initialCalls + 2)
+    }
     if (deleted || legacy) {
       await report.getByRole('button', { name: '关闭', exact: true }).last().click()
       if (deleted) {
@@ -339,7 +364,10 @@ with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
     await button('接管编辑').click()
     await action('接管编辑').waitFor()
     await button('接管编辑').waitFor({ state: 'hidden' })
-    await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.disabled === false)
+    await page.waitForFunction(() => {
+      const area = document.querySelector('textarea[aria-label="章节原文"]')
+      return area && !area.disabled && !area.readOnly
+    })
     assert.ok(await raw.isEditable())
     await other.close()
     await button('检查结果').click()
