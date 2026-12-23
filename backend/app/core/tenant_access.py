@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from sqlalchemy import LargeBinary, cast, event, inspect
+from sqlalchemy import Column, Table, TextClause, event, inspect, literal
+from sqlalchemy.sql import visitors
+from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from app.core.contracts.storage import StorageBackend
-from app.core.db import engine
+from app.core.db import Base, engine
+from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import Principal
 from app.core.storage import storage_backend
 from app.core.tenant_storage import TenantStorageBackend
@@ -57,13 +60,44 @@ class TenantSession(Session):
         return self._principal.membership.tenant_id
 
 
+def _require_mapped_tables(statement) -> None:
+    """拒绝把裸表混入 ORM。关联预取及批量同步会附带同表的原始主键列。"""
+    tables = set()
+    mapped = set()
+    for node in visitors.iterate(statement):
+        if isinstance(node, TextClause) or (isinstance(node, ColumnClause) and node.is_literal and node.name != "*"):
+            raise ValueError("查询必须使用映射字段")
+        if isinstance(node, (Column, Table)):
+            if isinstance(node, Table):
+                tables.add(node.name)
+            mapper = inspect(node.entity_namespace, raiseerr=False)
+            if mapper is not None and hasattr(mapper, "mapper"):
+                model = mapper.mapper.class_
+                if not issubclass(model, Base):
+                    raise ValueError("查询必须使用已声明的模型")
+                mapped.add(model.__table__.name)
+    if tables - mapped:
+        raise ValueError(f"未映射的查询表 {sorted(tables - mapped)}")
+
+
 @event.listens_for(TenantSession, "do_orm_execute")
 def _scope_queries(state: ORMExecuteState) -> None:
+    # Core 的 exists().where() 外层没有 ORM 编译上下文。文件仓储等用
+    # select(Model.id).where(...).exists()，不能将未受保护的原生 SQL 送入业务会话。
+    if not state.is_orm_statement or state.is_from_statement:
+        raise ValueError("受限会话只接受 ORM 语句")
     if state.is_select:
-        tenant_id = state.session.tenant_id
-        # MySQL 常用排序规则忽略大小写和重音，逻辑标识必须精确匹配。
-        criterion = (Project.tenant_id == tenant_id) & (cast(Project.tenant_id, LargeBinary) == tenant_id.encode())
-        state.statement = state.statement.options(with_loader_criteria(Project, criterion, include_aliases=True))
+        _require_mapped_tables(state.statement)
+        if state.is_column_load:
+            # refresh 和过期属性重载不应用 with_loader_criteria。
+            state.statement = state.statement.where(tenant_criterion(state.bind_mapper.class_, state.session.tenant_id))
+            return
+        tenant_id = literal(state.session.tenant_id)
+        binary_id = literal(state.session.tenant_id.encode())
+        state.statement = state.statement.options(with_loader_criteria(
+            Base, lambda cls: loader_criterion(cls, tenant_id, binary_id),
+            include_aliases=True,
+        ))
 
 
 @event.listens_for(TenantSession, "before_attach")
