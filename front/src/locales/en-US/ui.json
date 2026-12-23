@@ -1,4 +1,11 @@
 {
+  "从创意开始": "Start with an idea",
+  "已有章节内容": "Use existing chapter text",
+  "最初创意": "Initial idea",
+  "仅留在本机，请在章节原文中写下要保存的正文": "Local only. Write the text you want to keep in the chapter body.",
+  "确认创建": "Confirm creation",
+  "章节原文为空": "The chapter body is empty",
+  "创建后会清除本机创意。只有写入章节原文的文字会保存为正文。": "Creating the chapter clears the local idea. Only text in the chapter body is saved as source text.",
   "核对字段 {{done}}/{{total}} · 更新对象 {{count}}": "Fields reviewed {{done}}/{{total}} · Objects updated {{count}}",
   "两侧内容相同": "Both texts are identical",
   "上一处": "Previous change",
