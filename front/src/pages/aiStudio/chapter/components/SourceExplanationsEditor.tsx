@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useUiText } from '../../../../uiText'
 import { EditOutlined, SelectOutlined } from '@ant-design/icons'
 import { Button, Input, Space, Tag, Tooltip } from 'antd'
@@ -40,7 +41,13 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
   onReselect: (id: string, span?: SourceSpan) => void
 }) {
   const uiText = useUiText()
+  const [review, setReview] = useState<{ version: string; items: SourceExplanation[] }>()
+  const viewed = review?.version === version ? review.items : []
+  const markViewed = (id: string) => setReview({
+    version, items: items.filter(item => item.id === id || viewed.includes(item)),
+  })
   const openEditor = (id: string) => {
+    markViewed(id)
     onEdit(id)
     onExpand(id, true)
   }
@@ -76,7 +83,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
     {rows.map(({ item, span, confirmed, location, canConfirm }, index) => {
       const open = expanded === item.id
       const status = confirmed ? '已确认' : version && item.source_version === version && typeof item.policy_version === 'number'
-        ? '需按文字表达边界复核' : span && item.policy_version === SOURCE_POLICY_VERSION ? '含义待核对' : '待复核'
+        ? '需按文字表达边界复核' : span ? '含义待核对' : '待复核'
       const remove = () => { onChange(items.filter(row => row.id !== item.id)); onExpand(undefined) }
       const saved = savedItems.find(row => row.id === item.id)
       const comparison = saved && !confirmed && <dl className="chapter-explanation-comparison">
@@ -87,6 +94,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         <div className="chapter-explanation-actions">
           <button type="button" className="chapter-explanation-summary" aria-expanded={open}
             onClick={() => {
+              if (!open) markViewed(item.id)
               onEdit(undefined)
               onExpand(open ? undefined : item.id)
             }}>
@@ -133,7 +141,7 @@ export function SourceExplanationsEditor({ editing, onEdit, items, savedItems, v
         </div>}
       </div>
     })}
-    {items.length > 1 && <Button disabled={disabled || !version || rows.some(row => !row.canConfirm)}
+    {items.length > 1 && <Button disabled={disabled || !version || rows.every(row => row.confirmed) || rows.some(row => !row.canConfirm || (!row.confirmed && !viewed.includes(row.item)))}
       onClick={() => confirm()}>{uiText("已查看，全部确认")}</Button>}
   </>
 }
