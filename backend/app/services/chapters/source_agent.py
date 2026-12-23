@@ -224,11 +224,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
         with llm.tool_lock:
             args = call['args']
-            if (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
-                    and events.book.submitted(events.owner, **args)):
-                return handler(request)
-            if (llm.budget.variant == 'C' and call['name'] == 'edit_event' and not extras
-                    and {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)):
+            replay = (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
+                      and events.book.submitted(events.owner, **args))
+            if llm.budget.variant == 'C' and call['name'] == 'edit_event' and not extras:
+                replay = {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)
+            if replay:
                 return handler(request)
             if reason := events.correction_error(call, extras):
                 result = ToolMessage(content=json.dumps({'stop': reason}, ensure_ascii=False),
