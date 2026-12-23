@@ -10,7 +10,7 @@ from app.services.chapters.identity_reading import reading_agent
 from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_references import (
-    check_reference, declared_wait, fact_chapter, in_scope, merge_waits, resolved_waits, wait_for,
+    Anchor, check_reference, declared_wait, fact_chapter, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 
@@ -49,9 +49,43 @@ def _participant(chapter, item, span, waits):
     return dict(row, name=row['excerpt'] if use.concealed else person['name'])
 
 
+def _details(inputs, item, span):
+    """动作与结果须出自本次事件。另处叙述独立核对分类、授权及所选范围。"""
+    def local(value):
+        quote = Anchor.model_validate(value).locate(inputs.raw_text)
+        if not covered(quote, [span]):
+            raise ValueError('动作或结果越出本次事件')
+        return quote
+
+    details = {}
+    if 'steps' in item:
+        if not isinstance(item['steps'], list):
+            raise ValueError('关键动作须为列表')
+        details['steps'] = [local(value) for value in item['steps']]
+    if 'outcome' in item:
+        details['outcome'] = local(item['outcome'])
+    accounts = item.get('accounts', [])
+    if not isinstance(accounts, list):
+        raise ValueError('事件叙述须为列表')
+    details['accounts'] = []
+    for account in accounts:
+        if not isinstance(account, dict) or set(account) != {'start', 'excerpt', 'viewpoint'}:
+            raise ValueError('事件叙述字段不符')
+        quote = Anchor(start=account['start'], excerpt=account['excerpt']).locate(inputs.raw_text)
+        target = inputs.fact_target
+        if (account['viewpoint'] not in quote['excerpt'] or not covered(quote, inputs.authorized)
+                or (target and target.span and not covered(quote, [(target.span.start, target.span.end)]))
+                or not any(row['start'] <= quote['start'] and quote['end'] <= row['end']
+                           and row['category'] == '剧情正文' and not row.get('question')
+                           and not row.get('needs_review') for row in inputs.classifications)):
+            raise ValueError('叙述视点、范围或分类不符')
+        details['accounts'].append(dict(quote, viewpoint=account['viewpoint']))
+    return details
+
+
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'steps', 'outcome', 'accounts', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -61,10 +95,11 @@ def _event(inputs, item, waits):
             or not any(row['start'] <= start and end <= row['end'] and not row.get('question')
                        and row['category'] == '剧情正文' for row in inputs.classifications)):
         raise ValueError('行动分类或原文不符')
+    if not isinstance(item['participants'], list):
+        raise ValueError('参与者须为列表')
+    item = dict(item, **_details(inputs, item, (start, end)))
     chapter = fact_chapter(inputs)
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
-    if not participants:
-        raise ValueError('未提供行动参与者')
     if None in participants:
         return None
     return LocatedEvent.model_validate(dict(item, participants=participants, end=end,

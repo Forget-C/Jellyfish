@@ -137,6 +137,19 @@ class LocatedParticipant(EventParticipant):
     excerpt: str
 
 
+class ActionQuote(BaseModel):
+    """动作或结果的原词，位置按全章字符计算。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    end: int
+    excerpt: str = Field(pattern=r'\S')
+
+
+class EventAccount(ActionQuote):
+    """同一事件的另一次叙述，不增加发生次数。"""
+    viewpoint: str = Field(pattern=r'\S')
+
+
 class LocatedEvent(StoryEvent):
     """原文分段为事件及其参与者提供共同出处。"""
     model_config = ConfigDict(str_strip_whitespace=False)
@@ -145,6 +158,9 @@ class LocatedEvent(StoryEvent):
     excerpt: str
     is_fact: bool
     participants: list[EventParticipant | LocatedParticipant] = []
+    steps: list[ActionQuote] = Field(default_factory=list, exclude_if=lambda value: not value)
+    outcome: ActionQuote | None = Field(None, exclude_if=lambda value: value is None)
+    accounts: list[EventAccount] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class IdentityClue(BaseModel):
