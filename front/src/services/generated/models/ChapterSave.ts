@@ -34,4 +34,8 @@ export type ChapterSave = {
     source_identities?: (Array<SourceIdentity> | null);
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
+    /**
+     * 单独撤销最近一次未保存的剧情事实分析，仍待正式保存。
+     */
+    undo_fact_task_id?: (string | null);
 };

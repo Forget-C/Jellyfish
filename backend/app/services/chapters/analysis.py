@@ -620,10 +620,16 @@ async def deliver_analysis(db, task, result):
             result.update(applied=False, adopted_events=[], goal=dict(complete=False, adopted_events=[]),
                           not_applied_reason=result['correction_stop'])
         else:
-            understanding.setdefault('_pending', {'original': chapter.understanding})
+            pending = dict(understanding.get('_pending') or {'original': chapter.understanding})
+            # 只保留最后一次交付前的事实，不嵌套历次待保存快照。
+            pending['undo_facts'] = dict(task_id=task.id, before={
+                key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
+            understanding['_pending'] = pending
             merge_facts(understanding, result)
             chapter.understanding = summarize(understanding, chapter.raw_text)
         return
+    if isinstance(understanding.get('_pending'), dict):
+        understanding['_pending'] = {'original': understanding['_pending'].get('original')}
     if task.input_snapshot['agent_input'].get('references_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})
         understanding['references'] = result['references']

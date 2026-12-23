@@ -713,5 +713,19 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     if active:
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     update = chapter_update_values(body)
+    if task_id := update.pop('undo_fact_task_id', None):
+        if update or not body.request_id:
+            raise HTTPException(422, '请单独提交分析撤销及请求编号')
+        state = dict(obj.understanding or {})
+        pending = dict(state.get('_pending') or {})
+        undo = pending.pop('undo_facts', None)
+        if not undo or undo['task_id'] != task_id:
+            raise HTTPException(409, '分析或决定已变化，请重新核对')
+        for key in ('events', 'relations', 'fact_waits'):
+            state.pop(key, None)
+        state.update(undo['before'], _pending=pending)
+        obj.understanding = summarize(state, obj.raw_text)
+        await flush_and_refresh(db, obj)
+        return await record_result(db, obj, body)
     await save(db, obj, update, readable_project=readable_project)
     return await record_result(db, obj, body)
