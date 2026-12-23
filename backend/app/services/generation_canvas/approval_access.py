@@ -31,7 +31,7 @@ async def recover_approval(sessions, tenant_id, user_id, identities, policy):
             principal = await identities.resolve(tenant_id=tenant_id, user_id=user_id)
         except (MissingIdentity, InvalidMembership, UnknownUser):
             return None
-        access = TenantAccess(principal, sessions.kw['bind'], policy=policy)
+        access = TenantAccess(principal, sessions.kw['bind'], policy=policy, identity_provider=identities)
     if principal.membership.tenant_id != tenant_id or principal.user.user_id != user_id:
         return None
     return access

@@ -13,16 +13,31 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   const [access, setAccess] = useState<EditorAccess>()
   const user = useIdentityStore(state => state.user)
   const key = user ? 'storyboard-delivery:' + JSON.stringify([user.tenant_id, user.user_id, projectId, chapterId, draftId]) : ''
+  const legacy = user?.tenant_id === 'default' && user.user_id === 'admin' && user.is_tenant_admin
+    ? 'storyboard-delivery:' + JSON.stringify([projectId, chapterId, draftId]) : ''
   const [posting, setPosting] = useState<string>()
   const [unknown, setUnknown] = useState<{ key: string; body: DeliveryRequest }>()
   const checking = unknown?.key === key ? unknown.body : undefined
   useEffect(() => {
     try {
-      if (!key) return
+      if (!key || draft?.id !== draftId || !draft.canvas_id) return
       const stored = sessionStorage.getItem(key)
-      if (stored) setUnknown({ key, body: JSON.parse(stored) })
+      const raw = stored ?? (legacy && sessionStorage.getItem(legacy))
+      if (!raw) return
+      const item = JSON.parse(raw)
+      if (item.draftKey !== undefined && item.draftKey !== key) return
+      const body: DeliveryRequest = item.draftKey ? item.body : item
+      if (body.canvas_id !== draft.canvas_id || !Number.isInteger(body.revision)
+        || !Array.isArray(body.task_ids) || !body.task_ids.every(id => typeof id === 'string')) return
+      // 旧命令只能查询回执，写入并回读带归属的新记录后才可移除原件。
+      setUnknown({ key, body })
+      if (!stored && legacy) {
+        const scoped = JSON.stringify({ draftKey: key, body })
+        sessionStorage.setItem(key, scoped)
+        if (sessionStorage.getItem(key) === scoped && sessionStorage.getItem(legacy) === raw) sessionStorage.removeItem(legacy)
+      }
     } catch { /* 存储不可用时仍可从服务端恢复已受理的请求。 */ }
-  }, [key])
+  }, [key, legacy, draftId, draft?.id, draft?.canvas_id])
   const clear = useCallback(() => {
     try { sessionStorage.removeItem(key) } catch { /* 仍可在当前窗口核实。 */ }
     setUnknown(value => value?.key === key ? undefined : value)
@@ -37,7 +52,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   const deliver = async (requestBody: DeliveryRequest) => {
     if (!key || !access?.editable || !draftId || !draft || checking || posting === key || accepted) return
     setPosting(key)
-    try { sessionStorage.setItem(key, JSON.stringify(requestBody)) } catch { /* 不阻断提交。 */ }
+    try { sessionStorage.setItem(key, JSON.stringify({ draftKey: key, body: requestBody })) } catch { /* 不阻断提交。 */ }
     try {
       const { data } = await StudioChaptersService.deliverChapterStoryboard({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody,

@@ -202,7 +202,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                               }}})])
             if scenario in ('frame_pair', 'split'):
                 for name in ('opening', 'ending'):
-                    db.add(FileItem(id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
+                    db.add(FileItem(tenant_id='default', owner_user_id='admin', id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
                 await db.flush()
                 for name in ('opening', 'ending'):
                     db.add(FileUsage(file_id=f'{name}-frame', project_id='p1', usage_kind='upload'))

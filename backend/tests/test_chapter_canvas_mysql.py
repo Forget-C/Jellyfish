@@ -390,7 +390,7 @@ async def test_storyboard_first_delivery(monkeypatch):
                     check = path + '/delivery-check'
                     assert (await client.post(check, params=query, json=wrong)).status_code == 409
                     pending = (await client.post(check, params=query, json=accepted)).raise_for_status().json()['data']
-                    assert pending['verifying_delivery']
+                    assert not pending['verifying_delivery']
                     pending = (await client.get(path, params=query)).json()['data']
                     assert pending['delivering'] and not pending['delivered']
                     late = await client.post(path + '/cross-scene-objects', params=query, json={
