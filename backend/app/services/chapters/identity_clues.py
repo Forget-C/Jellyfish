@@ -183,7 +183,7 @@ class IdentityClues:
         """仅允许查证，不接受项目标识或修改范围。"""
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
-            """按本章原词逐项查位置和候选。需要项目正反依据时设 project，可用 cursor 续查。"""
+            """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。未查到不撤销依据，项目候选不自动关联。"""
             with self.lock:
                 self.llm.tool()
                 return dict(results=[self._lookup(query) for query in queries])

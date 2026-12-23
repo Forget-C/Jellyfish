@@ -4,10 +4,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
-from app.models.studio import Chapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_db
+from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
 from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
@@ -35,6 +35,8 @@ async def story_project(request: Request, db: AsyncSession = Depends(get_db, sco
         return request.path_params["project_id"]
     if chapter := request.path_params.get("chapter_id"):
         return await db.scalar(select(Chapter.project_id).where(Chapter.id == chapter)) or ""
+    if not await request.body():
+        return ""
     body = await request.json()
     return body.get("project_id", "") if isinstance(body, dict) else ""
 
