@@ -44,6 +44,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
   return <>
     {span && <strong>{uiText('所选原文的行动')}</strong>}
     {!rows.length && <p>{uiText('暂无对应行动')}</p>}
+    {reading?.fact_waits?.filter(overlaps).map((row, i) =>
+      <section className="chapter-classification" key={i}>
+        <Button type="link" disabled={!valid(row)}
+          onClick={() => locate(row)}>{uiText('待核对')}</Button>
+        <span>{uiText(row.need)} · {uiText(row.status)} · {row.excerpt} · {row.reason}</span>
+      </section>)}
     {rows.map(({ row, current, participants }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>

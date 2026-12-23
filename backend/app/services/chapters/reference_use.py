@@ -19,6 +19,7 @@ class ReferenceUse:
     concealed: bool = False
     excluded: tuple[str, ...] = ()
     origin: str = ""
+    uncertainty: str = ""
 
 
 def reference_use(chapter: dict, source: dict, need: Need) -> ReferenceUse:
@@ -71,7 +72,9 @@ def _uncertain(source, need, row, manual):
             and (manual or row.get('origin') == '原文明示' and evidence)):
         return ReferenceUse('可用', source, row.get('reason', ''), evidence=evidence)
     reason = '需说明替换候选对所求结果的影响' if need == '影响未明' else '需能确定所指的依据'
-    return ReferenceUse('依赖未决', source, reason + '。' + row.get('reason', ''), evidence=evidence)
+    status = '反证' if any(e.get('purpose') == '反证' for e in evidence) else row['certainty']
+    return ReferenceUse('依赖未决', source, reason + '。' + row.get('reason', ''), evidence=evidence,
+                        uncertainty='无法判断' if status == '未知' else status)
 
 
 def _check_targets(source, need, row, roster, overrides, valid):

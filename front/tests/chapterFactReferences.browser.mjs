@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const raw = '林渡扶着周宁。他扶起他，松了手。他拿走自己的手机，桌上亮着台灯。蒙面人推门。黑衣人是林渡，此时不露脸。黑衣人转身。来者没看清。另一个人是谁故意不说明。有人走过。'
+const identities = ['林渡', '周宁', '手机', '台灯', '蒙面人'].map((name, i) => ({
+  unit: 1, name, excerpt: i ? name : '林渡扶着', attributes: { kind: [2, 3].includes(i) ? 'object' : 'person' }, reason: '直接出现',
+}))
+const references = [
+  ...['他', '他', '松了手'].map((excerpt, i) => ({ excerpt, occurrence: i === 1 ? 2 : 1, targets: [i === 1 ? 1 : 0],
+    role: i === 1 ? '客体' : '主体', certainty: '已确定', reason: '扶人动作承接', evidence: ['林渡扶着周宁'] })),
+  { excerpt: '他', occurrence: 3, targets: [0, 1], role: '主体', certainty: '多候选', reason: '两人都可能拿手机', evidence: ['林渡扶着周宁'] },
+  { excerpt: '黑衣人', occurrence: 2, role: '主体', reason: '身份明确', targets: [0], concealed: true, evidence: ['黑衣人是林渡', '此时不露脸'], certainty: '已确定' },
+  { excerpt: '来者', role: '主体', reason: '没看清', targets: [], evidence: ['来者没看清'], certainty: '未知' },
+  { excerpt: '另一个人', role: '主体', reason: '原文留白', targets: [], origin: '原文明示', evidence: ['另一个人是谁故意不说明'], certainty: '有意留白' },
+]
+const event = (excerpt, action, ...people) => ({
+  start: raw.indexOf(excerpt), excerpt, action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
+  participants: people.map(([identity_id, word, offset], i) => ({
+    identity_id, role: i ? '客体' : '主体', start: raw.indexOf(excerpt) + offset, excerpt: word,
+  })),
+})
+const events = [
+  event('他扶起他', '扶起', [0, '他', 0], [1, '他', 3]),
+  event('松了手', '松', [0, '松了手', 0]),
+  event('他拿走自己的手机', '拿走', [0, '他', 0], [2, '手机', 6]),
+  event('桌上亮着台灯', '亮着', [3, '台灯', 4]),
+  event('蒙面人推门', '推门', [4, '蒙面人', 0]),
+  event('黑衣人转身', '转身', [0, '黑衣人', 0]),
+]
+const relations = [0, 1].map(source => ({
+  code: 'owns', source, target: 2, start: events[2].start, excerpt: events[2].excerpt, scope: '进门时',
+}))
+const waits = [
+  ['来者没看清', '来者', '状态'], ['另一个人是谁故意不说明', '另一个人', '关系'],
+  ['有人走过', '有人', '行动'], ['他扶起他', '他', '具体阶段'],
+].map(([excerpt, anchor, need]) => ({ start: raw.indexOf(excerpt), excerpt, need,
+  anchor: { start: raw.indexOf(excerpt), excerpt: anchor } }))
+const corrected = references.map((row, i) => i === 3
+  ? { ...row, certainty: '已确定', targets: [0], evidence: ['林渡扶着周宁'], reason: '承接林渡松手' } : row)
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'chapter-fact-refs-', port: 15308, apiPort: 18308,
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, waits, relations }),
+    CANVAS_BROWSER_RECHECK_REFERENCES: JSON.stringify(corrected),
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events: [events[2]] }) },
+})
+try {
+  const page = await device()
+  const { send } = storyboardRequests(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  await page.goto(url)
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('逐处等待')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const chapter = studio + '/chapters/' + (await (await created).json()).data.id
+  const open = async () => {
+    await page.goto(url)
+    await button(/逐处等待 · 编辑章节/).click()
+    await button('故事理解').click()
+  }
+  const analyze = async name => {
+    if (!await button(name).isVisible()) await button('分析设置').click()
+    const receipt = page.waitForResponse(r => r.url().endsWith('/analysis/tasks'))
+    await button(name).click()
+    const task = (await (await receipt).json()).data.task_id
+    await button('取消分析').waitFor({ state: 'hidden' })
+    const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(result.status, 'succeeded', result.error)
+    return result.result
+  }
+  await open()
+  await button('内容分类').click()
+  await analyze('仅内容分类')
+  await button('故事身份').click()
+  await analyze('仅全文身份')
+  await button('自动身份 5').waitFor()
+  const refs = (await analyze('逐处指代')).references
+  assert.equal(refs.length, 7, JSON.stringify(refs))
+  const first = await analyze('分析剧情事实')
+  assert.deepEqual(first.events.map(row => row.action), ['扶起', '松', '亮着', '推门', '转身'])
+  assert.deepEqual(first.events[0].participants.map(p => p.name), ['林渡', '周宁'])
+  assert.equal(first.events[1].participants[0].name, '林渡')
+  assert.equal(first.events[4].participants[0].name, '黑衣人')
+  assert.equal(first.fact_waits[0].excerpt, '他拿走自己的手机')
+  assert.match(first.fact_waits[0].reason, /两人都可能拿手机/)
+  assert.deepEqual(first.relations ?? [], [])
+  assert.deepEqual(first.fact_waits.map(row => row.status), ['多候选', '无法判断', '有意留白', '未处理', '待核对', '多候选'])
+  assert.equal(first.fact_waits[5].need, '关系')
+  assert.deepEqual((await send(chapter)).understanding.fact_waits, first.fact_waits)
+  await button('剧情事实').click()
+  await page.getByText(/两人都可能拿手机/).first().waitFor()
+  await button('故事身份').click()
+  const updated = (await analyze('逐处指代')).references
+  assert.equal(updated.find(row => row.start === events[2].start).certainty, '已确定')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate((node, start) => {
+    node.focus()
+    node.setSelectionRange(start, start + 8)
+  }, events[2].start)
+  if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
+  await page.getByLabel('剧情事实目标').selectOption('update')
+  const next = await analyze('分析剧情事实')
+  assert.deepEqual(next.adopted_events, [[events[2].start, events[2].start + 8]])
+  const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+  assert.deepEqual(JSON.parse(controls.analysis_calls.at(-1)).resolved_waits, [first.fact_waits[0], first.fact_waits[5]])
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const saved = await send(chapter)
+  assert.equal(saved.raw_text, raw)
+  assert.deepEqual(saved.understanding.relations ?? [], [])
+  assert.deepEqual(saved.understanding.events, [...first.events, ...next.events])
+  assert.deepEqual(saved.understanding.fact_waits.slice(0, 4), first.fact_waits.slice(1, 5))
+  assert.equal(saved.understanding.fact_waits.length, 5)
+  assert.match(saved.understanding.fact_waits.at(-1).reason, /仍需独立关系依据/)
+} finally {
+  await cleanup()
+}

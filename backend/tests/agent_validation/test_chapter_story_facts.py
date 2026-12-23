@@ -88,3 +88,15 @@ def test_action_requires_current_source_identity_and_exact_mention():
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         assert analyze('story_facts')['status'] == 'failed'
         assert read()['understanding'] == current
+
+        # 未决所指也不能跨目标写入，或用另一处原文伪造缺口。
+        wait = dict(start=0, excerpt=line, need='具体阶段', anchor=dict(start=0, excerpt='林渡'))
+        for target, item in [
+                (dict(mode='selection', span=dict(start=0, end=2)), wait),
+                (dict(mode='object', identity_id=second), wait),
+                (dict(mode='full'), dict(wait, anchor=dict(start=1, excerpt='林渡'))),
+                (dict(mode='full'), dict(wait, need='行动'))]:
+            followup['fact_target'] = target
+            replies.append((json.dumps(dict(waits=[item])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding'] == current

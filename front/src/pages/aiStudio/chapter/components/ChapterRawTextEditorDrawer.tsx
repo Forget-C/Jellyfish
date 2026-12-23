@@ -838,7 +838,7 @@ function ChapterEditor({
               setClassifications(reading.classifications)
               setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
-                relations: reading.relations, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
+                relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
               setAnalysisId(undefined)
               return

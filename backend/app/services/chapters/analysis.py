@@ -559,6 +559,9 @@ async def _deliver_draft(db, task, result, scoped):
                 result['classification_progress'] = kept['classification_progress']
         if inputs.get('references_only'):
             kept['references'] = result['references']
+            for key in ('fact_waits', 'relations'):
+                if key in kept:
+                    result[key] = kept[key]
         elif not inputs.get('classification_only') and not inputs.get('identity_only'):
             merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
         for key in ('mentions', 'events', 'references', 'features'):
