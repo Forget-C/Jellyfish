@@ -90,13 +90,14 @@ export function StoryUndo({ projectId, disabled, refresh }: {
       if (!unknown) setCommand(undefined)
     } finally { setBusy(false) }
   }
+  const actionLabel = t(uncertain ? '原请求重试' : '确认撤销')
   return <>
     <Button disabled={disabled} onClick={() => void read()}>{t('撤销操作')}</Button>
     <Modal open={!!entries} title={t('撤销操作')} onCancel={close} closable={!busy && !uncertain}
       maskClosable={!busy && !uncertain} keyboard={!busy && !uncertain} footer={<>
         <Button disabled={busy || uncertain} onClick={close}>{t(receipt ? '完成' : '取消撤销')}</Button>
-        {plan && !receipt && <Button type="primary" loading={busy} disabled={!selected.length}
-          onClick={() => void commit()}>{t(uncertain ? '原请求重试' : '确认撤销')}</Button>}
+        {plan && !receipt && <Button type="primary" aria-label={actionLabel} aria-busy={busy} loading={busy} disabled={!selected.length}
+          onClick={() => void commit()}>{actionLabel}</Button>}
       </>}>
       <div className="story-search" style={{ overflowWrap: 'anywhere' }}>
         {error && <Alert type="error" message={error} />}

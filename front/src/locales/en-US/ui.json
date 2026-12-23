@@ -1,4 +1,7 @@
 {
+  "按编号查找身份": "Find identity by ID",
+  "读取身份": "Load identity",
+  "请选择其他有效身份": "Select another active identity",
   "逐项核对": "Review one by one",
   "修订 {{edit}} 项，解除关联 {{unlink}} 项": "Edit {{edit}}, unlink {{unlink}}",
   "恢复 {{restore}} 项，保留 {{keep}} 项": "Restore {{restore}}, retain {{keep}}",

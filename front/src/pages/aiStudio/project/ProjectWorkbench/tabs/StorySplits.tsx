@@ -127,6 +127,7 @@ export function StorySplits({ identity, definitions, dirty, refresh }: {
 
   const option = (name: string, index: number) => <option key={index} value={index}>{index + 1} · {name}</option>
   const alert = error && <Alert type="error" message={error} />
+  const actionLabel = t(uncertain ? '原请求重试' : command ? '确认提交' : '预览拆分')
   return <>
     <Button aria-label={t('拆分身份')} disabled={dirty} loading={!plan && busy} onClick={() => load()}>{t('拆分身份')}</Button>
     {!plan && alert}
@@ -145,8 +146,8 @@ export function StorySplits({ identity, definitions, dirty, refresh }: {
       maskClosable={false} onCancel={() => { setPlan(undefined); setError('') }} footer={<>
         <Button disabled={busy || uncertain} onClick={() => { setPlan(undefined); setError('') }}>{t('取消变更')}</Button>
         {command && !uncertain && <Button disabled={busy} onClick={() => setCommand(undefined)}>{t('返回修改')}</Button>}
-        <Button type="primary" loading={busy} disabled={!valid} onClick={confirm}>
-          {t(uncertain ? '原请求重试' : command ? '确认提交' : '预览拆分')}
+        <Button type="primary" aria-label={actionLabel} aria-busy={busy} loading={busy} disabled={!valid} onClick={confirm}>
+          {actionLabel}
         </Button>
       </>}>
       {plan && <div className="story-preview story-search">

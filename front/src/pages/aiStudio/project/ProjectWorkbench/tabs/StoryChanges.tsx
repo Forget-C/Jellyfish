@@ -63,14 +63,15 @@ export function StoryChanges({ projectId, relations, refresh }: {
   }
   const valid = items.length > 0 && items.every(item => item.unlink || item.scope?.trim())
   const blocked = plan?.preview.items.some(item => item.facts.some(fact => fact.blocked))
+  const actionLabel = t(uncertain ? '原请求重试' : plan ? '确认提交' : '预览变更')
   return <>
     <Button disabled={!relations.items.length} onClick={() => setOpen(true)}>{t('批量修订或解除')}</Button>
     {saved && <small role="status">{t('已提交 {{count}} 项', { count: saved.results.length })} · {saved.request_id}</small>}
     <Modal open={open} title={t('批量修订或解除')} onCancel={close} closable={!busy && !uncertain}
       keyboard={!busy && !uncertain} maskClosable={false} footer={<>
         <Button disabled={busy || uncertain} onClick={close}>{t('取消变更')}</Button>
-        <Button type="primary" disabled={!valid || blocked} loading={busy} onClick={plan ? commit : preview}>
-          {t(uncertain ? '原请求重试' : plan ? '确认提交' : '预览变更')}
+        <Button type="primary" aria-label={actionLabel} aria-busy={busy} disabled={!valid || blocked} loading={busy} onClick={plan ? commit : preview}>
+          {actionLabel}
         </Button>
       </>}>
       <div className="story-search" style={{ overflowWrap: 'anywhere' }}>

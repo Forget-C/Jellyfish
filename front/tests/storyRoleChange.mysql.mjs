@@ -39,6 +39,7 @@ try {
   await button('预览调整').click()
   await field('长发').selectOption('source')
   await button('取消调整').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.deepEqual(await send(path + '/' + a.id), a)
   await button('调整角色').click()
   await button('预览调整').click()

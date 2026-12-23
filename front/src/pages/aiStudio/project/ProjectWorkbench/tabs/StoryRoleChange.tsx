@@ -1,3 +1,4 @@
+import { StoryIdentityPicker } from './StoryIdentityPicker'
 import { useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -19,7 +20,6 @@ export function StoryRoleChange({ current, disabled, saved }: {
 }) {
   const t = useUiText()
   const projectId = current.project_id
-  const [people, setPeople] = useState<StoryIdentity[]>()
   const [plan, setPlan] = useState<RolePlan>()
   const [preview, setPreview] = useState<RolePreview>()
   const [choices, choose] = useState<Record<string, string>>({})
@@ -36,17 +36,10 @@ export function StoryRoleChange({ current, disabled, saved }: {
     setError('')
     choose({})
   }
-  async function open() {
-    setBusy(true)
+  function open() {
     setReceipt('')
     edit({ name: '', stage: '', evidence: '' })
     change({ owner: current.id, role: roles[0].id, action: 'split' })
-    try {
-      const { data } = await api.listStoryIdentities({ projectId })
-      if (!data) throw new Error(t('读取故事资料失败'))
-      setPeople(data.items.filter(p => p.id !== current.id))
-    } catch (e) { setError(apiErrorMessage(e)) }
-    finally { setBusy(false) }
   }
   async function inspect() {
     if (!plan) return
@@ -87,14 +80,15 @@ export function StoryRoleChange({ current, disabled, saved }: {
   const merge = plan?.action === 'merge'
   const incomplete = preview ? preview.items.some(item => !choices[item.key])
     || (split && Object.values(draft).some(value => !value.trim())) : !split && !plan?.target
+  const actionLabel = t(preview ? '确认调整' : '预览调整')
   return <>
     {!!roles.length && <Button disabled={disabled} onClick={open}>{t('调整角色')}</Button>}
     {receipt && <small role="status">{t('角色已调整')} · {receipt}</small>}
     <Modal title={t('调整角色')} open={!!plan} closable={!busy} keyboard={!busy} mask={{ closable: false }}
       onCancel={() => change()} footer={<>
         <Button disabled={busy} onClick={() => change()}>{t('取消调整')}</Button>
-        <Button type="primary" disabled={incomplete} loading={busy} onClick={preview ? submit : inspect}>
-          {t(preview ? '确认调整' : '预览调整')}
+        <Button type="primary" aria-label={actionLabel} aria-busy={busy} disabled={incomplete} loading={busy} onClick={preview ? submit : inspect}>
+          {actionLabel}
         </Button>
       </>}>
       {plan && <fieldset disabled={busy} className="story-search story-preview" style={{ minWidth: 0 }}>
@@ -109,12 +103,13 @@ export function StoryRoleChange({ current, disabled, saved }: {
             <option value="merge" disabled={roles.length < 2}>{t('合并角色')}</option>
             <option value="move">{t('改派身份')}</option>
           </select></label>
-          {!split && <label>{t(merge ? '保留角色' : '目标身份')}<select aria-label={t(merge ? '保留角色' : '目标身份')} value={plan.target ?? ''}
+          {merge && <label>{t('保留角色')}<select aria-label={t('保留角色')} value={plan.target ?? ''}
             onChange={e => change({ ...plan, target: e.target.value })}>
             <option value="">{t('请选择')}</option>
-            {merge ? roles.filter(r => r.id !== plan.role).map(r => <option key={r.id} value={r.id}>{r.name} · {r.stage} · {r.id}</option>)
-              : people?.map(p => <option key={p.id} value={p.id}>{p.attributes.display_name} · {p.attributes.identification} · {p.id}</option>)}
+            {roles.filter(r => r.id !== plan.role).map(r => <option key={r.id} value={r.id}>{r.name} · {r.stage} · {r.id}</option>)}
           </select></label>}
+          {plan.action === 'move' && <StoryIdentityPicker key={plan.role} current={current} label={t('目标身份')}
+            value={plan.target ?? ''} disabled={busy} change={target => change({ ...plan, target })} />}
         </> : <>
           <strong>{preview.owner.attributes.display_name} · {describe(preview.owner.roles?.find(r => r.id === plan.role))}</strong>
           {merge && <p>{t('保留角色')} · {describe(preview.owner.roles?.find(r => r.id === plan.target))}</p>}

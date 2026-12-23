@@ -1,3 +1,4 @@
+import { StoryIdentityPicker } from './StoryIdentityPicker'
 import { rejected } from './storyReceipt'
 import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
@@ -15,7 +16,7 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
 }) {
   const t = useUiText()
   const projectId = current.project_id
-  const [people, setPeople] = useState<StoryIdentity[]>()
+  const [session, setSession] = useState<string>()
   const [other, setOther] = useState('')
   const [preview, setPreview] = useState<MergePreview>()
   const [stale, setStale] = useState(false)
@@ -32,17 +33,10 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
     setPreview(undefined)
     setError('')
   }
-  async function open() {
+  function open() {
     reset()
-    setBusy(true)
     setReceipt('')
-    setPeople([])
-    try {
-      const { data } = await api.listStoryIdentities({ projectId })
-      if (!data) throw new Error(t('读取故事资料失败'))
-      setPeople(data.items.filter(p => p.id !== current.id))
-    } catch (e) { setError(apiErrorMessage(e)) }
-    finally { setBusy(false) }
+    setSession(crypto.randomUUID())
   }
   async function inspect() {
     setBusy(true)
@@ -70,7 +64,7 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
         throw new Error(t('未收到保存回执'))
       setReceipt(data.absorbed.attributes.display_name + ' ' + t('已合并至') + ' ' + data.result.attributes.display_name + ' · ' + data.request_id)
       setRetry(undefined)
-      setPeople(undefined)
+      setSession(undefined)
       saved(data.result)
     } catch (e) {
       const unknown = !rejected(e)
@@ -81,24 +75,22 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
   }
   const locked = busy || !!retry
   const ready = !!preview && !stale
+  const actionLabel = t(retry ? '原请求重试' : ready ? '确认合并' : '预览合并')
   return <>
     <Button disabled={disabled} onClick={open}>{t('合并身份')}</Button>
     {receipt && <small role="status">{receipt}</small>}
-    <Modal title={t('合并身份')} open={!!people} closable={!locked} keyboard={!locked} maskClosable={false}
-      onCancel={() => setPeople(undefined)} footer={<>
-        <Button disabled={locked} onClick={() => setPeople(undefined)}>{t('取消合并')}</Button>
-        <Button type="primary" loading={busy} onClick={ready ? commit : inspect}
+    <Modal title={t('合并身份')} open={!!session} destroyOnHidden closable={!locked} keyboard={!locked} maskClosable={false}
+      onCancel={() => setSession(undefined)} footer={<>
+        <Button disabled={locked} onClick={() => setSession(undefined)}>{t('取消合并')}</Button>
+        <Button type="primary" aria-label={actionLabel} aria-busy={busy} loading={busy} onClick={ready ? commit : inspect}
           disabled={!other || (ready && (!!preview.blockers.length || preview.conflicts.some(key => !choices[key])))}>
-          {t(retry ? '原请求重试' : ready ? '确认合并' : '预览合并')}
+          {actionLabel}
         </Button>
       </>}>
       <div className="story-search story-preview" style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('保留主体')} · {current.attributes.display_name} · {current.id}</strong>
-        <select aria-label={t('被合入身份')} value={other} disabled={locked}
-          onChange={e => reset(e.target.value)} style={{ maxWidth: '100%' }}>
-          <option value="">{t('请选择被合入身份')}</option>
-          {people?.map(p => <option key={p.id} value={p.id}>{p.attributes.display_name} · {p.id}</option>)}
-        </select>
+        {session && <StoryIdentityPicker key={session} current={current} label={t('被合入身份')} value={other}
+          disabled={locked} change={reset} />}
         {error && <Alert type="error" message={error} />}
         {preview && <>
           <Alert type="warning" message={t('被合入编号将退出列表，保留原编号去向。制作资产和历史拍摄成果不变。')} />

@@ -51,6 +51,7 @@ export function StoryRemoval({ current, disabled, saved }: {
       setError(unknown ? t('结果不明，请用原请求重试') : apiErrorMessage(reason))
     } finally { setBusy(false) }
   }
+  const actionLabel = t(uncertain ? '原请求重试' : plan ? '确认移除' : '重新预览')
   return <>
     <Button danger disabled={disabled} onClick={preview}>{t('移除身份')}</Button>
     <Modal open={open} title={t('核对移除影响')} onCancel={() => setOpen(false)}
@@ -58,8 +59,8 @@ export function StoryRemoval({ current, disabled, saved }: {
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
       footer={<>
         <Button disabled={busy || uncertain} onClick={() => setOpen(false)}>{t('取消移除')}</Button>
-        <Button type="primary" danger={!!plan} disabled={!!plan?.blockers.length} loading={busy}
-          onClick={plan ? commit : preview}>{t(uncertain ? '原请求重试' : plan ? '确认移除' : '重新预览')}</Button>
+        <Button type="primary" aria-label={actionLabel} aria-busy={busy} danger={!!plan} disabled={!!plan?.blockers.length} loading={busy}
+          onClick={plan ? commit : preview}>{actionLabel}</Button>
       </>}>
       {error && <Alert type="error" message={error} />}
       {plan && <div className="story-search">
