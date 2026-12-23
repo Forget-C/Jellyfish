@@ -137,6 +137,9 @@ def read_relations(body, inputs, waits=None, *, events=()):
                     if wait not in waits:
                         waits.append(wait)
             continue
+        if missing and claim.event_links:
+            sides = '、'.join(side for side in ('source', 'target') if getattr(claim, side) in missing)
+            raise DirectingOutputError(f'请核对关系 [{claim.start},{end}) 的 {sides} 身份及逐处所指')
         if missing:
             raise ValueError('请核对关系两端的故事身份与逐处所指')
         link = chapter_relation(claim.code, endpoints[claim.source], endpoints[claim.target],

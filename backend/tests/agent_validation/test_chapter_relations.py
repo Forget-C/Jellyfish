@@ -228,3 +228,23 @@ def test_moving_event_moves_both_relation_ends():
     row = dict(LINK, end=7, event_links=[ref])
     moved = relocate(dict(relations=[row]), LINK['excerpt'], '次日。' + LINK['excerpt'])
     assert moved['relations'][0]['event_links'] == [dict(ref, start=3, source_start=3, target_start=7)]
+
+
+@pytest.mark.parametrize('side', ['source', 'target'])
+def test_same_name_in_same_event_does_not_replace_an_endpoint(side):
+    text = '林渡拥有铜表，林渡递出铜表。'
+    inputs = chapter(text)
+    inputs.identities.extend([dict(inputs.identities[0], id='q', start=7, end=9),
+                              dict(inputs.identities[1], id='v', start=11, end=13)])
+    event = dict(start=0, excerpt=text, action='递出')
+    ref = dict(event, source_start=0, target_start=4)
+    ref[side + '_start'] = 7 if side == 'source' else 11
+    event['participants'] = [dict(identity_id=p['id'], start=p['start']) for p in inputs.identities]
+    with pytest.raises(ValueError, match=side):
+        read_relations(dict(relations=[dict(LINK, excerpt=text, event_links=[ref])]), inputs, events=[event])
+
+
+def test_missing_identity_reports_the_affected_event_endpoint():
+    ref = dict(start=0, excerpt=LINK['excerpt'], action='拥有', source_start=0, target_start=4)
+    with pytest.raises(ValueError, match='target'):
+        read_relations(dict(relations=[dict(LINK, target='gone', event_links=[ref])]), chapter())
