@@ -9,7 +9,6 @@ from fastapi import HTTPException
 from app.services.studio.asset_access import require_asset_scope
 from sqlalchemy import select
 
-from app.core import storage
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import FileItem
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type
@@ -18,7 +17,7 @@ from app.services.studio.files import require_available_file
 from app.services.studio.resource_references import validate_resource_references
 
 
-async def copy_image_file(db, *, file_id, copy_id=None):
+async def copy_image_file(db: TenantAsyncSession, *, file_id, copy_id=None):
     """复制文件身份、信息与实际内容；稳定 copy_id 支持重试复用。"""
     original = await require_available_file(db, file_id=file_id, expected_type="image")
     target_id = copy_id or uuid4().hex
@@ -26,7 +25,7 @@ async def copy_image_file(db, *, file_id, copy_id=None):
     if existing is not None:
         return await require_available_file(db, file_id=target_id, expected_type="image")
     key = f"files/{target_id}{Path(original.storage_key).suffix}"
-    backend = db.access.storage if isinstance(db, TenantAsyncSession) else storage.storage_backend
+    backend = db.access.storage
     contents = await backend.download_file(key=original.storage_key)
     await backend.upload_file(key=key, data=contents, content_type=original.content_type)
     target = FileItem(id=target_id, type=original.type, name=original.name, tags=deepcopy(original.tags),
