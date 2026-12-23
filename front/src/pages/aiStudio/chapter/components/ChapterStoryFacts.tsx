@@ -51,7 +51,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     const current = valid(row)
     const participants = row.participants.map(person => {
       const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
-      return { person, active, sources: active ? citations(person, identities, reading) : [] }
+      const owner = person.identity_id
+      const roles = owner && (reading?.story_roles?.[owner]?.roles
+        ?? reading?.identity_reading?.identities.find(item => item.id === owner)?.roles)
+      const stage = owner && person.role_id && roles
+        ? roles.find(role => role.id === person.role_id && !role.needs_review)?.name : undefined
+      return { person, active, stage, sources: active ? citations(person, identities, reading) : [] }
     })
     const name = (id: string) => participants.find(({ person, active }) => active && person.identity_id === id)?.person.name
     const transfer = row.transfer
@@ -91,21 +96,28 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     || row.accounts?.some(item => valid(item) && overlaps(item))
     || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))
   // 以章内身份聚合，同名对象仍能凭各自的提及位置区分。
-  const options = new Map<string, string>()
+  const options = new Map<string, { label: string; owner: string; role?: string }>()
   for (const { participants } of actions) {
-    for (const { person, active } of participants) {
-      if (active && person.identity_id && !options.has(person.identity_id)) {
-        options.set(person.identity_id, person.name + ' · ' + (person.start + 1) + '–' + person.end)
+    for (const { person, active, stage } of participants) {
+      const owner = person.identity_id
+      if (!active || !owner) continue
+      const position = ' · ' + (person.start + 1) + '–' + person.end
+      if (!options.has(owner)) options.set(owner, { owner, label: person.name + position })
+      if (stage && person.role_id) {
+        const key = JSON.stringify([owner, person.role_id])
+        if (!options.has(key)) options.set(key, { owner, role: person.role_id, label: person.name + ' · ' + stage + position })
       }
     }
   }
-  const currentId = selected && options.has(selected) ? selected : undefined
-  const rows = currentId ? actions.filter(({ participants }) =>
-    participants.some(({ person, active }) => active && person.identity_id === currentId)) : actions
+  const choice = selected ? options.get(selected) : undefined
+  const matches = (owner?: string, role?: string) =>
+    !choice || (owner === choice.owner && (!choice.role || choice.role === role))
+  const rows = choice ? actions.filter(({ participants }) =>
+    participants.some(({ person, active }) => active && person.identity_id && matches(person.identity_id, person.role_id))) : actions
   return <>
     {!!options.size && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
       aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
-      value={currentId} onChange={select} options={Array.from(options, ([value, label]) => ({ value, label }))} />}
+      value={choice ? selected : undefined} onChange={select} options={Array.from(options, ([value, { label }]) => ({ value, label }))} />}
     {span && <strong>{uiText('所选原文的行动')}</strong>}
     {!rows.length && <p>{uiText('暂无对应行动')}</p>}
     {reading?.fact_waits?.filter(overlaps).map((row, i) =>
@@ -134,19 +146,15 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{holding}</Button>}
       {row.features?.map((item, k) => feature(item, row, k, uiText('待核对')))}
-      {participants.map(({ person, active, sources }, j) => {
+      {participants.map(({ person, active, stage, sources }, j) => {
         const owner = person.identity_id
-        const roles = owner && (reading?.story_roles?.[owner]?.roles
-          ?? reading?.identity_reading?.identities.find(item => item.id === owner)?.roles)
-        const stage = owner && person.role_id && roles
-          ? roles.find(role => role.id === person.role_id && !role.needs_review)?.name : undefined
         const label = person.name + '（' + [stage, person.role, ...(person.additional_roles ?? [])].filter(Boolean).join(' · ') + '）'
         if (!person.identity_id) return <div key={j}>{label}</div>
         return <div key={j}>
           <Button type="link" disabled={!active} onClick={() => locate(person)}>
             {label} · {person.start + 1}–{person.end}
           </Button>
-          {active && (!currentId || currentId === owner) && person.features?.map((item, k) =>
+          {active && matches(owner, person.role_id) && person.features?.map((item, k) =>
             feature(item, row, k, person.role_id && !stage ? uiText('待核对') : stage || person.name))}
           {person.states?.map((state, k) => <div key={k}>
             <Button type="link" disabled={!active || !valid(state)} onClick={() => locate(state)}

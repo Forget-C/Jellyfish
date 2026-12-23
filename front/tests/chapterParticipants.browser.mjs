@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '青年林渡把信交给老年林渡，老年人雨天不戴帽，白发。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落，传来沙哑的声音。'
+const raw = '青年林渡把信交给老年林渡，老年人雨天不戴帽，白发，人称老林，曾任船长，能潜水，随身带哨。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落，传来沙哑的声音。'
 const identities = [
   { unit: 1, name: '林渡', excerpt: '青年林渡', attributes: { kind: 'person' }, reason: '跨时相见',
     roles: ['青年', '老年'].map(name => ({ name, scope: name, reason: '原注明示', unit: 1, excerpt: name + '林渡' })) },
@@ -28,7 +28,7 @@ const event = (excerpt, action, ...people) => ({
   })),
 })
 const events = [
-  event('青年林渡把信交给老年林渡，老年人雨天不戴帽，白发', '交给', [0, '林渡', '接收方', 10], [1, '信', '被递交物'], [0, '林渡', '递交者', 2]),
+  event('青年林渡把信交给老年林渡，老年人雨天不戴帽，白发，人称老林，曾任船长，能潜水，随身带哨', '交给', [0, '林渡', '接收方', 10], [1, '信', '被递交物'], [0, '林渡', '递交者', 2]),
   event('他们列队', '列队', [2, '他们', '行动者']),
   event('队长和队员共同搬箱子并由前者领路', '搬', [3, '队长', '搬运者', 0, { additional_roles: ['领路者'] }],
     [4, '队员', '搬运者'], [5, '箱子', '搬运物']),
@@ -40,6 +40,10 @@ events[0].participants[0].features = [
   { kind: '外貌', detail: '白发', duration: '阶段性', purpose: '辨认' },
   { kind: '习惯', detail: '不戴帽', change: '否定', duration: '阶段性', condition: '雨天', purpose: '连续性' },
 ]
+for (const [kind, detail, purpose] of [
+  ['称谓', '老林', '辨认'], ['经历', '曾任船长', '剧情'], ['职业', '船长', '剧情'],
+  ['能力', '能潜水', '制作'], ['随身物', '随身带哨', '连续性'],
+]) events[0].participants[0].features.push({ kind, detail, purpose, duration: '阶段性' })
 events[3].features = [{ kind: '声音', detail: '沙哑', duration: '未知', purpose: '剧情' }]
 const { start, excerpt, action } = events[3]
 const relations = [{
@@ -94,7 +98,7 @@ try {
   assert.equal(refs.length, 3, JSON.stringify(refs))
   const first = await analyze('分析剧情事实')
   const [older, letter, younger] = first.events[0].participants
-  assert.deepEqual(older.features.map(f => f.detail), ['白发', '不戴帽'])
+  assert.deepEqual(older.features.map(f => f.detail), ['白发', '不戴帽', '老林', '曾任船长', '船长', '能潜水', '随身带哨'])
   assert.equal(younger.features, undefined)
   assert.ok(first.events[3].participants.every(p => !p.features))
   assert.equal(first.events[3].features[0].detail, '沙哑')
@@ -136,9 +140,18 @@ try {
   assert.deepEqual(saved.relations, second.relations)
   await open()
   await button('剧情事实').click()
-  await button('老年 · 外貌 · 白发 · 阶段性 · 辨认').waitFor({ timeout: 5000 })
-  await button('老年 · 习惯 · 不戴帽 · 阶段性 · 否定 · 雨天 · 连续性').click({ timeout: 5000 })
   await button('待核对 · 声音 · 沙哑 · 未知 · 剧情').waitFor({ timeout: 5000 })
+  const choose = async label => {
+    await page.getByRole('combobox', { name: '按参与者查看行动' }).click()
+    await page.locator('.ant-select-item-option-content').filter({ hasText: label }).click({ timeout: 5000 })
+  }
+  await choose('林渡 · 青年')
+  assert.equal(await button(/^老年 ·/).count(), 0)
+  await choose('林渡 · 老年')
+  assert.equal(await button(/^老年 ·/).count(), 7)
+  await button('老年 · 习惯 · 不戴帽 · 阶段性 · 否定 · 雨天 · 连续性').click({ timeout: 5000 })
+  const rawBox = page.getByRole('textbox', { name: '章节原文', exact: true })
+  assert.equal(await rawBox.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), events[0].excerpt)
 } finally {
   await cleanup()
 }
