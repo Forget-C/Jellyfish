@@ -211,6 +211,22 @@ def apply_identities(update: dict, chapter: Chapter | None = None):
     update['understanding'] = understanding or None
 
 
+def _reference_additions(original, submitted, result):
+    """只允许在逐处分析的完整输入之上追加人工身份和指代，不能借同编号替换自动身份。"""
+    current = {row['id']: row for row in submitted}
+    for row in original:
+        item = current.pop(row['id'], None)
+        if not item or {**item, 'references': []} != {**row, 'references': []}:
+            return False
+        if any(ref not in item.get('references', ()) for ref in row.get('references', ())):
+            return False
+    for row in (result.get('identity_reading') or {}).get('identities', []):
+        item = current.get(row['id'])
+        if item and any(item.get(key) != row.get(key) for key in ('name', 'excerpt', 'start', 'end', 'attributes')):
+            return False
+    return True
+
+
 async def adopt_draft_analysis(db, values, chapter=None):
     """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
     from app.services.chapters.analysis import basis, merge_reading
@@ -233,6 +249,11 @@ async def adopt_draft_analysis(db, values, chapter=None):
                         manual_decisions=chapter.manual_decisions if chapter else [],
                         understanding={'classifications': inputs['classifications'],
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
+    additions = inputs.get('references_only') and candidate.source_identities != inputs['identities']
+    if additions:
+        if not _reference_additions(inputs['identities'], candidate.source_identities, task.result):
+            raise HTTPException(409, '草稿分析与当前章节内容不符')
+        candidate.understanding['identities'] = inputs['identities']
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
     if inputs.get('references_only'):
@@ -261,6 +282,12 @@ async def adopt_draft_analysis(db, values, chapter=None):
                    'source_mentions': task.result.get('source_mentions', []),
                    'reference_progress': task.result.get('reference_progress'),
                    'mention_issues': task.result.get('mention_issues', [])}
+        if additions:
+            # 保留原始判断备查，所改位置和引用它的判断均重新核对。
+            original = {row['id']: row.get('references', []) for row in inputs['identities']}
+            affected = {(ref['start'], ref['end']) for row in values.get('source_identities') or []
+                        for ref in row.get('references', []) if ref not in original.get(row['id'], [])}
+            current['references'] = review_passages(current['references'], candidate.raw_text, affected)
         if not task.result.get('classification_progress'):
             if reading := task.result.get('identity_reading'):
                 current['identity_reading'] = reading
@@ -281,7 +308,10 @@ async def adopt_draft_analysis(db, values, chapter=None):
     spans = inputs.get('authorized', [])
     if task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
         spans = []  # 任务已合并同一份草稿的旧结果。
-    merge_reading(values['understanding'], deepcopy(task.result), spans,
+    result = deepcopy(task.result)
+    if additions:
+        result['references'] = current['references']
+    merge_reading(values['understanding'], result, spans,
                   inputs['identities'], inputs['raw_text'], False)
 
 
