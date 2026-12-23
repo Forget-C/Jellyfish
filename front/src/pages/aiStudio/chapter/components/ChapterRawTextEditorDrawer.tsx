@@ -1799,6 +1799,8 @@ function ChapterEditor({
     setSavedIdentities(data.source_identities ?? [])
     setSavedClassifications(data.source_classifications ?? [])
     setSavedExplanations(data.source_explanations ?? [])
+    // 未续写时沿用回执规范化后的解释，避免字段顺序不同使已保存判断被当作本地改稿。
+    if (!keepInput) setExplanations(data.source_explanations ?? [])
     setClassifications(rows => keepInput ? reconcileClassifications(rows, data) : data.source_classifications ?? [])
   }
 

@@ -77,6 +77,9 @@ def relocate(data, before, after):
         return move(row, field, context=sentence_context)
 
     def relation(row):
+        # 暂停组可能仍保留已删的合读引文，不能拿旧坐标读取本次改稿前的文本。
+        if row.get('needs_review'):
+            return dict(row)
         # 关系依据和支持它的事件可能在不同位置，各自定位后平移事件内的两端。
         item = local_fact(row)
         if row.get('joint_sources'):

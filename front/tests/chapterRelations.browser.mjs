@@ -4,17 +4,21 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const setting = '林渡是甲厂成员兼外聘顾问，另任乙厂技师。甲厂隶属乙厂。林渡管理并控制甲厂拥有的电机，电机位于大门左侧，与仓库相邻。齿轮是电机部件，临时连接大门。名册载明林渡是甲厂外聘顾问。该名册仅列有效聘约。林渡启动电机。'
 await verifyRelations(false, false, false, setting)
 await verifyRelations(false, true)
+await verifyRelations(false, 'ended')
 await verifyRelations(false, false, true)
 
 for (const family of [false, true]) await verifyRelations(family)
 
 async function verifyRelations(family, jobs = false, rights = false, settingText) {
-  const raw = settingText || (rights ? '2024年1月1日至2024年1月3日工程师与江涛共有眼镜，前者拥有四成并亲递给林渡受托保管至该日。2024年1月2日借用并接过，次日买下生效。' : jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。')
+  const appointment = '林渡2024年1月1日任甲厂厂长。'
+  const departure = '2024年1月4日离职。'
+  const ended = jobs === 'ended'
+  const raw = ended ? appointment + departure : settingText || (rights ? '2024年1月1日至2024年1月3日工程师与江涛共有眼镜，前者拥有四成并亲递给林渡受托保管至该日。2024年1月2日借用并接过，次日买下生效。' : jobs ? '林渡2024年1月1日任甲厂厂长，2024年1月4日离职，2024年1月7日再入职任顾问，同时从2024年1月2日至2024年1月9日任乙厂技师，三天后另任讲师。' : family ? '林渡是江涛的养父、导师兼合伙人。' : '林渡拥有铜表。')
   const other = family ? '江涛' : '铜表'
   const identities = settingText ? ['林渡', '甲厂', '乙厂', '电机', '大门', '仓库', '齿轮'].map((name, i) => ({
     unit: 1, name, excerpt: ['林渡是甲厂成员', '甲厂成员', '乙厂技师', '拥有的电机', '大门左侧', '仓库', '齿轮'][i],
     attributes: { kind: ['person', 'group', 'group', 'object', 'object', 'place', 'object'][i] }, reason: '直接出现',
-  })) : (rights ? ['工程师', '眼镜', '江涛', '林渡'] : jobs ? ['林渡', '甲厂', '乙厂'] : ['林渡', other]).map((name, i) => ({
+  })) : (rights ? ['工程师', '眼镜', '江涛', '林渡'] : ended ? ['林渡', '甲厂'] : jobs ? ['林渡', '甲厂', '乙厂'] : ['林渡', other]).map((name, i) => ({
     unit: 1, name, excerpt: name, attributes: { kind: i && jobs ? 'group' : i === 1 && !family ? 'object' : 'person' }, reason: '原文明确',
   }))
   const mentions = identities.map(({ name }, target) => ({
@@ -53,6 +57,10 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
   ] : rights ? [
     part, { ...part, source: 1, target: 0, reverse: true }, transfer(2, 'owns', 1, end),
     transfer(3, 'keeps', 1, end), transfer(3, 'holds', 2), transfer(3, 'owns', 3),
+  ] : ended ? [
+    { ...job(1, '厂长', '2024年1月1日', '2024年1月4日'), excerpt: appointment,
+      joint_sources: Array(2).fill({ start: appointment.length, excerpt: departure }) },
+    { ...job(1, '厂长', '2024年1月1日'), excerpt: appointment, period: { change: 'observed', when: '2024年1月1日' } },
   ] : jobs ? [
     job(1, '厂长', '2024年1月1日', '2024年1月4日'), job(1, '顾问', '2024年1月7日'),
     job(2, '技师', '2024年1月2日', '2024年1月9日'), job(2, '讲师', '三天后'),
@@ -129,7 +137,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
     const facts = await analyze('分析剧情事实')
     if (settingText) assert.ok(!facts.stages[0].questions.some(q => q.need === '任职关系'))
     assert.equal(facts.events?.length ?? 0, events.length)
-    assert.equal(facts.relations.length, settingText ? 12 : rights ? 5 : jobs ? 4 : family ? 3 : 1)
+    assert.equal(facts.relations.length, settingText ? 12 : rights ? 5 : ended ? 2 : jobs ? 4 : family ? 3 : 1)
     const [record] = facts.relations
     assert.deepEqual([record.source, record.target], people.slice(0, 2).map(item => item.id))
     assert.deepEqual((await read()).understanding.relations, facts.relations)
@@ -189,6 +197,16 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       assert.equal(explained.source_explanations[0].text, '成员不代表受雇')
       assert.equal(explained.source_explanations[0].excerpt, raw.split('。')[0])
       assert.equal(explained.raw_text, raw)
+      const member = chapter => chapter.understanding.relations.find(row => row.code === 'member')
+      assert.equal(member(explained).needs_review, true)
+      assert.equal(explained.understanding.relations.find(row => row.code === 'connected').needs_review, undefined)
+      await open()
+      await button('剧情事实').click()
+      assert.match(await group.innerText(), /原意解释已变化.*加入/)
+      await send(studio + '/chapters/' + id, { source_explanations: [] }, 'PATCH')
+      const restored = await read()
+      assert.deepEqual(member(restored), member(after))
+      assert.ok(restored.understanding.relations.filter(row => row.decision).every(row => row.pending_review))
       await open()
       await field('章节原文').fill(raw + '另立聘书。')
       await button('保存').click()
@@ -207,6 +225,54 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await date.fill('2024-01-03')
       assert.deepEqual(await rows(), ['眼镜 · 归…所有 · 林渡', '现实'])
       await group.getByText('待语义复核').waitFor()
+      return
+    }
+    if (ended) {
+      assert.equal(record.joint_sources.length, 1)
+      const date = group.getByLabel('剧情日期')
+      await date.fill('2024-01-02')
+      await group.getByText('现实 · 厂长', { exact: true }).waitFor()
+      const original = (await read()).source_classifications
+      const classify = rows => send(studio + '/chapters/' + id, { source_classifications: rows }, 'PATCH')
+      await classify([...original, { id: 'departure', start: appointment.length, end: raw.length,
+        excerpt: departure, category: '剧情正文', exclude: ['剧情事实'] }])
+      const [blocked, unaffected] = (await read()).understanding.relations
+      assert.equal(blocked.needs_review, true)
+      assert.deepEqual(unaffected, facts.relations[1])
+      await open()
+      await button('剧情事实').click()
+      assert.match(await group.innerText(), /用途分类已变化.*任职于/)
+      await classify(original)
+      assert.deepEqual((await read()).understanding.relations, facts.relations)
+      await send(studio + '/chapters/' + id, { raw_text: appointment, source_classifications: [{
+        id: 'appointment', excerpt: appointment, start: 0, end: appointment.length, category: '剧情正文',
+      }] }, 'PATCH')
+      const [lost, kept] = (await read()).understanding.relations
+      assert.equal(lost.needs_review, true)
+      assert.deepEqual(kept, facts.relations[1])
+      await open()
+      await button('剧情事实').click()
+      await group.getByText(/合读依据待核对.*厂长.*2024年1月4日/).waitFor()
+      await date.fill('2024-01-01')
+      await group.getByText('现实 · 厂长', { exact: true }).waitFor()
+      for (const day of ['2024-01-02', '2024-02-01']) {
+        await date.fill(day)
+        await group.getByText('当日无已证实的关系').waitFor()
+      }
+      const revise = prefix => send(studio + '/chapters/' + id, {
+        raw_text: prefix + appointment, source_classifications: [{
+          id: 'appointment', excerpt: appointment, start: prefix.length, end: prefix.length + appointment.length,
+          category: '剧情正文',
+        }],
+      }, 'PATCH')
+      const prefix = ' '.repeat(24)
+      await revise(prefix)
+      const shifted = (await read()).understanding.relations.find(row => row.period.change === 'observed')
+      assert.deepEqual(shifted, { ...kept, start: prefix.length, end: prefix.length + appointment.length })
+      await revise('传言：'.padStart(prefix.length))
+      const uncertain = (await read()).understanding.relations.find(row => row.period.change === 'observed')
+      assert.equal(uncertain.start, shifted.start)
+      assert.equal(uncertain.needs_review, true)
       return
     }
     if (jobs) {

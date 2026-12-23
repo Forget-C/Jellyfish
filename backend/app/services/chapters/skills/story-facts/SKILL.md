@@ -30,7 +30,7 @@ story_time 保留剧情发生时间原词（如十年前、三天后、很久以
 
 只有现实中已完成、有明确接收依据的单件交接，才在事件中提交 transfer，填 giver、recipient、item 三个整数，分别为本事件递交者、接收方、被递交物的参与者 start，并以 outcome 引用接收结果。多物件分别记录。递出未接住、拒收和暂放只记实际行动和有据去向，不提交 transfer。持有结束与开始共同成立，不推导所有权。
 
-关系分期逐段填独立 relations，任职用 employed、qualifiers.position。scope 标明共同剧情层次和条件。period.change 填 observed、started、continued、changed、ended 或 denied，when 填同一引文中的完整时间原词。仅有连续成立且明确结束、互斥或实际替换的依据时，给被结束的那一段填 until 原词（不含结束日）。新职不默认结束旧职，离职后再次入职另列。后文沉默不补期限，相对时间缺参照时保留原词，禁止换算为猜测日期。
+关系分期逐段填独立 relations，任职用 employed、qualifiers.position。scope 标明共同剧情层次和条件。period.change 填 observed、started、continued、changed、ended 或 denied，when 填同一引文中的完整时间原词。仅有连续成立且明确结束、互斥或实际替换的依据时，给被结束的那一段填 until 原词（不含结束日）。若结束时间另有出处，在 joint_sources 补上必要原句。独立证明曾经任职的依据可另列 observed，不延长任期。新职不默认结束旧职，离职后再次入职另列。后文沉默不补期限，相对时间缺参照时保留原词，禁止换算为猜测日期。
 
 发言或讲述事件的 action 是说话动作，不能将指控内容当作实际经过。每次分别填 statement，start、excerpt 逐字定位事件内被判断的内容，scope 写该内容的剧情范围，stance 填肯定、否认或未定，channel 填对话、自称、转述、消息、录音、广播、旁白、内心独白或回忆。相同内容可在同一范围重复引用。participants 按此处所指列原说话者、转述者或实际视点，来源未明不补人。明确的反问、玩笑、试探、承诺、谎言、误导或不可靠可写 intent，须在 intent_basis 给出事件内另有依据的 start、excerpt。说错不证明撒谎，真实话语也可能用于误导。
 

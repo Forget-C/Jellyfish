@@ -33,3 +33,53 @@ def apply_relation_decisions(update, chapter=None):
             if action not in ('确认当前判断', '分期保留'):
                 row['pending_review'] = True
     update.update(understanding=state, manual_decisions=decisions)
+
+
+def _support_context(row, notes, classifications):
+    """只比较覆盖本组的解释和分类含义，不依赖自动转人工时可能变化的分类编号。"""
+    origins = [row, *row.get('joint_sources', []), *row.get('event_links', [])]
+
+    def relevant(item):
+        return item.get('start') is None or any(
+            item['start'] < ref['start'] + len(ref['excerpt']) and ref['start'] < item['end']
+            for ref in origins)
+
+    uses = [(item['category'], item.get('scope'), item.get('question'), '剧情事实' in item.get('exclude', []))
+            for item in classifications if relevant(item) and not item.get('needs_review')]
+    return [note for note in notes if relevant(note)], uses
+
+
+def review_support(state, chapter, candidate, classifications):
+    """只解除由依据变化导致的暂停。原判、决定、正文和适用范围必须仍与暂停前一致。"""
+    from app.services.chapters.explanations import explanation_digest, storyboard_explanations, source_version
+    from app.services.chapters.independent_relations import review_ownership
+
+    before, after = map(storyboard_explanations, (chapter, candidate))
+    previous = chapter.source_classifications or []
+    if before == after and classifications == previous:
+        return state
+    rows = []
+    version = source_version(chapter.raw_text)
+    # relocate 只投影位置，不会重排关系。旧依据必须按投影前的原坐标核对。
+    original = chapter.understanding['relations']
+    for source, row in zip(original, state['relations'], strict=True):
+        prior = row.get('support_basis')
+        if row.get('needs_review') and not prior:
+            rows.append(row)
+            continue
+        old = _support_context(source, before, previous)
+        new = _support_context(row, after, classifications)
+        if not prior and old == new:
+            rows.append(row)
+            continue
+        clean = {k: v for k, v in row.items() if k not in ('needs_review', 'support_basis', 'support_issue')}
+        if (prior and chapter.raw_text == candidate.raw_text
+                and prior == explanation_digest([version, clean, new])):
+            # 保存末尾 summarize 会再次检查原文、用途、端点与事件。
+            review_ownership([clean], state.get('events', []))
+            rows.append(clean)
+        else:
+            basis = prior or explanation_digest([version, clean, old])
+            issue = '原意解释已变化' if old[0] != new[0] else '用途分类已变化'
+            rows.append(dict(row, needs_review=True, support_basis=basis, support_issue=issue))
+    return dict(state, relations=rows)

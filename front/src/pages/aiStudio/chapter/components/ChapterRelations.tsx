@@ -9,6 +9,7 @@ import type { AutomaticReading } from './ReferenceReader'
 
 export type ChapterRelation = ReferenceEvidence & {
   reference_issue?: string
+  support_issue?: string
   source: string
   target: string
   forward: string
@@ -102,12 +103,16 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
       setChecked([])
     }}>{uiText('仅看特征依据')}</Checkbox>}
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
+    {reading.relations.filter(row => row.support_issue).map((row, index) =>
+      <div key={index}>{uiText(row.support_issue!)} · {english ? row.forward_en : row.forward} · {row.excerpt}</div>)}
     {reading.relations.filter(row => row.reference_issue).map((row, index) =>
       <Button key={index} type="link" disabled={text.slice(row.start, row.end).join('') !== row.excerpt}
         style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
         onClick={() => locate(row)}>{uiText(row.reference_issue!)} · {row.excerpt}</Button>)}
     {reading.relations.filter(row => row.joint_sources?.length && (!valid(row) || !jointSources(row).every(valid)))
-      .map((row, index) => <div key={index}>{uiText('合读依据待核对')} · {[row, ...jointSources(row)]
+      .map((row, index) => <div key={index}>{uiText('合读依据待核对')} · {english ? row.forward_en : row.forward}
+        {' · '}{[row.scope, ...Object.values(row.qualifiers), row.period?.when, row.period?.until].filter(Boolean).join(' · ')}
+        {' · '}{[row, ...jointSources(row)]
         .map(item => (item.start + 1) + '–' + item.end).join(' / ')}</div>)}
     <Space wrap>{ids.map(id => <Button key={id} aria-label={names.get(id)} size="small" aria-pressed={id === current}
       type={id === current ? 'primary' : 'default'} onClick={() => { select(id); setChecked([]); setDay('') }}>{names.get(id)}</Button>)}</Space>

@@ -20,7 +20,7 @@ from app.services.common import (create_and_refresh, ensure_not_exists, entity_a
                                  flush_and_refresh, get_or_404, patch_model, require_entity)
 from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
-from app.services.chapters.relation_decisions import apply_relation_decisions
+from app.services.chapters.relation_decisions import apply_relation_decisions, review_support
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
 from app.services.chapters.role_changes import apply_roles, match_project, plan_choices, recheck_restored_matches
@@ -513,8 +513,12 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if text != chapter.raw_text and understanding:
         understanding = relocate(understanding, chapter.raw_text, text)
         update['understanding'] = understanding
+    candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
+    if understanding.get('relations'):
+        uses = update.get('source_classifications', understanding.get('classifications', []))
+        understanding = review_support(understanding, chapter, candidate, uses)
+        update['understanding'] = understanding
     if reading := understanding.get('identity_reading'):
-        candidate = Chapter(raw_text=text, source_explanations=update.get('source_explanations', chapter.source_explanations))
         if (storyboard_explanations(candidate) != storyboard_explanations(chapter)
                 or update.get('source_identities', chapter.source_identities) != chapter.source_identities):
             understanding = dict(understanding, identity_reading=dict(reading, complete=False))

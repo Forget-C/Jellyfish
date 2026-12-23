@@ -7,7 +7,7 @@ from app.core.contracts.source_analysis import StateChange
 
 
 class RelationPeriod(BaseModel):
-    """单段连续依据，时间原词须来自同一引文。"""
+    """单段连续依据，起点来自主引文，结束原词可另附合读依据。"""
     model_config = ConfigDict(extra='forbid', strict=True)
     change: StateChange
     when: str = Field(pattern=r'\S')
