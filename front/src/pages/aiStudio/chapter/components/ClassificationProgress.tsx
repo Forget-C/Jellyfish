@@ -18,7 +18,9 @@ export function ClassificationProgress({ text, rows, locate, receipt }: {
 }) {
   const uiText = useUiText()
   const valid = rows.filter(row => !row.question?.trim())
-  const gaps = analysisGaps(text, rows)
+  const gaps = analysisGaps(text, valid)
+  // 有疑问的位置尚不能计为完成，但已经提交过判断。
+  const unprocessed = analysisGaps(text, rows.map(row => ({ ...row, question: undefined })))
   const count = (characters: string[]) => characters.filter(c => c.trim()).length
   const total = count(text)
   const missing = gaps.reduce((n, gap) => n + count(text.slice(gap.start, gap.end)), 0)
@@ -45,7 +47,7 @@ export function ClassificationProgress({ text, rows, locate, receipt }: {
       {receipt && ranges('可靠复用', receipt.reused)}
       {receipt && ranges('核实无新增', receipt.unchanged)}
       {ranges('同类重复', duplicates)}
-      {ranges('未处理', gaps)}
+      {ranges('未处理', unprocessed)}
       {ranges('待核对', rows.filter(row => row.question?.trim()))}
     </Space>
   </details>

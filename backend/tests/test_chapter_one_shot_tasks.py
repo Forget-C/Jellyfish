@@ -1715,7 +1715,8 @@ async def test_long_source_resumes_only_verified_ranges(chapter_task_client, mon
 
 
 @pytest.mark.asyncio
-async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch):
+@pytest.mark.parametrize('scope', ['first', 'classification'])
+async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(chapter_task_client, monkeypatch, scope):
     client, sessions = chapter_task_client
     path = client.chapter_path
     await save_chapter(client, path, json={'raw_text': '林渡来了。'})
@@ -1726,7 +1727,9 @@ async def test_source_analysis_rejects_provider_truncation_even_with_valid_json(
             result.generations[0].message.response_metadata['finish_reason'] = 'length'
             return result
 
-    response = await client.post(path + '/analysis/tasks', json={'request_id': 'truncated-json'})
+    before = (await client.get(path)).json()['data']
+    response = await client.post(path + '/analysis/tasks', json={
+        'request_id': 'truncated-json', 'scope': scope, 'basis_version': before['basis_version']})
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     data = dict(classifications=[dict(excerpt='林渡来了。', category='剧情正文')])
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(json.dumps(data)))
