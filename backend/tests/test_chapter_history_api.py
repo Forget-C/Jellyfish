@@ -588,3 +588,18 @@ async def test_two_adaptations_move_independently_inside_reviewed_scene(tmp_path
         assert result.status_code == 200, result.text
         draft = (await api.get(url + query)).json()['data']
         assert set(draft['contexts']['one']['decisions']) == {'3-5', second}
+
+
+async def test_legacy_identity_without_lookup_summary_survives_unchanged_save(tmp_path):
+    from tests.legacy_chapters import legacy_chapters
+
+    path = CHAPTERS + '/legacy'
+    async with database(tmp_path) as sessions:
+        async with sessions.begin() as db:
+            db.add_all(legacy_chapters('p1'))
+        async with client_for(sessions) as api:
+            original = (await api.get(path)).json()['data']
+            response = await save_chapter(api, path, json={'title': '旧渡口'})
+            assert response.status_code == 200, response.text
+            assert (await api.get(path + '/history')).json()['data'] == []
+            assert (await api.get(path)).json()['data'] == original

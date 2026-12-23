@@ -1473,6 +1473,9 @@ async def prepare():
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
+            from tests.legacy_chapters import legacy_chapters
+            db.add_all(legacy_chapters(project_id))
         if legacy_path := os.getenv('CANVAS_TEST_LEGACY_COPY'):
             from app.models.directing import StoryboardDraft
             from app.models.studio_projects import Chapter
