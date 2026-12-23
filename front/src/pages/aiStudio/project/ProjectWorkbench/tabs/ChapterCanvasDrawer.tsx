@@ -497,7 +497,13 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     title={uiText("画布 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")} onClose={onClose}
     actions={<Dropdown trigger={['click']} disabled={saving || !!pending} menu={{
       items: [{ key: 'direct', label: uiText("直接创建") },
-        { key: 'storyboard', label: uiText("生成分镜") }], onClick: ({ key }) => key === 'storyboard' ? storyboard() : void create(),
+        { key: 'storyboard', label: uiText("生成分镜") },
+        ...(needsSource ? [{ key: 'independent', label: uiText("新建独立画布（不关联章节）") }] : [])],
+      onClick: ({ key }) => {
+        if (key === 'independent') navigate(`/canvases/${crypto.randomUUID()}`, { state: { canvasDraft: true } })
+        else if (key === 'storyboard') storyboard()
+        else void create()
+      },
     }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown>}>
     <div ref={frame}>
       {error && <Alert type="error" message={error} />}
