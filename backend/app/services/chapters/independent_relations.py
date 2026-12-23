@@ -244,7 +244,10 @@ def read_relations(body, inputs, waits=None, *, events=()):
             row["pending_review"] = True
         if row not in rows:
             rows.append(row)
-    _exclusive_conflicts(rows)
+    # 本批补回的物主也要核对已有独占依据。用副本保护此前已采用的决定。
+    prior = [dict(row) for row in inputs.prior.get('relations', [])
+             if not row.get('pending_review') and not row.get('needs_review')]
+    _exclusive_conflicts([*rows, *prior])
     review_ownership(rows, [*inputs.prior.get("events", []), *events])
     # 同批互相矛盾时两项均待核对。既有待核对项不能反过来污染已成立的原判。
     known = [old for old in inputs.prior.get('relations', [])
