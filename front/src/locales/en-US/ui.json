@@ -456,6 +456,7 @@
   "选段加入依据": "Add selection as evidence",
   "移除此依据": "Remove this citation",
   "逐处指代": "Resolve references",
+  "以下各项均独立分析，会新增消耗，费用未知。": "Each option starts a separate analysis that consumes additional resources. Charges are unknown.",
   "按已有身份独立分析指代，会新增消耗，费用未知。": "Analyze references using existing identities. This separate run consumes additional resources and may incur charges.",
   "展开指代注解": "Read with references",
   "指代原文": "Annotated source",

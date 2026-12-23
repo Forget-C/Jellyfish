@@ -50,7 +50,7 @@ import '../../assets/components/resourceEditor.css'
 import './chapter-editor.css'
 
 type PendingSave = { requestId: string; input: string; index?: number; sourceOnly?: boolean; rejected?: boolean }
-type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
+type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
 type SourceReceipts = {
@@ -752,7 +752,7 @@ function ChapterEditor({
   const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
   const [lastFormalAnalysis, setLastFormalAnalysis] = useState<string>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
-  const [oldAnalysis, setOldAnalysis] = useState<SourceClassification[]>()
+  const [oldAnalysis, setOldAnalysis] = useState<AutomaticReading & { classifications: SourceClassification[] }>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
   const [readingAnalysis, setReadingAnalysis] = useState(false)
   // 打开时与章节一起核实任务，避免列表尚未返回时允许保存。
@@ -777,7 +777,7 @@ function ChapterEditor({
               if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
               if (active.source !== JSON.stringify([raw, items, notes, mentions])) {
-                setOldAnalysis(reading.classifications)
+                setOldAnalysis(reading)
                 return
               }
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
@@ -795,16 +795,15 @@ function ChapterEditor({
             if (!data || !mounted.current) return
             const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
             if (!reading.applied || !data.understanding_unsaved || !sameAnalysisSource(base, data)) {
-              setOldAnalysis(reading.classifications)
+              setOldAnalysis(reading)
               if (data.basis_version !== base?.basis_version) setConflict(data)
               return
             }
-            setLastFormalAnalysis(taskId)
             setBase(data)
             setSavedClassifications(data.source_classifications ?? [])
             if (currentReading.current.restore || raw !== data.raw_text || JSON.stringify([items, notes, mentions]) !==
                 JSON.stringify([base?.source_classifications ?? [], data.source_explanations ?? [], data.source_identities ?? []])) {
-              setOldAnalysis(reading.classifications)
+              setOldAnalysis(reading)
               return
             }
             setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress })
@@ -843,8 +842,19 @@ function ChapterEditor({
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
-      const previous = creating || hasUnsavedChanges ? receipt?.task_id : lastFormalAnalysis
-      const followup = (options.scope === 'references' || options.scope === 'identity_reading') && previous
+      // 最近一次授权与可采用的成果分开。停止或失败后，前者可能没有交付成果。
+      let previous = creating || hasUnsavedChanges ? draftReading?.latest ?? receipt?.task_id : lastFormalAnalysis
+      const independent = options.scope === 'references' || options.scope === 'classification' || options.scope === 'identity_reading'
+      if (independent && chapterId && !hasUnsavedChanges && !previous) {
+        // 重开正式章后仅查上次任务标识。仍在途时由受理端拒绝，不代为确认重复计费。
+        const history = await FilmService.listTasksApiV1FilmTasksGet({
+          projectId, targetType: 'chapter_analysis', targetId: chapterId, limit: 1,
+        })
+        if (!canWrite()) return
+        const latest = history.data?.items[0]
+        if (latest && !isActiveTaskStatus(latest.status)) previous = latest.task_id
+      }
+      const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const accepted = await confirmAnalysisModel(xStoryboardModel => chapterId && !hasUnsavedChanges
         ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion: analysisSuggestion, ...options, basis_version: options.scope && base?.basis_version } })
@@ -856,7 +866,10 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data && pendingSourceRequests.current.analysis === request) delete pendingSourceRequests.current.analysis
-      setDraftReading(hasUnsavedChanges || creating ? { id, source: analysisSource } : undefined)
+      setDraftReading(hasUnsavedChanges || creating
+        ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
+        : undefined)
+      if (!creating && !hasUnsavedChanges) setLastFormalAnalysis(data?.task_id)
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
@@ -1192,6 +1205,7 @@ function ChapterEditor({
         if (!active) return
         if (running) {
           if (!tracked) setDraftReading(undefined)
+          if (!tracked || !local?.draftReading) setLastFormalAnalysis(running.taskId)
           setAnalysisId(running.taskId)
           trackAnalysis(running)
         }
@@ -1999,6 +2013,7 @@ function ChapterEditor({
                 <strong>{uiText(creating ? '新建稿' : hasUnsavedChanges ? '未保存编辑' : '正式稿')} · {chapterTitle}</strong>
                 <p>{uiText('首次分析读取当前全文和有效解释。更新与补查仅替换所选范围内的自动判断。')}</p>
                 <p>{uiText('建议仅指导本轮查证，保留人工决定和排除项。冲突请手工核对。')}</p>
+                <p>{uiText('以下各项均独立分析，会新增消耗，费用未知。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'classification' })}>{uiText('仅内容分类')}</Button>
                 <p>{uiText('读取全文并更新自动分类，保留人工分类和已有身份。')}</p>
@@ -2502,7 +2517,13 @@ function ChapterEditor({
 
       <Modal title={uiText('依据已变化，旧分析仅供查看')} open={showOldAnalysis} footer={<Button onClick={() => setShowOldAnalysis(false)}>{uiText('关闭旧分析')}</Button>}
         onCancel={() => setShowOldAnalysis(false)}>
-        {oldAnalysis?.map(row => <section key={row.id}>
+        {oldAnalysis?.identity_reading?.identities.map(row =>
+          <p key={row.id}>{row.name} · 「{row.excerpt}」 · {row.reason}</p>)}
+        {oldAnalysis?.identity_reading?.questions?.map(row =>
+          <p key={row.start}>{uiText('待核对')} · 「{row.excerpt}」 · {row.reason}</p>)}
+        {oldAnalysis?.references?.map(row =>
+          <p key={row.start}>「{row.excerpt}」 · {row.certainty} · {row.reason}</p>)}
+        {oldAnalysis?.classifications.map(row => <section key={row.id}>
           <blockquote>{row.excerpt}</blockquote>
           <p>{row.category}</p><p>{row.question}</p>
           <p>{row.keep?.join('、')}</p>
