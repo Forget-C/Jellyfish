@@ -1,3 +1,4 @@
+import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
 import { AnalysisScope } from './AnalysisScope'
@@ -46,6 +47,7 @@ import './chapter-editor.css'
 type PendingSave = { requestId: string; input: string; index?: number }
 type DraftReading = { reading?: AutomaticReading; id: string; source?: string; completed?: string }
 type LocalChapter = {
+  ideaWork?: IdeaWork
   idea?: string
   fromIdea?: boolean
   understanding?: boolean
@@ -228,8 +230,11 @@ function ChapterEditor({
   const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
   const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
   const [confirmCreation, setConfirmCreation] = useState(false)
-  const ideaWarning = idea.trim()
-    ? uiText('创建后会清除本机创意。只有写入章节原文的文字会保存为正文。')
+  const generation = useIdeaGeneration(open && creating, projectId, draftKey.slice((prefix + 'new:').length), local?.ideaWork)
+  const ideaWork = generation.work
+  const hasIdea = !!(idea.trim() || ideaWork.suggestion || ideaWork.candidates?.length || ideaWork.pending)
+  const ideaWarning = hasIdea
+    ? uiText('创建后会清除本机创意、建议和候选稿。只有写入章节原文的文字会保存为正文。')
     : undefined
   const [chapterTitle, setChapterTitle] = useState(local?.title ?? '')
   const [savedTitle, setSavedTitle] = useState('')
@@ -1227,19 +1232,19 @@ function ChapterEditor({
   const previewRevision = !!chapterId && open && !loading && !oldAnalysis && !receipt && !identityDraft && readingTextChanged && !!(restore ?? base)?.understanding
   const revision = useRevisionPreview(chapterId, previewRevision ? identityBasis : undefined)
   const checks = reviewItems({ reading: (receipt ? draftReading?.reading : (restore ?? base)?.understanding) ?? {}, identities, classifications })
-  const hasUnsavedChanges = !!idea || !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
+  const hasUnsavedChanges = hasIdea || !!identityDraft || !!receipt || !!(draftReading && analysisId) || !!restore || !!pending || identitiesChanged || classificationsChanged || JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
   useLayoutEffect(() => {
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, understanding, pane } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, ideaWork, understanding, pane } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [creating, idea, fromIdea, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1502,9 +1507,12 @@ function ChapterEditor({
             </Radio.Group>
             {fromIdea && <label className="chapter-editor-field">{uiText("最初创意")}
               <Input.TextArea aria-label={uiText("最初创意")} autoSize={{ minRows: 2, maxRows: 4 }}
-                placeholder={uiText("仅留在本机，请在章节原文中写下要保存的正文")}
+                placeholder={uiText("生成时会提交创意、当前原文和本次建议")}
                 value={idea} disabled={rawLocked || saving} onChange={event => setIdea(event.target.value)} />
             </label>}
+            {fromIdea && <IdeaGeneration generation={generation} idea={idea} draft={rawText} disabled={rawLocked || saving}
+              hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
+              opinions={Object.values(intent).filter(value => value.trim())} />}
           </>}
           {ownership.editable && hasUnsavedChanges && !protectedLocally && <Alert type="warning" showIcon
             message={uiText("浏览器暂存失败，最近输入未受保护。离开前请保存或复制。")} />}

@@ -9,6 +9,7 @@ from pydantic import BaseModel, StrictBool
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.source_analysis import SourceDecision
 from app.core.contracts.task import TaskStatus
@@ -23,7 +24,7 @@ from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import entity_not_found
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import (
-    ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
+    CHAPTER_IDEA, ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
     TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput,
 )
@@ -64,6 +65,23 @@ async def _submit_editor_task(
     return await submit_one_shot_task(
         db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
         target_id=request_id, project_id=None, metadata=metadata, reject_active=False,
+    )
+
+
+async def create_idea_task(db: AsyncSession, body: IdeaRequest) -> TaskCreatedRead:
+    """按项目串行受理，已建章标识不能作为新建稿使用。"""
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(Project).where(Project.id == body.project_id).values(id=Project.id))
+    if await db.get(Project, body.project_id, with_for_update=True) is None:
+        raise HTTPException(404, detail=entity_not_found("Project"))
+    if await db.get(Chapter, body.draft_id) is not None:
+        raise HTTPException(409, detail="已建章节不能生成创意候选稿")
+    return await submit_one_shot_task(
+        db, operation=CHAPTER_IDEA, request_id=body.request_id,
+        inputs=IdeaInput(idea=body.idea, draft=body.draft, suggestion=body.suggestion),
+        target_type="chapter_idea", target_id=body.draft_id, project_id=body.project_id,
+        metadata={"project_id": body.project_id, "draft_id": body.draft_id},
+        request_payload=body.model_dump(mode="json"), reject_active=True, title="生成章节候选稿",
     )
 
 
