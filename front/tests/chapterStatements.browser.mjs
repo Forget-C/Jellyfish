@@ -25,7 +25,18 @@ const views = [
   ['午后我猜想早晨阿旧相信林渡拥有眼镜', '我', '猜想', '猜测'],
   ['傍晚阿旧已知早晨林渡并非眼镜物主', '阿旧', '已知', '已知'],
 ]
-const raw = [...lines, ...views].map(([line]) => line + '。').join('')
+const listening = [
+  ['午间阿旧缺席，林渡澄清眼镜属于江涛，仅观众听清，暂不揭露物主', null, '仅观众听清', '观众'],
+  ['午后江涛旁听只听见眼镜二字', '江涛', '只听见', '旁听'],
+  ['傍晚阿旧回应林渡：眼镜属于江涛？', '阿旧', '回应林渡', '明确回应'],
+  ['夜间阿旧听到午间录音说眼镜属于江涛，终于听懂', '阿旧', '听到午间录音', '直接'],
+  ['次日阿旧听江涛转述眼镜属于江涛', '阿旧', '听江涛转述', '直接'],
+]
+const changes = [
+  ['夜间', '拒绝相信', '拒信'], ['次日', '仍怀疑', '怀疑'], ['三日后', '改信', '相信'],
+  ['月底', '忘记', '遗忘'], ['年末', '重新想起', '恢复记忆'],
+]
+const raw = [...lines, ...views, ...listening, ...changes.map(([time, action]) => [time + '阿旧' + action + '眼镜属于江涛'])].map(([line]) => line + '。').join('')
 const identities = ['林渡', '阿旧', '钥匙'].map((name, i) => ({
   name, unit: 1, excerpt: ['林渡指控', '阿旧指控', '钥匙。未知录音'][i], attributes: { kind: i === 2 ? 'object' : 'person' }, reason: '原文具名',
 }))
@@ -48,6 +59,26 @@ for (const [excerpt, actor, action, stance] of views) {
     audience: '可见', participants: [person(actor, '认知者'), ...(excerpt.includes('我回忆') ? [person('我', '叙述者')] : []),
       ...(action === '猜想' ? [person('阿旧', '仅被谈论')] : [])],
     cognition: { ...anchor(content), scope: content === '我叫江涛' ? '傍晚' : '早晨', stance, basis: anchor(action) } })
+}
+for (const [excerpt, actor, action, channel] of listening) {
+  const start = raw.indexOf(excerpt)
+  const anchor = word => ({ start: start + excerpt.indexOf(word), excerpt: word })
+  const participants = actor
+    ? [{ ...anchor(actor), role: '听者', identity_id: actor === '江涛' ? 3 : 1 }]
+    : [{ ...anchor('林渡'), role: '原说话者', identity_id: 0 }]
+  events.push({ start, excerpt, action, participants, nature: '实际发生', layer: '现实', story_time: excerpt.slice(0, 2),
+    audience: actor ? '可见' : '仅观众听清',
+    ...(!actor ? { restriction: '暂不揭露物主', statement: { ...anchor('眼镜属于江涛'), scope: '午间', channel: '对话', stance: '肯定' } } : {}),
+    reception: { ...anchor(actor === '江涛' ? '眼镜' : '眼镜属于江涛'), channel, basis: anchor(action),
+      ...(excerpt.includes('终于听懂') ? { understanding: anchor('终于听懂') } : {}) } })
+}
+for (const [story_time, action, stance] of changes) {
+  const excerpt = story_time + '阿旧' + action + '眼镜属于江涛'
+  const start = raw.indexOf(excerpt)
+  const anchor = word => ({ start: start + excerpt.indexOf(word), excerpt: word })
+  events.push({ start, excerpt, action, nature: '实际发生', layer: '现实', story_time, audience: '可见',
+    participants: [{ ...anchor('阿旧'), identity_id: 1, role: '认知者' }],
+    cognition: { ...anchor('眼镜属于江涛'), scope: '午间', stance, basis: anchor(action) } })
 }
 const references = events.flatMap(({ participants }) => participants.map(({ start, identity_id, excerpt }) => ({
   excerpt, ...(excerpt === '我' ? { concealed: true } : {}), occurrence: raw.slice(0, start).split(excerpt).length, targets: [identity_id],
@@ -106,7 +137,16 @@ try {
   assert.deepEqual(first.relations ?? [], [])
   assert.deepEqual(first.events.slice(0, lines.length).map(e => e.statement.channel), lines.map(row => row[2]))
   assert.deepEqual(first.events.slice(0, lines.length).map(e => e.statement.intent), lines.map(row => row[5]))
-  const thoughts = first.events.slice(lines.length)
+  const receptions = first.events.slice(lines.length + views.length, -changes.length)
+  assert.deepEqual(first.events.slice(-changes.length).map(e => [e.story_time, e.cognition.basis.excerpt, e.cognition.stance]), changes)
+  assert.deepEqual(receptions.map(e => [e.story_time, e.reception.channel, e.reception.excerpt]), [
+    ['午间', '观众', '眼镜属于江涛'], ['午后', '旁听', '眼镜'], ['傍晚', '明确回应', '眼镜属于江涛'],
+    ['夜间', '直接', '眼镜属于江涛'], ['次日', '直接', '眼镜属于江涛'],
+  ])
+  assert.equal(receptions[0].statement.excerpt, '眼镜属于江涛')
+  assert.equal(receptions[3].reception.understanding.excerpt, '终于听懂')
+  assert.ok(receptions.every(e => !e.cognition))
+  const thoughts = first.events.slice(lines.length, lines.length + views.length)
   assert.deepEqual(thoughts.map(e => e.cognition.stance), views.map(v => v[3]))
   assert.deepEqual(thoughts.map(e => e.cognition.excerpt), [...Array(3).fill('林渡拥有眼镜'), '钥匙找到了', '钥匙找到了', '林渡拥有眼镜',
     '我叫江涛', '阿旧相信林渡拥有眼镜', '林渡并非眼镜物主'])
@@ -124,6 +164,14 @@ try {
   await button('对话 · 肯定 · 本章 · 真实性未定 · 阿旧拿走钥匙').waitFor()
   await button('转述 · 肯定 · 本章 · 真实性未定 · 阿旧拿走钥匙').waitFor()
   await button('话语依据 · 试探').waitFor()
+  await button('阿旧 · 据回应推断听见 · 眼镜属于江涛').waitFor()
+  await button('江涛 · 旁听 · 眼镜').waitFor()
+  await button('理解依据 · 终于听懂').waitFor()
+  await button('观众 · 眼镜属于江涛').waitFor()
+  await page.getByText('揭示限制 · 暂不揭露物主', { exact: true }).waitFor()
+  for (const stance of ['拒信', '怀疑', '相信', '遗忘', '恢复记忆']) {
+    await button('阿旧 · ' + stance + ' · 午间 · 真实性未定 · 眼镜属于江涛').waitFor()
+  }
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   assert.deepEqual((await send(chapter)).understanding.events, first.events)

@@ -35,6 +35,8 @@ story_time 保留剧情发生时间原词（如十年前、三天后、很久以
 
 对象关系涉及本批具体事件时，在关系内用 event_links 数组列出每次事件的 start、excerpt、action，以及 source_start、target_start（分别对应 source、target 在这次事件内的参与者全章起点）。仅因归属有关的缺席者填「仅关联」，不补行动或在场。独立依据无需事件，省略 event_links。
 
-每人每次认知单列事件，participants 列唯一认知者（role 为认知者）及有据的叙述者、外层视点。story_time 摘录当时的时间或填待定。cognition 写判断内容的 start、excerpt、适用范围 scope 和 stance（相信、猜测、怀疑、误认、不相信、已知、明确不知情、原文留白、本次未查清），basis 用 start、excerpt 单独引用同一事件内支持该认知的原词。误认须原文明示判断有误，单说以为不够。不要提交真假，不从排除一人推断真正所有者。后文揭名或澄清不追改先前的认知。
+每次实际听见分别填 reception，start、excerpt 只引用本次听到的部分，channel 填直接、旁听、明确回应（从回应和语境推断听见）或观众。basis 用 start、excerpt 引用本事件内听到或回应的依据，明确理解另附 understanding 的 start、excerpt。人物接收只列一位听者（role 为听者），仅观众听清时不列听者。story_time 填实际接收时间原词或待定，听录音和转述不回填为原话发出时间。原文明示的揭示限制填 restriction，不安排拍摄。缺席、发言对象或旁人听到均不推出本人接收，不从接收推断认知，有据表态另列认知事件。
+
+每人每次认知单列事件，participants 列唯一认知者（role 为认知者）及有据的叙述者、外层视点。story_time 摘录当时的时间或填待定。cognition 写判断内容的 start、excerpt、适用范围 scope 和 stance（相信、猜测、怀疑、误认、不相信、拒信、遗忘、恢复记忆、已知、明确不知情、原文留白、本次未查清），basis 用 start、excerpt 单独引用同一事件内支持该认知的原词。误认须原文明示判断有误，单说以为不够。不要提交真假，不从排除一人推断真正所有者。后文揭名或澄清不追改先前的认知。
 
 拥有须有独立依据。亲递不重复记拥有，委托者和受托者均不当然拥有。持有 holds、保管 keeps、使用 uses、管理 manages、控制 controls 各自核对。共有按每位有据所有者分别提交 owns，qualifiers.share 逐字引用其明示份额或排他限定（如 100%、独有），未写省略，不补余数。借用、约定赠与或买卖、实际交付不推出所有权转移。只在原文支持权利生效的剧情时间记录新的拥有，不倒推较早归属，不默认结束其他共有人的权利。

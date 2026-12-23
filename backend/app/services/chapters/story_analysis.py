@@ -17,7 +17,7 @@ from app.services.chapters.fact_references import (
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
 from app.services.story_facts.handover import handover
-from app.services.story_facts.information import Judgment
+from app.services.story_facts.information import Judgment, Listener
 from app.services.story_facts.periods import StoryTime
 
 
@@ -89,6 +89,15 @@ def _details(inputs, item, span):
         if covered(basis, [(content['start'], content['end'])]):
             raise ValueError('认知须有独立依据')
         details['cognition'] = dict(view, **content, basis=basis)
+    if 'reception' in item:
+        heard = item['reception']
+        if not isinstance(heard, dict) or 'end' in heard:
+            raise ValueError('接收字段不符')
+        receipt = dict(heard, **local(dict(start=heard['start'], excerpt=heard['excerpt'])),
+                       basis=local(heard['basis']))
+        if 'understanding' in heard:
+            receipt['understanding'] = local(heard['understanding'])
+        details['reception'] = receipt
     if 'statement' in item:
         words = item['statement']
         if not isinstance(words, dict) or 'end' in words:
@@ -135,6 +144,23 @@ def _details(inputs, item, span):
             raise ValueError('讲述时间出处不符')
         details['accounts'].append(dict(account, **quote))
     return details
+
+
+def _check_reception(item, participants):
+    """每次只核对一位听者，观众听清不能替人物作出判断。"""
+    heard = item['reception']
+    audience = heard['channel'] == '观众'
+    listeners = [p for p in participants if '听者' in (p['role'], *p['additional_roles'])]
+    if len(listeners) != (0 if audience else 1) or 'cognition' in item:
+        raise ValueError('人物接收、观众视点与认知须分别举证')
+    excluded = [(q['start'], q['end']) for q in [heard, *participants]]
+    if covered(heard['basis'], excluded):
+        raise ValueError('听见须有独立依据')
+    if proof := heard.get('understanding'):
+        if audience or covered(proof, [*excluded, (heard['basis']['start'], heard['basis']['end'])]):
+            raise ValueError('人物理解须有独立依据')
+    Listener(actor='观众' if audience else listeners[0]['identity_id'], channel=heard['channel'],
+             time=item['story_time'], basis=heard['basis']['excerpt'], understood=True if proof else None)
 
 
 def _cognition(item, participants):
@@ -191,7 +217,7 @@ def _transfer(item, participants, identities):
 
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'reception', 'cognition', 'statement', 'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -210,7 +236,10 @@ def _event(inputs, item, waits):
         return None
     if 'cognition' in item:
         item['cognition'] = _cognition(item, participants)
-    if (('cognition' in item or 'transfer' in item or any(p['states'] for p in participants)) and item['story_time'] != '待定'
+    if 'reception' in item:
+        _check_reception(item, participants)
+    timed = {'cognition', 'reception', 'transfer'}.intersection(item) or any(p['states'] for p in participants)
+    if (timed and item['story_time'] != '待定'
             and item['story_time'] not in excerpt):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     if len({(p['start'], p['end']) for p in participants}) != len(participants):

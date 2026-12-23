@@ -269,3 +269,21 @@ def test_reporting_does_not_certify_truth_or_supply_its_own_evidence_of_lying():
             replies.append((json.dumps(dict(events=[thought])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed', extra
             assert read()['understanding']['events'] == saved
+
+        # 接收不能替代认知。仅观众听见时不指定人物，理解和接收须分别举证。
+        heard = dict(quote, channel='直接', basis=dict(start=2, excerpt='说'))
+        listener = dict(event['participants'][0], role='听者')
+        listening = dict(event, participants=[listener], reception=heard)
+        for invalid in (
+            dict(participants=[]),
+            dict(reception=dict(heard, channel='观众')),
+            dict(reception=dict(heard, basis=quote)),
+            dict(reception=dict(heard, understanding=heard['basis'])),
+            dict(reception=dict(heard, understanding=dict(start=len(line), excerpt='这是误会'))),
+            dict(story_time='明天'),
+            dict(participants=[dict(listener, additional_roles=['认知者'])],
+                 cognition=dict(view, stance='相信', basis=heard['basis'])),
+        ):
+            replies.append((json.dumps(dict(events=[dict(listening, **invalid)])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed', invalid
+            assert read()['understanding']['events'] == saved
