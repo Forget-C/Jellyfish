@@ -1,3 +1,4 @@
+import { ClassificationProgress, type ClassificationReceipt } from './ClassificationProgress'
 import { TextComparison } from '../../../../components/TextComparison'
 import { ReviewReferences } from './ReviewReferences'
 import { IdentityChanges, type IdentityActions } from './IdentityChanges'
@@ -19,7 +20,8 @@ type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ identityActions, reading, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ classificationReceipt, identityActions, reading, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  classificationReceipt?: ClassificationReceipt
   identityActions: IdentityActions
   reading?: AutomaticReading | null
   background: (text: string) => void
@@ -68,6 +70,8 @@ export function SourceClassifications({ identityActions, reading, items, raw, sp
         aria-pressed={tab === name} type={tab === name ? 'primary' : 'text'}
         onClick={() => setTab(name)}>{uiText(name)}</Button>)}
     </Space>
+    {tab === '内容分类' && <ClassificationProgress text={characters} rows={visible.filter(matches)}
+      locate={locate} receipt={classificationReceipt} />}
     {tab === '内容分类' && <Button disabled={disabled || !span} onClick={() => {
       if (!span) return
       onChange([...items, { id: crypto.randomUUID(), ...span, excerpt: sourceSlice(raw, span),

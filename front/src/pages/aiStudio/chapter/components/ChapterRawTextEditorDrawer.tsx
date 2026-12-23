@@ -1,3 +1,4 @@
+import type { ClassificationReceipt } from './ClassificationProgress'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { useSearchParams } from 'react-router-dom'
 import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
@@ -745,6 +746,7 @@ function ChapterEditor({
   const analysisSource = JSON.stringify([rawText, classifications, explanations, identities])
   const receipt = useMemo(() => draftReading?.completed && draftReading.source === analysisSource
     ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined, [draftReading, analysisSource])
+  const [progress, setProgress] = useState<{ raw: string; rows: SourceClassification[]; report?: ClassificationReceipt }>()
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
   const [oldAnalysis, setOldAnalysis] = useState<SourceClassification[]>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
@@ -764,7 +766,7 @@ function ChapterEditor({
           onFailed: reason => { setAnalysisId(undefined); message.error(reason) },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
-            const reading = result as AutomaticReading & { draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
+            const reading = result as AutomaticReading & { classification_progress?: ClassificationReceipt; draft_id?: string; project_id?: string; chapter_id?: string; applied: boolean; classifications: SourceClassification[] }
             if (reading.draft_id) {
               const [, raw, , items, notes, mentions] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
@@ -775,6 +777,7 @@ function ChapterEditor({
                 return
               }
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
+              setProgress({ raw, rows: reading.classifications, report: reading.classification_progress })
               setClassifications(reading.classifications)
               setDraftReading({ reading: { identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
                 summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
@@ -798,6 +801,7 @@ function ChapterEditor({
               setOldAnalysis(reading.classifications)
               return
             }
+            setProgress({ raw, rows: data.source_classifications ?? [], report: reading.classification_progress })
             setUndoChange({ kind: 'analysis', raw, before: items, after: data.source_classifications ?? [] })
             setClassifications(data.source_classifications ?? [])
             setAnalysisId(undefined)
@@ -2163,7 +2167,9 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications identityActions={{
+            {understanding && <SourceClassifications
+              classificationReceipt={progress?.raw === rawText && progress?.rows === classifications ? progress.report : undefined}
+              identityActions={{
               restored: !!identityDraft && identityDraft === local?.identityDraft,
               draft: identityDraft,
               stage: draft => { setUndoChange(undefined); setIdentityDraft(draft) },

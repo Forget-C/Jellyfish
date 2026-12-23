@@ -9,9 +9,13 @@ type Options = Pick<SourceAnalysisRequest, 'scope' | 'spans'>
 export function analysisGaps(text: string[], items: SourceClassification[]) {
   const gaps: SourceSpan[] = []
   let cursor = 0
-  for (const { start, end } of [...items.filter(row => !row.needs_review).sort((a, b) => a.start - b.start),
+  for (const { start, end } of [...items.filter(row => !row.needs_review && !row.question?.trim()
+    && text.slice(row.start, row.end).join('') === row.excerpt).sort((a, b) => a.start - b.start),
     { start: text.length, end: text.length }]) {
-    if (start > cursor && text.slice(cursor, start).join('').trim()) gaps.push({ start: cursor, end: start })
+    let endOfGap = start
+    while (cursor < endOfGap && !text[cursor].trim()) cursor++
+    while (cursor < endOfGap && !text[endOfGap - 1].trim()) endOfGap--
+    if (cursor < endOfGap) gaps.push({ start: cursor, end: endOfGap })
     cursor = Math.max(cursor, end)
   }
   return gaps

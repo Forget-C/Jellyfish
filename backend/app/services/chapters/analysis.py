@@ -248,7 +248,7 @@ def analyze(llm, inputs):
               '重复、跳号、倒序按原位置保留，场记或对白引用编号不新增场镜。剧情时间不是时长估算。'
               '建议归明示拍法，硬性限制归拍摄约束，混有身份线索同时保留故事身份用途。仅无业务用途的排版归文档信息。')
     if inputs.classification_only:
-        prompt += '仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
+        prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
         return read_source(llm, inputs, prompt, validate_reading)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
@@ -287,12 +287,17 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
     """在本段内解析编号与引文，保留全章坐标。"""
     try:
         headings = set()
+        positions = []
         if inputs.classification_only:
-            ClassificationReading.model_validate_json(response.text)
+            batch = ClassificationReading.model_validate_json(response.text)
+            if any(row.start is not None for row in batch.classifications):
+                positions = [row.start for row in batch.classifications]
+            reading = Reading(classifications=[row.model_dump(exclude={'start'}) for row in batch.classifications])
             units = source_units(inputs.raw_text)
             headings = {(units[row.line.unit][0] + row.marker.offset, row.marker.quote)
                         for row in source_structure(inputs.raw_text) if row.marker}
-        reading = Reading.model_validate_json(response.text)
+        else:
+            reading = Reading.model_validate_json(response.text)
         rows = []
         events = []
         mentions = []
@@ -313,9 +318,16 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                     clue.against = lookup.resolve(clue.against)
                 if mention.target in groups:
                     groups[mention.target].add(mention.excerpt)
-        for item in reading.classifications:
-            start = inputs.raw_text.find(item.excerpt, cursor, right)
-            if start < 0 or inputs.raw_text[cursor:start].strip() or not item.excerpt.strip():
+        for index, item in enumerate(reading.classifications):
+            if positions:
+                start = positions[index]
+                if start is None or start < cursor or not inputs.raw_text.startswith(item.excerpt, start, right):
+                    raise ValueError
+            else:
+                start = inputs.raw_text.find(item.excerpt, cursor, right)
+                if start < 0 or inputs.raw_text[cursor:start].strip():
+                    raise ValueError
+            if not item.excerpt.strip():
                 raise ValueError
             if inputs.authorized and not covered({'start': start, 'end': start + len(item.excerpt)}, inputs.authorized):
                 raise ValueError
@@ -355,7 +367,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                 id=f'auto-{start}-{cursor}', start=start, end=cursor, excerpt=item.excerpt, category=item.category,
                 keep=[use for use in item.keep if use not in excluded], exclude=excluded,
                 marker=item.marker, scope=item.scope, question=item.question))
-        if inputs.raw_text[cursor:right].strip():
+        if not positions and inputs.raw_text[cursor:right].strip():
             raise ValueError
         bridge_mentions([m for m in mentions if m], inputs.identities)
         references = locate_references(passages, mentions, inputs, left, right)
@@ -470,6 +482,41 @@ def merge_reading(understanding, result, spans, identities, text, scoped):
             understanding.pop(key, None)
 
 
+def classification_ranges(inputs, result):
+    """只在交付的实际片段内替换自动分类，遗漏不等于撤回。"""
+    if inputs.get('classification_only'):
+        spans = []
+        for row in result['classifications']:
+            if spans and not inputs['raw_text'][spans[-1][1]:row['start']].strip():
+                spans[-1][1] = row['end']
+            else:
+                spans.append([row['start'], row['end']])
+        return spans
+    return inputs.get('authorized', [])
+
+
+def classification_progress(inputs, rows, submitted):
+    """规则只报告标题字段。区别保留旧值与本次再次核实相同的自动判断。"""
+    text = inputs['raw_text']
+    units = source_units(text)
+    rules = []
+    for heading in source_structure(text):
+        for field in (heading.marker, heading.camera, heading.duration):
+            if field:
+                start = units[field.unit][0] + field.offset
+                rules.append(dict(start=start, end=start + len(field.quote)))
+    previous = {row['id']: row for row in inputs['classifications']}
+    returned = {row['id']: row for row in submitted}
+    progress = dict(rules=rules, reused=[], unchanged=[])
+    for row in rows:
+        if (row.get('question') or row.get('needs_review') or row != previous.get(row['id'])
+                or text[row['start']:row['end']] != row['excerpt']):
+            continue
+        key = 'unchanged' if row == returned.get(row['id']) else 'reused'
+        progress[key].append(dict(start=row['start'], end=row['end']))
+    return progress
+
+
 async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     scoped = task.input_snapshot.get("source_agent", False)
@@ -491,12 +538,15 @@ async def deliver_analysis(db, task, result):
         _record_goal(inputs, result)
         result['summaries'] = indexed.get('summaries', {})
         existing = inputs['classifications']
-        if spans := inputs.get('authorized'):
+        if spans := classification_ranges(inputs, result):
             existing = list(retain(existing, spans, inputs['raw_text']))
-        result['classifications'] = merge_classifications(inputs['raw_text'], existing, result)
+        rows = merge_classifications(inputs['raw_text'], existing, result)
+        if inputs.get('classification_only'):
+            result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
+        result['classifications'] = rows
         return
     chapter = await db.get(Chapter, task.target_id, with_for_update=True)
-    spans = task.input_snapshot['agent_input'].get('authorized', [])
+    spans = classification_ranges(task.input_snapshot['agent_input'], result)
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
@@ -517,6 +567,9 @@ async def deliver_analysis(db, task, result):
     if spans:
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)
+    if task.input_snapshot['agent_input'].get('classification_only'):
+        result['classification_progress'] = classification_progress(
+            task.input_snapshot['agent_input'], rows, result['classifications'])
     if any(gaps(chapter.raw_text, rows, [[0, len(chapter.raw_text)]])):
         understanding['needs_update'] = True
     else:

@@ -207,10 +207,15 @@ class ClassifiedPassage(BaseModel):
     question: str | None = None
 
 
+class PositionedPassage(ClassifiedPassage):
+    """补交部分分类时以全章 Unicode 起点消除重复摘录歧义。"""
+    start: int | None = Field(default=None, strict=True, ge=0)
+
+
 class ClassificationReading(BaseModel):
     """独立分类不接收其他专项成果。"""
     model_config = ConfigDict(extra='forbid')
-    classifications: list[ClassifiedPassage] = Field(min_length=1)
+    classifications: list[PositionedPassage] = Field(min_length=1)
 
 
 class Passage(ClassifiedPassage):
