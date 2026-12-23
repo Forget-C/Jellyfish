@@ -33,6 +33,11 @@ class Participant(BaseModel):
 
 def _participant(chapter, item, span, waits):
     candidate = Participant.model_validate(item)
+    roles = [candidate.role, *candidate.additional_roles]
+    if (any(not role or role != role.strip() or role in ('所有者', '物主', '所有权人') for role in roles)
+            or len(set(roles)) != len(roles)
+            or len(roles) > 1 and {'仅关联', '仅被谈论'} & set(roles)):
+        raise ValueError('须区分动作职责、仅关联及独立所有权')
     row = dict(candidate.model_dump(), end=candidate.start + len(candidate.excerpt))
     if not covered(row, [span]) or chapter['raw_text'][row['start']:row['end']] != row['excerpt']:
         raise ValueError('参与者出处不符')
@@ -109,6 +114,8 @@ def _event(inputs, item, waits):
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
     if None in participants:
         return None
+    if len({(p['start'], p['end']) for p in participants}) != len(participants):
+        raise ValueError('同处参与者的多种作用须合并提交')
     return LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 

@@ -119,3 +119,14 @@ def test_action_requires_current_source_identity_and_exact_mention():
         replies.append((json.dumps(dict(events=[partial])), 'stop'))
         assert analyze('story_facts')['status'] == 'failed'
         assert read()['understanding'] == current
+
+        # 同一出处不能通过更换作用复制参与者，所有权和故事角色不能自报。
+        followup['fact_target'] = dict(mode='full')
+        actor = event['participants'][0]
+        for people in ([dict(actor, role='所有者')], [actor, dict(actor, role='观察者')],
+                       [dict(actor, additional_roles=['所有者'])], [dict(actor, additional_roles=['主体'])],
+                       [dict(actor, additional_roles=[' '])], [dict(actor, role_id='青年')],
+                       [dict(actor, role='仅关联', additional_roles=['行动者'])]):
+            replies.append((json.dumps(dict(events=[dict(event, participants=people)])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding'] == current

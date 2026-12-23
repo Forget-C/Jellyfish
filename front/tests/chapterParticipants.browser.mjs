@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '青年林渡把信交给老年林渡。搜救队抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落。'
+const raw = '青年林渡把信交给老年林渡。搜救队三人身着蓝衣抵达。他们列队。队长和队员共同搬箱子并由前者领路。东站林先生按站长远程命令，提及小陈后，把缺席工程师的左副眼镜与右副眼镜交给西站林先生，左镜腿掉落。'
 const identities = [
   { unit: 1, name: '林渡', excerpt: '青年林渡', attributes: { kind: 'person' }, reason: '跨时相见',
     roles: ['青年', '老年'].map(name => ({ name, scope: name, reason: '原注明示', unit: 1, excerpt: name + '林渡' })) },
@@ -12,12 +12,15 @@ const identities = [
     attributes: { kind: !i ? 'group' : [3, 8, 9, 11].includes(i) ? 'object' : 'person' }, reason: '原文分别出现',
   })),
 ]
+const mentions = [{ unit: 1, excerpt: '左镜腿', kind: '称谓', candidates: [
+  { target: 13, evidence: { unit: 1, excerpt: '左镜腿掉落' }, reason: '独立掉落', uncertainty: '未指明归属' },
+] }]
 const references = ['青年', '老年'].map((name, role_index) => ({
   excerpt: '林渡', occurrence: role_index + 1, role_index, targets: [0], evidence: [name + '林渡'],
   role: '行动者', certainty: '已确定', reason: '跨时相见',
 }))
 references.push({ excerpt: '他们', targets: [2], role: '行动者', scope: '群体本身', reason: '承接队伍',
-  certainty: '已确定', evidence: ['搜救队抵达'] })
+  certainty: '已确定', evidence: ['搜救队三人身着蓝衣抵达'] })
 const event = (excerpt, action, ...people) => ({
   start: raw.indexOf(excerpt), excerpt, action, nature: '实际发生', layer: '现实', story_time: '待定', audience: '可见',
   participants: people.map(([identity_id, word, role, offset = excerpt.indexOf(word), extra]) => ({
@@ -37,6 +40,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-participants-', port: 15312, apiPort: 18312,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
+    CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
   },
 })
@@ -83,6 +87,10 @@ try {
   assert.equal(older.role_id, refs.find(r => r.start === 10).role_id)
   assert.equal(younger.role_id, refs.find(r => r.start === 2).role_id)
   assert.notEqual(younger.role_id, older.role_id)
+  const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
+  const payload = JSON.parse(controls.analysis_calls.at(-1))
+  assert.equal(payload.source_mentions[0].excerpt, '左镜腿')
+  assert.equal(payload.source_mentions[0].candidates[0].target, roster[13].id)
   const [, group, team, delivery] = first.events
   assert.deepEqual(group.participants.map(p => p.identity_id), [roster[2].id])
   assert.deepEqual(team.participants.filter(p => p.role === '搬运者').map(p => p.name), ['队长', '队员'])
