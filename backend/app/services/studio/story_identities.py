@@ -14,10 +14,12 @@ from app.models import Project, StoryDecision
 from app.schemas.studio.story_identities import (
     AliasCondition, RoleWrite, StoryFact, StoryIdentity, StoryList, StoryQuery, StoryRole, StoryWrite,
 )
+from app.schemas.studio.common_neighbors import CommonNeighbors, NeighborQuery
 from app.schemas.studio.relation_paths import PathQuery, StoryPaths
 from app.schemas.studio.story_relations import DirectQuery, DirectRelations, RelationWrite, StoryRelation
 from app.services.studio.story_relations import write_relation
 from app.services.studio.story_reviews import protect_identity
+from app.services.studio.common_neighbors import common_neighbors
 from app.services.studio.relation_paths import shortest_paths
 from app.services.studio.relation_query import RelationAccess, direct
 
@@ -31,6 +33,8 @@ class ProjectStoryGraphReader(Protocol):
     async def relations(self, identity: UUID) -> DirectRelations: ...
 
     async def query_relations(self, query: DirectQuery, *, access: RelationAccess = RelationAccess()) -> DirectRelations: ...
+
+    async def common_neighbors(self, query: NeighborQuery, *, access: RelationAccess = RelationAccess()) -> CommonNeighbors: ...
 
     async def paths(self, query: PathQuery, *, access: RelationAccess = RelationAccess()) -> StoryPaths: ...
 
@@ -57,6 +61,9 @@ class ProjectStoryGraph:
 
     async def query_relations(self, query: DirectQuery, *, access: RelationAccess = RelationAccess()) -> DirectRelations:
         return await direct(self.db, self.project_id, query, self.current_receipts(), access)
+
+    async def common_neighbors(self, query: NeighborQuery, *, access: RelationAccess = RelationAccess()) -> CommonNeighbors:
+        return await common_neighbors(self, query, access)
 
     async def paths(self, query: PathQuery, *, access: RelationAccess = RelationAccess()) -> StoryPaths:
         return await shortest_paths(self, query, access)

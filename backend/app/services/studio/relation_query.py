@@ -13,6 +13,7 @@ from app.models import Project, StoryDecision, StoryReview
 from app.models import StoryRelationDecision as Decision
 from app.schemas.studio.story_relations import DirectRelations, DirectQuery, StoryRelation
 from app.services.studio.story_search import cursor
+from app.services.studio.story_periods import common_period
 from app.services.studio.story_reviews import blocked_relation, unsupported_relation
 
 
@@ -67,18 +68,6 @@ def matching(project: str, request: DirectQuery, *, paused=False):
     return query
 
 
-def _overlap(item: StoryRelation, start: int, end: int):
-    """Each known endpoint is evidence. Never extend an unknown boundary indefinitely."""
-    left, right = item.start_year, item.end_year
-    if (left is not None and left > end) or (right is not None and right < start):
-        return "disjoint"
-    if left is not None and right is not None:
-        return "match"
-    if any(year is not None and start <= year <= end for year in (left, right)):
-        return "match"
-    return "unknown"
-
-
 async def direct(db, project, request, identities, access, *, paused=False):
     """Limit matching edges over the whole traversal, with one lookahead."""
     keys = {str(request.identity)}
@@ -122,6 +111,6 @@ async def direct(db, project, request, identities, access, *, paused=False):
             setattr(by_id[key], field, None)
     times = {}
     if request.year_from is not None:
-        times = {str(item.id): _overlap(item, request.year_from, request.year_to) for item in items}
+        times = {str(item.id): common_period([item], request.year_from, request.year_to)[0] for item in items}
     return DirectRelations(items=items, names=names, roles=roles, status=status, time_status=times,
                            basis=basis, next_cursor=continuation)

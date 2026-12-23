@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.routes.studio.story_identities import project_graph
 from app.schemas.common import ApiResponse, success_response
+from app.schemas.studio.common_neighbors import CommonNeighbors, NeighborQuery
 from app.schemas.studio.relation_paths import PathQuery, StoryPaths
 from app.schemas.studio.story_relations import DirectQuery, DirectRelations, RelationWrite, StoryRelation
 from app.services.studio.story_identities import ProjectStoryGraph
@@ -37,3 +38,8 @@ async def paused(query: DirectQuery, graph: ProjectStoryGraph = Depends(project_
 @router.post("/paths", operation_id="findStoryPaths", summary="查阅限定跳数内的最短关系路径")
 async def paths(query: PathQuery, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryPaths]:
     return success_response(await graph.paths(query))
+
+
+@router.post("/common", operation_id="findCommonNeighbors", summary="查阅共同联系和共同有效时期")
+async def common(query: NeighborQuery, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[CommonNeighbors]:
+    return success_response(await graph.common_neighbors(query))
