@@ -172,6 +172,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     direct = llm.budget.variant in ('E', 'F')
     if direct:
+        system = system.model_copy(update={"content": system.content +
+            "\n事件工具也可按引用提交。此时全部参与者另填事件内唯一 ref 和 kind（如 person、object），"
+            "仅有关联时 role 填仅被谈论。关系两端改用 ref，kind 用 owns（拥有者指向物）或 holds（持有者指向物）。"})
         for schema in schemas:
             function = schema['function']
             if function['name'] in ('submit_events', 'edit_event'):
