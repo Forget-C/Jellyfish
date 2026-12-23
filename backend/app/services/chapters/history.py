@@ -230,7 +230,7 @@ async def adopt_draft_analysis(db, values, chapter=None):
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
     if (expected.model_dump(mode='json') != {
-            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'identity_only')}
+            key: value for key, value in inputs.items() if key not in ('suggestion', 'authorized', 'classification_only', 'identity_only')}
             or task.result['classifications'] != values.get('source_classifications')):
         raise HTTPException(409, '草稿分析与当前章节内容不符')
     current = values.get('understanding', chapter.understanding if chapter else None)
@@ -239,6 +239,8 @@ async def adopt_draft_analysis(db, values, chapter=None):
         return
     values['understanding'] = {**(current or {}), 'analyzed': True}
     values['understanding'].pop('needs_update', None)
+    if inputs.get('classification_only') and not task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
+        return
     spans = inputs.get('authorized', [])
     if task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
         spans = []  # 任务已合并同一份草稿的旧结果。

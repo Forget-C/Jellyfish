@@ -31,6 +31,7 @@ class SourceDecision(BaseModel):
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     identity_only: bool = Field(default=False, exclude_if=lambda value: not value)
+    classification_only: bool = Field(default=False, exclude_if=lambda v: not v)
     suggestion: str = Field(default='', max_length=2000, exclude_if=lambda value: not value)
     authorized: list[list[int]] = Field(default_factory=list, exclude_if=lambda value: not value)
     raw_text: str
@@ -195,19 +196,29 @@ class Reference(BaseModel):
     explanation_ids: list[str] | None = Field(None, exclude_if=lambda value: value is None)
 
 
-class Passage(BaseModel):
+class ClassifiedPassage(BaseModel):
     """模型按原文顺序分段，不自行计算 Unicode 坐标。"""
     model_config = ConfigDict(extra='forbid')
     excerpt: str = Field(min_length=1)
     category: Literal['剧情正文', '剧本结构', '背景设定', '拍摄要求', '连续性说明', '跨集说明', '待定事项', '文档信息']
-    references: list[Reference] = []
-    mentions: list[Mention] = []
-    features: list[TextFeature] = []
-    events: list[StoryEvent] = []
     marker: SourceMarker | None = None
     scope: str | None = Field(default=None, min_length=1, max_length=1000)
     keep: list[SourceUse] = []
     question: str | None = None
+
+
+class ClassificationReading(BaseModel):
+    """独立分类不接收其他专项成果。"""
+    model_config = ConfigDict(extra='forbid')
+    classifications: list[ClassifiedPassage] = Field(min_length=1)
+
+
+class Passage(ClassifiedPassage):
+    """综合分析另含其他专项。"""
+    references: list[Reference] = []
+    mentions: list[Mention] = []
+    features: list[TextFeature] = []
+    events: list[StoryEvent] = []
 
 
 class Reading(BaseModel):

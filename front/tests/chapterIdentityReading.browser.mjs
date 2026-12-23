@@ -4,7 +4,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const raw = '镜号\t动作\n01\t医生不能露脸。\n场记：医生就是林渡。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-identity-', port: 15110, apiPort: 18110,
-  env: { CANVAS_TEST_IDENTITY: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [{
+  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [{
     unit: 3, excerpt: '医生就是林渡', name: '林渡', attributes: { kind: 'person' }, reason: '场记明示姓名',
   }] }) },
 })
