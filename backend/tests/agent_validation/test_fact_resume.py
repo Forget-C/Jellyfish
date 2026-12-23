@@ -14,6 +14,10 @@ from .test_owner_correction import call, feedback
 @pytest.mark.parametrize('interrupt', [None, 'call-1', 'return-1', 'call-2', 'return-2', 'call-3', 'return-3', 'adopted',
                                        'unknown', 'cancel', 'withdrawn', 'changed', 'manual'])
 def test_resume_facts(interrupt):
+    check_resume_facts(interrupt)
+
+
+def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
     text = '阿旧出场。灯亮。门开。'
 
     def event(word):
@@ -28,8 +32,14 @@ def test_resume_facts(interrupt):
         (call('search_source', query='门开'), 'tool_calls'),
         (json.dumps(dict(events=[event('门开')], no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'),
     ]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    handler = provider
+    if mysql:
+        from .test_mysql_budget import measured
+
+        handler = measured
+        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': request_limit}})
+    with workload(iter(replies), worker_env=options, mysql=mysql, provider_handler=handler) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -80,6 +90,13 @@ def test_resume_facts(interrupt):
             retry = submit(dict(body, request_id=str(uuid4()), followup=dict(task_id=task_id, intent='retry')))
             reason = '重复计费' if interrupt == 'unknown' else '撤回授权'
             assert retry.status_code == 409 and reason in retry.text, retry.text
+            if mysql:
+                for layer in ('task', 'operation'):
+                    view = task['result']['budget'][layer]
+                    assert view['used']['requests'] == 3 and view['used']['tools'] == 2
+                    assert view['settled']['input'] == 480 and view['settled']['output'] == 150
+                    assert view['reserved'] == view['unknown'] and view['unknown']['input'] > 0
+                    assert view['unknown']['output'] > 0
             assert len(receipts) == 5 and read() == before
             return
         if interrupt in ('withdrawn', 'manual', 'changed'):
@@ -105,6 +122,18 @@ def test_resume_facts(interrupt):
             assert submit(body).raise_for_status().json()['data']['task_id'] == task_id
         worker = launch()
         task = execute(client, worker, accepted)
+        if mysql:
+            for layer in ('task', 'operation'):
+                view = task['result']['budget'][layer]
+                expected = min(request_limit, 3)
+                assert view['settled']['requests'] == expected
+                assert view['settled']['input'] == 240 * expected and view['settled']['output'] == 75 * expected
+                assert view['remaining']['requests'] == view['limits']['requests'] - expected
+                assert view['reserved'] == view['unknown'] == dict(input=0, output=0)
+            if request_limit == 2:
+                assert task['status'] == 'failed' and task['error'] == '操作总预算：模型请求次数已达上限', task
+                assert len(receipts) == 4 and read() == before
+                return
         assert task['status'] == 'succeeded', task
         result = task['result']
         assert result['goal'] == dict(complete=True, adopted_events=[[5, 7], [8, 10]])
