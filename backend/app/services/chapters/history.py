@@ -19,7 +19,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
-from app.services.chapters.role_changes import apply_roles, match_project, plan_choices
+from app.services.chapters.role_changes import apply_roles, match_project, plan_choices, recheck_restored_matches
 from app.services.chapters.source_lookup import summarize
 
 
@@ -463,6 +463,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    if record_id is not None:
+        await recheck_restored_matches(db, chapter, update, readable_project)
     if (update.get('role_changes') or {}).get('project_matches'):
         if impact := await match_project(db, update, chapter, preview, readable_project):
             return impact

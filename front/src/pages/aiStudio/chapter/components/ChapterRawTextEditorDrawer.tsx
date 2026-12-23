@@ -1642,7 +1642,6 @@ function ChapterEditor({
   useEffect(() => { setConfirmRaw(undefined) }, [rawText])
 
   const acceptBaseline = (data: ChapterRead, keepInput: boolean) => {
-    if (!keepInput) setRoleDraft(undefined)
     setBase(data)
     setSavedTitle(data.title)
     setSavedRawText(data.raw_text ?? '')
@@ -1695,6 +1694,7 @@ function ChapterEditor({
           setAnalysisId(undefined)
           setOldAnalysis(undefined)
           setUndoChange(undefined)
+          setRoleDraft(undefined)
           acceptBaseline(data, currentText.current !== pending.input)
           if (identityDraft) {
             setIdentityDraft(undefined)
@@ -1729,6 +1729,8 @@ function ChapterEditor({
       const continued = currentText.current !== input
       flushSync(() => {
         if (!sourceOnly) setChapterTitle(value => value === chapterTitle ? value.trim() : value)
+        // 保存期间允许续写，但角色与确认操作已锁定，回执覆盖整份已提交决定。
+        setRoleDraft(undefined)
         acceptBaseline(result, continued)
         setUndoChange(undefined)
         setAnalysisId(undefined)
@@ -1793,6 +1795,7 @@ function ChapterEditor({
     if (!keep || !restore && JSON.stringify(identities) === JSON.stringify(base?.source_identities ?? [])) {
       setIdentities(latest.source_identities ?? [])
     }
+    if (!keep) setRoleDraft(undefined)
     acceptBaseline(latest, keep)
     setCanvasCount(latest.canvas_count ?? 0)
     setUndoChange(undefined)
