@@ -2749,6 +2749,15 @@ function ChapterEditor({
           <p key={row.start}>{uiText('待核对')} · 「{row.excerpt}」 · {row.reason}</p>)}
         {oldAnalysis?.references?.map(row =>
           <p key={row.start}>「{row.excerpt}」 · {row.certainty} · {row.reason}</p>)}
+        {oldAnalysis?.events?.map((row, index) =>
+          <p key={index}>{[row.action, uiText(row.nature), uiText(row.layer), row.story_time,
+            ...row.participants.map(person => person.name + '（' + person.role + '）'), '「' + row.excerpt + '」'].join(' · ')}</p>)}
+        {oldAnalysis?.relations?.map((row, index) =>
+          <p key={index}>{[row.forward, row.scope, row.restriction, row.review_reason, '「' + row.excerpt + '」'].filter(Boolean).join(' · ')}</p>)}
+        {oldAnalysis?.features?.map((row, index) =>
+          <p key={index}>{[row.kind, row.detail, row.condition, row.exception, '「' + row.excerpt + '」'].filter(Boolean).join(' · ')}</p>)}
+        {oldAnalysis?.fact_waits?.map((row, index) =>
+          <p key={index}>{uiText(row.status)} · {uiText(row.need)} · 「{row.excerpt}」 · {row.reason}</p>)}
         {oldAnalysis?.classifications.map(row => <section key={row.id}>
           <blockquote>{row.excerpt}</blockquote>
           <p>{row.category}</p><p>{row.question}</p>
