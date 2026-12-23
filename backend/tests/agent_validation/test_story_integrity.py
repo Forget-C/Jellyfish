@@ -9,7 +9,7 @@ from app.core.contracts.source_analysis import Reading
 from app.services.chapters.event_review import EventReview
 
 from .handover import inputs
-from .story_handover import story_candidate
+from .story_handover import missing_links, story_candidate
 
 
 @pytest.mark.parametrize("text,finish,reason", [
@@ -86,17 +86,7 @@ def test_large_batch_and_truncation():
 
 
 def test_synthetic_combination():
-    data = story_candidate()
-    row = data["classifications"][1]
-    row["references_note"] = "以下摘录按原文排列"
-    row["events"] = [story_candidate()["classifications"][1]["events"][0] for _ in range(13)]
-    for i, event in enumerate(row["events"]):
-        links = event["relations"]
-        links[0]["target"] = "missing"
-        if i < 9:
-            links[0]["subject"] = "absent"
-        if i >= 11:
-            links.append(dict(subject="lin", kind="holds", target="missing", status="结束"))
+    data = missing_links()
     report = EventReview.from_response(inputs(True), json.dumps(data), "stop")
     assert report.structure_checked and report.location_checked and not report.complete
     assert report.deviations == (("classifications", 1, "references_note"),)
