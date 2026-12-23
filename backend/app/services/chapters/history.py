@@ -229,6 +229,8 @@ async def adopt_draft_analysis(db, values, chapter=None):
                                        'identities': values.get('source_identities', chapter.source_identities if chapter else []) or []})
     # 建议和授权范围只约束本次执行，不进入章节事实。
     expected = basis(candidate, chapter)
+    if inputs.get('identity_only') and inputs.get('clue_project'):
+        expected.clue_project = project_id
     if inputs.get('identity_only') and 'identity_reading' in inputs.get('prior', {}):
         expected.prior['identity_reading'] = inputs['prior']['identity_reading']
     if (expected.model_dump(mode='json') != {
