@@ -58,6 +58,8 @@
   "拆分记录": "Split history",
   "拥有": "Owns",
   "持有": "Holds",
+  "结束持有": " stopped holding",
+  "开始持有": " started holding",
   "保管": "Keeps",
   "使用": "Uses",
   "管理": "Manages",

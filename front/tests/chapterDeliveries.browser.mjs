@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡把钥匙交给江涛，林渡把眼镜交给阿旧。江涛把钥匙交给阿旧。阿旧把钥匙和眼镜一并交还林渡。林渡抛来钥匙，江涛接住；林渡抛来眼镜，江涛没有接住。阿旧与江涛共同搬运柜门。'
+const raw = '林渡把钥匙交给江涛，林渡把眼镜交给阿旧。江涛把钥匙交给阿旧。阿旧把钥匙和眼镜一并交还林渡。林渡抛来钥匙，江涛接住；林渡抛来眼镜，江涛没有接住。阿旧与江涛共同搬运柜门。林渡递出眼镜，阿旧拒收。林渡把眼镜暂放桌上。'
 const identities = ['林渡', '钥匙', '江涛', '眼镜', '阿旧', '柜门'].map((name, i) => ({
   unit: 1, name, excerpt: ['林渡把钥匙交给江涛', '钥匙交给江涛', '交给江涛', '眼镜交给阿旧', '眼镜交给阿旧', '柜门'][i],
   reason: '直接出现', attributes: { kind: [1, 3, 5].includes(i) ? 'object' : 'person' },
@@ -31,12 +31,19 @@ const events = [
   delivery('林渡抛来钥匙，江涛接住', '抛来', '接住', '林渡', '江涛', '钥匙'),
   delivery('林渡抛来眼镜，江涛没有接住', '抛来', '没有接住', '林渡', '江涛', '眼镜'),
   event('阿旧与江涛共同搬运柜门', '搬运', { 江涛: '搬运者', 柜门: '搬运物', 阿旧: '搬运者' }),
+  delivery('林渡递出眼镜，阿旧拒收', '递出', '拒收', '林渡', '阿旧', '眼镜'),
+  { ...event('林渡把眼镜暂放桌上', '暂放', { 林渡: '放置者', 眼镜: '放置物' }), outcome: quote('暂放桌上') },
 ]
+for (const i of [0, 1, 4]) {
+  const [recipient, item, giver] = events[i].participants
+  events[i].transfer = { giver: giver.start, recipient: recipient.start, item: item.start }
+}
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-deliveries-', port: 15313, apiPort: 18313,
+  prefix: 'chapter-deliveries-', port: 15320, apiPort: 18320,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
-    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }) },
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: events.filter((_, i) => i !== 1) }),
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events }) },
 })
 try {
   const page = await device()
@@ -73,9 +80,18 @@ try {
   await analyze('仅全文身份')
   await button('自动身份 6').waitFor()
   await analyze('逐处指代')
+  const first = await analyze('分析剧情事实')
+  assert.equal(first.events.length, 8)
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  const [record] = await send(chapter + '/history')
+  await open()
   const { events: rows } = await analyze('分析剧情事实')
-  assert.equal(rows.length, 7, JSON.stringify(rows.map(row => row.excerpt)))
+  assert.equal(rows.length, 9, JSON.stringify(rows.map(row => row.excerpt)))
   await button('剧情事实').click()
+  assert.deepEqual(rows.flatMap((row, i) => row.transfer ? [i] : []), [0, 1, 4])
+  const glasses = button('眼镜 · 林渡结束持有 · 阿旧开始持有')
+  await glasses.waitFor({ timeout: 3000 })
   const recipients = rows.slice(0, 4).map(row => {
     const names = role => row.participants.filter(person => person.role === role).map(person => person.name).sort()
     return [names('递交者'), names('被递交物'), names('接收方')]
@@ -88,14 +104,16 @@ try {
   ])
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
-  assert.deepEqual((await send(chapter)).understanding.events, rows)
+  assert.deepEqual((await send(chapter)).understanding.events, [...first.events, rows[1]])
   await open()
   await button('剧情事实').click()
+  await glasses.waitFor()
+  assert.equal((await send(chapter)).understanding.relations?.length ?? 0, 0)
   const filter = page.getByRole('combobox', { name: '按参与者查看行动' })
   const results = page.getByRole('button', { name: /^结果 · / })
   for (const [name, outcomes] of [
     ['钥匙', ['交给江涛', '交给阿旧', '一并交还林渡', '接住']],
-    ['眼镜', ['交给阿旧', '一并交还林渡', '没有接住']],
+    ['眼镜', ['交给阿旧', '一并交还林渡', '没有接住', '拒收', '暂放桌上']],
     ['柜门', []],
   ]) {
     await filter.click()
@@ -106,6 +124,16 @@ try {
   await button(/阿旧（搬运者）/).waitFor()
   await button(/柜门（搬运物）/).click()
   assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(el => el.selectionStart), raw.indexOf('柜门'))
+  await button('版本历史').click()
+  await button(new RegExp('比较记录 #' + record.id + ' ·')).click()
+  await button('整条恢复到草稿').click()
+  await button('保存').click()
+  await page.getByText('章节已保存').waitFor()
+  assert.deepEqual((await send(chapter)).understanding.events, first.events)
+  await open()
+  await button('剧情事实').click()
+  await glasses.waitFor({ state: 'hidden' })
+  assert.equal(await button('钥匙 · 林渡结束持有 · 江涛开始持有').count(), 2)
 } finally {
   await cleanup()
 }

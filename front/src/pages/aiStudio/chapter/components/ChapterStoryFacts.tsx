@@ -44,13 +44,20 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
       return { person, active, sources: active ? citations(person, identities, reading) : [] }
     })
+    const name = (id: string) => participants.find(({ person, active }) => active && person.identity_id === id)?.person.name
+    const transfer = row.transfer
+    const oldHolder = transfer && name(transfer.ended)
+    const newHolder = transfer && name(transfer.started)
+    const item = transfer && name(transfer.item)
+    const holding = oldHolder && newHolder && item && row.outcome && valid(row.outcome)
+      ? [item, oldHolder + uiText('结束持有'), newHolder + uiText('开始持有')].join(' · ') : undefined
     const details = [
       ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
       ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
       ...(row.time_links ?? []).map(q => ({ ...q, label: uiText(q.relation) })),
       ...(row.accounts ?? []).map(q => ({ ...q, label: [q.viewpoint, q.told_at].filter(Boolean).join(' · ') })),
     ]
-    return { row, current, participants, details }
+    return { row, current, participants, details, holding }
   }).filter(({ row, participants }) => overlaps(row)
     || row.time_links?.some(item => valid(item) && overlaps(item))
     || row.accounts?.some(item => valid(item) && overlaps(item))
@@ -81,9 +88,11 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       </section>)}
     {rows.some(({ participants }) => participants.some(({ person }) => person.states?.length)) &&
       <p>{uiText('仅按各处依据读取，未提及的时段及共同有效期不确定')}</p>}
-    {rows.map(({ row, current, participants, details }, i) => <section className="chapter-classification" key={i}>
+    {rows.map(({ row, current, participants, details, holding }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      {holding && row.outcome && <Button type="link" onClick={() => locate(row.outcome!)}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}>{holding}</Button>}
       {participants.map(({ person, active, sources }, j) => {
         const owner = person.identity_id
         const roles = owner && (reading?.story_roles?.[owner]?.roles

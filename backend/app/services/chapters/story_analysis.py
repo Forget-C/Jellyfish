@@ -5,6 +5,7 @@ from collections import Counter
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.source_analysis import AnalysisResult, LocatedEvent, StateEvidence
+from app.core.story_relations import Endpoint
 from app.models.task import Task
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.identity_reading import reading_agent
@@ -15,6 +16,8 @@ from app.services.chapters.fact_references import (
 )
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
+from app.services.story_facts.handover import handover
+from app.services.story_facts.periods import StoryTime
 
 
 def fact_basis(data):
@@ -126,9 +129,33 @@ def _check_delivery(start, end, action, participants):
             raise DirectingOutputError(f'事件 [{start},{end}) {error}') from error
 
 
+def _transfer(item, participants, identities):
+    """只接收有结果的实际交接，按原文位置绑定本次行动中的三方。"""
+    claim = item['transfer']
+    roles = {'giver': '递交者', 'recipient': '接收方', 'item': '被递交物'}
+    if (not isinstance(claim, dict) or claim.keys() != roles.keys() or not item.get('outcome')
+            or item['nature'] != '实际发生' or item['layer'] != '现实'):
+        raise ValueError('持有转移须有完整的交接和接收依据')
+    kinds = {row['id']: row.get('attributes', {}).get('kind') for row in identities}
+    endpoints = {}
+    for key, role in roles.items():
+        pos = claim[key]
+        matches = [p['identity_id'] for p in participants if p['start'] == pos
+                   and role in (p['role'], *p['additional_roles'])]
+        if not isinstance(pos, int) or isinstance(pos, bool) or len(matches) != 1:
+            raise ValueError('请核对持有转移的递交者、接收方和物件')
+        endpoints[key] = Endpoint(matches[0], kinds[matches[0]])
+    if len(set(endpoints.values())) != 3:
+        raise ValueError('持有转移须区分三方')
+    old, new = handover('交接完成', StoryTime(None), **endpoints).periods
+    if any(period.relation.status != 'confirmed' for period in (old, new)):
+        raise ValueError('持有转移的参与者类型待核对')
+    return dict(ended=old.relation.source, started=new.relation.source, item=new.relation.target)
+
+
 def _event(inputs, item, waits):
     if not isinstance(item, dict) or set(item) - {
-            'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
+            'transfer', 'steps', 'outcome', 'accounts', 'time_links', 'action', 'start', 'excerpt', 'nature', 'story_time', 'layer', 'audience', 'participants', 'restriction'}:
         raise ValueError('行动字段不符')
     start, excerpt = item['start'], item['excerpt']
     if not isinstance(start, int) or isinstance(start, bool) or start < 0 or not isinstance(excerpt, str) or not excerpt.strip():
@@ -145,12 +172,14 @@ def _event(inputs, item, waits):
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
     if None in participants:
         return None
-    if (any(p['states'] for p in participants) and item['story_time'] != '待定'
+    if (('transfer' in item or any(p['states'] for p in participants)) and item['story_time'] != '待定'
             and item['story_time'] not in excerpt):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
     if len({(p['start'], p['end']) for p in participants}) != len(participants):
         raise ValueError('同处参与者的多种作用须合并提交')
     _check_delivery(start, end, item['action'], participants)
+    if 'transfer' in item:
+        item['transfer'] = _transfer(item, participants, inputs.identities)
     return LocatedEvent.model_validate(dict(item, participants=participants, end=end,
         is_fact=item['nature'] == '实际发生' and item['layer'] == '现实'))
 
