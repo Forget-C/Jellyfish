@@ -564,6 +564,24 @@ class BudgetedModel:
                     self.budget.stage['tools'] -= 1
                     raise
 
+    def identity_clues(self, queries, lookup):
+        """接管时按当前授权重核资料，仅复用同一回包中已结算的同参查证。"""
+        with self.tool_lock:
+            args = dict(identity_clues=[query.model_dump() for query in queries])
+            saved = next((row for row in self.budget.replay_searches if row['args'] == args), None)
+            if not saved:
+                self.tool()
+            result = dict(results=[lookup(query) for query in queries])
+            digest = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+            if saved:
+                self.budget.replay_searches.remove(saved)
+                if digest != saved['digest']:
+                    raise DirectingOutputError('身份查证依据已变化，请核对后再继续')
+            elif self.budget.persist:
+                self.budget.current_response.setdefault('searches', []).append(dict(args=args, digest=digest))
+                asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
+            return result
+
     def search(self, evidence, query, reference, offset):
         """已核对原请求输入后，每个已完成的同参查证只回放一次，重建本轮引用。"""
         with self.tool_lock:

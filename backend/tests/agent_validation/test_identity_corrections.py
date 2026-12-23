@@ -64,7 +64,7 @@ def test_identity_rounds(rounds):
             assert revised[move['start']:move['end']] == '黑衣人'
 
 
-@pytest.mark.parametrize('mode', ['limit', 'tool', 'unrelated'])
+@pytest.mark.parametrize('mode', ['limit', 'resume', 'tool', 'unrelated'])
 def test_stage_end(mode):
     assert not (BACKEND / '.env').exists()
     raw = '林渡、黑衣人、医生、护士、店员。\n黑衣人就是林渡。\n医生也是林渡。\n医生并非黑衣人。'
@@ -76,7 +76,7 @@ def test_stage_end(mode):
     counter = dict(first, left=2, right=3, unit=4, excerpt='医生并非黑衣人', basis='明确不同')
     initial = dict(identities=people, recheck=[doubt])
     replies = [(json.dumps(initial), 'stop')]
-    if mode == 'limit':
+    if mode in ('limit', 'resume'):
         replies += [(json.dumps(dict(comparisons=[first], recheck=[dict(doubt, right=3)])), 'stop'),
                     (json.dumps(dict(comparisons=[second, counter], recheck=[dict(doubt, left=3)])), 'stop')]
     elif mode == 'tool':
@@ -95,13 +95,17 @@ def test_stage_end(mode):
                 request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **args))
 
         client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = submit()
+        if mode == 'resume':
+            assert launch(interrupt='return-3').wait(timeout=40) == 81
+            assert len(receipts) == 3 and not (read()['understanding'] or {}).get('identity_reading')
         worker = launch()
-        task = execute(client, worker, submit())
+        task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
         saved = read()['understanding']['identity_reading']
         assert saved == task['result']['identity_reading']
         assert len(receipts) == len(replies)
-        assert saved['rounds_used'] == (2 if mode == 'limit' else 1)
+        assert saved['rounds_used'] == (2 if mode in ('limit', 'resume') else 1)
         if mode == 'tool':
             assert saved['end_reason'] == 'resolved'
             assert '黑衣人就是林渡' in receipts[0]['request']['messages'][-1]['content']
@@ -113,6 +117,9 @@ def test_stage_end(mode):
             assert saved['end_reason'] == 'invalid_correction'
             return
         assert saved['end_reason'] == 'round_limit'
+        for scope in ('task', 'operation'):
+            used = task['result']['budget'][scope]['used']
+            assert used['corrections'] == 2 and used['requests'] == 3
         assert saved['corrections'][1]['conflicts'] and saved['questions']
         assert saved['corrections'][1]['moves'][0]['current'] == 2
         assert submit(followup=dict(intent='revise', task_id=task['task_id']), suggestion='分组再核对').status_code == 409
