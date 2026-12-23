@@ -1510,7 +1510,7 @@ function ChapterEditor({
                 placeholder={uiText("生成时会提交创意、当前原文和本次建议")}
                 value={idea} disabled={rawLocked || saving} onChange={event => setIdea(event.target.value)} />
             </label>}
-            {fromIdea && <IdeaGeneration generation={generation} idea={idea} draft={rawText} disabled={rawLocked || saving}
+            {fromIdea && <IdeaGeneration generation={generation} applyDraft={editRaw} idea={idea} draft={rawText} disabled={rawLocked || saving}
               hasDecisions={!!(explanations.length || classifications.length || identities.length || Object.keys(decisions).length)}
               opinions={Object.values(intent).filter(value => value.trim())} />}
           </>}
