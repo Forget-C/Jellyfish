@@ -95,13 +95,14 @@ class EventTools:
         if self.enhanced and field == 'event' and args.get('add') in ('ownership_review', 'relations'):
             return _review_error(receipt, args, i, j)
         if field == 'event' and args.get('add') == 'participants':
-            return self._participant_error(issues, value)
+            event = receipt.report.verified.events[receipt.event_indices[i, j]]
+            return self._participant_error(issues, value, event)
         if field != 'relations' or args.get('add'):
             return '超出未决关系修正范围'
         return self._relation_error(receipt, issues, value, i, j, slot)
 
     @staticmethod
-    def _participant_error(issues, value):
+    def _participant_error(issues, value, event):
         try:
             participant = EventParticipant.model_validate(value)
         except ValidationError as error:
@@ -109,9 +110,8 @@ class EventTools:
         for issue in issues:
             for side, reason in issue.reasons.items():
                 if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
-                    if (issue.link.get('kind') == 'owns' and side == 'subject'
-                            and participant.role != '仅被谈论'):
-                        return '补充拥有关系不能新增动作职责'
+                    if issue.link.get('kind') == 'owns' and side == 'subject':
+                        return _missing_owner_error(participant, event)
                     if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
                         return '所属变更缺少复核依据'
                     return None
@@ -194,6 +194,17 @@ class EventTools:
             return self.book.eligible(self.owner)
         except (ValueError, PermissionError) as error:
             raise DirectingOutputError('候选结构或原文定位未通过') from error
+
+
+def _missing_owner_error(participant, event):
+    if participant.role != '仅被谈论':
+        return '补充拥有关系不能新增动作职责'
+    if participant.name not in event.excerpt:
+        return '参与者缺少本事件原文依据'
+    # 同一处提及不能换用新引用再补一次。
+    if any(p.name == participant.name for p in event.participants):
+        return '补交参与者与已有身份重复'
+    return None
 
 
 def _progress(receipt):
