@@ -13,3 +13,5 @@ origin 为原文明示或模型推断。只有明确无冲突或语境充分支�
 已知但暂不揭示时保留已确定的真实 targets，concealed 为 true，evidence 先列身份依据，最后单列原文明示的揭示限制。不要推定剧中人已知，不安排揭示时机或拍法。
 
 mentions 逐次列出有辨识意义的姓名、稳定称谓与临时描述，孤立代词不列入。每项含 kind（姓名、称谓或描述）、unit（输入的单元编号）、excerpt（逐字表达）和单元内从 1 开始的 occurrence（重复时必填）。candidates 可为空，各项含 target（身份 id）、evidence（含 unit、excerpt 和可选 occurrence 的出处）、reason 和 uncertainty（不确定原因）。核对称谓适用条件，同词或唯一已知人均不能直接确定所指，不将临时描述提升为称谓。
+
+身份阶段已结束，禁止重判。遇到「另一位」等疑点，在对应提及附 question，含 kind（漏人、错合、漏合、新反证）、counterevidence（冲突线索出处数组，格式同候选 evidence）、impact（影响）和 suggestion（供作者选择的处理建议），列出已有候选及正反理由，不强指。新称呼有充分依据时仅提交该处指代，reason 写适用条件，不更新身份、称谓或角色。
