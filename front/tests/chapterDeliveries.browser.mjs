@@ -135,6 +135,13 @@ try {
   await button('剧情事实').click()
   await glasses.waitFor({ state: 'hidden' })
   assert.equal(await button('钥匙 · 林渡结束持有 · 江涛开始持有').count(), 2)
+  const change = { source: first.events[0].transfer.ended, target: rows[9].transfer.started, reason: '阿旧就是林渡' }
+  const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
+  assert.equal(preview.understanding.events[0].transfer.ended, change.target)
+  assert.deepEqual(preview.understanding.events[4].transfer, preview.understanding.events[0].transfer)
+  const conflict = await send(chapter + '/identity-preview', { identity_changes: [{ ...change, target: first.events[0].transfer.started }] })
+  assert.equal(conflict.understanding.events[0].needs_review, true)
+  assert.deepEqual(conflict.understanding.events[0].transfer, first.events[0].transfer)
 } finally {
   await cleanup()
 }

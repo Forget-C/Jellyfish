@@ -8,6 +8,7 @@ import { changes } from './ChapterStoryFacts'
 import type { AutomaticReading } from './ReferenceReader'
 
 export type ChapterRelation = ReferenceEvidence & {
+  reference_issue?: string
   source: string
   target: string
   forward: string
@@ -101,6 +102,10 @@ export function ChapterRelations({ actions, review, identities, reading, raw, lo
       setChecked([])
     }}>{uiText('仅看特征依据')}</Checkbox>}
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
+    {reading.relations.filter(row => row.reference_issue).map((row, index) =>
+      <Button key={index} type="link" disabled={text.slice(row.start, row.end).join('') !== row.excerpt}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
+        onClick={() => locate(row)}>{uiText(row.reference_issue!)} · {row.excerpt}</Button>)}
     {reading.relations.filter(row => row.joint_sources?.length && (!valid(row) || !jointSources(row).every(valid)))
       .map((row, index) => <div key={index}>{uiText('合读依据待核对')} · {[row, ...jointSources(row)]
         .map(item => (item.start + 1) + '–' + item.end).join(' / ')}</div>)}

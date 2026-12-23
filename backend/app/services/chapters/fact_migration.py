@@ -1,6 +1,8 @@
 """上游决定改变后按原文位置重核已有事实，不按姓名或列表序号继承经历。"""
 from copy import deepcopy
 
+from app.core.story_relations import Endpoint
+from app.services.story_facts.relations import chapter_relation
 from .fact_references import check_reference
 
 
@@ -40,8 +42,29 @@ def _relation_target(before, after, row, side):
     return next(iter(targets)) if len(targets) == 1 else None
 
 
+def _transfer(event, original, people):
+    """只有交接三方仍能按原作用各自唯一定位，才同时迁移持有起止。"""
+    roles = {'ended': '递交者', 'started': '接收方', 'item': '被递交物'}
+    updated = {}
+    for side, owner in event['transfer'].items():
+        matches = [new['identity_id'] for old, new in zip(original, event['participants'])
+                   if old.get('identity_id') == owner and roles[side] in (old['role'], *old.get('additional_roles', []))
+                   and not new.get('needs_review')]
+        if len(matches) != 1:
+            return False
+        updated[side] = Endpoint(matches[0], (people[matches[0]].get('attributes') or {}).get('kind'))
+    if (len(set(updated.values())) != 3
+            or any(chapter_relation('holds', updated[key], updated['item']).status != 'confirmed'
+                   for key in ('ended', 'started'))):
+        return False
+    event['transfer'] = {side: endpoint.participant for side, endpoint in updated.items()}
+    return True
+
+
 def migrate_facts(previous, state, text):
     """预览与保存使用相同判断。原始记录、未决判断和人工决定不能被就地改写。"""
+    if not state.get('events') and not state.get('relations'):
+        return
     before, after = _chapter(previous, text), _chapter(state, text)
     people = {p['id']: p for p in after['source_identities']}
     for key in ('events', 'relations'):
@@ -50,6 +73,7 @@ def migrate_facts(previous, state, text):
     for event in state.get('events', []):
         if event.get('needs_review'):
             continue
+        original = deepcopy(event['participants']) if event.get('transfer') else None
         for person in event.get('participants', []):
             if 'start' not in person or person.get('needs_review'):
                 continue
@@ -65,13 +89,15 @@ def migrate_facts(previous, state, text):
                     continue
                 person['role_id'] = stage.role_id
             person.update(identity_id=owner, name=person['excerpt'] if use.concealed else people[owner]['name'])
+        if original and not _transfer(event, original, people):
+            event.update(participants=original, needs_review=True, reference_issue='交接三方待核对')
     for row in state.get('relations', []):
-        if row.get('needs_review'):
+        if row.get('needs_review') or row not in previous.get('relations', []):
             continue
         ends = {side: _relation_target(before, after, row, side) for side in ('source', 'target')}
         if all(ends[key] == row[key] for key in ends):
             continue
         if row.get('decision') or None in ends.values() or ends['source'] == ends['target']:
-            row.update(needs_review=True, reference_issue='请核对原关系两端与人工决定')
+            row.update(needs_review=True, reference_issue='关系两端待核对')
         else:
             row.update(ends)

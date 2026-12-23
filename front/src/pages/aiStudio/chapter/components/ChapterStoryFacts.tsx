@@ -189,7 +189,7 @@ export function ChapterStoryFacts({ receipt, review, identities, reading, raw, s
     })}
     {rows.map(({ row, current, participants, details, holding }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
-      <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
+      <span>{current ? uiText(row.nature) : uiText(row.reference_issue ?? '待核对')} · {uiText(row.layer)} · {row.story_time}</span>
       {current && reading?.fact_waits?.filter(wait => valid(wait) && sameSpan(wait, row)).map((wait, index) =>
         <Button key={index} size="small" onClick={() => review(wait)}>{uiText('待核对')} · {uiText(wait.need)} · {wait.anchor.excerpt}</Button>)}
       {current && reading?.relations?.filter(link => valid(link) && link.pending_review &&

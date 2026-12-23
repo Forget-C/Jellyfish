@@ -157,6 +157,7 @@ try {
   await button('老年 · 习惯 · 不戴帽 · 阶段性 · 否定 · 雨天 · 连续性').click({ timeout: 5000 })
   const rawBox = page.getByRole('textbox', { name: '章节原文', exact: true })
   assert.equal(await rawBox.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), events[0].excerpt)
+  const [record] = await send(chapter + '/history')
   const adjust = async (change) => {
     const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
     assert.ok(preview.confirmation, JSON.stringify(preview.conflicts))
@@ -196,6 +197,16 @@ try {
   await button('剧情事实').click()
   await page.getByText(/阶段.*待核对/).first().waitFor()
   assert.equal(await button(/^老年 ·/).count(), 0)
+  await send(chapter, { restore_record_id: record.id }, 'PATCH')
+  const decision = { action: '暂缓', reason: '交接不能证明拥有' }
+  await send(chapter, { relation_decisions: [{ ...decision, evidence: saved.relations }] }, 'PATCH')
+  const protectedState = await adjust({ source: roster[9].id, target: roster[8].id, reason: '工程师就是小陈' })
+  assert.equal(protectedState.relations[0].source, roster[9].id)
+  assert.equal(protectedState.relations[0].needs_review, true)
+  assert.deepEqual(protectedState.relations[0].decision, decision)
+  await open()
+  await button('剧情事实').click()
+  await page.getByText(/关系两端待核对.*工程师.*眼镜/).first().waitFor({ timeout: 5000 })
 } finally {
   await cleanup()
 }

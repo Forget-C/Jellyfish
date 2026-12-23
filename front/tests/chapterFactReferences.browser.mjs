@@ -49,6 +49,7 @@ for (const word of ['另一位林先生', '雨伞']) {
 references[3].explanation_ids = ['camera']
 const corrected = references.map((row, i) => i === 3
   ? { ...row, certainty: '已确定', targets: [0], evidence: ['林渡扶着周宁'], reason: '承接林渡松手' } : row)
+corrected[0] = { ...references[0], targets: [0, 1], certainty: '多候选', reason: '首个他不能确定' }
 corrected[2] = { ...references[2], targets: [1], reason: '松手的是被扶者' }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-refs-', port: 15308, apiPort: 18308,
@@ -151,6 +152,7 @@ try {
   const revised = (await send(chapter)).understanding
   assert.equal(revised.events[2].participants[0].name, '周宁')
   assert.equal(revised.events[2].participants[0].identity_id, first.events[1].participants[1].identity_id)
+  // 较弱的多候选不能冲掉已确定的指代。
   assert.deepEqual(revised.events[1], first.events[1])
   assert.deepEqual(revised.events.slice(3), first.events.slice(3))
   await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate((node, start) => {
@@ -174,6 +176,15 @@ try {
   assert.deepEqual(saved.understanding.fact_waits.slice(0, 6), first.fact_waits.slice(1, 7))
   assert.equal(saved.understanding.fact_waits.length, 7)
   assert.match(saved.understanding.fact_waits.at(-1).reason, /仍需独立关系依据/)
+  const change = { source: first.events[2].participants[0].identity_id, target: 'other',
+    move: [{ start: raw.indexOf('林工'), end: raw.indexOf('林工') + 2, excerpt: '林工' }], reason: '林工另有其人' }
+  const preview = await send(chapter + '/identity-preview', { identity_changes: [change] })
+  const concealed = preview.understanding.events.find(row => row.action === '转身')
+  assert.equal(concealed.participants.length, 1)
+  assert.equal(concealed.participants[0].needs_review, true)
+  assert.equal(concealed.participants[0].reference_issue, '归属待核对')
+  assert.equal(concealed.participants[0].excerpt, '黑衣人')
+  assert.deepEqual(preview.understanding.events[2], revised.events[2])
 } finally {
   await cleanup()
 }
