@@ -413,7 +413,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     if preview:
         return impact
     patch_model(chapter, update)
-    chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
+    # 旧章可能尚无查证摘要。仅重建派生信息不能构成首次改稿。
+    if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
+        chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     await flush_and_refresh(db, chapter)
     await archive(db, chapter, previous)
     from app.services.task_service import TaskService
