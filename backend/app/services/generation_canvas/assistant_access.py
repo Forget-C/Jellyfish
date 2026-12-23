@@ -11,6 +11,10 @@ from app.core.tenant_access import TenantAccess
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.services.generation_canvas.assistant_media import ReferenceMedia, resolve_assistant_media
 from app.services.generation_canvas.store import CanvasStore
+from app.models.llm import ModelCategoryKey
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
+from app.services.llm.task_execution import freeze_model_execution, without_model_credentials
 from app.services.studio.project_access import require_project
 
 
@@ -21,9 +25,29 @@ class CanvasAgentAccess:
     access: TenantAccess
     project_id: str | None
     canvas_id: str
-    token: str
+    token: str | None
     references: tuple[tuple[str, int], ...]
     sources: tuple[ReferenceMedia, ...]
+
+    def dispatch(self, model, provider, budget=None):
+        """绑定到传输层，子 Agent、压缩和自动重试沿用原模型及取材范围。"""
+        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+        basis = freeze_model_execution(model, provider, config)
+
+        async def authorize(body):
+            if body.get('model') != basis.model_name or without_model_credentials(body) != body:
+                raise HTTPException(403, 'Unexpected assistant model input')
+            await self.verify()
+            async with self.access.session() as db:
+                item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
+                owner = await get_provider_by_model_or_id(db, item)
+                current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
+                if current != config or freeze_model_execution(item, owner, current) != basis:
+                    raise HTTPException(409, 'Assistant model changed')
+            if budget:
+                budget.check()
+
+        return authorize
 
     async def verify(self):
         """先重核会话主人与租约，再判断外部画布和媒体是否仍可用。"""
@@ -58,14 +82,15 @@ async def reusable_history(store, turns, selected=None):
         if selected is not None and (turn.canvas_references or turn.attachments or
                 any(card['id'] not in selected for card in (turn.context or {}).get('cards', ()))):
             break
-        evidence = (turn.proposal_receipt or {}).get('_reference_evidence') or []
-        if len(evidence) != len(turn.canvas_references or ()):
-            break
-        required = {(item['canvas_id'], item['revision']) for item in evidence}
+        # 历史回执固定当时的名称和版本。仅更名不使旧回执失效，来源或所引卡片缺失则停止复用。
+        required = set()
         try:
-            for source_id, revision in required - references:
-                if (await store.get(source_id)).revision != revision:
+            for reference in turn.canvas_references or ():
+                canvas = await store.get(reference['canvas_id'])
+                available = {card['id'] for card in canvas.document.get('cards', ())}
+                if not available.issuperset(reference['card_ids']):
                     return history, references, sources
+                required.add((canvas.id, canvas.revision))
         except HTTPException as exc:
             if exc.status_code not in (403, 404):
                 raise

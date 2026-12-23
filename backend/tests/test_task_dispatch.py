@@ -77,6 +77,8 @@ async def test_tool_feedback_requires_another_grant(chapter_task_client, change,
             assert all(row['request']['model'] == 'gpt-4o' for row in receipts)
             assert 'test-secret' not in str(receipts)
             assert '林渡出门' in str(receipts[0]['request'])
+            if change == "revoke":
+                assert not sum(stage.get("tools", 0) for stage in result["usage"]["stages"].values())
             if code:
                 assert result['error_code'] == code, str(result)
                 assert sum(stage["requests"] for stage in result["usage"]["stages"].values()) == 1

@@ -1128,6 +1128,16 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
     ambiguous = await canvas_client.post(endpoint, json=body)
     assert ambiguous.status_code == 422, ambiguous.text
     body['continuation'] = decision
+    if mode == 'new_turn':
+        from app.api.identity import current_principal
+        from app.core.identity import SingleUserIdentityProvider, UserIdentity
+
+        owner = await SingleUserIdentityProvider().current()
+        colleague = owner.model_copy(update={'user': UserIdentity(user_id='colleague', display_name='同事')})
+        with monkeypatch.context() as patch:
+            patch.setitem(canvas_client._transport.app.dependency_overrides, current_principal, lambda: colleague)
+            denied = await canvas_client.post(endpoint, json=body)
+            assert denied.status_code == 403, denied.text
     accepted, replay = await asyncio.gather(
         canvas_client.post(endpoint, json=body), canvas_client.post(endpoint, json=body))
     assert accepted.status_code == replay.status_code == 202, (accepted.text, replay.text)

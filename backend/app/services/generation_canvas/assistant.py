@@ -204,12 +204,10 @@ class _NativeCanvasReadOptions(CanvasReadOptions):
     read_reference: CanvasReadReference | None = Field(default=None, description='已返回的历史依据引用。')
 
 
-def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None, access=None):
+def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None):
     """Expose explicitly selected turn tools and reject unbound calls."""
     @wrap_model_call
     async def restrict_canvas_tools(request, handler):
-        if access:
-            await access.verify()
         tools = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         messages = messages_within_budget(request.messages, request.system_message, tools, max_input_tokens)
         response = await handler(request.override(tools=tools, tool_choice=None, messages=messages))
@@ -240,7 +238,7 @@ class CanvasAssistant:
         await self._require_compaction_idle(session)
         previous = session.compaction or {}
         turns = await self._turns(canvas_id)
-        history, _, _ = await reusable_history(self.store, turns)
+        history, references, sources = await reusable_history(self.store, turns)
         if len(history) != len(turns):
             return False
         complete = [turn for turn in history if compactable_exchange(turn)]
@@ -251,7 +249,9 @@ class CanvasAssistant:
         watermark = session.sequence
         material = [compaction_turn(turn) for turn in older]
         model, provider, capability = await self._resolve_model(session.model_id)
-        client = await self._model_client(model, provider, capability)
+        access = CanvasAgentAccess(self.db.access, self.store.project_id, canvas_id, None,
+                                   tuple(references), tuple(sources.values()))
+        client = await self._model_client(model, provider, capability, authorize=access.dispatch(model, provider))
         await self.db.rollback()
 
         summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
@@ -523,11 +523,12 @@ class CanvasAssistant:
             raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
         return model, provider, capability
 
-    async def _model_client(self, model, provider, capability, *, stream_reply=False):
+    async def _model_client(self, model, provider, capability, *, stream_reply=False, authorize=None):
         """Resolve the provider transport needed to deliver the model's actual media inputs."""
         streaming_disabled = not capability.native_streaming
 
         def configure(params):
+            params['authorize'] = authorize
             if streaming_disabled:
                 params.update(streaming=False, disable_streaming=True)
             elif stream_reply:
@@ -576,6 +577,7 @@ class CanvasAssistant:
         pending = session.pending_request
         if not pending or pending['command']['request_id'] != source_id:
             raise HTTPException(404, 'Canvas assistant question not found')
+        self._require_turn_owner(pending)
         previous_answer = next((item for item in pending.get('answers', []) if item['question_id'] == answer.question_id), None)
         if previous_answer is not None:
             if previous_answer != answer.model_dump():
@@ -759,6 +761,11 @@ class CanvasAssistant:
         # Imported exchanges can have only their terminal event.
         return await self.turn_replay_cursor(canvas_id, turn_id)
 
+    def _require_turn_owner(self, pending):
+        """另开一轮追加预算也须由原发起人决定。"""
+        if pending.get('initiator_user_id') != self.db.access.principal.user.user_id:
+            raise HTTPException(403, 'Cannot resume another user’s assistant turn')
+
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
                    continuation: tuple[str, CanvasPlanningPreview] | None = None,
@@ -775,8 +782,8 @@ class CanvasAssistant:
         require_conversation_generation(session.conversation_generation, conversation_generation)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
-        if resuming and pending.get('initiator_user_id') != self.db.access.principal.user.user_id:
-            raise HTTPException(403, 'Cannot resume another user’s assistant turn')
+        if resuming:
+            self._require_turn_owner(pending)
         if resuming and pending.get('confirmation_child'):
             confirmation_child = True
         if answer is None:
@@ -872,7 +879,6 @@ class CanvasAssistant:
             pending['model_id'] if resuming and not pending.get('reselect_model') else session.model_id,
         )
         model_id = model.id
-        client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply)
         messages = []
         read_history = {}
         readable_approvals = []
@@ -941,6 +947,8 @@ class CanvasAssistant:
             self.db.access, self.store.project_id, canvas_id, token,
             tuple(dependencies), tuple((history_media | sources).values()),
         )
+        client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply,
+                                          authorize=access.dispatch(model, provider, budget))
         session.pending_request = {'initiator_user_id': self.db.access.principal.user.user_id, 'history_ids': history_ids,
                                    'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
@@ -1732,8 +1740,7 @@ class CanvasAssistant:
                          '等待用户确认和编辑器回执，禁止提议期间声称已完成。')
         if checkpoint and (context or used_skills):
             await checkpoint.report_progress(skills=list(used_skills.values()))
-        middleware = [canvas_tools_only({entry.name for entry in tools}, max_input_tokens,
-                                        checkpoint.access if checkpoint else None)]
+        middleware = [canvas_tools_only({entry.name for entry in tools}, max_input_tokens)]
         if on_reply and supports_tools:
             @wrap_model_call
             async def retain_design_before_tools(request, handler):
