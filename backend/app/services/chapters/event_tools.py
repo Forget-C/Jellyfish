@@ -211,7 +211,10 @@ def diagnostic_query(data, basis, spans):
     if len(issues) != 1:
         return None
     issue = issues[0]
-    endpoint = {'所属': 'target', 'owns': 'subject'}.get(issue['link']['kind'])
+    link = issue.get('link')
+    if not isinstance(link, dict) or not isinstance(link.get('kind'), str):
+        return None
+    endpoint = {'所属': 'target', 'owns': 'subject'}.get(link['kind'])
     if (not endpoint or issue['reasons'] != {endpoint: '本事件缺少参与者'}
             or [*issue['position'][:2], 'event'] not in data['refs'].values()):
         return None

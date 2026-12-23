@@ -97,3 +97,47 @@ def test_synthetic_combination():
         (1, 11, 1): {"target"}, (1, 12, 1): {"target"},
     }
     assert not any(event.relations for event in report.verified.events)
+
+
+@pytest.mark.parametrize('omission', ['action', 'relation', 'category'])
+def test_frozen_delivery_survives_reclassification(omission):
+    from copy import deepcopy
+    from app.services.chapters.candidate_book import CandidateBook, Ownership
+
+    basis = inputs(True)
+    basis.identities[0]['aliases'] = [dict(start=11, end=14, excerpt='工程师')]
+    body = story_candidate()
+    passage = body['classifications'][1]
+    event = passage['events'][0]
+    basis.classifications = [dict(category='剧情正文', start=8, end=22, excerpt=passage['excerpt'])]
+    if omission == 'category':
+        passage.update(category='背景设定', events=[])
+    else:
+        basis.prior['events'] = [dict(deepcopy(event), start=8, end=22, excerpt=passage['excerpt'])]
+        if omission == 'action':
+            basis.prior['events'].append(dict(basis.prior['events'][0], action='阿旧接过眼镜', relations=[]))
+        else:
+            event['relations'].clear()
+    owner = Ownership('p', 'chapter', 'c', 't', basis)
+    book = CandidateBook(owner, check_coverage=True)
+    receipt = book.submit(owner, 'first', body)
+    assert not receipt.can_finish(True)
+    assert not receipt.stage['complete']
+    if omission == 'relation':
+        assert receipt.stage['pending_relations'] == [(1, 0, 0)]
+    else:
+        assert receipt.stage['missing_actions'] == [[8, 22]]
+
+
+@pytest.mark.parametrize('link', [None, {}, {'kind': []}])
+def test_invalid_relation_cannot_trigger_lookup(link):
+    from dataclasses import asdict
+    from app.services.chapters.event_tools import diagnostic_query
+
+    body = story_candidate()
+    body['classifications'][1]['events'][0]['relations'] = [link]
+    basis = inputs(True)
+    report = EventReview(basis, body).report()
+    issue, = report.issues
+    assert diagnostic_query({'issues': [asdict(issue)]}, basis, [[0, 46]]) is None
+    assert report.verified.events[1].action == '林渡递眼镜给阿旧'

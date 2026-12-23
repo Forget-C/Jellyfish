@@ -46,3 +46,21 @@ def test_wrong_owner():
     print('契约通过，人工预期眼镜所属工程师，实际', owner, transfer.excerpt, '未验证任务、模型与写回')
     assert (owner.subject, owner.kind, owner.target, owner.status) == ('眼镜', '所属', '林渡', '成立')
     assert transfer.excerpt == '林渡把工程师的眼镜递给阿旧。'
+
+
+@pytest.mark.parametrize('mode', ['ref', 'kind', 'owns', 'holds', 'keeps'])
+def test_candidate_fields_rejected_by_ordinary_analysis(mode):
+    from app.services.directing.errors import DirectingOutputError
+    from app.services.chapters.event_review import EventReview
+    from .story_handover import story_candidate
+
+    basis = inputs(True)
+    body = candidate()
+    event = body['classifications'][1]['events'][0]
+    if mode in ('ref', 'kind'):
+        event['participants'][0][mode] = '林渡' if mode == 'ref' else 'person'
+    else:
+        event['relations'][0]['kind'] = mode
+    with pytest.raises(DirectingOutputError):
+        validate(basis, json.dumps(body))
+    assert EventReview(basis, story_candidate()).report().complete

@@ -1,5 +1,6 @@
 """一次执行中一个授权片段的自动事件候选，业务调用方提供当前任务快照。"""
 import json
+from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
@@ -39,10 +40,40 @@ class Receipt:
         if final is None and any(link.kind in ('owns', 'holds', 'keeps')
                                  for event in self.report.verified.events for link in event.relations):
             return False
-        events = {(row.start, row.end) for row in self.report.verified.events}
-        return final is True or all(
-            row.category != '剧情正文' or (row.start, row.end) in events
-            for row in self.report.verified.classifications)
+        return final is True or not missing_actions(self.report.verified)
+
+
+def missing_actions(result, required=()):
+    """同段可以承载多件事，既有交付数及固定正文范围不随重新分类缩减。"""
+    counts = Counter((event.start, event.end) for event in result.events)
+    targets = Counter(required)
+    for row in result.classifications:
+        if row.category == '剧情正文':
+            targets.setdefault((row.start, row.end), 1)
+    return [list(span) for span, minimum in targets.items() if counts[span] < minimum]
+
+
+def frozen_delivery(basis, window, review):
+    """只使用任务授权内仍可定位的原有依据，按出处和动作匹配必要关系。"""
+    def active(row):
+        return (not row.get('needs_review') and window[0] <= row['start'] < row['end'] <= window[1]
+                and basis.raw_text[row['start']:row['end']] == row['excerpt'])
+
+    actions = []
+    prior = defaultdict(list)
+    for row in basis.prior.get('events', []):
+        if active(row):
+            span = row['start'], row['end']
+            actions.append(span)
+            prior[span, row['action']].append(len(row.get('relations', [])))
+    for row in basis.classifications:
+        span = row['start'], row['end']
+        if row['category'] == '剧情正文' and active(row) and span not in actions:
+            actions.append(span)
+    for key, event in zip(review.links, review.base.events, strict=True):
+        if counts := prior.get(((event.start, event.end), event.action)):
+            review.required[key] = counts.pop(0)
+    return actions
 
 
 class CandidateBook:
@@ -189,11 +220,8 @@ class CandidateBook:
                 stage['resolved_relations'] = []
         if self._review.reviews:
             stage['ownership_reviews'] = list(self._review.reviews)
-        if self._check_coverage:
-            # 剧情正文按段核对事件出处。结构与说明不要求行动。
-            sources = {(e.start, e.end) for e in report.verified.events}
-            missing = [[r.start, r.end] for r in rows
-                       if r.category == '剧情正文' and (r.start, r.end) not in sources]
+        if self._check_coverage or self._required_actions:
+            missing = missing_actions(report.verified, self._required_actions)
             if missing:
                 stage['missing_actions'] = missing
                 stage['complete'] = False
@@ -233,6 +261,7 @@ class CandidateBook:
             raise CandidateRejected(review.failure or review.location_error)
         if not review.base:
             raise PermissionError('候选不可用')
+        self._required_actions = frozen_delivery(owner.basis, self._window, review)
         for key, event in zip(review.links, review.events, strict=True):
             self._refs[self._token()] = (*key, 'event')
             for field, rows in [('participants', event.participants), ('relations', review.links[key])]:
