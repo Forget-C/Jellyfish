@@ -24,3 +24,12 @@
 - 交互任务三次请求后公开待查范围、已核验数量、修正及确认所需的两次请求和可拒绝提示。拒绝或停止保留独立成果，撤权后原章不变，迟到追加和旧目标重试均被拒。非交互任务按停止原因、未决位置与工具反馈允许的修改范围核对。171b50c5 改稿与 603ab8c9 修改人工说明后原任务失效，另验取消不覆盖旧交接。
 
 在 backend 以已有环境运行 pytest --noconftest，分组共 99 项通过。覆盖 test_story_stop、test_budget、test_capacity、test_compaction、test_reserve、test_finish，以及 test_extension、test_story_resume、test_stagnation、test_story_staged、test_dispatch、test_correction_stop 的上述场景。uv run --no-sync pylint app 为 10.00/10。未运行 MySQL 或全量后端测试。未改变正式额度、身份逻辑或公开字段。三次上限下的自主修正仍受阻，未评价真实模型。
+
+### 第 43 票复验后的计量补修
+
+第 43 票发现取消时任务层重复计入回包，三次和四次请求的样本分别超出输出上限 1430 和 16。另发现输入不足时未发修正已扣次。基于 cf8b83450 以同一受控入口独立复现。
+
+- test_cancel_refresh 首次请求在途取消，回执将预留 65536 和回包估算 1580 相加为 67116。e09d4241b 对取消且仍在途的原文任务采用发送时已持久化的计量，未结算的回包不再叠加。两层仅保留一份占用，结算输入和输出均为零，旧交接和历史不变。未把在途量当作已释放。
+- test_limit 对照 30000 输入上限。969fe090 仅一轮提交实收，任务修正为 1，操作修正为 0。将快照提前至标记修正之前，任务准入拒绝时回退未外发的修正。81355062 两层均为 1 次请求、1 次工具、0 次修正，独立成果与待查关系仍可重读。
+
+补修后 72 项通过，包括 test_story_stop、test_before_adoption、test_budget、test_capacity、test_unknown 和 test_reconcile_late_response。验证基于 e09d4241b 的代码，未包含后续 S06c 合并。更正前次检查记录，uv run --no-sync pylint app 两次虽显示 10.00/10，仍有 source_agent.py:333 的 R0916 条件复杂度提示，留待审查修复。本次未改额度、协议或身份业务。
