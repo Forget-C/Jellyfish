@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from sqlalchemy import Column, Table, TextClause, event, inspect, literal
+from sqlalchemy import Column, Table, TextClause, and_, event, inspect, literal, true
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from app.core.contracts.storage import StorageBackend
 from app.core.db import Base, engine
+from app.core.tenant_cascade import guard_delete
 from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import Principal
 from app.core.storage import storage_backend
@@ -42,9 +43,17 @@ class TenantAsyncSession(AsyncSession):
         self._access = access
 
     @property
-    def access(self) -> DataAccess:
+    def access(self) -> TenantAccess:
         """仅共享不可变范围，不能并行共享活动事务。"""
         return self._access
+
+    async def connection(self, *args, **kwargs):
+        """业务会话不得取出可执行未限定 SQL 的连接。"""
+        raise ValueError("受限会话只接受 ORM 语句")
+
+    async def run_sync(self, fn, *args, **kwargs):
+        """同步回调可取出底层连接，仅供独立初始化等入口。"""
+        raise ValueError("受限会话不接受同步回调")
 
 
 class TenantSession(Session):
@@ -53,6 +62,11 @@ class TenantSession(Session):
     def __init__(self, *, principal: Principal, **kwargs):
         super().__init__(**kwargs)
         self._principal = principal
+
+    def _reject_legacy_batch(self, *args, **kwargs):
+        raise ValueError("受限会话不支持跳过刷新的旧批量接口")
+
+    bulk_save_objects = bulk_insert_mappings = bulk_update_mappings = _reject_legacy_batch
 
     def merge(self, instance, *, load=True, options=None):
         """merge 可复制整个脱离会话的对象图。受限会话只接受自身已加载的对象。"""
@@ -66,10 +80,10 @@ class TenantSession(Session):
         return self._principal.membership.tenant_id
 
 
-def _require_mapped_tables(statement) -> None:
+def _require_mapped_tables(statement, target=None) -> None:
     """拒绝把裸表混入 ORM。关联预取及批量同步会附带同表的原始主键列。"""
     tables = set()
-    mapped = set()
+    mapped = {target.name} if target is not None else set()
     for node in visitors.iterate(statement):
         if isinstance(node, TextClause) or (isinstance(node, ColumnClause) and node.is_literal and node.name != "*"):
             raise ValueError("查询必须使用映射字段")
@@ -86,24 +100,51 @@ def _require_mapped_tables(statement) -> None:
         raise ValueError(f"未映射的查询表 {sorted(tables - mapped)}")
 
 
+def _check_assignments(statement, table):
+    """SQLAlchemy 2 的批量更新不走 flush。仅允许显式列赋值，不批量改属或挂接引用。"""
+    # pylint: disable=protected-access
+    if not statement._values:
+        raise ValueError("必须显式指定更新列")
+    for column, value in statement._values.items():
+        if not isinstance(column, Column) or table.corresponding_column(column) is None:
+            raise ValueError("仅允许更新当前模型")
+        if column.primary_key or column.key == "tenant_id" or column.foreign_keys:
+            if not isinstance(value, Column) or not value.shares_lineage(column):
+                raise ValueError("不能批量修改标识或关联")
+
+
 @event.listens_for(TenantSession, "do_orm_execute")
 def _scope_queries(state: ORMExecuteState) -> None:
     # Core 的 exists().where() 外层没有 ORM 编译上下文。文件仓储等用
     # select(Model.id).where(...).exists()，不能将未受保护的原生 SQL 送入业务会话。
     if not state.is_orm_statement or state.is_from_statement:
         raise ValueError("受限会话只接受 ORM 语句")
-    if state.is_select:
+    if state.is_update or state.is_delete:
+        if state.bind_mapper is None or not issubclass(state.bind_mapper.class_, Base):
+            raise ValueError("变更必须使用已声明的模型")
+        _require_mapped_tables(state.statement, state.bind_mapper.local_table)
+        if state.parameters or "dml_strategy" in state.execution_options:
+            raise ValueError("批量变更必须通过映射语句显式给出条件和赋值")
+        if state.is_update:
+            _check_assignments(state.statement, state.bind_mapper.local_table)
+        else:
+            condition = state.statement.whereclause
+            locked = guard_delete(state.session, state.bind_mapper.class_, condition if condition is not None else true())
+            state.statement = state.statement.where(locked)
+    elif not state.is_select:
+        raise ValueError("新增对象须通过会话刷新核实归属")
+    else:
         _require_mapped_tables(state.statement)
         if state.is_column_load:
             # refresh 和过期属性重载不应用 with_loader_criteria。
             state.statement = state.statement.where(tenant_criterion(state.bind_mapper.class_, state.session.tenant_id))
             return
-        tenant_id = literal(state.session.tenant_id)
-        binary_id = literal(state.session.tenant_id.encode())
-        state.statement = state.statement.options(with_loader_criteria(
-            Base, lambda cls: loader_criterion(cls, tenant_id, binary_id),
-            include_aliases=True,
-        ))
+    tenant_id = literal(state.session.tenant_id)
+    binary_id = literal(state.session.tenant_id.encode())
+    state.statement = state.statement.options(with_loader_criteria(
+        Base, lambda cls: loader_criterion(cls, tenant_id, binary_id),
+        include_aliases=True,
+    ))
 
 
 @event.listens_for(TenantSession, "before_attach")
@@ -117,6 +158,11 @@ def _reject_detached(_session: TenantSession, obj) -> None:
 def _scope_writes(session: TenantSession, _context, _instances) -> None:
     for obj in session.new | session.dirty | session.deleted:
         prepare_write(session, obj)
+    for obj in session.deleted:
+        state = inspect(obj)
+        condition = and_(*(getattr(type(obj), col.key) == value
+                           for col, value in zip(state.mapper.primary_key, state.identity)))
+        guard_delete(session, type(obj), condition)
 
 
 @event.listens_for(TenantSession, "after_flush")
