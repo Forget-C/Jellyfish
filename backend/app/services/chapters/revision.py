@@ -11,7 +11,13 @@ def quote_context(text, start, end):
     return left[-3:], right[:3]
 
 
-def locate_quote(after, quote, expected):
+def sentence_context(text, start, end):
+    """独立提及、特征及线索按所在句核对，不因邻句内容变化失效。"""
+    left, right = quote_context(text, start, end)
+    return left[-1], [] if text[end - 1] in '。！？!?' else right[:2]
+
+
+def locate_quote(after, quote, expected, context=quote_context):
     """先核对唯一位置。仅有重复候选时用原先语境消歧。"""
     location, = locate_selections(after, {'body': (0, len(after))}, [Selection('body', quote)])
     if location != 'ambiguous':
@@ -19,7 +25,7 @@ def locate_quote(after, quote, expected):
     found = None
     pos = after.find(quote)
     while pos >= 0:
-        if quote_context(after, pos, pos + len(quote)) == expected:
+        if context(after, pos, pos + len(quote)) == expected:
             if found is not None:
                 return None
             found = pos
@@ -35,19 +41,19 @@ def relocate(data, before, after):
     # 在完整句后追加独立句，不改变前句的语境。重复位置仍在全稿中核对。
     appended = after.startswith(before) and before.endswith(('。', '！', '？', '!', '?'))
 
-    def move(row, field='excerpt', *, contextual=True):
+    def move(row, field='excerpt', *, contextual=True, context=quote_context):
         if row.get('needs_review'):
             return dict(row)
         quote = row[field]
         old = row.get('passage_start', row['start'])
         if appended and quote not in after[len(before):] and before.startswith(quote, old):
             return dict(row)
-        expected = quote_context(before, old, old + len(quote))
-        pos = locate_quote(after, quote, expected)
+        expected = context(before, old, old + len(quote))
+        pos = locate_quote(after, quote, expected, context)
         if pos is None:
             return dict(row, needs_review=True)
         item = dict(row, start=row['start'] + pos - old, end=row['end'] + pos - old)
-        if contextual and quote_context(after, pos, pos + len(quote)) != expected:
+        if contextual and context(after, pos, pos + len(quote)) != expected:
             item['needs_review'] = True
         if 'passage_start' in row:
             item['passage_start'] = pos
@@ -63,14 +69,17 @@ def relocate(data, before, after):
                     item['needs_review'] = True
         return item
 
+    def local_fact(row, field='excerpt'):
+        return move(row, field, context=sentence_context)
+
     def mention(row):
-        item = move(row)
+        item = local_fact(row)
         if row.get('clues'):
-            item['clues'] = [move(c, 'quote') for c in row['clues']]
+            item['clues'] = [local_fact(c, 'quote') for c in row['clues']]
         return item
 
     def identity(row):
-        item = move(row, contextual=False)
+        item = move(row, contextual=False, context=sentence_context)
         if row.get('aliases'):
             item['aliases'] = [move(alias) for alias in row['aliases']]
         if row.get('references'):
@@ -92,7 +101,7 @@ def relocate(data, before, after):
     result = dict(data)
     if before.strip() != after.strip() and data.get('analyzed'):
         result['needs_update'] = True
-    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', move),
+    for key, locate in [('mentions', mention), ('references', reference), ('events', event), ('features', local_fact),
                         ('identities', identity), ('classifications', move)]:
         if data.get(key):
             result[key] = [locate(row) for row in data[key]]
