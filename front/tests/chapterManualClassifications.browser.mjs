@@ -31,7 +31,7 @@ try {
   await button('选段添加解释').click()
   await field('解释1内容').fill('暂不揭示真实身份')
   await button('确认此解释').click()
-  await button(/^(原文理解|故事理解)$/).click()
+  await button('故事理解').click()
   await button('内容分类').click()
   await select('待补台词')
   await button('分类所选原文').click()
@@ -94,7 +94,7 @@ try {
   }
   await page.goto(url)
   await button(/雪夜 · 编辑章节/).click()
-  await button(/^(原文理解|故事理解)$/).click()
+  await button('故事理解').click()
   await button('内容分类').click()
   assert.equal(await row('旧桥已断。').getByLabel('适用范围').inputValue(), '全章')
   await button('待核对').click()

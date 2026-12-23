@@ -18,7 +18,7 @@ try {
   const reopen = async () => {
     await page.goto(url)
     await page.getByRole('button', { name: /访客 · 编辑章节/ }).click()
-    await button('原文理解').click()
+    await button('故事理解').click()
     await button('故事身份').click()
   }
   await page.goto(url)
@@ -26,7 +26,7 @@ try {
   await field('章节名称').fill('访客')
   await raw.fill('🌙黑衣人是他自己。林先生，林医生。另一位林先生。')
   await raw.evaluate(field => field.setSelectionRange(2, 5))
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   const add = button('以选段建立身份')
   await add.click()
@@ -111,7 +111,7 @@ try {
   await button('预览影响').click()
   await button('确认到草稿').click()
   await page.reload()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('故事身份').click()
   await page.getByText(/身份调整待保存/).waitFor()
   assert.equal(await name.count(), 1)

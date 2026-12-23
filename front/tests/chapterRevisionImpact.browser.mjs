@@ -58,7 +58,7 @@ try {
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await page.getByRole('button', { name: /保留标题 · 编辑章节/ }).click()
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('内容分类').click()
   const change = async () => {
     await page.getByRole('checkbox', { name: '选择分类' }).first().check()
@@ -84,7 +84,7 @@ try {
   await raw.fill('雨停了。')
   await raw.fill(source)
   await button(/已确认.*夜班医生/).waitFor()
-  await button('原文理解').click()
+  await button('故事理解').click()
   await button('内容分类').click()
   assert.equal(await question.inputValue(), '手改保留')
   await undo.waitFor()
