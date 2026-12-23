@@ -7,11 +7,12 @@ Span = tuple[int, int]
 
 @dataclass(frozen=True)
 class Selection:
-    """在指定单元内选取原文。重复片段须给出相对单元起点的偏移。"""
+    """在指定单元内选取原文。重复片段按相对偏移或从 1 起的出现次序区分，重叠也计数。"""
 
     unit: str
     quote: str
     offset: int | None = None
+    occurrence: int | None = None
 
 
 @dataclass
@@ -34,6 +35,17 @@ def _locate(source: str, units: dict[str, Span], item: Selection) -> Span | str:
     if not 0 <= start < end <= len(source):
         return 'out_of_bounds'
     offset = item.offset
+    if item.occurrence is not None:
+        if type(item.occurrence) is not int or item.occurrence < 1:
+            return 'invalid_occurrence'
+        position = start - 1
+        for _ in range(item.occurrence):
+            position = source.find(item.quote, position + 1, end)
+            if position < 0:
+                return 'quote_mismatch'
+        if offset is not None and offset != position - start:
+            return 'quote_mismatch'
+        offset = position - start
     if offset is None:
         first = source.find(item.quote, start, end)
         if first < 0:
@@ -46,6 +58,12 @@ def _locate(source: str, units: dict[str, Span], item: Selection) -> Span | str:
     if not source.startswith(item.quote, start + offset):
         return 'quote_mismatch'
     return start + offset, start + offset + len(item.quote)
+
+
+def locate_selections(source: str, units: dict[str, Span],
+                      selections: list[Selection]) -> list[Span | str]:
+    """逐处返回原文范围或待核对原因，不将相隔的引文合并。"""
+    return [_locate(source, units, item) for item in selections]
 
 
 def check_coverage(source: str, units: dict[str, Span], body: list[Selection],
@@ -81,8 +99,7 @@ def check_coverage(source: str, units: dict[str, Span], body: list[Selection],
 
     for name, selections in references.items():
         spans = []
-        for index, selection in enumerate(selections):
-            span = _locate(source, units, selection)
+        for index, span in enumerate(locate_selections(source, units, selections)):
             if isinstance(span, str):
                 result.reference_errors.setdefault(name, []).append((index, span))
             else:

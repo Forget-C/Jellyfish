@@ -50,6 +50,8 @@ type LocalChapter = {
   ideaWork?: IdeaWork
   idea?: string
   fromIdea?: boolean
+  understanding?: boolean
+  pane?: EditorPane
   identityDraft?: IdentityDraft
   draftReading?: DraftReading
   analysisId?: string
@@ -243,8 +245,8 @@ function ChapterEditor({
   const [confirmRaw, setConfirmRaw] = useState<string>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [understanding, setUnderstanding] = useState(false)
-  const [pane, setPane] = useState<EditorPane>('body')
+  const [understanding, setUnderstanding] = useState(creating && local?.understanding === true)
+  const [pane, setPane] = useState<EditorPane>(creating && local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -319,15 +321,19 @@ function ChapterEditor({
   const [selectingFor, setSelectingFor] = useState<string>()
   const [selectionTarget, setSelectionTarget] = useState<{ span?: SourceSpan; fromStart: boolean }>()
   const [rawSelection, setRawSelection] = useState<{ span: SourceSpan; whole: boolean; source: string }>()
+  const [locationTrigger, setLocationTrigger] = useState<HTMLButtonElement>()
+  const returnToLocation = useRef<HTMLButtonElement>()
   const reselectReturn = useRef<string>()
   useLayoutEffect(() => {
+    returnToLocation.current?.focus()
+    returnToLocation.current = undefined
     const id = reselectReturn.current
     if (!id) return
     const trigger = layout.current?.querySelector<HTMLButtonElement>(`[data-reselect-id="${CSS.escape(id)}"]`)
     const target = trigger?.disabled ? layout.current?.querySelector<HTMLElement>('.chapter-explanation-heading h2') : trigger
     target?.focus()
     reselectReturn.current = undefined
-  }, [selectingFor, pane])
+  }, [selectingFor, pane, locationTrigger])
   const rawInput = useRef<ComponentRef<typeof Input.TextArea>>(null)
   const [rawText, setRawText] = useState(local?.raw ?? '')
   const [condensedText, setCondensedText] = useState(local?.condensed ?? '')
@@ -395,6 +401,7 @@ function ChapterEditor({
     setRawSelection(undefined)
     setExplanations(items => [...items, { id, ...explanationBinding(span), text: '' }])
     focusExplanation.current = true
+    setLocationTrigger(undefined)
     setExpandedExplanation(id)
     setEditingExplanation(id)
     switchPane('explanations')
@@ -1230,14 +1237,14 @@ function ChapterEditor({
     if (loading || loadError || !open || !canWrite()) return
     try {
       if (hasUnsavedChanges) {
-        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, ideaWork } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
+        localStorage.setItem(draftKey, JSON.stringify({ ...(creating ? { idea, fromIdea, ideaWork, understanding, pane } : {}), identityDraft, draftReading, analysisId, base, pending, restore, title: chapterTitle, raw: rawText, condensed: condensedText, notes: explanations, identities, classifications }))
       } else if (stored.current) {
         localStorage.removeItem(draftKey)
       }
       stored.current = hasUnsavedChanges
       setProtectedLocally(hasUnsavedChanges)
     } catch { setProtectedLocally(false) }
-  }, [creating, idea, ideaWork, fromIdea, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
+  }, [creating, idea, fromIdea, ideaWork, understanding, pane, canWrite, chapterId, draftKey, identityDraft, draftReading, analysisId, base, pending, restore, open, loading, loadError, hasUnsavedChanges, chapterTitle, rawText, condensedText, explanations, identities, classifications])
   useLayoutEffect(() => {
     ownership.handoff.current = async () => hasUnsavedChanges && !protectedLocally ? 'failed' : 'ready'
   }, [ownership.handoff, hasUnsavedChanges, protectedLocally])
@@ -1624,6 +1631,7 @@ function ChapterEditor({
                     <Input.TextArea ref={rawInput} onScroll={syncMarks} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
+                        setLocationTrigger(undefined)
                         editRaw(event.target.value)
                       }} onSelect={event => captureRawSelection(event.currentTarget)} disabled={rawLocked}
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
@@ -1631,6 +1639,11 @@ function ChapterEditor({
                 </label>
               </div>
               {!understanding && <div className="chapter-source-actions">
+                {locationTrigger && !selectingFor && <Button type="text" onClick={() => {
+                  returnToLocation.current = locationTrigger
+                  setLocationTrigger(undefined)
+                  switchPane('explanations')
+                }}>{uiText("返回解释")}</Button>}
                 {selectingFor ? <Space wrap>
                   {selectedRaw && <Button disabled={actionsLoading || !rawVersion} onPointerDown={event => event.preventDefault()}
                     onClick={() => finishReselect(true)}>{uiText("使用所选原文")}</Button>}
@@ -1678,6 +1691,7 @@ function ChapterEditor({
             {!understanding && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
               <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
+                  setLocationTrigger(undefined)
                   if (selectingFor && id !== selectingFor) {
                     setSelectingFor(undefined)
                     setRawSelection(undefined)
@@ -1689,11 +1703,12 @@ function ChapterEditor({
                   }
                   setExpandedExplanation(id)
                 }}
-                onLocate={span => {
+                onLocate={(trigger, span) => {
+                  setLocationTrigger(trigger)
                   setSelectingFor(undefined)
                   selectInRaw(span, true)
                 }}
-                onReselect={(id, span) => { setSelectingFor(id); selectInRaw(span, true) }} />
+                onReselect={(id, span) => { setLocationTrigger(undefined); setSelectingFor(id); selectInRaw(span, true) }} />
             </aside>}
           </div>
           </>
