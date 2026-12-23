@@ -19,3 +19,4 @@
 - 根目录执行 `CANVAS_TEST_PYTHON=$PWD/backend/.venv/bin/python node front/tests/chapterLegacyArchive.browser.mjs` 通过。隔离 SQLite 与 Chrome（16135/17135），从项目列表打开「旧渡口」，编辑、预演、同值 PATCH、过期依据 409、不存在的恢复记录 404 后，公开回读原章未变，历史为空。首次改名后 2 条，后续改名后 3 条，逐条核对原文、精简稿、解释、身份、人工决定及前两条记录不变，项目归属和旧摘要保持原值。
 - 第二旧章「旧雨夜」仍无历史。实际 Worker 完成自动分析，本地受控提供方实收合成原文 1 次，未正式保存时仍无历史。主动保存后从历史读到无理解的原稿和带分析的新稿，均无人工决定。正式章节的空解释为 null，历史返回空列表，按无解释核对。
 - 43 可复用 tests.legacy_chapters.legacy_chapters(project_id) 在独立数据库放入合成旧章。未注入数据库故障，未构造旧场次、画布或方案，未执行 MySQL 并发。全程无真实模型、媒体或业务数据。
+- 合入集成 583329530 后重跑上述浏览器用例通过。后端执行 `.venv/bin/python -m pytest -q tests/test_chapter_history_api.py tests/test_chapter_one_shot_tasks.py`，106 项通过，2 项 MySQL 跳过。
