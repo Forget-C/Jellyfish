@@ -13,6 +13,10 @@ from .test_admission import execute
     (True, None), (False, None), ('direct', None), ('tool', None), ('tool', 'call-3'), ('tool', 'return-3'),
 ])
 def test_blind_reading_before_comparing_ownership(historic, interrupt):
+    check_ownership(historic, interrupt)
+
+
+def check_ownership(historic, interrupt, *, mysql_delivery=None):
     line = '林渡代为保管工程师的眼镜。'
     thought = '阿旧相信工程师拥有眼镜。'
     raw = line + thought
@@ -30,7 +34,7 @@ def test_blind_reading_before_comparing_ownership(historic, interrupt):
                               attributes=dict(kind='object' if name == '眼镜' else 'person'))
                          for name in ('林渡', '工程师', '眼镜', '阿旧')]))]
     with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider, mysql=mysql_delivery is not None) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -43,8 +47,11 @@ def test_blind_reading_before_comparing_ownership(historic, interrupt):
             before = read()
             if scope == 'story_facts' and interrupt:
                 stop(worker)
-            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+            request = dict(request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup)
+            if scope == 'story_facts' and mysql_delivery:
+                accepted = mysql_delivery(client, request, replies, receipts)
+            else:
+                accepted = client.post(CHAPTER + '/analysis/tasks', json=request)
             if scope == 'story_facts' and interrupt:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before and len(receipts) == (4 if interrupt == 'call-3' else 5)
