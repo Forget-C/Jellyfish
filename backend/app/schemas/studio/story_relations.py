@@ -10,8 +10,10 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 Semantic = Literal["older_sibling", "parent", "sibling", "spouse", "relative", "unspecified_kin",
-                   "mentor", "partner", "member", "employed", "subordinate"]
-Category = Literal["kinship", "social", "organization"]
+                   "mentor", "partner", "member", "employed", "subordinate",
+                   "owns", "holds", "keeps", "uses", "manages", "controls",
+                   "located", "adjacent", "part_of", "special", "special_pair"]
+Category = Literal["kinship", "social", "organization", "ownership", "spatial", "composition", "other"]
 Year = Annotated[int, Field(ge=-999999, le=999999)]
 
 
@@ -22,6 +24,12 @@ class RelationSetting(BaseModel):
     source_id: UUID
     target_id: UUID
     semantic: Semantic
+    reusable: bool | None = Field(None, strict=True, description="所有、空间、组成及特殊联系须确认长期或跨章适用")
+    share: Text | None = None
+    name: Text | None = None
+    source_role: Text | None = None
+    target_role: Text | None = None
+    role: Text | None = None
     position: Text | None = None
     condition: Text | None = None
     start_year: Year | None = Field(None, strict=True)

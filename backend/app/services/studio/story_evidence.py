@@ -43,7 +43,8 @@ async def _facts(graph, kind, subject_id):
             decisions.reverse()
         facts = [StoryFact(id=str(uuid5(UUID(decisions[0]), field)), field=field,
                            value=str(row[field]), decision_id=decisions[0])
-                 for field in ("semantic", "term", "kinship_type", "scope", "position", "start_year", "end_year", "condition")
+                 for field in ("semantic", "term", "kinship_type", "scope", "position", "start_year", "end_year", "condition",
+                               "share", "name", "source_role", "target_role", "role")
                  if row.get(field) is not None]
     result = [EvidenceFact(**fact.model_dump(), scope=row.get("scope", "项目设定"), groups=[
         EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=key)

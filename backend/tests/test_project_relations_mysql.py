@@ -187,3 +187,26 @@ async def test_same_source_preserved_when_another_decision_arrives(studio):
     updated = (await client.get(evidence + later['id'])).json()['data']['items'][0]
     assert updated['id'] == fact['id'] and len(updated['groups']) == 3
     assert any(item['sources'] == [source] for item in updated['groups'])
+
+
+async def test_confirmed_stable_relations(studio):
+    client, _ = studio
+    path, change = await setup_relation(client)
+    change.pop('term')
+    change.pop('kinship_type')
+    change.update(semantic='keeps', evidence='林渡受托长期保管', reusable=True)
+    receipt = (await client.post(path, json=change)).raise_for_status().json()['data']
+    assert receipt['semantic'] == 'keeps' and receipt['share'] is None
+    for invalid in [
+        {'semantic': key} for key in ('wears', 'carries', 'connected', 'belongs', 'handover')
+    ] + [
+        {'semantic': 'uses', 'reusable': False}, {'semantic': 'part_of', 'reusable': False},
+        {'semantic': 'located', 'reusable': False}, {'share': '30%'},
+        {'semantic': 'owns', 'confirmed_setting': False}, {'semantic': 'owns', 'share': '   '},
+        {'semantic': 'special', 'name': '传功', 'source_role': '传授者', 'target_role': '接受者'},
+        {'semantic': 'special_pair', 'name': '未知', 'condition': '月圆', 'role': '参与者'},
+        {'semantic': 'special_pair', 'name': '共鸣', 'condition': '月圆'},
+    ]:
+        response = await client.post(path, json={**change, **invalid, 'request_id': str(uuid4())})
+        assert response.status_code == 422, invalid
+    assert (await client.get(path + '/' + change['target_id'])).json()['data']['items'] == [receipt]

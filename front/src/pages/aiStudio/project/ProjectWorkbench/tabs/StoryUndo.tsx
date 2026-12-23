@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Checkbox, Modal, Spin } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -22,7 +23,7 @@ function Links({ rows }: { rows: StoryRelation[] }) {
   return rows.map(row => <div key={row.id} className="story-property">
     <b>{row.confirmed_setting ? row.scope : t('已解除关联')} · {row.evidence}</b>
     <small>{row.source_id} → {row.target_id}</small>
-    <small>{[row.term, row.kinship_type, row.position, row.condition, row.start_year, row.end_year]
+    <small>{[row.term, ...relationDetails(row), row.position, row.condition, row.start_year, row.end_year]
       .filter(value => value != null).join(' · ')}</small>
     <small>{t('关系编号')} {row.id} · {t('决定')} {row.request_id}</small>
   </div>)

@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -120,7 +121,7 @@ export function StoryMerge({ current, definitions, disabled, saved }: {
           </div>)}
           {preview.relations.map(edge => <div key={edge.id} className="story-property">
             <strong>{preview.endpoints[edge.source_id]} → {preview.readings[edge.semantic]} → {preview.endpoints[edge.target_id]}</strong>
-            <small>{[edge.scope, edge.position, edge.term, edge.kinship_type, edge.condition, edge.start_year, edge.end_year,
+            <small>{[edge.scope, edge.position, edge.term, ...relationDetails(edge), edge.condition, edge.start_year, edge.end_year,
               edge.evidence, edge.id].filter(v => v != null).join(' · ')}</small>
             {preview.duplicates[edge.id] && <small>{t('关系归并至')} · {preview.duplicates[edge.id]}</small>}
           </div>)}

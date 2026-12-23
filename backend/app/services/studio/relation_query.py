@@ -119,7 +119,7 @@ async def direct(db, project, request, identities, access, *, paused=False, adja
         status = "limited" if offset + size == request.scan_limit else "more"
         if status == "more":
             continuation = cursor(scope, offset + size)
-    roles = {key: [item.source, item.target] for key, item in relations().items() if item.category in ("kinship", "social", "organization")}
+    roles = {key: [item.source, item.target] for key, item in relations().items() if not item.chapter_only}
     times = {}
     if request.year_from is not None:
         times = {str(item.id): common_period([item], request.year_from, request.year_to)[0] for item in items}

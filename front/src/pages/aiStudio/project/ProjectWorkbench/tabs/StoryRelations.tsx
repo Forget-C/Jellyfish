@@ -15,6 +15,10 @@ import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
 const social = new Set(['mentor', 'partner'])
 const organization: Record<string, string> = { member: '成员', employed: '任职', subordinate: '组织隶属' }
+const stable: Record<string, string> = {
+  owns: '拥有', holds: '持有', keeps: '保管', uses: '使用', manages: '管理', controls: '控制',
+  located: '位于', adjacent: '相邻', part_of: '部件组成', special: '特殊联系（有向）', special_pair: '特殊联系（对称）',
+}
 const statuses = { match: '明确匹配', disjoint: '不重叠', unknown: '时间依据不足' }
 function savedQuery(key: string, identity: string): DirectQuery {
   try {
@@ -95,6 +99,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
     setError('')
     setDraft({ request_id: crypto.randomUUID(), expected_revision: item?.revision ?? 0, relation_id: item?.id,
       source_id: item?.source_id ?? id, target_id: item?.target_id ?? '', semantic: item?.semantic ?? semantic,
+      share: item?.share, name: item?.name, source_role: item?.source_role, target_role: item?.target_role, role: item?.role,
       position: item?.position, start_year: item?.start_year, end_year: item?.end_year, condition: item?.condition,
       term: item?.term, kinship_type: item?.kinship_type, scope: item?.scope ?? '', evidence: item?.evidence ?? '',
       confirmed_setting: false })
@@ -109,7 +114,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
     if (!draft || !result || busy) return false
     setBusy(true)
     try {
-      const { data } = await api.saveStoryRelation({ projectId, requestBody: draft })
+      const { data } = await api.saveStoryRelation({ projectId, requestBody: { ...draft, reusable: stable[draft.semantic] ? true : undefined } })
       if (!data || data.project_id !== projectId || data.request_id !== draft.request_id) throw new Error(t('未收到保存回执'))
       changed()
       filter()
@@ -148,11 +153,19 @@ export function StoryRelations({ current, identities: visible, review, changed }
   const choices = (page?.items ?? []).filter(item => item.id !== id)
   const retained = identities.find(item => item.id === draft?.[other])
   if (retained && !choices.some(item => item.id === retained.id)) choices.unshift(retained)
-  const roles = draft ? result.roles[draft.semantic] : []
+  const rolesFor = (edge: RelationWrite | StoryRelation) => [
+    edge.source_role || edge.role || result.roles[edge.semantic][0],
+    edge.target_role || edge.role || result.roles[edge.semantic][1],
+  ]
+  const roles = draft ? rolesFor(draft) : []
+  const isStable = draft && !!stable[draft.semantic]
+  const special = draft?.semantic === 'special' || draft?.semantic === 'special_pair'
+  const incomplete = special && (!draft.name?.trim() || !draft.condition?.trim() ||
+    (draft.semantic === 'special_pair' ? !draft.role?.trim() : !draft.source_role?.trim() || !draft.target_role?.trim()))
   const org = draft && !!organization[draft.semantic]
   const isSocial = draft && social.has(draft.semantic)
-  const label = org ? '组织关系' : isSocial ? '社会关系' : '亲属关系'
-  const unusual = identities.some(item => [draft?.source_id, draft?.target_id].includes(item.id) &&
+  const label = isStable ? '稳定联系' : org ? '组织关系' : isSocial ? '社会关系' : '亲属关系'
+  const unusual = !isStable && identities.some(item => [draft?.source_id, draft?.target_id].includes(item.id) &&
     item.attributes.kind && !(org && (item.id === draft?.target_id || draft?.semantic === 'subordinate')
       ? ['group'] : ['person', 'creature']).includes(String(item.attributes.kind)))
   return <fieldset className="story-relations" disabled={busy}>
@@ -164,12 +177,16 @@ export function StoryRelations({ current, identities: visible, review, changed }
       <option value="organization">{t('组织关系')}</option>
       <option value="social">{t('社会关系')}</option>
       <option value="kinship">{t('亲属')}</option>
+      <option value="ownership">{t('所有与保管')}</option>
+      <option value="spatial">{t('空间关系')}</option>
+      <option value="composition">{t('组成关系')}</option>
+      <option value="other">{t('特殊联系')}</option>
     </select></label>
     <label>{t('具体含义')}<select aria-label={t('具体含义')} value={query.semantic ?? ''}
       onChange={e => filter({ semantic: e.target.value || null })}>
       <option value="">{t('全部含义')}</option>
       {Object.entries(result.roles).map(([key, [left, right]]) =>
-        <option key={key} value={key}>{organization[key] ? t(organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
+        <option key={key} value={key}>{stable[key] || organization[key] ? t(stable[key] || organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
     </select></label>
     <label>{t('关系方向')}<select aria-label={t('关系方向')} value={query.direction ?? 'both'}
       onChange={e => filter({ direction: e.target.value as DirectQuery['direction'] })}>
@@ -213,9 +230,11 @@ export function StoryRelations({ current, identities: visible, review, changed }
       const peer = forward ? item.target_id : item.source_id
       return <button key={item.id} type="button" className="story-source" ref={receipt?.id === item.id ? selectedRow : undefined}
         aria-pressed={receipt?.id === item.id} onClick={() => selectRelation(item)}>
-        {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
+        {reading(peer, id, rolesFor(item)[forward ? 1 : 0])} · {item.scope}
         {graph && <small> · {item.id}</small>}
         {item.kinship_type && ' · ' + item.kinship_type}
+        {item.name && ' · ' + item.name}
+        {item.share && ' · ' + item.share}
         {item.position && ' · ' + item.position}
         {item.condition && ' · ' + item.condition}
         {(item.start_year != null || item.end_year != null || query.year_from != null) &&
@@ -229,6 +248,7 @@ export function StoryRelations({ current, identities: visible, review, changed }
     <Button onClick={() => transition(() => open())}>{t('新建亲属关系')}</Button>
     <Button onClick={() => transition(() => open(undefined, 'partner'))}>{t('新建社会关系')}</Button>
     <Button onClick={() => transition(() => open(undefined, 'employed'))}>{t('新建组织关系')}</Button>
+    <Button onClick={() => transition(() => open(undefined, 'owns'))}>{t('新建稳定联系')}</Button>
     {draft && <>
       {receipt?.evidence_start && <small>{t('已在原关系上补充独立依据')}</small>}
       {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} reviewed={changed} />}
@@ -248,9 +268,10 @@ export function StoryRelations({ current, identities: visible, review, changed }
       {page?.next_cursor && <Button onClick={() => setCursor(page.next_cursor)}>{t('下一页')}</Button>}
       {page?.status === 'limited' && <Alert type="warning" message={t('已达读取上限，结果不完整')} />}
       <label>{t(label)}<select aria-label={t(label)} value={draft.semantic}
-        onChange={event => edit({ semantic: event.target.value as RelationWrite['semantic'], position: null })}>
-        {Object.entries(result.roles).filter(([key]) => !!organization[key] === org && social.has(key) === isSocial).map(([key, [left, right]]) =>
-          <option key={key} value={key}>{organization[key] ? t(organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
+        onChange={event => edit({ semantic: event.target.value as RelationWrite['semantic'], position: null,
+          share: null, name: null, source_role: null, target_role: null, role: null })}>
+        {Object.entries(result.roles).filter(([key]) => !!stable[key] === isStable && !!organization[key] === org && social.has(key) === isSocial).map(([key, [left, right]]) =>
+          <option key={key} value={key}>{stable[key] || organization[key] ? t(stable[key] || organization[key]) : left === right ? t(left) : t(left) + ' → ' + t(right)}</option>)}
       </select></label>
       {draft[other] && <div aria-live="polite">
         <div>{reading(draft.source_id, draft.target_id, roles[0])}</div>
@@ -263,7 +284,20 @@ export function StoryRelations({ current, identities: visible, review, changed }
       {unusual && <Alert type="warning" message={t('此类型组合少见，请核对设定')} />}
       {draft.semantic === 'employed' && <label>{t('职务')}<Input maxLength={255} value={draft.position ?? ''}
         onChange={e => edit({ position: e.target.value || null })} /></label>}
-      {!org && !isSocial && <>
+      {isStable && <small>{t('共同所有请逐方留据，份额未知留空。保管、递交和人物说法不能证明所有权。临时放置、佩戴、携带、一次使用与摄影构图请留在章节。')}</small>}
+      {draft.semantic === 'owns' && <label>{t('已知份额')}<Input maxLength={255} value={draft.share ?? ''}
+        onChange={e => edit({ share: e.target.value || null })} /></label>}
+      {special && <>
+        <label>{t('联系名称')}<Input maxLength={255} value={draft.name ?? ''} onChange={e => edit({ name: e.target.value })} /></label>
+        {draft.semantic === 'special_pair'
+          ? <label>{t('双方作用')}<Input maxLength={255} value={draft.role ?? ''} onChange={e => edit({ role: e.target.value })} /></label>
+          : <>
+            <label>{t('起点作用')}<Input maxLength={255} value={draft.source_role ?? ''} onChange={e => edit({ source_role: e.target.value })} /></label>
+            <label>{t('终点作用')}<Input maxLength={255} value={draft.target_role ?? ''} onChange={e => edit({ target_role: e.target.value })} /></label>
+          </>}
+        <small>{t('请填写具体联系、双方作用、叙事条件和出处。未知联系请留待核对。')}</small>
+      </>}
+      {!isStable && !org && !isSocial && <>
         <small>{t('只记录确定的亲属关系。仅有称呼不能确立亲属关系，亲等未知时选择亲属未细分。')}</small>
         <label>{t('原始称呼')}<Input maxLength={255} value={draft.term ?? ''} onChange={e => edit({ term: e.target.value || null })} /></label>
         <label>{t('亲属细节')}<Input maxLength={255} value={draft.kinship_type ?? ''} placeholder={t('如收养、继亲')}
@@ -281,10 +315,10 @@ export function StoryRelations({ current, identities: visible, review, changed }
       <label>{t('适用范围')}<Input maxLength={255} value={draft.scope} onChange={e => edit({ scope: e.target.value })} /></label>
       <label>{t('独立设定依据')}<Input.TextArea aria-label={t('独立设定依据')} maxLength={255} value={draft.evidence} onChange={e => edit({ evidence: e.target.value })} /></label>
       <Checkbox checked={draft.confirmed_setting} onChange={e => edit({ confirmed_setting: e.target.checked })}>
-        {t(org ? '确认独立组织设定' : isSocial ? '确认独立社会关系设定' : '确认独立亲属设定')}
+        {t(isStable ? '确认长期或跨章适用的独立设定' : org ? '确认独立组织设定' : isSocial ? '确认独立社会关系设定' : '确认独立亲属设定')}
       </Checkbox>
       {error && <Alert type="error" message={error} />}
-      <Button type="primary" disabled={!draft.confirmed_setting || !draft[other] || !draft.scope.trim() || !draft.evidence.trim()}
+      <Button type="primary" disabled={incomplete || !draft.confirmed_setting || !draft[other] || !draft.scope.trim() || !draft.evidence.trim()}
         loading={busy} onClick={() => void save()}>{t('保存关系')}</Button>
     </>}
   </fieldset>

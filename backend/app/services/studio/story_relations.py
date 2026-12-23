@@ -33,6 +33,12 @@ _TERMS = _ELDER | {"弟弟", "妹妹", "爸爸", "妈妈", "叔叔", "阿姨", "
 
 async def _validate(db: AsyncSession, project: str, change: RelationWrite):
     category = relations()[change.semantic].category
+    if change.reusable is False or (category in {"ownership", "spatial", "composition", "other"}
+                                    and not change.reusable):
+        raise HTTPException(422, "请核实长期或跨章联系，临时动作和摄影构图请留在章节")
+    if category == "other" and (change.name or "").casefold() in {
+            "", "未知", "不明", "待定", "其他", "所属", "影响", "unknown", "other"}:
+        raise HTTPException(422, "请填写具体特殊联系，未知联系请留待核对")
     if not change.confirmed_setting:
         raise HTTPException(422, "请确认关系设定")
     if change.start_year is not None and change.end_year is not None and change.start_year > change.end_year:
@@ -46,11 +52,18 @@ async def _validate(db: AsyncSession, project: str, change: RelationWrite):
         raise HTTPException(422, "年长手足称呼与关系含义不符，请核对")
     source = await _endpoint(db, project, change.source_id)
     target = await _endpoint(db, project, change.target_id)
-    qualifiers = change.model_dump(include={"term", "kinship_type", "position"}, exclude_none=True)
+    fields = {"term", "kinship_type", "position", "share", "name", "source_role", "target_role", "role"}
+    if category == "other":
+        fields.update({"condition", "evidence"})
+    qualifiers = change.model_dump(include=fields, exclude_none=True)
     try:
         assessment = assess(change.semantic, source, target, category=category, qualifiers=qualifiers,
                             reusable=True, evidenced=True, approved=True)
     except ValueError as exc:
+        if category == "other":
+            raise HTTPException(422, "请核对特殊联系名称、双方作用、方向、叙事条件和出处") from exc
+        if category in {"ownership", "spatial", "composition"}:
+            raise HTTPException(422, "请核对关系限定，只有拥有关系可填写份额") from exc
         raise HTTPException(422, "请核对关系限定，职务仅用于任职，其他明确亲属需填写亲属细节") from exc
     if assessment.scope != "project":
         raise HTTPException(422, "该关系不适用于项目")

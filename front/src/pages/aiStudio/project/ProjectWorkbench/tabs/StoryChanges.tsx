@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useState } from 'react'
 import { Alert, Button, Checkbox, Input, Modal } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -76,7 +77,7 @@ export function StoryChanges({ projectId, relations, refresh }: {
         {relations.items.map(row => {
           const chosen = items.find(item => item.relation_id === row.id)
           const title = [relations.names[row.source_id], t(relations.roles[row.semantic][0]),
-            relations.names[row.target_id], row.scope, row.condition, row.position, row.kinship_type,
+            relations.names[row.target_id], row.scope, row.condition, row.position, ...relationDetails(row),
             row.start_year, row.end_year].filter(value => value != null).join(' · ')
           const replace = (value: RelationEdit) => select(items.map(item => item === chosen ? value : item))
           return <div className="story-property" role="group" aria-label={title} key={row.id}>

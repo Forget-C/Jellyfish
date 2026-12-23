@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -97,7 +98,7 @@ export function StoryPathSearch({ projectId, query, roles }: {
             return <details key={edge.id}>
               <summary>{result.names[reverse ? target : source]} → {result.names[reverse ? source : target]} · {t(reverse ? '反向经过' : '正向经过')}</summary>
               <div>{result.names[source]} ({source}) · {t(roles[edge.semantic][0])} → {result.names[target]} ({target})</div>
-              <div>{[edge.scope, edge.position, edge.condition, edge.term, edge.kinship_type].filter(Boolean).join(' · ')}</div>
+              <div>{[edge.scope, edge.position, edge.condition, edge.term, ...relationDetails(edge)].filter(Boolean).join(' · ')}</div>
               {(simultaneous || edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
               <small>{t('关系编号')}</small><div>{edge.id}</div>
               <small>{t('独立设定依据')}</small><div>{edge.evidence}</div>

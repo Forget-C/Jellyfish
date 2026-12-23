@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import type { Graph, IElementEvent } from '@antv/g6'
 import { Alert, Button } from 'antd'
@@ -177,7 +178,7 @@ export function StoryGraph(props: Props) {
       {edge ? <>
         <strong>{result.names[edge.source_id]} {edge.symmetric ? '↔' : '→'} {result.names[edge.target_id]} · {t(result.roles[edge.semantic][0])}</strong>
         <div>{endpoint(edge.source_id)} / {endpoint(edge.target_id)}</div>
-        <div>{[edge.scope, edge.condition, edge.position, edge.kinship_type, edge.term].filter(Boolean).join(' · ')}</div>
+        <div>{[edge.scope, edge.condition, edge.position, ...relationDetails(edge), edge.term].filter(Boolean).join(' · ')}</div>
         {(edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
         <div>{t('独立设定依据')} · {edge.evidence}</div>
         <small>{edge.id}</small>
@@ -196,7 +197,7 @@ export function StoryGraph(props: Props) {
     </div>
     {extraEdges.map(item => <button type="button" key={item.id} className="story-source"
       ref={extra?.id === item.id ? extraRow : undefined} aria-pressed={extra?.id === item.id} onClick={() => selectEdge(item)}>
-      {result.names[item.source_id]} {item.symmetric ? '↔' : '→'} {result.names[item.target_id]} · {t(result.roles[item.semantic][0])} · {item.id}
+      {result.names[item.source_id]} {item.symmetric ? '↔' : '→'} {result.names[item.target_id]} · {(item.name || t(result.roles[item.semantic][0]))} · {item.id}
     </button>)}
   </>
 }
@@ -220,7 +221,7 @@ function GraphCanvas(props: Props & { full: boolean; anchor: string; people: Sto
     }),
     edges: result.items.map(item => ({
       id: item.id, source: item.source_id, target: item.target_id, style: {
-        labelText: t(result.roles[item.semantic][0]) + (item.symmetric ? ' ↔' : ''),
+        labelText: (item.name || t(result.roles[item.semantic][0])) + (item.symmetric ? ' ↔' : ''),
         endArrow: !item.symmetric,
       },
     })),

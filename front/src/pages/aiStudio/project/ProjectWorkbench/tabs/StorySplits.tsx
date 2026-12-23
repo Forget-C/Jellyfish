@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { uiText as t, useUiText } from '../../../../../uiText'
@@ -24,7 +25,7 @@ export function rows(plan: SplitPreview, definitions: Definitions) {
     ...plan.links.map(({ before: e, facts, peer, paused, reading }) => ({
       id: e.id, facts, paused: paused || facts.some(f => f.blocked || f.pending),
       title: [e.source_id === plan.original.id ? name : peer, '→', e.target_id === plan.original.id ? name : peer,
-        t(reading), e.scope, e.term, e.position, e.kinship_type, e.condition, e.start_year, e.end_year, e.evidence,
+        t(reading), e.scope, e.term, e.position, ...relationDetails(e), e.condition, e.start_year, e.end_year, e.evidence,
         e.source_id, e.target_id].filter(value => value != null).join(' · '),
     })),
   ]

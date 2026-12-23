@@ -1,3 +1,4 @@
+import { relationDetails } from './storyRelationDetails'
 import { useEffect, useState } from 'react'
 import { Alert, Checkbox, Input } from 'antd'
 import { WorkbenchButton } from '../../../../../components/workbench/WorkbenchButton'
@@ -84,6 +85,10 @@ export function StoryNeighbors({ projectId, query, roles }: {
         <option value="organization">{t('组织关系')}</option>
         <option value="social">{t('社会关系')}</option>
         <option value="kinship">{t('亲属')}</option>
+        <option value="ownership">{t('所有与保管')}</option>
+        <option value="spatial">{t('空间关系')}</option>
+        <option value="composition">{t('组成关系')}</option>
+        <option value="other">{t('特殊联系')}</option>
       </select></label>
       <label>{t('另一方含义')}<select value={right.semantic ?? ''}
         onChange={e => setRight({ ...right, semantic: e.target.value || null })}>
@@ -111,7 +116,7 @@ export function StoryNeighbors({ projectId, query, roles }: {
             : t({ historical: '曾有关联', disjoint: '不重叠', unknown: '时间依据不足' }[item.time_status])}</strong>
           {[item.left, item.right].map(({ relation: edge, reverse }, index) => <details key={index}>
             <summary>{result.names[reverse ? edge.target_id : edge.source_id]} · {t(reverse ? '反向' : '正向')} · {t(roles[edge.semantic][reverse ? 1 : 0])}</summary>
-            <div>{[edge.scope, edge.position, edge.condition, edge.term, edge.kinship_type].filter(Boolean).join(' · ')}</div>
+            <div>{[edge.scope, edge.position, edge.condition, edge.term, ...relationDetails(edge)].filter(Boolean).join(' · ')}</div>
             <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>
             <small>{t('关系编号')}</small><div>{edge.id}</div>
             <small>{t('独立设定依据')}</small><div>{edge.evidence}</div>
