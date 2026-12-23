@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import type { Graph, IElementEvent } from '@antv/g6'
 import { Alert } from 'antd'
 import { StudioStoryIdentitiesService as api, type DirectRelations, type StoryIdentity, type StoryRelation } from '../../../../../services/generated'
@@ -20,6 +20,8 @@ type Props = {
   result: DirectRelations
   node: string
   relation?: string
+  preview: RefObject<HTMLDivElement>
+  onReturn: () => void
   onRelation: (item: StoryRelation) => void
   onNode: (id: string) => void
 }
@@ -47,15 +49,27 @@ export function StoryGraph(props: Props) {
   const selected = people.find(item => item.id === node) ?? current
   const name = (person: StoryIdentity) => result.names[person.id] ?? String(person.attributes.display_name)
   const description = (person: StoryIdentity) => String(person.attributes.identification || person.id)
+  const endpoint = (id: string) => {
+    const person = people.find(item => item.id === id)
+    return person ? name(person) + ' · ' + description(person) : id
+  }
   return <>
     <GraphCanvas {...props} people={people} selected={edge?.id ?? selected.id} onFailure={() => setFailed(true)} />
-    <div role="region" aria-label={t('图谱详情')} aria-live="polite" className="story-preview">
+    <div role="region" aria-label={t('图谱详情')} aria-live="polite" className="story-preview"
+      ref={props.preview} tabIndex={-1} onKeyDown={event => {
+        if (edge && event.key === 'Escape') {
+          event.stopPropagation()
+          props.onReturn()
+        }
+      }}>
       {edge ? <>
         <strong>{result.names[edge.source_id]} {edge.symmetric ? '↔' : '→'} {result.names[edge.target_id]} · {t(result.roles[edge.semantic][0])}</strong>
+        <div>{endpoint(edge.source_id)} / {endpoint(edge.target_id)}</div>
         <div>{[edge.scope, edge.condition, edge.position, edge.kinship_type, edge.term].filter(Boolean).join(' · ')}</div>
         {(edge.start_year != null || edge.end_year != null) && <div>{edge.start_year ?? '?'} – {edge.end_year ?? '?'}</div>}
         <div>{t('独立设定依据')} · {edge.evidence}</div>
         <small>{edge.id}</small>
+        <div><button type="button" className="story-source" onClick={props.onReturn}>{t('返回')}</button></div>
       </> : <>
         <strong>{name(selected)} · {t(kind(selected)[0])}</strong>
         <div>{description(selected)}</div>
@@ -92,7 +106,8 @@ function GraphCanvas(props: Props & { people: StoryIdentity[]; selected: string;
       if (disposed) return
       graph = new Graph({
         container, animation: false, autoFit: 'view', padding: 24, zoomRange: [0.05, people.length === 1 ? 1 : 4],
-        behaviors: ['drag-canvas', 'zoom-canvas'],
+        behaviors: ['drag-canvas', 'zoom-canvas', 'auto-adapt-label'],
+        transforms: [{ type: 'process-parallel-edges', mode: 'bundle', distance: 82 }],
         layout: { type: 'concentric', nodeSize: 160, nodeSpacing: 50, preventOverlap: true,
           sortBy: (item: { id: string }) => item.id === current.id ? 2 : 1 },
         node: { style: { size: 40, fill: '#39566f', stroke: '#fff', lineWidth: 2, iconWidth: 24, iconHeight: 24,

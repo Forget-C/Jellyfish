@@ -3,7 +3,7 @@ import { StoryNeighbors } from './StoryNeighbors'
 import { StoryPathSearch } from './StoryPathSearch'
 import { StoryGraph } from './StoryGraph'
 import { StoryEvidence } from './StoryEvidence'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Input } from 'antd'
 import { useUiText } from '../../../../../uiText'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -121,6 +121,20 @@ export function StoryRelations({ current, identities: visible, review }: { revie
     setDraft(undefined)
     setDirty(false)
   } })
+  const selectedRow = useRef<HTMLButtonElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const focusRequested = useRef(false)
+  function selectRelation(item: StoryRelation) {
+    transition(() => {
+      focusRequested.current = graph
+      open(item)
+    })
+  }
+  useLayoutEffect(() => {
+    if (!focusRequested.current) return
+    focusRequested.current = false
+    preview.current?.focus()
+  }, [draft])
   const retry = <Button disabled={loading} onClick={() => filter()}>{t('重新查阅')}</Button>
   if (!result) return readError ? <><Alert type="error" message={readError} />{retry}</> : null
   const name = (key: string) => String(result.names[key] ?? identities.find(item => item.id === key)?.attributes.display_name ?? key)
@@ -188,12 +202,14 @@ export function StoryRelations({ current, identities: visible, review }: { revie
         setDraft(undefined)
         setDirty(false)
       })}
-      onRelation={item => transition(() => open(item))} />}
+      onRelation={selectRelation} preview={preview} onReturn={() => selectedRow.current?.focus()} />}
     {result.items.map(item => {
       const forward = item.source_id === id
       const peer = forward ? item.target_id : item.source_id
-      return <button key={item.id} type="button" className="story-source" aria-pressed={receipt?.id === item.id} onClick={() => transition(() => open(item))}>
+      return <button key={item.id} type="button" className="story-source" ref={receipt?.id === item.id ? selectedRow : undefined}
+        aria-pressed={receipt?.id === item.id} onClick={() => selectRelation(item)}>
         {reading(peer, id, result.roles[item.semantic][forward ? 1 : 0])} · {item.scope}
+        {graph && <small> · {item.id}</small>}
         {item.kinship_type && ' · ' + item.kinship_type}
         {item.position && ' · ' + item.position}
         {item.condition && ' · ' + item.condition}

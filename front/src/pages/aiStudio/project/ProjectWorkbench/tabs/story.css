@@ -34,3 +34,6 @@
 .story-evidence-row select { flex-shrink: 0; }
 .story-graph { height: 320px; min-width: 0; overflow: hidden; background: #f4f8fd; border-radius: 8px; }
 .story-source[aria-pressed=true] { font-weight: 700; text-decoration-thickness: 2px; }
+.story-relations .story-source { min-height: 44px; min-width: 44px; }
+.story-relations .story-source:focus-visible,
+.story-relations .story-preview:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
