@@ -585,6 +585,8 @@ async def deliver_analysis(db, task, result):
     if task.input_snapshot['agent_input'].get('references_only'):
         understanding.setdefault('_pending', {'original': chapter.understanding})
         understanding['references'] = result['references']
+        understanding['source_mentions'] = result.get('source_mentions', [])
+        understanding['mention_issues'] = result.get('mention_issues', [])
         chapter.understanding = understanding
         return
     if task.input_snapshot['agent_input'].get('identity_only'):

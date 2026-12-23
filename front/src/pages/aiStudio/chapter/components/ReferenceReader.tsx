@@ -1,4 +1,4 @@
-import type { IdentityReading } from './IdentityReading'
+import type { IdentityReading, MentionReading } from './IdentityReading'
 import type { EvidenceReading } from './IdentityEvidence'
 import { referenceLabel } from './ReferenceDecision'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -7,7 +7,7 @@ import type { ReferenceEvidence, SourceIdentity, SourceReference } from '../../.
 import { useUiText } from '../../../../uiText'
 
 type Target = { identity?: SourceIdentity; reference: SourceReference & { role?: string; explanation_ids?: string[]; candidates?: string[] } }
-export type AutomaticReading = EvidenceReading & {
+export type AutomaticReading = EvidenceReading & MentionReading & {
   identity_reading?: IdentityReading
   references?: Target['reference'][]
 }

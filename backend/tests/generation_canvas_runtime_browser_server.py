@@ -156,7 +156,11 @@ class ControlledModel:
                         for key in ('targets', 'candidates'):
                             if key in ref:
                                 ref[key] = [payload['identities'][i]['id'] for i in ref[key]]
-                    return AIMessage(content=json.dumps(dict(references=refs)), response_metadata={'finish_reason': 'stop'})
+                    mentions = json.loads(os.getenv('CANVAS_BROWSER_MENTIONS', '[]'))
+                    for item in mentions:
+                        for candidate in item.get('candidates', []):
+                            candidate['target'] = payload['identities'][candidate['target']]['id']
+                    return AIMessage(content=json.dumps(dict(references=refs, mentions=mentions)), response_metadata={'finish_reason': 'stop'})
             return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
             return self._respond(messages, **options)
