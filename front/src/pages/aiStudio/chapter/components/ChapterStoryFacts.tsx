@@ -38,8 +38,14 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       const active = !!person.identity_id && current && valid(person) && row.start <= person.start && person.end <= row.end
       return { person, active, sources: active ? citations(person, identities, reading) : [] }
     })
-    return { row, current, participants }
+    const details = [
+      ...(row.steps ?? []).map(q => ({ ...q, label: uiText('动作') })),
+      ...(row.outcome ? [{ ...row.outcome, label: uiText('结果') }] : []),
+      ...(row.accounts ?? []).map(q => ({ ...q, label: q.viewpoint })),
+    ]
+    return { row, current, participants, details }
   }).filter(({ row, participants }) => overlaps(row)
+    || row.accounts?.some(item => valid(item) && overlaps(item))
     || participants.some(({ sources }) => sources.some(item => valid(item) && overlaps(item))))
   return <>
     {span && <strong>{uiText('所选原文的行动')}</strong>}
@@ -50,7 +56,7 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
           onClick={() => locate(row)}>{uiText('待核对')}</Button>
         <span>{uiText(row.need)} · {uiText(row.status)} · {row.excerpt} · {row.reason}</span>
       </section>)}
-    {rows.map(({ row, current, participants }, i) => <section className="chapter-classification" key={i}>
+    {rows.map(({ row, current, participants, details }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
       {participants.map(({ person, active, sources }, j) => {
@@ -74,6 +80,9 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
         </div>
       })}
       <div>{row.start + 1}–{row.end} · {row.excerpt}</div>
+      {details.map((q, index) => <Button key={index} type="link" disabled={!current || !valid(q)}
+        style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%' }}
+        onClick={() => locate(q)}>{q.label} · {q.excerpt}</Button>)}
     </section>)}
   </>
 }

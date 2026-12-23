@@ -100,3 +100,22 @@ def test_action_requires_current_source_identity_and_exact_mention():
             replies.append((json.dumps(dict(waits=[item])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed'
             assert read()['understanding'] == current
+
+        # 即使主句在范围内，伪造的动作、结果或跨分类的回忆也不能随主句写入。
+        followup['fact_target'] = dict(mode='full')
+        for invalid in (
+            dict(steps=[dict(start=0, excerpt='看向')]),
+            dict(outcome=dict(start=8, excerpt=spoof)),
+            dict(accounts=[dict(start=8, excerpt=spoof, viewpoint='设定')]),
+            dict(accounts=[dict(start=0, excerpt=line, viewpoint='阿旧')]),
+            dict(participants={}),
+        ):
+            replies.append((json.dumps(dict(events=[dict(event, **invalid)])), 'stop'))
+            assert analyze('story_facts')['status'] == 'failed'
+            assert read()['understanding'] == current
+
+        followup['fact_target'] = dict(mode='selection', span=dict(start=0, end=4))
+        partial = dict(event, excerpt='林渡看向', accounts=[dict(start=0, excerpt=line, viewpoint='周宁')])
+        replies.append((json.dumps(dict(events=[partial])), 'stop'))
+        assert analyze('story_facts')['status'] == 'failed'
+        assert read()['understanding'] == current
