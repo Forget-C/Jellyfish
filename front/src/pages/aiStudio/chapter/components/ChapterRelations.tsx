@@ -47,6 +47,7 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
   const uiText = useUiText()
   const english = useTranslation().i18n.language.startsWith('en')
   const [selected, select] = useState<string>()
+  const [featuresOnly, setFeaturesOnly] = useState(false)
   const [day, setDay] = useState('')
   const [checked, setChecked] = useState<string[]>([])
   if (!reading?.relations?.length) return null
@@ -59,14 +60,21 @@ export function ChapterRelations({ identities, reading, raw, locate }: {
     ? person.name + ' · ' + uiText('第 {{start}}–{{end}} 字', { start: person.start + 1, end: person.end })
     : person.name]))
   const rows = reading.relations.filter(row => valid(row) && names.has(row.source) && names.has(row.target))
-  const ids = [...new Set(rows.flatMap(row => [row.source, row.target]))]
+  // 直接读取关系及其分期，不另存特征断言，也不把归属当成佩戴或携带。
+  const features = rows.filter(row => ['wears', 'carries', 'holds', 'located'].includes(row.code))
+  const filtered = featuresOnly && features.length ? features : rows
+  const ids = [...new Set(filtered.flatMap(row => [row.source, row.target]))]
   const current = selected && ids.includes(selected) ? selected : ids[0]
-  const related = rows.filter(row => row.source === current || row.target === current)
+  const related = filtered.filter(row => row.source === current || row.target === current)
   const visible = related.filter(row => !day || ((!row.pending_review || row.code === 'owns') && datedOn(row, day)))
   const comparing = visible.filter(row => checked.includes(JSON.stringify(row)))
   const common = sharedDay(comparing)
   return <section aria-label={uiText('对象关系')}>
     <strong>{uiText('对象关系')}</strong>
+    {!!features.length && <Checkbox checked={featuresOnly} onChange={e => {
+      setFeaturesOnly(e.target.checked)
+      setChecked([])
+    }}>{uiText('仅看特征依据')}</Checkbox>}
     {rows.length < reading.relations.length && <p>{uiText('待核对')}</p>}
     <Space wrap>{ids.map(id => <Button key={id} aria-label={names.get(id)} size="small" aria-pressed={id === current}
       type={id === current ? 'primary' : 'default'} onClick={() => { select(id); setChecked([]); setDay('') }}>{names.get(id)}</Button>)}</Space>

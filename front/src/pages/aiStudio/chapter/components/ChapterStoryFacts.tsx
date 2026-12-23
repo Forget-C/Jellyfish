@@ -114,6 +114,12 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
     !choice || (owner === choice.owner && (!choice.role || choice.role === role))
   const rows = choice ? actions.filter(({ participants }) =>
     participants.some(({ person, active }) => active && person.identity_id && matches(person.identity_id, person.role_id))) : actions
+  // 只展示同一对象、同一角色在正文中的观察间隔。叙述顺序不保证剧情先后。
+  const states = choice ? rows.flatMap(({ row, participants }) =>
+    participants.flatMap(({ person, active, stage }) =>
+      active && person.identity_id && (!person.role_id || stage) && matches(person.identity_id, person.role_id)
+        ? (person.states ?? []).filter(valid).map(state => ({ row, state, role: person.role_id }))
+        : [])).sort((a, b) => a.state.start - b.state.start) : []
   return <>
     {!!options.size && <Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
       aria-label={uiText('按参与者查看行动')} placeholder={uiText('按参与者查看行动')}
@@ -128,6 +134,18 @@ export function ChapterStoryFacts({ identities, reading, raw, span, locate }: {
       </section>)}
     {rows.some(({ participants }) => participants.some(({ person }) => person.states?.length)) &&
       <p>{uiText('仅按各处依据读取，未提及的时段及共同有效期不确定')}</p>}
+    {states.map(({ row, state, role }, i) => {
+      const previous = states[i - 1]
+      if (!previous || previous.role !== role || previous.row.layer !== row.layer
+        || previous.state.change !== 'observed' || state.change !== 'observed'
+        || previous.row === row || previous.state.end >= state.start) return null
+      return <div key={i}>
+        <Button type="link" onClick={() => locate({ start: previous.state.end, end: state.start })}>
+          {uiText('观察间隔')} · {previous.row.story_time} {uiText('至')} {row.story_time}
+        </Button>
+        {uiText('两处观察不能证明中间如何变化')}
+      </div>
+    })}
     {rows.map(({ row, current, participants, details, holding }, i) => <section className="chapter-classification" key={i}>
       <Button type="link" disabled={!current} onClick={() => locate(row)}>{row.action}</Button>
       <span>{current ? uiText(row.nature) : uiText('待核对')} · {uiText(row.layer)} · {row.story_time}</span>
