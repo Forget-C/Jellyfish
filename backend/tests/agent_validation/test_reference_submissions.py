@@ -196,6 +196,12 @@ def test_later_identity_question_blocks_overlapping_candidate_and_dependent():
     assert result.reference_progress['verified'] == [6]
     assert [i['issue'] for i in result.reference_progress['issues']] == ['identity_question', 'dependency']
     assert result.reference_progress['revisable'] == [10]
+    with pytest.raises(ValueError):
+        stage.submit(json.dumps(dict(revise=[8], references=[SECOND])))
+    corrected = stage.submit(json.dumps(dict(revise=[10], references=[dict(ACTION, evidence=['林渡'])])), final=True)
+    assert corrected.reference_progress['verified'] == [6, 10]
+    assert corrected.reference_progress['issues'] == result.reference_progress['issues'][:1]
+    assert not corrected.reference_progress['revisable']
 
 
 def test_stage_needs_its_own_target_and_source():

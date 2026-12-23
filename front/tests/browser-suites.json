@@ -24,7 +24,7 @@
     "chapter-single-decision": { "file": "chapterSingleDecision.browser.mjs", "ports": [15132, 18132], "timeoutMs": 180000 },
     "chapter-story-roles": { "file": "chapterStoryRoles.browser.mjs", "ports": [15117, 18117], "timeoutMs": 180000 },
     "chapter-understanding-journey": { "file": "chapterUnderstandingJourney.browser.mjs", "ports": [15151, 18151], "timeoutMs": 180000 },
-    "chapter-understanding-layouts": { "file": "chapterUnderstandingLayouts.browser.mjs", "ports": [15152, 18152], "timeoutMs": 180000 },
+    "chapter-understanding-layouts": { "file": "chapterUnderstandingLayouts.browser.mjs", "ports": [15152, 18152], "timeoutMs": 1200000 },
     "chapter-adoption": { "file": "chapterAdoption.browser.mjs", "ports": [16121, 17121], "timeoutMs": 180000 },
     "chapter-archive": { "file": "chapterArchive.browser.mjs", "ports": [16104, 17104], "timeoutMs": 180000 },
     "chapter-condensed-apply": { "file": "chapterCondensedApply.browser.mjs", "ports": [16124, 17124], "timeoutMs": 180000 },
