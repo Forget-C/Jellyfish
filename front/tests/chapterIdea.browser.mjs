@@ -127,7 +127,12 @@ try {
   await page.getByRole('button', { name: /夜归 · 编辑章节/ }).click()
   assert.equal(await field('章节原文').inputValue(), final)
   assert.equal(await button('生成候选稿').count(), 0)
-  assert.equal((await page.request.post(url, { data: { ...first.input, draft_id: chapter.id } })).status(), 409)
+  assert.equal(first.input.draft_id, chapter.id)
+  const replay = await send(url, first.input)
+  assert.equal(replay.task_id, first.id)
+  assert.equal(replay.reused, true)
+  const newRequest = { ...first.input, request_id: crypto.randomUUID() }
+  assert.equal((await page.request.post(url, { data: newRequest })).status(), 409)
   const received = (await send(controls)).source_calls
   assert.deepEqual(received.slice(0, 5).map(value => JSON.parse(value)), expected)
   assert.equal(received.length, 7)

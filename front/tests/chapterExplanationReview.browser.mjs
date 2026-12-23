@@ -47,12 +47,23 @@ try {
   const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
   const close = () => report.getByRole('button', { name: '关闭', exact: true }).last().click()
   const check = async (text, adopted, pending) => {
-    const receipt = page.waitForResponse(r => r.url().endsWith('/text/consistency-check/tasks') && r.request().method() === 'POST')
-    await button('原文一致性检查').click()
-    const response = await receipt
+    // 重开后会保留上次报告。先进入报告并确认重查，再核对新任务的回执。
+    const trigger = button(/^(原文一致性检查|检查结果)$/)
+    await trigger.waitFor()
+    const recheck = await button('检查结果').isVisible()
+    if (recheck) {
+      await button('检查结果').click()
+      await report.getByRole('button', { name: '重新检查', exact: true }).click()
+    }
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/text/consistency-check/tasks') && r.request().method() === 'POST'),
+      recheck ? page.locator('.ant-popconfirm').getByRole('button', { name: '重新检查' }).click()
+        : button('原文一致性检查').click(),
+    ])
     const { data } = await response.json()
     assert.equal(response.request().postDataJSON().script_text, text)
-    await button('检查结果').click()
+    if (recheck) await report.getByRole('button', { name: '重新检查', exact: true }).waitFor()
+    else await button('检查结果').click()
     await report.getByText('请核对开门者').waitFor({ timeout: 15000 })
     const task = await send(api + '/api/v1/film/tasks/' + data.task_id + '/result')
     assert.equal(task.result.source_version, version(text))
@@ -75,7 +86,7 @@ try {
   await open(moved)
   await check(moved, [], [door, view])
   await report.getByText('未采用的解释，仅供检查').waitFor({ timeout: 3000 })
-  await report.getByText('弟弟的回忆', { exact: true }).waitFor()
+  await report.getByRole('listitem').filter({ hasText: /^弟弟的回忆$/ }).waitFor()
   await close()
   assert.ok(await button('已查看，全部确认').isDisabled())
   await button(/含义待核对.*开门者/).click()

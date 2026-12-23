@@ -73,13 +73,16 @@ try {
     await fail('cleanup')
     await button('放弃草稿').click()
     await button('放弃修改并继续').click()
-    await page.getByText(/未能清除浏览器暂存/).waitFor({ timeout: 2000 })
+    const cleanupError = page.getByText('未能清除浏览器暂存', { exact: true })
+    await cleanupError.waitFor({ timeout: 2000 })
     await button('取消，继续编辑').click()
     assert.equal(await raw.inputValue(), text)
     await fail('')
     await button('放弃草稿').click()
     await button('放弃修改并继续').click()
     await raw.waitFor({ state: 'hidden' })
+    // 下一次新建稿清理失败应有自己的提示，不能命中上一章尚未消失的通知。
+    await cleanupError.waitFor({ state: 'hidden' })
   }
   await leave()
   await edit('灯塔')

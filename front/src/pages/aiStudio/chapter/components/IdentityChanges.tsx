@@ -84,10 +84,10 @@ export function IdentityChanges({ identities, reading, actions }: {
     <Modal open={!!mode} title={merging ? uiText("合并身份") : uiText("拆分身份")} onCancel={() => setMode(undefined)}
       closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<Space wrap>
         <Button disabled={busy} onClick={() => setMode(undefined)}>{uiText("取消预览")}</Button>
-        {result ? <Button type="primary" disabled={actions.disabled || !impact?.confirmation}
+        {result ? <Button key="confirm" type="primary" disabled={actions.disabled || !impact?.confirmation}
           onClick={() => { actions.stage({ ...result, change: { ...result.change, confirmation: result.impact.confirmation } }); setMode(undefined) }}>
           {uiText("确认到草稿")}</Button> :
-          <Button type="primary" loading={busy} disabled={actions.disabled || !reason.trim() || (!merging && !selected.length)}
+          <Button key="preview" type="primary" loading={busy} disabled={actions.disabled || !reason.trim() || (!merging && !selected.length)}
             onClick={() => void preview()}>{uiText("预览影响")}</Button>}
       </Space>}>
       {error && <Alert type="error" message={error} />}

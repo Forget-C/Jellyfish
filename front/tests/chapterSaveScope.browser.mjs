@@ -91,9 +91,11 @@ try {
   await button('确认此解释').click()
   const note = (await save()).source_explanations[0]
   assert.equal(note.text, '林渡是来客。')
+  const { policy_version, ...unconfirmed } = note
+  assert.equal(policy_version, 2)
   await raw.fill('他坐下。')
   await button(/待定位.*林渡是来客/).waitFor()
-  assert.deepEqual((await save()).source_explanations[0], { ...note, source_version: '' })
+  assert.deepEqual((await save()).source_explanations[0], { ...unconfirmed, source_version: '' })
   await page.reload()
   await button(/待定位.*林渡是来客/).waitFor()
 
@@ -112,7 +114,13 @@ try {
   await button('故事身份').click()
   await button('合并身份').first().click()
   await field('调整理由').fill('确认是同一位访客')
-  await button('预览影响').click()
+  const [preview] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === new URL(endpoint).pathname + '/identity-preview'
+      && r.request().method() === 'POST'),
+    button('预览影响').click(),
+  ])
+  assert.ok(preview.ok(), await preview.text())
+  assert.ok((await preview.json()).data.confirmation)
   await button('确认到草稿').click()
   assert.deepEqual((await read()).manual_decisions, [])
   assert.equal((await save()).manual_decisions[0].reason, '确认是同一位访客')

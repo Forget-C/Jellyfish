@@ -740,8 +740,8 @@ function ChapterEditor({
   const currentReading = useRef({ draftReading, restore })
   useLayoutEffect(() => { currentReading.current = { draftReading, restore } }, [draftReading, restore])
   const analysisSource = JSON.stringify([rawText, classifications, explanations, identities])
-  const receipt = draftReading?.completed && draftReading.source === analysisSource
-    ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined
+  const receipt = useMemo(() => draftReading?.completed && draftReading.source === analysisSource
+    ? { task_id: draftReading.completed, draft_id: draftReading.id } : undefined, [draftReading, analysisSource])
   const [analysisId, setAnalysisId] = useState(local?.analysisId)
   const [oldAnalysis, setOldAnalysis] = useState<SourceClassification[]>()
   const [showOldAnalysis, setShowOldAnalysis] = useState(false)
@@ -1452,13 +1452,17 @@ function ChapterEditor({
     onCancel: optimizeTask ? () => void handleCancelOptimizeTask() : null,
   })
 
-  const readLatest = async (id: string) => {
+  const currentText = useRef('')
+  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change])
+  useLayoutEffect(() => { currentText.current = input }, [input])
+
+  const readLatest = useCallback(async (id: string) => {
     const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: id })
     if (!data || data.project_id !== projectId) throw new Error(uiText("章节不存在或不属于当前项目"))
     return data
-  }
+  }, [projectId, uiText])
 
-  const createChapter = async (enter: boolean): Promise<boolean> => {
+  const createChapter = useCallback(async (enter: boolean): Promise<boolean> => {
     if (!canWrite() || !onCreate || actionsLoading || analysisBusy) return false
     if (!pending && !chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     setSaving(true); setSaveError('')
@@ -1522,11 +1526,10 @@ function ChapterEditor({
     } finally {
       setSaving(false)
     }
-  }
+  }, [actionsLoading, analysisBusy, canWrite, chapterTitle, classifications, condensedText, draftKey,
+    explanations, identities, identityDraft, input, onCreate, pending, prefix, projectId, rawText,
+    readLatest, receipt, uiText])
 
-  const currentText = useRef('')
-  const input = JSON.stringify([chapterTitle, rawText, condensedText, classifications, explanations, identities, identityDraft?.change])
-  useLayoutEffect(() => { currentText.current = input }, [input])
   const rawChanged = rawText !== savedRawText
   const identitiesChanged = JSON.stringify(identities) !== JSON.stringify(savedIdentities)
   const classificationsChanged = !sameClassifications(classifications, savedClassifications)
@@ -1955,7 +1958,8 @@ function ChapterEditor({
                 disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
                 onClick={() => {
                   if (!hasCheckResult) { void handleCheckConsistency(); return }
-                  setShowRepairPreview(!!repairPreview || !!rejectedRepair)
+                  // 接管或刷新时，凭据可能先于只读稿件恢复。保留用户打开预览的意图。
+                  setShowRepairPreview(!!(repairPreview || rejectedRepair || receipts.repair || receipts.rejection))
                   setCheckOpen(true)
                 }}>
                 {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}

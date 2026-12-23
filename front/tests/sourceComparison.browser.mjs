@@ -329,6 +329,13 @@ with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
     await action('检查结果').click()
     assert.equal(await other.getByLabel('修改后', { exact: true }).textContent(), repaired)
     assert.equal(await other.getByRole('button', { name: /应用修复稿/ }).count(), 0)
+    // 接管后先打开检查结果，再让被拒稿正文返回，不能因读取速度不同停在报告页。
+    const rejection = url => url.pathname.endsWith('/optimization/tasks/' + task + '/rejection')
+    const { promise: opened, resolve: release } = Promise.withResolvers()
+    await page.route(rejection, async route => {
+      await opened
+      await route.continue()
+    }, { times: 1 })
     await button('接管编辑').click()
     await action('接管编辑').waitFor()
     await button('接管编辑').waitFor({ state: 'hidden' })
@@ -336,6 +343,7 @@ with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
     assert.ok(await raw.isEditable())
     await other.close()
     await button('检查结果').click()
+    release()
     await verify()
     await unchanged()
     const calls = (await send(controls)).source_calls.slice(initialCalls)

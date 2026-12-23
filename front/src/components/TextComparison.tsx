@@ -48,7 +48,7 @@ function Reading({ initialChange, onLocate, selectedRanges, before, after, befor
 }) {
   const t = useUiText()
   const runs = useMemo(() => textChanges(before, after, selectedRanges), [before, after, selectedRanges])
-  const changes = runs?.flatMap(run => typeof run === 'string' ? [] : [run]) ?? []
+  const changes = useMemo(() => runs?.flatMap(run => typeof run === 'string' ? [] : [run]) ?? [], [runs])
   const [index, setIndex] = useState(0)
   const current = changes[index]
   const panes = useRef<HTMLDivElement>(null)
@@ -61,7 +61,7 @@ function Reading({ initialChange, onLocate, selectedRanges, before, after, befor
   }
   useLayoutEffect(() => {
     if (changes.length) locate(initialChange !== undefined && changes[initialChange] ? initialChange : 0)
-  }, [runs, initialChange])
+  }, [changes, initialChange])
   function move(offset: number) {
     const target = (index + changes.length + offset) % changes.length
     locate(target)
