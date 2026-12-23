@@ -123,6 +123,7 @@ export type { ApiResponse_ProviderModelCatalogRead_ } from './models/ApiResponse
 export type { ApiResponse_ProviderModelImportResult_ } from './models/ApiResponse_ProviderModelImportResult_';
 export type { ApiResponse_ProviderRead_ } from './models/ApiResponse_ProviderRead_';
 export type { ApiResponse_ProviderTestResult_ } from './models/ApiResponse_ProviderTestResult_';
+export type { ApiResponse_RejectedRepairRead_ } from './models/ApiResponse_RejectedRepairRead_';
 export type { ApiResponse_RenderedPromptSnapshot_ } from './models/ApiResponse_RenderedPromptSnapshot_';
 export type { ApiResponse_SceneCanvasesRead_ } from './models/ApiResponse_SceneCanvasesRead_';
 export type { ApiResponse_SceneObjectCandidateReceipt_ } from './models/ApiResponse_SceneObjectCandidateReceipt_';
@@ -583,6 +584,7 @@ export type { ReferenceDesignField } from './models/ReferenceDesignField';
 export type { ReferenceEvidence } from './models/ReferenceEvidence';
 export type { ReferenceImageBinding } from './models/ReferenceImageBinding';
 export type { ReferenceNameEdit } from './models/ReferenceNameEdit';
+export type { RejectedRepairRead } from './models/RejectedRepairRead';
 export type { ReleaseBindingEdit } from './models/ReleaseBindingEdit';
 export type { RenderedPromptSnapshot } from './models/RenderedPromptSnapshot';
 export type { RepairImpact } from './models/RepairImpact';

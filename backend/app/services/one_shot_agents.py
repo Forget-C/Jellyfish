@@ -24,7 +24,7 @@ from app.services.chapters.analysis import analyze
 from app.core.contracts.task import validate_public_text_field
 from app.core.contracts.task_presentation import TaskResultPresentation
 from app.schemas.skills.script_processing import (
-    ScriptConsistencyCheckResult, ScriptConsistencyIssue, ScriptOptimizationResult, ScriptSimplificationResult,
+    ScriptConsistencyCheckResult, ScriptConsistencyIssue, CheckedRepair, ScriptSimplificationResult,
 )
 from app.schemas.source_explanations import SourceExplanation
 from app.services.chapters.script_operations import check_consistency, optimize_source, validate_repair_input
@@ -159,7 +159,7 @@ def _check_consistency(llm: BaseChatModel, inputs: ChapterConsistencyInput) -> S
     return check_consistency(llm, inputs.model_dump(mode="json"))
 
 
-def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> ScriptOptimizationResult:
+def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> CheckedRepair:
     args = inputs.model_dump(mode="json")
     args["source_explanations"] = validate_repair_input(inputs.script_text, args["consistency"], args["source_explanations"])
     return optimize_source(llm, args)
@@ -168,7 +168,7 @@ def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> ScriptOp
 SOURCE_ANALYSIS = OneShotAgent("chapter_analysis", 1, AnalysisInput, AnalysisResult, analyze)
 SCRIPT_SIMPLIFICATION = OneShotAgent("script_simplify", 1, SimplificationInput, ScriptSimplificationResult, _simplify)
 SCRIPT_CONSISTENCY = OneShotAgent("script_consistency", 1, ChapterConsistencyInput, ScriptConsistencyCheckResult, _check_consistency)
-SCRIPT_REPAIR = OneShotAgent("script_optimize", 1, ChapterRepairInput, ScriptOptimizationResult, _optimize_source)
+SCRIPT_REPAIR = OneShotAgent("script_optimize", 1, ChapterRepairInput, CheckedRepair, _optimize_source)
 
 
 def _divide_chapter(llm: BaseChatModel, inputs: DivisionTaskInput) -> DivisionResult:

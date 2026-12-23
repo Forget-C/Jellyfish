@@ -1,10 +1,11 @@
 """文本处理任务入口。"""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_db
-from app.schemas.common import ApiResponse, created_response
+from app.schemas.common import ApiResponse, created_response, success_response
+from app.schemas.skills.script_processing import RejectedRepairRead
 from app.schemas.task import TaskCreatedRead
 from app.services.chapters import tasks
 from app.services.one_shot_agents import ChapterConsistencyRequest, ChapterRepairRequest, TextSimplificationRequest
@@ -49,3 +50,12 @@ async def create_text_optimization_task(
 ) -> ApiResponse[TaskCreatedRead]:
     """提交基于已确认异常的限域原文修复。"""
     return created_response(await tasks.create_text_optimization_task(db, body))
+
+
+@router.get("/optimization/tasks/{task_id}/rejection", operation_id="read_rejected_repair")
+async def read_rejected_repair(
+    task_id: str, project_id: str, chapter_id: str, request_id: str = Header(min_length=1),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[RejectedRepairRead]:
+    """按原章节和本次提交凭据读取越界修复稿，仅供对照。"""
+    return success_response(await tasks.rejected_repair(db, task_id, project_id, chapter_id, request_id))
