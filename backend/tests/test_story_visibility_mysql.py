@@ -175,3 +175,51 @@ async def test_story_policy_rechecked_on_every_read(studio, monkeypatch):
             if expected != 200:
                 for secret in ('林渡', '江涛', edge['id'], a, b, 'items', 'total'):
                     assert secret not in response.text
+
+
+async def test_story_actions_and_receipts_after_downgrade(studio, monkeypatch):
+    """对项目回执只核读取；预演、重新提交和独立新增各自核权。"""
+    from app.api.permissions import get_permission_policy
+    from app.core.permissions import PermissionUnavailable
+    from app.main import app
+    from tests.test_story_identities_mysql import create
+    from tests.test_story_merge_mysql import plan
+
+    client, _ = studio
+    url, change = await setup_relation(client)
+    people = url.replace('story-relations', 'story-identities')
+    split = url.replace('story-relations', 'story-splits')
+    command = create()
+    a, b = change['source_id'], change['target_id']
+
+    class Policy:
+        actions = {'read', 'create'}
+
+        async def allows(self, principal, action, resource):
+            if action == 'update' and self.actions is None:
+                raise PermissionUnavailable
+            return self.actions is None or action in self.actions
+
+    policy = Policy()
+    monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
+    original = await post(client, people, command)
+    edge = await post(client, url, change)
+    extra = dict(change, request_id=str(uuid4()), evidence='同一关系的另一出处')
+    assert (await client.post(url, json=extra)).status_code == 403
+    edit = dict(change, request_id=str(uuid4()), relation_id=edge['id'], expected_revision=1, scope='少年')
+    assert (await client.post(url, json=edit)).status_code == 403
+    policy.actions = {'read', 'update'}
+    assert (await client.post(people, json=create())).status_code == 403
+    await post(client, url, edit)
+    _, merge = await plan(client, people, a, b)
+    preview = await post(client, split + '/preview', dict(identity_id=a))
+    separate = dict(identity_id=a, names=['甲', '乙'], retain=1, assignments={edge['id']: 0},
+                    basis=preview['basis'], request_id=str(uuid4()))
+    for policy.actions, status in [({'read'}, 403), (None, 503)]:
+        receipt = await client.get(people + '/decisions/' + command['request_id'])
+        assert receipt.raise_for_status().json()['data'] == original
+        for path, body in [(people + '/merge/preview', dict(keep=a, absorb=b)),
+                           (people + '/merge', merge), (split + '/preview', dict(identity_id=a)),
+                           (split, separate), (url, edit)]:
+            assert (await client.post(path, json=body)).status_code == status
+        assert (await client.get(url + '/' + a)).json()['data']['items'][0]['scope'] == '少年'
