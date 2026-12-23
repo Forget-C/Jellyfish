@@ -9,7 +9,7 @@ from app.core.story_relations import relations
 from app.models import StoryChange, StoryDecision
 from app.schemas.studio.story_identities import StoryIdentity, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery, StoryRelation
-from app.schemas.studio.story_splits import SplitLink, SplitPreview, SplitReceipt
+from app.schemas.studio.story_splits import SplitLink, SplitPreview, SplitReceipt, SplitTarget
 from app.services.studio.relation_query import matching
 from app.services.studio.story_change_log import fingerprint, record, replay
 from app.services.studio.story_evidence import report
@@ -46,6 +46,12 @@ async def preview(graph, change):
     plan = SplitPreview(original=original, facts=evidence.items, links=links, redirects=redirect_ids, basis="")
     plan.basis = fingerprint([plan.model_dump(mode="json"), evidence.model_dump(mode="json")])
     return plan
+
+
+async def ownership_state(graph, people):
+    """Include references, source groups, redirects and exclusions for each resulting owner."""
+    await graph.db.flush()
+    return [(await preview(graph, SplitTarget(identity_id=item.id))).basis for item in people]
 
 
 def _identity(original, command, index):
@@ -119,6 +125,7 @@ async def commit(graph, command):
     receipt = SplitReceipt(project_id=graph.project_id, request_id=command.request_id, plan=plan,
                            results=results, relations=edges, assignments=owners)
     await record(graph, "split", command, receipt, {
+        "ownership": await ownership_state(graph, results),
         "original": plan.original.request_id, "results": [item.request_id for item in results],
         "relations": [{"before": str(link.before.request_id), "after": str(edge.request_id)}
                       for link, edge in zip(plan.links, edges) if edge != link.before],

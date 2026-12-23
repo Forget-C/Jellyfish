@@ -1,3 +1,4 @@
+import { StoryUndo } from './StoryUndo'
 import { StoryLookup, StoryMerge } from './StoryMerge'
 import { StoryEvidence } from './StoryEvidence'
 import { StoryRelations } from './StoryRelations'
@@ -130,6 +131,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   return <>
     <ProjectContentToolbar>
       <h1 className="app-page-title">{t('故事资料')}</h1>
+      <StoryUndo projectId={projectId} disabled={dirty || saving || !results} refresh={() => search({})} />
       <Button aria-label={t('新建身份')} type="primary" icon={<PlusOutlined />} disabled={!results || saving} onClick={() => choose()}>{t('新建身份')}</Button>
     </ProjectContentToolbar>
     {error && <Alert type="error" showIcon message={error} action={!results

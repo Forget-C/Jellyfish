@@ -142,9 +142,18 @@ def migrate_relation(graph, before: StoryRelation, after: StoryRelation):
     edge = before.model_copy(update={
         "source_id": source, "target_id": target, "confirmed_setting": after.confirmed_setting,
         "request_id": uuid4(), "revision": before.revision + 1,
-        "evidence_start": before.evidence_start or before.revision, "migrated": True,
+        "evidence_start": before.evidence_start or before.revision, "migrated": True, "restored_from": None,
     })
     graph.db.add(Decision(project_id=graph.project_id, relation_id=str(edge.id), request_id=str(edge.request_id),
                           source_id=str(source), target_id=str(target), revision=edge.revision,
                           receipt=edge.model_dump(mode="json")))
     return edge
+
+
+async def check_restoration(graph, edge):
+    """Check endpoints, competing assertions and exclusion guards before reinstating a relation."""
+    values = edge.model_dump(include=set(RelationWrite.model_fields))
+    change = RelationWrite(**values, relation_id=edge.id, expected_revision=edge.revision)
+    await _validate(graph.db, graph.project_id, change)
+    await protect_relation(graph.db, graph.project_id, change)
+    await _equivalent(graph.db, graph.project_id, values, edge.id)

@@ -11,6 +11,7 @@ from app.schemas.studio.story_evidence import ReviewWrite, SourceReceipt
 from app.schemas.studio.story_identities import StoryIdentity, StoryQuery
 from app.schemas.studio.story_merge import MergePreview, MergeReceipt
 from app.schemas.studio.story_relations import DirectQuery, RelationSetting, StoryRelation
+from app.services.studio.story_splits import ownership_state
 from app.services.studio.story_relations import migrate_relation
 from app.services.studio.relation_query import matching
 from app.services.studio.story_change_log import fingerprint, record, replay
@@ -96,7 +97,7 @@ async def _edges(graph, plan):
         plan.endpoints = {p["id"]: p["attributes"]["display_name"] for p in people}
 
 
-def _move_edges(graph, plan):
+def _move_edges(graph, plan, copies):
     """A redirect is not new evidence. Retire redundant edges without losing their supports."""
     reports = {str(r.subject_id): r for r in plan.evidence[2:]}
     results = []
@@ -106,7 +107,7 @@ def _move_edges(graph, plan):
         if duplicate:
             target = {item.field: item.id for item in reports[duplicate].items}
             mapping = {item.id: target[item.field] for item in reports[str(edge.id)].items}
-            _supports(graph, "relation", duplicate, plan.evidence, mapping)
+            _supports(graph, "relation", duplicate, plan.evidence, mapping, copies)
             edge = before.model_copy(update={"confirmed_setting": False})
         if before != edge:
             edge = migrate_relation(graph, before, edge)
@@ -150,7 +151,7 @@ def _save(graph, person):
                                identity_id=person.id, revision=person.revision, receipt=person.model_dump()))
 
 
-def _supports(graph, kind, subject, reports, duplicates):
+def _supports(graph, kind, subject, reports, duplicates, copies):
     """Copy complete groups only. Never split a joint source into independent votes."""
     facts = {item.id: item for entry in reports for item in entry.items}
     for old, new in duplicates.items():
@@ -168,6 +169,7 @@ def _supports(graph, kind, subject, reports, duplicates):
                                    pending=False, blocked=False)
             target.changes.append(change)
             target.withdrawn.append(source)
+            copies["withdrawals"].append(str(change.request_id))
             graph.db.add(StorySourceChange(project_id=graph.project_id, request_id=str(change.request_id),
                                            fact_id=new, sequence=len(target.changes),
                                            receipt=change.model_dump(mode="json")))
@@ -176,11 +178,12 @@ def _supports(graph, kind, subject, reports, duplicates):
                    for prior in target.groups):
                 continue
             target.groups.append(group)
-            graph.db.add(StoryEvidence(project_id=graph.project_id, request_id=str(uuid4()), kind=kind,
+            copies["groups"].append(str(uuid4()))
+            graph.db.add(StoryEvidence(project_id=graph.project_id, request_id=copies["groups"][-1], kind=kind,
                                        subject_id=subject, fact_id=new, receipt=group.model_dump(mode="json")))
 
 
-async def _distinguish(graph, subject, peer, prior, action):
+async def distinguish(graph, subject, peer, prior, action):
     current = await report(graph, "identity", subject)
     if action == "distinct" and any(peer in (r.subject_id, r.peer_id) for r in current.distinctions):
         return
@@ -194,13 +197,13 @@ async def _distinguish(graph, subject, peer, prior, action):
 async def _move_distinctions(graph, plan):
     """Rebind both incoming and outgoing constraints while both IDs still exist."""
     for item in plan.evidence[1].distinctions:
-        await _distinguish(graph, item.subject_id, item.peer_id, item, "revoke")
+        await distinguish(graph, item.subject_id, item.peer_id, item, "revoke")
         subject, peer = item.subject_id, item.peer_id
         if str(subject) == plan.absorb.id:
             subject = UUID(plan.keep.id)
         else:
             peer = UUID(plan.keep.id)
-        await _distinguish(graph, subject, peer, item, "distinct")
+        await distinguish(graph, subject, peer, item, "distinct")
 
 
 async def commit(graph, command):
@@ -215,7 +218,8 @@ async def commit(graph, command):
         raise HTTPException(409, "请先处理阻断项并逐项选择保留值")
     result, duplicates = _combine(plan, command.choices)
     restore = plan.model_dump(mode="json")
-    _supports(graph, "identity", result.id, plan.evidence, duplicates)
+    copies = {"groups": [], "withdrawals": []}
+    _supports(graph, "identity", result.id, plan.evidence, duplicates, copies)
     await _move_distinctions(graph, plan)
     _save(graph, result)
     for person in [plan.absorb, *plan.previous]:
@@ -223,7 +227,8 @@ async def commit(graph, command):
             _save(graph, person.model_copy(update={"merged_into": result.id, "revision": person.revision + 1,
                                                    "request_id": str(uuid4())}))
     receipt = MergeReceipt(request_id=command.request_id, result=result, absorbed=plan.absorb,
-                           relations=_move_edges(graph, plan), duplicates={**duplicates, **plan.duplicates},
+                           relations=_move_edges(graph, plan, copies), duplicates={**duplicates, **plan.duplicates},
                            endpoints=plan.endpoints)
+    restore.update(copies=copies, ownership=await ownership_state(graph, [result]))
     await record(graph, "merge", command, receipt, restore)
     return receipt

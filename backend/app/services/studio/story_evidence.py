@@ -25,11 +25,22 @@ async def _facts(graph, kind, subject_id):
     else:
         decisions = [row["request_id"]]
         if row.get("evidence_start"):
-            decisions = list(await graph.db.scalars(select(model.request_id).where(
+            # Follow restored ranges backwards. Intervening edits and unlinks
+            # are historical decisions, never support for the reinstated fact.
+            ceiling = row["revision"]
+            decisions = []
+            history = await graph.db.scalars(select(model.receipt).where(
                 model.project_id == graph.project_id, key == str(subject_id),
-                model.receipt["migrated"].as_boolean().is_not(True),
-                model.revision.between(row["evidence_start"], row["revision"]),
-            ).order_by(model.revision)))
+                model.revision.between(row["evidence_start"], ceiling),
+            ).order_by(model.revision.desc()))
+            for entry in history:
+                if entry["revision"] > ceiling:
+                    continue
+                if entry.get("restored_from"):
+                    ceiling = entry["restored_from"]
+                elif not entry.get("migrated"):
+                    decisions.append(entry["request_id"])
+            decisions.reverse()
         facts = [StoryFact(id=str(uuid5(UUID(decisions[0]), field)), field=field,
                            value=str(row[field]), decision_id=decisions[0])
                  for field in ("semantic", "term", "kinship_type", "scope", "position", "start_year", "end_year", "condition")

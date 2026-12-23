@@ -101,6 +101,7 @@ export type { ApiResponse_list_SequenceRead__ } from './models/ApiResponse_list_
 export type { ApiResponse_list_SplitReceipt__ } from './models/ApiResponse_list_SplitReceipt__';
 export type { ApiResponse_list_StoryboardDraftSummary__ } from './models/ApiResponse_list_StoryboardDraftSummary__';
 export type { ApiResponse_list_StoryboardTaskSummary__ } from './models/ApiResponse_list_StoryboardTaskSummary__';
+export type { ApiResponse_list_UndoEntry__ } from './models/ApiResponse_list_UndoEntry__';
 export type { ApiResponse_MediaModelDefaultsRead_ } from './models/ApiResponse_MediaModelDefaultsRead_';
 export type { ApiResponse_MergePreview_ } from './models/ApiResponse_MergePreview_';
 export type { ApiResponse_MergeReceipt_ } from './models/ApiResponse_MergeReceipt_';
@@ -167,6 +168,8 @@ export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResul
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';
 export type { ApiResponse_TemporaryInputs_ } from './models/ApiResponse_TemporaryInputs_';
 export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLabRunStatus_';
+export type { ApiResponse_UndoPreview_ } from './models/ApiResponse_UndoPreview_';
+export type { ApiResponse_UndoReceipt_ } from './models/ApiResponse_UndoReceipt_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
 export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_ChapterRead__NoneType__ } from './models/ApiResponse_Union_ChapterRead__NoneType__';
@@ -802,7 +805,12 @@ export type { TextSimplificationRequest } from './models/TextSimplificationReque
 export type { ToolUpdate } from './models/ToolUpdate';
 export type { TrialChatHistory } from './models/TrialChatHistory';
 export type { TurnUpdate } from './models/TurnUpdate';
+export type { UndoCommand } from './models/UndoCommand';
+export type { UndoEntry } from './models/UndoEntry';
+export type { UndoItem } from './models/UndoItem';
 export type { UndoOrganization } from './models/UndoOrganization';
+export type { UndoPreview } from './models/UndoPreview';
+export type { UndoReceipt } from './models/UndoReceipt';
 export type { UploadedAssetImage } from './models/UploadedAssetImage';
 export type { ValidationError } from './models/ValidationError';
 export type { VideoCharacterUse } from './models/VideoCharacterUse';

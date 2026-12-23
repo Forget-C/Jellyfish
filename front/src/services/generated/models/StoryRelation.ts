@@ -24,6 +24,7 @@ export type StoryRelation = {
     revision: number;
     category: 'kinship' | 'social' | 'organization';
     evidence_start?: (number | null);
+    restored_from?: (number | null);
     migrated?: boolean;
     symmetric: boolean;
 };
