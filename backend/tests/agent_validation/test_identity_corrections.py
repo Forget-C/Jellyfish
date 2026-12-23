@@ -54,6 +54,13 @@ def test_identity_rounds(rounds):
         assert [m['excerpt'] for r in history for m in r['moves']] == ['黑衣人', '医生']
         assert history[-1]['evidence'][-1]['excerpt'] == last['excerpt']
         assert not history[-1]['conflicts']
+        if rounds == 1:
+            revised = '开场。\n' + raw.split('\n医生摘下')[0]
+            client.patch(CHAPTER, json=dict(raw_text=revised, expected_basis_version=read()['basis_version'])).raise_for_status()
+            change = read()['understanding']['identity_reading']['corrections'][0]
+            assert change['evidence'][-1]['needs_review']
+            move = change['moves'][0]
+            assert revised[move['start']:move['end']] == '黑衣人'
 
 
 @pytest.mark.parametrize('mode', ['limit', 'tool', 'unrelated'])

@@ -207,7 +207,6 @@ def read_identities(llm, inputs):
     schemas = [convert_to_openai_tool(item) for item in tools]
 
     active = schemas
-
     correcting = False
 
     @wrap_model_call
@@ -236,7 +235,7 @@ def read_identities(llm, inputs):
     except (ValidationError, ValueError, IndexError) as error:
         raise DirectingOutputError('身份初判未完成，请检查类型、成立依据及原文出处') from error
     reading.setdefault('corrections', [])
-    reading.setdefault('rounds_used', 0)
+    reading.setdefault('rounds_used', rounds_used(llm.budget))
     reading.setdefault('end_reason', 'pending' if reading['questions'] else 'resolved')
     return AnalysisResult(classifications=[], identity_reading=reading)
 
@@ -359,7 +358,6 @@ class Correction(BaseModel):
 
 def owners(roster, reading):
     """按实际归入的主身份核对移动，不采信模型自报的影响。"""
-
     links = [link.model_dump() for link, saved in zip(roster.comparisons, reading.get('comparisons', []))
              if saved['status'] == '统一']
     return {i: group[0] for group in connected_groups(len(roster.identities), links) for i in group}
@@ -400,19 +398,24 @@ def apply_correction(inputs, spans, roster, reading, issues, reply):
     return updated, result, changes
 
 
+def rounds_used(budget):
+    """操作已结算轮次包含同一任务的扣减，不能重复相加。"""
+    return max(budget.usage.get('identity_rounds', 0), budget.operation_used.get('identity_rounds', 0))
+
+
 def reconsider(budget, ask, inputs, spans, roster):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
     issues = locate_issues(inputs, spans, roster)
     history = []
     while issues:
-        if not budget.recovering and max(budget.usage.get('identity_rounds', 0),
-                                         budget.operation_used.get('identity_rounds', 0)) >= 2:
+        if not budget.recovering and rounds_used(budget) >= 2:
             reason = 'round_limit'
             break
-        if not budget.recovering and any(not budget.report()[scope]['remaining']['requests']
-                                         for scope in ('task', 'operation')):
-            reason = 'request_limit'
+        view = budget.report()
+        if not budget.recovering and any(not view[scope]['remaining'][key]
+                                         for scope in ('task', 'operation') for key in ('requests', 'corrections')):
+            reason = 'budget_limit'
             break
         data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
@@ -434,4 +437,4 @@ def reconsider(budget, ask, inputs, spans, roster):
     if issues:
         reading['complete'] = False
         reading['questions'].extend(issues)
-    return dict(reading, rounds_used=max(budget.usage.get('identity_rounds', 0), budget.operation_used.get('identity_rounds', 0)), end_reason=reason, corrections=history)
+    return dict(reading, rounds_used=rounds_used(budget), end_reason=reason, corrections=history)
