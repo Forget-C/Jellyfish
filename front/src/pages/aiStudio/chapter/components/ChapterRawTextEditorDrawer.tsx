@@ -295,7 +295,7 @@ function ChapterEditor({
   const checkTrigger = useRef<HTMLButtonElement>(null)
   const checkContent = useRef<HTMLDivElement>(null)
   const issueLocation = useRef<SourceSpan>()
-  const focusSourceAfterCheck = useRef(false)
+  const focusSourceAfterReplace = useRef(false)
   const [idea, setIdea] = useState(creating ? local?.idea ?? '' : '')
   const [fromIdea, setFromIdea] = useState(creating && local?.fromIdea === true)
   const [confirmCreation, setConfirmCreation] = useState(false)
@@ -947,6 +947,17 @@ function ChapterEditor({
     setApplyingRepair(false)
   }, [open, checkOpen, displayedRepair, repairOutdated, chapterId, projectId, draftId, conflict, pending, rawLocked, saving])
 
+  const replaceRawDraft = (text: string) => {
+    focusSourceAfterReplace.current = true
+    // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
+    const input = rawInput.current?.resizableTextArea?.textArea
+    input?.focus({ preventScroll: true })
+    input?.select()
+    if (!input || document.activeElement !== input || !document.execCommand('insertText', false, text)) {
+      editRaw(text)
+    }
+  }
+
   const applyRepair = async () => {
     if (!displayedRepair || displayedRepair.rejected || actionsLoading || repairOutdated
       || conflict || pending || applyingTask.current || !canWrite()) return
@@ -978,7 +989,6 @@ function ChapterEditor({
         || result.source_text !== rawText || result.optimized_script_text !== displayedRepair.text
         || result.review_version !== reviewVersion || result.explanation_version !== explanationVersion
         || result.policy_version !== SOURCE_POLICY_VERSION) throw new Error('invalid_repair')
-      focusSourceAfterCheck.current = true
       setReceipts(old => ({ ...old, repair: undefined }))
       flushSync(() => {
         setRepairPreview(undefined)
@@ -986,13 +996,7 @@ function ChapterEditor({
         switchPane('body')
         setCheckOpen(false)
       })
-      // 通过原生编辑操作触发同一次 onChange，让浏览器保留整稿撤销和重做。
-      const input = rawInput.current?.resizableTextArea?.textArea
-      input?.focus({ preventScroll: true })
-      input?.select()
-      if (!input || document.activeElement !== input || !document.execCommand('insertText', false, displayedRepair.text)) {
-        editRaw(displayedRepair.text)
-      }
+      replaceRawDraft(displayedRepair.text)
     } catch {
       if (applyingTask.current === attempt) setSourceTaskError(uiText("无法核实修复任务，建议未应用"))
     } finally {
@@ -1236,9 +1240,12 @@ function ChapterEditor({
 
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
-    editRaw(condensedText)
-    switchPane('body')
-    setSimplifyOpen(false)
+    flushSync(() => {
+      setUnderstanding(false)
+      switchPane('body')
+      setSimplifyOpen(false)
+    })
+    replaceRawDraft(condensedText)
   }
 
   const sourceTaskRequest = (kind: 'check' | 'repair', input: object) => {
@@ -1798,6 +1805,11 @@ function ChapterEditor({
   }
 
   const restoreResultFocus = (trigger: HTMLButtonElement | null) => {
+    if (focusSourceAfterReplace.current) {
+      focusSourceAfterReplace.current = false
+      rawInput.current?.focus()
+      return
+    }
     const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
     target?.focus({ preventScroll: true })
   }
@@ -2138,11 +2150,6 @@ function ChapterEditor({
             issueLocation.current = undefined
             return
           }
-          if (focusSourceAfterCheck.current) {
-            focusSourceAfterCheck.current = false
-            rawInput.current?.focus()
-            return
-          }
           restoreResultFocus(checkTrigger.current)
         }}
         footer={<div className="chapter-result-actions">
@@ -2330,6 +2337,8 @@ function ChapterEditor({
         {!rawText.trim() && <p>{uiText("请先输入原文")}</p>}
         {simplifyResult?.summary && <p><strong>{uiText("精简说明")}</strong> <span>{simplifyResult.summary}</span></p>}
         {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
+        {confirmSimplifyReplace && <GenerationComparison targetId={chapterId || "new"} subject={chapterTitle.trim() || uiText("精简结果")}
+          basis={simplifyResult?.source ?? null} current={rawText} result={condensedText} />}
         {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
         <div className="chapter-result-compare">
           <label><span className="chapter-editor-label">{uiText("当前原文")}</span>
