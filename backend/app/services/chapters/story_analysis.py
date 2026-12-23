@@ -13,7 +13,7 @@ from app.services.chapters.independent_relations import read_relations
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
-    Anchor, check_reference, declared_wait, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
+    Anchor, check_reference, declared_wait, defer_identity_clues, fact_chapter, fact_source, in_scope, merge_waits, resolved_waits, wait_for,
 )
 from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.events import Event
@@ -283,12 +283,13 @@ def read_facts(llm, inputs):
             raise ValueError('返回格式错误')
         waits = []
         events = [event for item in body.get('events', []) if (event := _event(inputs, item, waits))]
-        _check_time_links(events)
         for item in body.get('waits', []):
             wait = declared_wait(inputs, item)
             if wait not in waits:
                 waits.append(wait)
         relations = read_relations(body, inputs, waits, events=[event.model_dump() for event in events])
+        defer_identity_clues(inputs, resolved, waits, events, relations)
+        _check_time_links(events)
         empty = body.get('no_additions', [])
         if not events and not relations and not waits and not empty:
             raise ValueError('未提供剧情事实')
@@ -323,23 +324,31 @@ def read_facts(llm, inputs):
         raise DirectingOutputError('请核对剧情事实的分类、出处和逐处所指') from error
 
 
-def _merge_accounts(events, candidate):
-    """只合并行动、出处、角色、时间等完全相同的判断，保留之前取得的独立叙述。"""
+def _merge_event(events, candidate):
+    """只允许同一行动补全有据参与者或叙述，不撤回或改写已有作用。"""
     def occurrence(event):
-        return {k: value for k, value in event.items() if k != 'accounts'}
+        return {k: value for k, value in event.items() if k not in ('accounts', 'participants')}
 
     key = occurrence(candidate)
     for index, event in enumerate(events):
         if occurrence(event) != key:
             continue
+        old, new = event['participants'], candidate['participants']
+        if not all(p in new for p in old) and not all(p in old for p in new):
+            continue
+        if len(new) > len(old):
+            event = events[index] = dict(event, participants=new)
+            adopted = True
+        else:
+            adopted = False
         accounts = list(event.get('accounts', []))
         for account in candidate.get('accounts', []):
             if account not in accounts:
                 accounts.append(account)
         if accounts:
             events[index] = dict(event, accounts=accounts)
-        return True
-    return False
+        return adopted
+    return None
 
 
 def merge_facts(current, result):
@@ -349,7 +358,9 @@ def merge_facts(current, result):
     for key in ('events', 'relations'):
         items = list(current.get(key, []))
         for row in result.get(key, []):
-            if key == 'events' and _merge_accounts(items, row):
+            if key == 'events' and (added := _merge_event(items, row)) is not None:
+                if added:
+                    result['adopted_events'].append([row['start'], row['end']])
                 continue
             if row not in items:
                 items.append(row)

@@ -162,6 +162,9 @@ class ControlledModel:
                     control['facts_sent'] = True
                     facts = json.loads(fixture)
                     ids = [row['id'] for row in payload['identities']]
+                    for row in facts.get('waits', []):
+                        if clue := row.get('clue'):
+                            clue['candidates'] = [ids[index] for index in clue.get('candidates', [])]
                     for row in facts.get('relations', []):
                         for key in ('source', 'target'):
                             row[key] = ids[row[key]]

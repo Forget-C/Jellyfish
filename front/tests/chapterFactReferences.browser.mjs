@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-const raw = '林渡扶着周宁。他扶起他，松了手。他拿走自己的手机，桌上亮着台灯。蒙面人推门。黑衣人是林渡，此时不露脸。黑衣人转身。来者没看清。另一个人是谁故意不说明。有人走过。'
+const raw = '林渡扶着周宁。他扶起他，松了手。他拿走自己的手机，桌上亮着台灯。蒙面人推门。黑衣人是林渡，此时不露脸。黑衣人转身。来者没看清。另一个人是谁故意不说明。有人走过。另一位林先生带来雨伞，林渡还在屋里。屋里人称林渡为林工。'
 const identities = ['林渡', '周宁', '手机', '台灯', '蒙面人'].map((name, i) => ({
   unit: 1, name, excerpt: i ? name : '林渡扶着', attributes: { kind: [2, 3].includes(i) ? 'object' : 'person' }, reason: '直接出现',
 }))
+identities[0].aliases = [{ unit: 1, excerpt: '林工', conditions: { place: '屋里' } }]
+identities[0].roles = [{ name: '屋里的人', unit: 1, excerpt: '林渡还在屋里', scope: '屋内', reason: '屋内' }]
 const references = [
   ...['他', '他', '松了手'].map((excerpt, i) => ({ excerpt, occurrence: i === 1 ? 2 : 1, targets: [i === 1 ? 1 : 0],
     role: i === 1 ? '客体' : '主体', certainty: '已确定', reason: '扶人动作承接', evidence: ['林渡扶着周宁'] })),
@@ -27,6 +29,7 @@ const events = [
   event('蒙面人推门', '推门', [4, '蒙面人', 0]),
   event('黑衣人转身', '转身', [0, '黑衣人', 0]),
 ]
+const watched = event('林渡扶着周宁', '扶着', [0, '林渡扶着', 0], [1, '周宁', 4])
 const relations = [0, 1].map(source => ({
   code: 'owns', source, target: 2, start: events[2].start, excerpt: events[2].excerpt, scope: '进门时',
 }))
@@ -35,15 +38,22 @@ const waits = [
   ['有人走过', '有人', '行动'], ['他扶起他', '他', '具体阶段'],
 ].map(([excerpt, anchor, need]) => ({ start: raw.indexOf(excerpt), excerpt, need,
   anchor: { start: raw.indexOf(excerpt), excerpt: anchor } }))
+const clue = '另一位林先生带来雨伞，林渡还在屋里'
+for (const word of ['另一位林先生', '雨伞']) {
+  waits.push({ start: raw.indexOf(clue), excerpt: clue, need: '行动',
+    anchor: { start: raw.indexOf(word), excerpt: word },
+    clue: word === '雨伞' ? { reason: '遗漏物件', impact: '带来什么' }
+      : { reason: '同姓另有人', impact: '谁带来雨伞', candidates: [0], counter: '林渡还在屋里' } })
+}
 const corrected = references.map((row, i) => i === 3
   ? { ...row, certainty: '已确定', targets: [0], evidence: ['林渡扶着周宁'], reason: '承接林渡松手' } : row)
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-fact-refs-', port: 15308, apiPort: 18308,
   env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
-    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, waits, relations }),
+    CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: [...events, { ...watched, participants: watched.participants.slice(0, 1) }], waits, relations }),
     CANVAS_BROWSER_RECHECK_REFERENCES: JSON.stringify(corrected),
-    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events: [events[2]] }) },
+    CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events: [events[2], watched] }) },
 })
 try {
   const page = await device()
@@ -81,40 +91,64 @@ try {
   await button('自动身份 5').waitFor()
   const refs = (await analyze('逐处指代')).references
   assert.equal(refs.length, 7, JSON.stringify(refs))
+  const before = await send(chapter)
+  assert.equal(before.understanding.identity_reading.identities[0].aliases[0].excerpt, '林工')
+  assert.equal(before.understanding.identity_reading.identities[0].roles[0].name, '屋里的人')
+  const calls = async () => (await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls
+  const count = (await calls()).length
   const first = await analyze('分析剧情事实')
-  assert.deepEqual(first.events.map(row => row.action), ['扶起', '松', '亮着', '推门', '转身'])
+  assert.equal((await calls()).length, count + 1)
+  const after = await send(chapter)
+  assert.deepEqual(after.source_identities, before.source_identities)
+  for (const key of ['identity_reading', 'story_roles', 'source_mentions', 'references']) {
+    assert.deepEqual(after.understanding[key], before.understanding[key])
+  }
+  assert.deepEqual(first.events.map(row => row.action), ['扶起', '松', '亮着', '推门', '转身', '扶着'])
   assert.deepEqual(first.events[0].participants.map(p => p.name), ['林渡', '周宁'])
   assert.equal(first.events[1].participants[0].name, '林渡')
   assert.equal(first.events[4].participants[0].name, '黑衣人')
   assert.equal(first.fact_waits[0].excerpt, '他拿走自己的手机')
   assert.match(first.fact_waits[0].reason, /两人都可能拿手机/)
   assert.deepEqual(first.relations ?? [], [])
-  assert.deepEqual(first.fact_waits.map(row => row.status), ['多候选', '无法判断', '有意留白', '未处理', '待核对', '多候选'])
-  assert.equal(first.fact_waits[5].need, '关系')
+  assert.deepEqual(first.fact_waits.map(row => row.status), ['多候选', '无法判断', '有意留白', '未处理', '待核对', '身份线索', '身份线索', '多候选'])
+  assert.equal(first.fact_waits[7].need, '关系')
   assert.deepEqual((await send(chapter)).understanding.fact_waits, first.fact_waits)
   await button('剧情事实').click()
   await page.getByText(/两人都可能拿手机/).first().waitFor()
   await button('故事身份').click()
+  await page.getByRole('complementary', { name: '理解结果' }).getByRole('button', { name: '待核对', exact: true }).first().click()
+  const problem = page.locator('details').filter({ hasText: '谁带来雨伞' }).last()
+  await problem.locator('summary').click()
+  assert.match(await problem.innerText(), /另一位林先生带来雨伞/)
+  assert.match(await problem.innerText(), /候选.*林渡/)
+  assert.match(await problem.innerText(), /反证.*林渡还在屋里/)
+  await page.getByText(/遗漏物件.*带来什么/).first().waitFor()
+  await problem.getByRole('button', { name: '返回故事身份' }).click()
+  assert.equal(await button('故事身份').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(node =>
+    node.value.slice(node.selectionStart, node.selectionEnd)), '另一位林先生')
   const updated = (await analyze('逐处指代')).references
   assert.equal(updated.find(row => row.start === events[2].start).certainty, '已确定')
   await page.getByRole('textbox', { name: '章节原文', exact: true }).evaluate((node, start) => {
     node.focus()
-    node.setSelectionRange(start, start + 8)
+    node.setSelectionRange(0, start + 8)
   }, events[2].start)
   if (!await button('分析剧情事实').isVisible()) await button('分析设置').click()
   await page.getByLabel('剧情事实目标').selectOption('update')
   const next = await analyze('分析剧情事实')
-  assert.deepEqual(next.adopted_events, [[events[2].start, events[2].start + 8]])
+  assert.deepEqual(next.adopted_events, [[events[2].start, events[2].start + 8], [0, 6]])
   const controls = await (await page.request.get(api + '/test/runtime-controls')).json()
-  assert.deepEqual(JSON.parse(controls.analysis_calls.at(-1)).resolved_waits, [first.fact_waits[0], first.fact_waits[5]])
+  assert.deepEqual(JSON.parse(controls.analysis_calls.at(-1)).resolved_waits, [first.fact_waits[0], first.fact_waits[7]])
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   const saved = await send(chapter)
   assert.equal(saved.raw_text, raw)
   assert.deepEqual(saved.understanding.relations ?? [], [])
-  assert.deepEqual(saved.understanding.events, [...first.events, ...next.events])
-  assert.deepEqual(saved.understanding.fact_waits.slice(0, 4), first.fact_waits.slice(1, 5))
-  assert.equal(saved.understanding.fact_waits.length, 5)
+  assert.deepEqual(saved.understanding.events, [...first.events.slice(0, -1), next.events[1], next.events[0]])
+  assert.deepEqual(next.events[1].participants.map(p => p.name), ['林渡', '周宁'])
+  assert.deepEqual(saved.understanding.identity_reading, before.understanding.identity_reading)
+  assert.deepEqual(saved.understanding.fact_waits.slice(0, 6), first.fact_waits.slice(1, 7))
+  assert.equal(saved.understanding.fact_waits.length, 7)
   assert.match(saved.understanding.fact_waits.at(-1).reason, /仍需独立关系依据/)
 } finally {
   await cleanup()

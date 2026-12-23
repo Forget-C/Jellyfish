@@ -20,9 +20,19 @@ class Anchor(BaseModel):
         return dict(start=self.start, end=end, excerpt=self.excerpt)
 
 
+class IdentityClue(BaseModel):
+    """只向创作者交回疑问，候选不构成新的指代。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    reason: str = Field(pattern=r'\S')
+    impact: str = Field(pattern=r'\S')
+    candidates: list[str] = []
+    counter: str | None = Field(default=None, pattern=r'\S')
+
+
 class Dependency(Anchor):
     """不用猜出身份即可指出关键缺口。"""
     anchor: Anchor
+    clue: IdentityClue | None = None
     need: Literal['行动', '关系', '具体阶段', '状态']
 
 
@@ -75,6 +85,16 @@ def declared_wait(inputs, item):
     if not covered(anchor, [(span['start'], span['end'])]) or not fact_source(inputs, span):
         raise ValueError('待辨位置或分类不符')
     use, targets = check_reference(fact_chapter(inputs), anchor, dependency.need)
+    if clue := dependency.clue:
+        known = {row['id'] for row in inputs.identities}
+        if not known.issuperset(clue.candidates) or len(set(clue.candidates)) != len(clue.candidates):
+            raise ValueError('候选须为本章不同身份')
+        if clue.counter and clue.counter not in dependency.excerpt:
+            raise ValueError('反证须摘自待核对原句')
+        if targets and not clue.counter:
+            raise ValueError('已有所指须交回反证')
+        return dict(span, need=dependency.need, anchor=anchor, status='身份线索', reason=clue.reason,
+                    clue=clue.model_dump(exclude={'reason'}, exclude_none=True), prior_targets=sorted(targets))
     if len(targets) == 1:
         raise ValueError('此处所指已明确')
     return wait_for(span, dependency.need, use)
@@ -107,8 +127,35 @@ def resolved_waits(inputs):
                 or inputs.raw_text[row['start']:row['end']] != row['excerpt']):
             continue
         _, targets = check_reference(chapter, row['anchor'], row['need'])
-        if len(targets) == 1:
+        if len(targets) == 1 and targets != set(row.get('prior_targets', [])):
             yield row
+
+
+def defer_identity_clues(inputs, resolved, waits, events, relations):
+    """同一提及尚未交回上游处理时，不能用旧所指抵消反证。"""
+    for row in inputs.prior.get('fact_waits', []):
+        if not row.get('clue') or row in resolved or row.get('needs_review'):
+            continue
+        if not fact_source(inputs, row) or not in_scope(inputs, row):
+            continue
+        if not any(w.get('clue') and w['anchor'] == row['anchor'] and w['need'] == row['need'] for w in waits):
+            waits.append(row)
+    for row in waits:
+        if not row.get('clue'):
+            continue
+        anchor = row['anchor']
+        if row['need'] == '关系':
+            relations[:] = [link for link in relations if not (
+                link['start'] <= anchor['start'] and anchor['end'] <= link['end']
+                and set(row['prior_targets']).intersection((link['source'], link['target'])))]
+        else:
+            events[:] = [event for event in events if not any(
+                p.start == anchor['start'] and p.end == anchor['end'] for p in event.participants)]
+
+    # 联动关系引用已核实过的事件。移除其中之一时，不能留下指向缺失事件的端点。
+    retained = {(event.start, event.excerpt, event.action) for event in events}
+    relations[:] = [link for link in relations if all(
+        (ref['start'], ref['excerpt'], ref['action']) in retained for ref in link.get('event_links', []))]
 
 
 def merge_waits(current, result):
