@@ -203,11 +203,15 @@ def _transfer(item, participants, identities):
     endpoints = {}
     for key, role in roles.items():
         pos = claim[key]
-        matches = [p['identity_id'] for p in participants if p['start'] == pos
-                   and role in (p['role'], *p['additional_roles'])]
+        matches = [p for p in item['participants'] if p['start'] == pos
+                   and role in (p['role'], *p.get('additional_roles', []))]
         if not isinstance(pos, int) or isinstance(pos, bool) or len(matches) != 1:
             raise ValueError('请核对持有转移的递交者、接收方和物件')
-        endpoints[key] = Endpoint(matches[0], kinds[matches[0]])
+        if key == 'item' and not any(p['start'] == pos and p['excerpt'] == matches[0]['excerpt'] for p in participants):
+            # 已核对三方位置，但不能按候选身份生成两端持有变化。
+            return None
+        identity = matches[0]['identity_id']
+        endpoints[key] = Endpoint(identity, kinds[identity])
     if len(set(endpoints.values())) != 3:
         raise ValueError('持有转移须区分三方')
     old, new = handover('交接完成', StoryTime(None), **endpoints).periods
@@ -232,8 +236,16 @@ def _event(inputs, item, waits):
     item = dict(item, **_details(inputs, item, (start, end)))
     chapter = fact_chapter(inputs)
     participants = [_participant(chapter, row, (start, end), waits) for row in item['participants']]
+    if len({(p['start'], p['excerpt']) for p in item['participants']}) != len(participants):
+        raise ValueError('同处参与者的多种作用须合并提交')
     if None in participants:
-        return None
+        # 两方已明确的递交仍可独立成立。不能按候选身份生成物件或其持有变化。
+        missing = [row for row, person in zip(item['participants'], participants) if person is None]
+        participants = [person for person in participants if person is not None]
+        roles = {role for person in participants for role in (person['role'], *person['additional_roles'])}
+        if not {'递交者', '接收方'} <= roles or any(
+                row['role'] not in ('仅关联', '被递交物') or row.get('additional_roles') for row in missing):
+            return None
     if 'cognition' in item:
         item['cognition'] = _cognition(item, participants)
     if 'reception' in item:
@@ -242,8 +254,6 @@ def _event(inputs, item, waits):
     if (timed and item['story_time'] != '待定'
             and item['story_time'] not in excerpt):
         raise ValueError('状态时间须引用本次事件内的原文，未知填待定')
-    if len({(p['start'], p['end']) for p in participants}) != len(participants):
-        raise ValueError('同处参与者的多种作用须合并提交')
     _check_delivery(start, end, item['action'], participants)
     if 'transfer' in item:
         item['transfer'] = _transfer(item, participants, inputs.identities)
@@ -319,6 +329,12 @@ def read_facts(llm, inputs):
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         deferred = check_causes(events, inputs.prior.get('events', []))
         stage = fact_stage(inputs, units, events, relations, waits, empty)
+        # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
+        submitted = body.get('events', [])
+        stage.update(candidates=dict(events=len(submitted), relations=len(body.get('relations', [])),
+                                     transfers=sum('transfer' in row for row in submitted)),
+                     validated_transfers=[event.start for event in events if event.transfer],
+                     semantic_checked=False)
         if deferred:
             stage['questions'].extend(deferred)
             stage['complete'] = False
@@ -346,11 +362,13 @@ def _includes_participants(previous, proposed):
 def _merge_event(events, candidate):
     """只允许同一行动补全有据参与者、叙述或因果，不撤回或改写已有作用。"""
     def occurrence(event):
-        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants')}
+        return {k: value for k, value in event.items() if k not in ('accounts', 'causes', 'participants', 'transfer')}
 
     key = occurrence(candidate)
     for index, event in enumerate(events):
         if occurrence(event) != key:
+            continue
+        if event.get('transfer') and candidate.get('transfer') and event['transfer'] != candidate['transfer']:
             continue
         old, new = event['participants'], candidate['participants']
         adopted = not _includes_participants(new, old)
@@ -359,6 +377,9 @@ def _merge_event(events, candidate):
         combined = dict(event)
         if adopted:
             combined['participants'] = new
+        if candidate.get('transfer') and not event.get('transfer'):
+            combined['transfer'] = candidate['transfer']
+            adopted = True
         for field in ('accounts', 'causes'):
             entries = list(event.get(field, []))
             for entry in candidate.get(field, []):

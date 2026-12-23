@@ -246,8 +246,11 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
         assert task['status'] == 'failed' and '分别记录' in task['error'], task
         assert read()['understanding']['events'] == saved
 
-        second.update(outcome=dict(start=15, excerpt='交给阿旧'),
-                      transfer=dict(giver=10, recipient=17, item=13))
+        second.update(outcome=dict(start=15, excerpt='交给阿旧'))
+        replies.append((json.dumps(dict(events=[dict(second, participants=second['participants'][::2])])), 'stop'))
+        assert analyze('story_facts')['status'] == 'succeeded'
+        assert 'transfer' not in read()['understanding']['events'][-1]
+        second.update(transfer=dict(giver=10, recipient=17, item=13))
         for _ in range(2):
             replies.append((json.dumps(dict(events=[second])), 'stop'))
             task = analyze('story_facts')
