@@ -11,11 +11,11 @@ from .story_handover import missing_links, story_candidate
 from .test_owner_correction import call, feedback
 
 
-def deliver(body, *, state='merged', basis=None):
+def deliver(body, *, state='merged', basis=None, interrupt=None):
     """显式留一轮接收回执，再结束，不发起修正。"""
     submit = call('submit_events', request='one', body=body, final=False)
     with analyze(basis or inputs(state != 'empty'), dict(done=True), shared=True,
-                 merge_owner=state == 'merged', verify_scope=True,
+                 merge_owner=state == 'merged', verify_scope=True, interrupt=interrupt,
                  variant='E', candidate_requests=8, rounds=[(submit, 'tool_calls')],
                  final_reply=lambda _: json.dumps(dict(done=True))) as run:
         _, second = run.requests

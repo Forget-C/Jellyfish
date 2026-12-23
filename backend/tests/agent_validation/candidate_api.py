@@ -15,8 +15,8 @@ if __name__ == '__main__':
     parser.add_argument('--fd', type=int, required=True)
     parser.add_argument('--log-level')
     args = parser.parse_args()
-    if args.requests in (4, 5, 6) and args.variant != "C":
-        parser.error("临界值仅供 C 组验证")
+    if args.requests in (4, 5, 6) and args.variant not in ("C", "E"):
+        parser.error("临界值仅供 C、E 组验证")
     if os.environ.get("DATABASE_URL", "").startswith("mysql+aiomysql:"):
         from tests.isolated_mysql import isolated_mysql_url
 
