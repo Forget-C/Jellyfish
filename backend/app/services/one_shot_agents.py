@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.chains.agents import (
@@ -14,6 +15,7 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.core.contracts.asset_analysis import (
     CharacterPortraitAnalysisResult, CostumeInfoAnalysisResult, PropInfoAnalysisResult, SceneInfoAnalysisResult,
 )
+from app.core.contracts.chapter_idea import IdeaCandidate, IdeaInput
 from app.core.contracts.directing.scene_objects import ChapterClueInput, ChapterClues
 from app.core.contracts.directing.scene_objects import OrganizationInput, OrganizationResult, SceneObjectExtraction, SceneObjectExtractionInput
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
@@ -165,6 +167,20 @@ def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> CheckedR
     return optimize_source(llm, args)
 
 
+def _write_candidate(llm: BaseChatModel, inputs: IdeaInput) -> IdeaCandidate:
+    """生成一份候选，无工具、外部资料或写回权限。"""
+    reply = llm.invoke([
+        SystemMessage(content=(
+            '仅根据本章创意 idea 和当前稿 draft 创作一份本章完整候选稿。保留已有重要决定。'
+            'suggestion 只指导本次表达，不是剧情事实、长期要求或授权。与已有决定冲突时保留原决定。'
+            '只返回 JSON 对象 {"candidate":"完整候选正文"}，不附加解释或 Markdown 标记。'
+        )),
+        HumanMessage(content=inputs.model_dump_json()),
+    ])
+    return IdeaCandidate.model_validate_json(reply.content)
+
+
+CHAPTER_IDEA = OneShotAgent("chapter_idea", 1, IdeaInput, IdeaCandidate, _write_candidate)
 SOURCE_ANALYSIS = OneShotAgent("chapter_analysis", 1, AnalysisInput, AnalysisResult, analyze)
 SCRIPT_SIMPLIFICATION = OneShotAgent("script_simplify", 1, SimplificationInput, ScriptSimplificationResult, _simplify)
 SCRIPT_CONSISTENCY = OneShotAgent("script_consistency", 1, ChapterConsistencyInput, ScriptConsistencyCheckResult, _check_consistency)
@@ -255,7 +271,7 @@ ASSET_ANALYSIS_AGENTS = {
 ONE_SHOT_AGENTS = {
     (agent.key, agent.version): agent
     for agent in (
-        SOURCE_ANALYSIS, SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
+        CHAPTER_IDEA, SOURCE_ANALYSIS, SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
         SCENE_OBJECT_EXTRACTION, CHAPTER_CLUES, NOTE_EXTRACTION, OBJECT_ORGANIZATION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }

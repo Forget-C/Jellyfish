@@ -6,11 +6,33 @@ import type { ApiResponse_RejectedRepairRead_ } from '../models/ApiResponse_Reje
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterConsistencyRequest } from '../models/ChapterConsistencyRequest';
 import type { ChapterRepairRequest } from '../models/ChapterRepairRequest';
+import type { IdeaRequest } from '../models/IdeaRequest';
 import type { TextSimplificationRequest } from '../models/TextSimplificationRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class TextService {
+    /**
+     * Create Idea Task
+     * 仅为项目的新建草稿生成一份候选，不执行章节写入。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createIdeaTask({
+        requestBody,
+    }: {
+        requestBody: IdeaRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/text/idea/tasks',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Create Text Simplification Task
      * 受理当前编辑文本，章节身份可选。

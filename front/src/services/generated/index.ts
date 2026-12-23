@@ -459,6 +459,7 @@ export type { GenerationSubmitRequest } from './models/GenerationSubmitRequest';
 export type { HomeRecentAsset } from './models/HomeRecentAsset';
 export type { HomeRecentCanvas } from './models/HomeRecentCanvas';
 export type { HTTPValidationError } from './models/HTTPValidationError';
+export type { IdeaRequest } from './models/IdeaRequest';
 export type { IdentityChange } from './models/IdentityChange';
 export type { IdentityImpact } from './models/IdentityImpact';
 export type { ImageContentCard } from './models/ImageContentCard';
