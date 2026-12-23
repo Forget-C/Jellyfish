@@ -12,6 +12,24 @@ _DELIVERY_DIRECTORIES = ("provider-references/v1/sha256/",)
 _INTERNAL_DIRECTORIES = (*_LEGACY_DIRECTORIES, "cache/", "temporary/")
 
 
+def scoped_key(membership: TenantMembership, key: str, *, delivery: bool = False, listing: bool = False) -> str:
+    """仅存储适配层使用，按可信成员解析内部或交付目录。"""
+    allowed = _DELIVERY_DIRECTORIES if delivery else _INTERNAL_DIRECTORIES
+    path = key.removesuffix("/") if listing else key
+    if (
+        not key.startswith(allowed)
+        or not path.isprintable()
+        or any(char in path for char in "\\%?#")
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+    ):
+        raise StorageFailure("对象路径不在允许范围内")
+    if membership.tenant_id == "default" and (delivery or key.startswith(_LEGACY_DIRECTORIES)):
+        return key
+    # 将任意合法租户标识编码为单个目录段，避免斜杠和相对路径改变范围。
+    segment = bytes(membership.tenant_id, "utf-8").hex()
+    return f"tenants/{segment}/{key}"
+
+
 @dataclass(frozen=True)
 class TenantStorageBackend:
     """由访问层绑定可信成员。对象读写仍需调用方核实业务权限。"""
@@ -21,20 +39,7 @@ class TenantStorageBackend:
     delivery: bool = False
 
     def _key(self, key: str, *, listing: bool = False) -> str:
-        allowed = _DELIVERY_DIRECTORIES if self.delivery else _INTERNAL_DIRECTORIES
-        path = key.removesuffix("/") if listing else key
-        if (
-            not key.startswith(allowed)
-            or not path.isprintable()
-            or any(char in path for char in "\\%?#")
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-        ):
-            raise StorageFailure("对象路径不在允许范围内")
-        if self._membership.tenant_id == "default" and (self.delivery or key.startswith(_LEGACY_DIRECTORIES)):
-            return key
-        # 将任意合法租户标识编码为单个目录段，避免斜杠和相对路径改变范围。
-        segment = bytes(self._membership.tenant_id, "utf-8").hex()
-        return f"tenants/{segment}/{key}"
+        return scoped_key(self._membership, key, delivery=self.delivery, listing=listing)
 
     async def upload_file(
         self, *, key: str, data: bytes | BinaryIO, content_type: str | None = None,

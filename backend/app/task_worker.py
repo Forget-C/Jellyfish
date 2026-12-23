@@ -406,22 +406,27 @@ class TaskWorker:
                         await self._text(task)
                     return
                 await restore_media_config(self.sessions, task)
-                async with self.sessions() as db:
-                    snapshot, files = await load_media_inputs(db, task)
-                inp = await build_media_input(task, snapshot, files)
-                if await self._load(task_id) is None:
-                    return
-                if task.target_type == "directing_unit":
-                    async with self.sessions() as db:
-                        await DirectingStore(db, task.project_id).validate_task_continuity(task)
                 access = await verify_execution(self, task)
                 async with access.session() as db:
-                    actual, current_files = await load_media_inputs(db, task)
-                    if actual != snapshot or any(
-                        (current_files[key].storage_key, current_files[key].content_hash) != (file.storage_key, file.content_hash)
-                        for key, file in files.items()
-                    ):
-                        raise DispatchDenied("task_basis_changed", "原始素材已变化")
+                    snapshot, files = await load_media_inputs(db, task)
+
+                async def verify_media():
+                    """传输副本和签名可能耗时，每次都按本次用途重读原输入。"""
+                    current_access = await verify_execution(self, task)
+                    async with current_access.session() as current_db:
+                        if task.target_type == "directing_unit":
+                            await DirectingStore(current_db, task.project_id).validate_task_continuity(task)
+                        actual, current_files = await load_media_inputs(current_db, task)
+                        if actual != snapshot or current_files.keys() != files.keys() or any(
+                            (current_files[key].storage_key, current_files[key].content_hash)
+                            != (file.storage_key, file.content_hash) for key, file in files.items()
+                        ):
+                            raise DispatchDenied("task_basis_changed", "原始素材已变化")
+
+                inp = await build_media_input(task, snapshot, files, access=access, authorize=verify_media)
+                if await self._load(task_id) is None:
+                    return
+                await verify_media()
                 cfg = await restore_media_config(self.sessions, task)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):

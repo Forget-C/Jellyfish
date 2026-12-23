@@ -19,8 +19,11 @@ from tests.test_generation_canvas_images import image_storage
 
 @pytest_asyncio.fixture
 async def reference_preview(runtime, image_storage, request, tmp_path):
+    return await upload_reference(runtime, tmp_path, getattr(request, "param", 5))
+
+
+async def upload_reference(runtime, tmp_path, seconds=5):
     video = tmp_path / "input.mp4"
-    seconds = getattr(request, "param", 5)
     two_clips = seconds == "combined"
     seconds = 11 if two_clips else seconds
     subprocess.run([
@@ -90,7 +93,9 @@ async def result(runtime, task_id):
 async def test_recovers_kling_submission_after_invalid_receipt_and_worker_restart(runtime, reference_preview, monkeypatch):
     signed_url = "https://private.test/ref.mp4?X-Amz-Signature=do-not-leak"
 
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         return signed_url
 
     monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
@@ -134,7 +139,9 @@ async def test_recovers_kling_submission_after_invalid_receipt_and_worker_restar
 
 @pytest.mark.asyncio
 async def test_kling_reference_preparation_failure_preserves_input_without_submission(runtime, reference_preview, monkeypatch):
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         raise StorageFailure("外部 S3 素材交付失败（PutObject，HTTP 403）")
 
     def unexpected(request):
@@ -162,7 +169,9 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
     monkeypatch.setattr("app.services.task_service.utcnow", lambda: now)
     issued = []
 
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         url = f"https://private.test/{key}?X-Amz-Signature=hidden-{len(issued)}"
         issued.append(url)
         return url
@@ -226,7 +235,9 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
     (1, "单段时长"), (25, "单段时长"), ("combined", "总时长"),
 ], indirect=["reference_preview"])
 async def test_kling_probes_unmeasured_upload_before_signing(runtime, reference_preview, monkeypatch, reason):
-    async def sign(*, key, content_type):
+    async def sign(*, key, content_type, membership, authorize, expected_hash):
+        assert membership.tenant_id == "default"
+        await authorize()
         pytest.fail("超出时长限制的视频不可签名")
 
     def unexpected(request):
