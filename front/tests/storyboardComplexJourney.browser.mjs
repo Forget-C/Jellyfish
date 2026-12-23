@@ -88,6 +88,7 @@ try {
     console.log((await page.locator('body').innerText()).slice(-500))
     throw error
   })
+  await button('撤销调整').waitFor()
   assert.equal(await names.count(), 1)
   await button('撤销调整').click()
   assert.equal(await names.count(), 2)
