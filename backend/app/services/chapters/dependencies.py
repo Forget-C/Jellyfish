@@ -2,8 +2,9 @@
 from dataclasses import dataclass, field
 
 from app.core.contracts.source_analysis import AnalysisInput, LocatedEvent
+from app.services.chapters.ownership_review import needs_review
 from app.services.chapters.analysis_scope import covered
-from app.services.chapters.event_review import EventReview, RelationIssue
+from app.services.chapters.event_review import EventReview, RelationIssue, adopt_links
 
 
 @dataclass
@@ -52,9 +53,13 @@ def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, 
     required = set()
     rejected = {issue.position for issue in review.issues}
     for index, (key, event) in enumerate(zip(submitted.links, review.verified.events, strict=True)):
-        reasons = [reason for reason, affected in gaps.items() if index in affected]
+        blockers = [reason for reason, affected in gaps.items() if index in affected]
         bindings = {}
+        optional = {}
         for person in submitted.base.events[index].participants:
+            if person.role == '仅被谈论' and person not in event.participants:
+                continue
+            reasons = optional.setdefault(person.ref, []) if person.ref and person.role == '仅被谈论' else blockers
             name = person.name
             start = (positions or {}).get((index, name))
             if start is None and event.excerpt.count(name) != 1:
@@ -81,24 +86,37 @@ def review_dependencies(basis: AnalysisInput, candidate: dict | EventReview, *, 
             elif len(ref['targets']) != 1 or ref['targets'][0] not in valid:
                 reasons.append(f'{name}：身份待核对')
             else:
-                bindings[name] = ref['targets'][0]
-        if reasons:
-            report.blockers[index] = reasons
+                bindings[person.ref or name] = ref['targets'][0]
+        if blockers:
+            report.blockers[index] = blockers
         else:
             # 保留原提交中的关系序号，包括先前已被剔除的问题项。
             links = iter(event.relations)
-            accepted = []
+            accepted = {}
             for k, raw in enumerate(submitted.links[key]):
                 position = (*key, k)
                 if position in rejected:
                     continue
-                link = next(links)
-                if bindings[link.subject] == bindings[link.target]:
+                link = next(links, None)
+                if link is None:
+                    break
+                missing = {side: optional[ref][0] for side, ref in
+                           [('subject', link.subject), ('target', link.target)] if optional.get(ref)}
+                if missing:
+                    report.relation_issues.append(RelationIssue(position, raw, missing, (event.start, event.end)))
+                elif bindings[link.subject] == bindings[link.target]:
                     report.relation_issues.append(RelationIssue(
                         position, raw, {'target': '同一身份'}, (event.start, event.end)))
+                elif needs_review(submitted.base.events, index, link, submitted.reviews):
+                    report.relation_issues.append(RelationIssue(
+                        position, raw, {'ownership': '相关认知待复核'}, (event.start, event.end)))
                 else:
-                    accepted.append(link)
-            event.relations = accepted
+                    accepted[k] = link
+            event.relations = []
+            adopt_links(event, submitted.links[key], accepted, *key, report.relation_issues, bindings)
+            linked = {ref for link in accepted.values() for ref in (link.subject, link.target)}
+            event.participants = [p for p in event.participants if p.ref not in optional or p.ref in linked]
+            bindings = {ref: target for ref, target in bindings.items() if ref not in optional or ref in linked}
             report.ready[index] = event
             if bindings:
                 report.bindings[index] = bindings

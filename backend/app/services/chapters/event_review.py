@@ -7,10 +7,15 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
-from app.core.contracts.source_analysis import AnalysisResult, ObjectRelation, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisResult, ObjectRelation, Reading
 from app.services.chapters.analysis import validate_reading
+from app.services.chapters.ownership_review import affected_slots
 from app.services.chapters.source_lookup import SourceLookup
 from app.services.directing.errors import DirectingOutputError
+from app.services.story_facts.adoption import Candidate, review_adoption
+from app.services.story_facts.coverage import Coverage, Selection, check_coverage
+from app.services.story_facts.event_relations import EventLink, check_links
+from app.services.story_facts.events import Event
 
 Position = tuple[int, int, int]
 
@@ -34,10 +39,38 @@ class EventReport:
     blocked: str | None = None
 
     deviations: tuple[tuple, ...] = ()
+    structure_checked: bool = False
+    location_checked: bool = False
 
     @property
     def complete(self):
         return not (self.issues or self.pending or self.blocked)
+
+
+class CandidateRejected(ValueError):
+    """候选未进入定位，或在当前窗口内定位失败。"""
+
+
+def location_failure(text, rows, window):
+    """同文依次匹配。错序仍独立核对并集，重复标注不参与正文计数。"""
+    left, right = window
+    source = text[left:right]
+    cursors = {}
+    body = []
+    for index, row in enumerate(rows):
+        quote = row.excerpt
+        start = source.find(quote, cursors.get(quote, 0))
+        if start < 0:
+            start = source.find(quote)
+            if start < 0 or source.find(quote, start + 1) >= 0:
+                return f'原文定位拒绝：classifications.{index} 无法唯一定位'
+        cursors[quote] = start + len(quote)
+        body.append(Selection('window', quote, start))
+    result = check_coverage(source, {'window': (0, len(source))}, body, {})
+    if result.body_errors:
+        errors = [f'{kind} [{left + a},{left + b})' for kind, (a, b) in result.body_errors[:8]]
+        return '原文定位拒绝：' + '、'.join(errors)
+    return None
 
 
 class EventReview:
@@ -47,6 +80,7 @@ class EventReview:
         self.basis = basis
         self.window = window
         body = deepcopy(candidate)
+        self.reviews = []
         self.links = {}
         self._checks = {}
         self.required = dict(required or {})
@@ -54,6 +88,7 @@ class EventReview:
         self.deviations = []
         self.base = None
         self.failure = None
+        self.location_error = None
         rows = body.get('classifications') if isinstance(body, dict) else None
         for i, passage in enumerate(rows if isinstance(rows, list) else []):
             if not isinstance(passage, dict):
@@ -78,15 +113,18 @@ class EventReview:
             reading = Reading.model_validate(body)
         except ValidationError as error:
             self.failure = '结构拒绝：' + '、'.join(
-                '.'.join(map(str, item['loc'])) or '响应' for item in error.errors())
+                ('.'.join(map(str, item['loc'])) or '响应')
+                + ('（非许可的排版说明）' if item['loc'][-1:] == ('references_note',) else '')
+                for item in error.errors())
             self.links.clear()
             return
         self.events = [event for row in reading.classifications for event in row.events]
         try:
             self.base = validate_reading(SimpleNamespace(text=json.dumps(body)), SourceLookup(basis),
-                                         basis, *(window or (0, len(basis.raw_text))))
+                                         basis, *(window or (0, len(basis.raw_text))), candidate=True)
         except DirectingOutputError:
-            self.base = None
+            if window:
+                self.location_error = location_failure(basis.raw_text, reading.classifications, window)
 
     def receive(self, text: str, finish: str | None) -> EventReport:
         """按同一依据独立核验另一次完整提交，不覆盖已有进度。"""
@@ -118,7 +156,15 @@ class EventReview:
         pending = [(*key, k) for key, count in self.required.items()
                    for k in range(len(self.links.get(key, [])), count)]
         blocked = None if result else '事件结构或原文定位未通过，无法核实出处'
-        for (i, j), event in zip(self.links, result.events if result else self.events, strict=True):
+        for index, ((i, j), event) in enumerate(zip(self.links, result.events if result else self.events, strict=True)):
+            links = self.links[i, j]
+            if any(p.ref or p.kind for p in event.participants) or any(
+                    isinstance(row, dict) and row.get('kind') in CANDIDATE_RELATIONS for row in links):
+                paused = {slot: review for review in self.reviews if review['event'] == index
+                          for slot in affected_slots(links, review)}
+                reason = _review_refs(event, links, i, j, issues, result is not None, paused)
+                blocked = blocked or reason
+                continue
             counts = Counter(p.name for p in event.participants)
             for k, raw in enumerate(self.links[i, j]):
                 # 事件出处固定，只有端点重名数或关系内容改变才需重验。
@@ -137,21 +183,121 @@ class EventReview:
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
-        return EventReport(result, issues, pending, self.failure or blocked, tuple(self.deviations))
+        return EventReport(result, issues, pending, self.failure or self.location_error or blocked, tuple(self.deviations),
+                           structure_checked=True, location_checked=self.failure is None)
 
 
-def _check_link(raw, counts, event, located):
-    link = None
+def _review_refs(event, rows, i, j, issues, located, paused):
+    """显式引用只在本事件内有效。仅被谈论不算动作职责。"""
+    eid = f'{i}/{j}'
+    participants = {p.ref: dict(roles=[] if p.role == '仅被谈论' else [p.role])
+                    for p in event.participants}
+    if None in participants or len(participants) != len(event.participants):
+        return '事件参与者引用缺失或重复'
+    if located and any(p.name not in event.excerpt for p in event.participants):
+        return '参与者缺少本事件原文依据'
+    source = (event.start, event.end) if located else None
+    kinds = {(eid, p.ref): p.kind for p in event.participants}
+    submitted = Event(event_id=eid, action=event.action, participants=participants)
+    links = []
+    parsed = {}
+    for k, raw in enumerate(rows):
+        link, reasons = _parse_link(raw)
+        if reasons:
+            issues.append(RelationIssue((i, j, k), raw, reasons, source))
+            continue
+        links.append(EventLink(eid, str(k), link.kind, (eid, link.subject), (eid, link.target)))
+        parsed[k] = link
+    report = check_links([submitted], links, kinds=kinds)
+    accepted = {}
+    for k, link in parsed.items():
+        key = eid, str(k)
+        reasons = {'subject' if side == 'source' else 'target': '本事件缺少参与者'
+                   for side in report.missing.get(key, ())}
+        if not reasons:
+            if key in report.link_errors:
+                reasons['relation'] = report.link_errors[key]
+            elif report.links[key].status != 'confirmed':
+                reasons['kind'] = report.links[key].status
+        if reasons:
+            issues.append(RelationIssue((i, j, k), rows[k], reasons, source))
+        elif k in paused:
+            review = paused[k]
+            issues.append(RelationIssue((i, j, k), rows[k], {'ownership': review['outcome']},
+                                        tuple(review['evidence']), ('成组待查',)))
+        elif located:
+            accepted[k] = link
+    if located:
+        adopt_links(event, rows, accepted, i, j, issues)
+        if len(accepted) < len(rows):
+            # 仅由待核关系引入的人物不随动作写入，原候选仍可按引用修正。
+            linked = {ref for link in accepted.values() for ref in (link.subject, link.target)}
+            event.participants = [p for p in event.participants if p.role != '仅被谈论' or p.ref in linked]
+            if eid in report.event_errors:
+                submitted.participants = {p.ref: submitted.participants[p.ref] for p in event.participants}
+                report = check_links([submitted], [link for link in links if int(link.judgment) in accepted],
+                                     kinds=kinds)
+    return report.event_errors.get(eid)
+
+
+def adopt_links(event, rows, accepted, i, j, issues, bindings=None):
+    """同一交接物的结束与成立共同生效。其他关系沿用独立核验结果。"""
+    span = event.start, event.end
+    bindings = bindings or {}
+    assertions = {}
+    for k, link in accepted.items():
+        identity = (link.kind, bindings.get(link.subject, link.subject), bindings.get(link.target, link.target))
+        assertions.setdefault(identity, {}).setdefault(link.status, []).append(k)
+    for statuses in assertions.values():
+        if '成立' in statuses and '否定' in statuses:
+            for k in statuses['成立'] + statuses['否定']:
+                del accepted[k]
+                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '同一事件的关系成立与否定冲突'}, span))
+        elif bindings:
+            for indices in statuses.values():
+                for duplicate in indices[1:]:
+                    del accepted[duplicate]
+                    issues.append(RelationIssue((i, j, duplicate), rows[duplicate], {'relation': '重复判断'}, span))
+    transfers = {}
+    for index, row in enumerate(rows):
+        if (isinstance(row, dict) and row.get('kind') in ('holds', 'owns')
+                and row.get('status') in ('成立', '结束') and isinstance(row.get('target'), str)):
+            transfers.setdefault((row['kind'], bindings.get(row['target'], row['target'])), []).append(index)
+    for indices in transfers.values():
+        if len({rows[k]['status'] for k in indices}) < 2:
+            continue
+        keys = {str(k) for k in indices}
+        facts = {str(k): Candidate(event.excerpt) for k in indices if k in accepted}
+        review = review_adoption(
+            facts, Coverage(locations={key: [span] for key in facts}),
+            revision=event.excerpt, authorized=keys, required=keys,
+            dependencies={key: keys - {key} for key in keys})
+        for k in indices:
+            if k in accepted and str(k) not in review.eligible:
+                del accepted[k]
+                issues.append(RelationIssue((i, j, k), rows[k], {'relation': '交接另一端待核对'}, span))
+    event.relations.extend(accepted.values())
+
+
+def _parse_link(raw):
     try:
         link = ObjectRelation.model_validate(raw)
     except ValidationError as error:
         reasons = {}
         for failure in error.errors():
             field = next(iter(failure['loc']), 'relation')
+            if failure['type'] == 'extra_forbidden':
+                reasons[field] = '未授权的额外字段'
+                continue
             reasons[field] = ('端点为空' if field in ('subject', 'target') and failure['type']
                               in ('missing', 'string_too_short') else '关系结构错误')
-    else:
-        reasons = {}
+        return None, reasons
+    return link, {}
+
+
+def _check_link(raw, counts, event, located):
+    link, reasons = _parse_link(raw)
+    if link:
         for side, name in [('subject', link.subject), ('target', link.target)]:
             if not counts[name]:
                 reasons[side] = '本事件缺少参与者'

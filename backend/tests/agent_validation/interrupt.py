@@ -16,8 +16,43 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
-    if sys.argv[1] == 'takeover' and event == 'return' and value is not None and frame.f_code is BudgetedModel.invoke.__code__:
-        os.kill(os.getpid(), signal.SIGSTOP)
+    if (sys.argv[1] == 'repeat-late' and event == 'call'
+            and frame.f_code is BudgetedModel.invoke.__code__ and not calls):
+        budget = frame.f_locals['self'].budget
+        persist = budget.persist
+
+        async def repeat(pending):
+            # 复送原 Worker 已提交的同一回执，两次均走独立事务。
+            try:
+                await persist(pending)
+            except ValueError as error:
+                if pending is not False or '迟到回执已结算' not in str(error):
+                    raise
+                try:
+                    await persist(False)
+                except ValueError:
+                    os._exit(83)
+                raise
+
+        budget.persist = repeat
+
+    if event == 'call' and (
+            (sys.argv[1] == 'shared-requests' and frame.f_code is BudgetedModel.invoke.__code__)
+            or (sys.argv[1] == 'shared-tools' and frame.f_code is BudgetedModel.tool.__code__)):
+        budget = frame.f_locals['self'].budget
+        with open(os.path.join(os.environ['HOME'], 'arrival'), 'a', encoding='utf8') as log:
+            print(budget.operation_root, budget.task_id, file=log)
+        contenders.wait()
+    if frame.f_code is BudgetedModel.invoke.__code__ and event == 'return' and value is not None:
+        if sys.argv[1] == 'takeover' or (sys.argv[1] == 'edit-takeover' and calls == 2):
+            os.kill(os.getpid(), signal.SIGSTOP)
+    if (sys.argv[1] == 'edits' and event == 'call' and frame.f_code.co_name == 'authorize'
+            and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
+        call = frame.f_locals['request'].tool_call
+        if call['name'] == 'edit_event':
+            with open(os.path.join(os.environ['HOME'], 'arrival'), 'a', encoding='utf8') as log:
+                print(call['id'], threading.get_ident(), file=log)
+            contenders.wait()
     if (sys.argv[1] == 'submission' and event == 'call' and frame.f_code.co_name == 'authorize'
             and frame.f_code.co_filename.endswith('/chapters/source_agent.py')):
         contenders.wait()
@@ -44,18 +79,23 @@ def exit_after_job(frame, event, _value):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] in ('takeover', 'late'):
+    if sys.argv[1] in ('takeover', 'late', 'repeat-late', 'edit-takeover'):
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
     if sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
-    elif sys.argv[1] == 'staged':
+    elif sys.argv[1].startswith('staged'):
         # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。
         invoke = BudgetedModel.invoke
 
         def staged(self, messages, **options):
-            if not any(getattr(m, 'tool_call_id', '') == 'submit_events' for m in messages):
+            if sys.argv[1].startswith('staged-'):
+                data = json.loads(messages[1].content)
+                data['raw_text'] = data['raw_text'][:int(sys.argv[1].split('-')[1])]
+                user = messages[1].model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
+                messages = [messages[0], user, *messages[2:]]
+            elif not any(getattr(m, 'tool_call_id', '') == 'submit_events' for m in messages):
                 data = json.loads(messages[1].content)
                 data['raw_text'] = ' ' * 22 + data['raw_text'][22:]
                 user = messages[1].model_copy(update={'content': json.dumps(data, ensure_ascii=False)})

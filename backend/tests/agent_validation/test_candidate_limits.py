@@ -38,3 +38,26 @@ def test_public_request_cannot_raise_cap():
             response = client.post(CHAPTER + '/analysis/tasks', json={'request_id': 'probe', field: value})
             assert response.status_code == 422, response.text
         assert not receipts
+
+
+@pytest.mark.parametrize('mysql,variant', [(False, 'C'), (True, 'E')])
+def test_shared_draft_requires_isolated_mysql_c(mysql, variant):
+    with pytest.raises(ValueError, match='共享草稿|固定候选额度'):
+        with workload(iter(()), mysql=mysql, variant=variant, shared_drafts=True, candidate_requests=3,
+                      worker_env={'JELLYFISH_SOURCE_AGENT': '1'}):
+            pytest.fail('不应启动')
+
+
+def test_sqlite_cli_rejects_shared_drafts(tmp_path):
+    import subprocess
+    import sys
+    from tests.simplification_baseline import sqlite_worker_environment
+
+    database = tmp_path / 'tasks.db'
+    database.touch()
+    env = dict(sqlite_worker_environment(database), HOME=str(tmp_path))
+    process = subprocess.run([sys.executable, '-m', 'tests.agent_validation.candidate_api', '3',
+                              '--variant', 'C', '--fd', '-1', '--shared-drafts'],
+                             check=False, text=True, capture_output=True, timeout=20, env=env)
+    assert process.returncode == 2
+    assert '共享操作只用于隔离 MySQL' in process.stderr

@@ -8,9 +8,9 @@ import json
 from langchain_core.tools import tool
 from pydantic import ValidationError
 
-from app.core.contracts.source_analysis import EventParticipant, ObjectRelation
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, EventParticipant, ObjectRelation
 from app.services.chapters.candidate_book import CandidateBook, Ownership
-from app.services.chapters.event_review import EventReview
+from app.services.chapters.event_review import CandidateRejected, EventReview
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -46,6 +46,10 @@ def retry_progress(previous):
         raise ValueError('原候选或查证引用无法还原，请重新核对') from exc
 
 
+def enhanced_variant(variant):
+    return variant in ('C', 'D', 'E', 'F')
+
+
 class EventTools:
     """冻结归属，不允许通过工具参数选择项目、章节或任务。"""
 
@@ -54,12 +58,14 @@ class EventTools:
         self.owner = Ownership(budget.project_id, 'draft' if budget.is_draft else 'chapter',
                                budget.plan_id, budget.task_id, inputs)
         saved = budget.event_progress or {}
-        self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()))
+        self.review_ownership = budget.variant == 'E'
+        self.enhanced = enhanced_variant(budget.variant)
+        self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()),
+                                  check_coverage=self.enhanced)
         self.book.restore(self.owner, saved.get('commands', ()))
         if saved and saved.get('feedback') is None:
-            saved['feedback'] = json.dumps(_progress(self.book.read(self.owner)), ensure_ascii=False)
+            saved['feedback'] = json.dumps(self._feedback(self.book.read(self.owner)), ensure_ascii=False)
         self.charge = llm.tool
-        self.enhanced = budget.variant in ('C', 'D', 'E', 'F')
         self.window = left, right
 
     def correction_error(self, call, extras):
@@ -86,6 +92,8 @@ class EventTools:
         i, j, field, *slot = path
         issues = [item for item in receipt.report.issues if item.position[:2] == (i, j)]
         value = args.get('value')
+        if self.enhanced and field == 'event' and args.get('add') in ('ownership_review', 'relations'):
+            return _review_error(receipt, args, i, j)
         if field == 'event' and args.get('add') == 'participants':
             return self._participant_error(issues, value)
         if field != 'relations' or args.get('add'):
@@ -100,7 +108,10 @@ class EventTools:
             return '角色结构错误：' + '、'.join('.'.join(map(str, e['loc'])) for e in error.errors())
         for issue in issues:
             for side, reason in issue.reasons.items():
-                if reason == '本事件缺少参与者' and issue.link[side] == participant.name:
+                if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
+                    if (issue.link.get('kind') == 'owns' and side == 'subject'
+                            and participant.role != '仅被谈论'):
+                        return '补充拥有关系不能新增动作职责'
                     if issue.link.get('kind') == '所属' and side == 'target' and participant.role != '所有者':
                         return '所属变更缺少复核依据'
                     return None
@@ -117,14 +128,27 @@ class EventTools:
         issue = next((item for item in issues if item.position[2] == slot[0]), None)
         if not issue:
             return f'{link.kind}不在本次修正范围'
+        if isinstance(issue.link, dict):
+            fixed = {'kind', 'status'}
+            if link.kind in CANDIDATE_RELATIONS:
+                fixed.update({'subject', 'target'} - issue.reasons.keys())
+            if any(field in issue.link and issue.link[field] != getattr(link, field) for field in fixed):
+                return f'{link.kind}变更缺少复核依据'
         # 仍有明确结构或端点问题时交由原校验器给出下一轮定位。
         if link.subject != link.target and issue.link != link.model_dump():
-            keys = [path[:2] for path in receipt.refs.values() if path[2] == 'event']
-            event = receipt.report.verified.events[keys.index((i, j))]
-            names = {p.name for p in event.participants}
+            event = receipt.report.verified.events[receipt.event_indices[i, j]]
+            names = {p.ref or p.name for p in event.participants}
             if {link.subject, link.target} <= names:
                 return f'{link.kind}变更缺少复核依据'
         return None
+
+    def _feedback(self, receipt):
+        """实验 E 组提示核对已通过结构检查的归属，不据此裁决真假。"""
+        data = _progress(receipt)
+        if self.review_ownership and any(link['kind'] == 'owns' for event in data.get('events', [])
+                                         for link in event.get('relations', [])):
+            data['ownership_review'] = '逐条核对拥有关系的适用范围、原文支持与反证，区分动作、陈述、人物相信和客观归属。'
+        return data
 
     def tools(self):
         """每次变更返回当次回执，独立查询始终返回最新状态。"""
@@ -132,7 +156,9 @@ class EventTools:
         def submit_events(request: str, body: dict) -> dict:
             """首次提交完整分段与事件，关系和参与者可后补。request 是本次提交唯一编号。"""
             try:
-                return _progress(self.book.submit(self.owner, request, body))
+                return self._feedback(self.book.submit(self.owner, request, body))
+            except CandidateRejected as error:
+                return {'blocked': str(error)}
             except (PermissionError, ValueError):
                 return {'blocked': '提交冲突、结构或原文覆盖错误，无法可靠定位'}
 
@@ -140,7 +166,7 @@ class EventTools:
         def edit_event(request: str, ref: str, value: dict | None = None, add: str | None = None) -> dict:
             """按引用替换成员，省略值撤回。向事件追加时 add 为 participants 或 relations。新提交用新编号。"""
             try:
-                return _progress(self.book.edit(self.owner, request, ref, value, add=add))
+                return self._feedback(self.book.edit(self.owner, request, ref, value, add=add))
             except (PermissionError, ValueError):
                 return {'blocked': '提交冲突或候选不可用'}
 
@@ -148,8 +174,12 @@ class EventTools:
         def event_progress() -> dict:
             """查当前事件、引用、问题与待处理范围。引用路径按原始提交从零计数。"""
             self.charge()
-            return _progress(self.book.read(self.owner))
+            return self._feedback(self.book.read(self.owner))
 
+        if self.enhanced:
+            edit_event.description += (  # pylint: disable=no-member
+                '按事件引用补交拥有关系认知时 add 为 ownership_review，value 含 source（从零计数的证据事件序号）、'
+                'actor（认知者原名）、stance（相信或误认）、subject 和 target（所审事件内拥有者和物的引用）。')
         return [submit_events, edit_event, event_progress]
 
     def finish(self, response):
@@ -170,9 +200,11 @@ def _progress(receipt):
     if receipt is None:
         return {'complete': False, 'pending': ['尚未提交事件']}
     report = receipt.report
-    return dict(complete=report.complete, stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
+    # 旧工具回执的 complete 表示候选提交完整。身份依赖仍由 stage 决定是否可交付。
+    complete = report.complete and not receipt.stage.get('review_required') and not receipt.stage.get('missing_actions')
+    return dict(complete=complete, stage=receipt.stage, refs=receipt.refs, changed=receipt.changed,
                 events=[event.model_dump(exclude_defaults=True) for event in report.verified.events],
-                issues=[asdict(issue) for issue in report.issues], pending=report.pending + [i.position for i in report.issues],
+                issues=[asdict(issue) for issue in report.issues], pending=receipt.stage.get('pending_relations', report.pending + [i.position for i in report.issues]),
                 blocked=report.blocked, deviations=report.deviations)
 
 
@@ -182,10 +214,14 @@ def diagnostic_query(data, basis, spans):
     if len(issues) != 1:
         return None
     issue = issues[0]
-    if (issue['reasons'] != {'target': '本事件缺少参与者'} or issue['link']['kind'] != '所属'
+    link = issue.get('link')
+    if not isinstance(link, dict) or not isinstance(link.get('kind'), str):
+        return None
+    endpoint = {'所属': 'target', 'owns': 'subject'}.get(link['kind'])
+    if (not endpoint or issue['reasons'] != {endpoint: '本事件缺少参与者'}
             or [*issue['position'][:2], 'event'] not in data['refs'].values()):
         return None
-    name = issue['link']['target']
+    name = issue['link'][endpoint]
     left, right = issue['source']
     if not name or not any(a <= left < right <= b for a, b in spans):
         return None
@@ -193,3 +229,15 @@ def diagnostic_query(data, basis, spans):
     if len(identities) != 1 or identities[0].get('needs_review'):
         return None
     return name if basis.raw_text[left:right].count(name) == 1 else None
+
+
+def _review_error(receipt, args, i, j):
+    """有反证在先时只允许追加将被隔离的同一判断。"""
+    if args['add'] == 'ownership_review':
+        return None
+    for review in receipt.stage.get('ownership_reviews', ()):
+        if (review['event'] == receipt.event_indices[i, j] and review['outcome'] != '无冲突'
+                and args.get('value') == dict(subject=review['subject'], target=review['target'],
+                                              kind='owns', status='成立')):
+            return None
+    return '超出未决关系修正范围'

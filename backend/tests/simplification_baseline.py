@@ -127,7 +127,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant=''):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
@@ -137,12 +137,16 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         if variant:
             selection.pop('JELLYFISH_SOURCE_LIMITS', None)
         if ((mysql and (variant != "C" or candidate_requests != 3)) or reload_api or (BACKEND / ".env").exists()
-                or type(candidate_requests) is not int or candidate_requests not in ((3, 4, 5, 6, 8, 12) if variant == "C" else (3, 8, 12))
+                or type(candidate_requests) is not int or candidate_requests not in ((3, 4, 5, 6, 8, 12) if variant in ("C", "E") else (3, 8, 12))
                 or selection != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
             raise ValueError("需要隔离测试库、共享原文分析和固定候选额度")
         api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
         if variant:
             api_module.extend(["--variant", variant])
+    if shared_drafts:
+        if not mysql or variant != 'C':
+            raise ValueError('共享草稿只适用于隔离 MySQL')
+        api_module.append('--shared-drafts')
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
@@ -201,6 +205,14 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                                           cwd=BACKEND, env=isolated, stderr=diagnostics)
             else:
                 worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
+            if interrupt in ('edits', 'shared-requests', 'shared-tools'):
+                def verify_arrivals():
+                    arrivals = (root / 'arrival').read_text(encoding='utf8').splitlines()
+                    print('申请到达次序', arrivals)
+                    assert len(arrivals) == 2 and len({row.split()[1] for row in arrivals}) == 2
+                    if interrupt.startswith('shared-'):
+                        assert len({row.split()[0] for row in arrivals}) == 1
+                stack.callback(verify_arrivals)
             stack.callback(stop, worker)
             return worker
 

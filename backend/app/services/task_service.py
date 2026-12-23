@@ -922,7 +922,8 @@ class TaskService:
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
-        seconds = dict(state.get('operation_seconds', {}))
+        # 竞争失败的任务没有写入用量，终态仍须显示其他任务已取得的额度。
+        seconds = self._operation_usage(budget, state)
         if row.id in seconds:
             seconds[row.id] = budget.used_seconds - (row.storyboard_interaction or {}).get('previous_task_seconds', 0)
             root.storyboard_interaction = {**state, 'operation_seconds': seconds}

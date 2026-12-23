@@ -11,7 +11,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
 
 from app.services.chapters.event_review import EventReview
-from app.services.chapters.event_tools import EventTools, diagnostic_query
+from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
 from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
@@ -25,6 +25,10 @@ class SearchArgs(BaseModel):
     query: str = ''
     reference: str = ''
     offset: int = 0
+
+
+def _replayable(variant, name):
+    return name == 'submit_events' or (variant == 'C' and name == 'edit_event')
 
 
 def review_plan(left, prompt, delivery, edit, correcting):
@@ -90,6 +94,7 @@ def _split_output(llm, system, message, inputs, left, right):
     if not cuts or any(view[k]['remaining']['requests'] + len(llm.budget.recovering) < 2 for k in ('task', 'operation')):
         raise DirectingOutputError('原文分析输出被截断，无法继续分批核对')
     middle = min(cuts, key=lambda i: abs(2 * i - left - right))
+    enhanced = enhanced_variant(llm.budget.variant)
     rows = []
     for start, end in ((left, middle), (middle, right)):
         part = system.model_copy(update={'content': system.content +
@@ -97,11 +102,14 @@ def _split_output(llm, system, message, inputs, left, right):
         response = llm.invoke([part, message])
         finish = response.response_metadata.get('finish_reason')
         report = EventReview.from_response(inputs, response.text, finish, window=(start, end))
-        if response.tool_calls or response.invalid_tool_calls or not report.complete:
-            raise DirectingOutputError(f'分批核对未通过 [{start},{end})')
+        # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
+        reviewable = enhanced and report.verified is not None and not report.blocked and report.issues
+        if response.tool_calls or response.invalid_tool_calls or not (report.complete or reviewable):
+            reason = f'：{report.blocked}' if enhanced and report.blocked else ''
+            raise DirectingOutputError(f'分批核对未通过 [{start},{end}){reason}')
         rows.extend(json.loads(response.text)['classifications'])
         # 两份到齐后回到全范围核验，局部核验不授予采用权。
-        llm.budget.verified_batch = (middle, report.verified) if end == middle else None
+        llm.budget.verified_batch = (middle, report.verified) if end == middle and report.complete else None
     return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 
@@ -172,6 +180,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     direct = llm.budget.variant in ('E', 'F')
     if direct:
+        system = system.model_copy(update={"content": system.content +
+            "\n事件工具也可按引用提交。此时全部参与者另填事件内唯一 ref 和 kind（如 person、object），"
+            "仅有关联时 role 填仅被谈论。关系两端改用 ref，kind 用 owns（拥有者指向物）或 holds（持有者指向物）。"})
         for schema in schemas:
             function = schema['function']
             if function['name'] in ('submit_events', 'edit_event'):
@@ -182,7 +193,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
-    enhanced = llm.budget.variant in ('C', 'D', 'E', 'F')
+    enhanced = events.enhanced
     if enhanced and not hasattr(llm.budget, 'exploration'):
         llm.budget.exploration = Exploration()
 
@@ -221,8 +232,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
         with llm.tool_lock:
             args = call['args']
-            if (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
-                    and events.book.submitted(events.owner, **args)):
+            replay = (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
+                      and events.book.submitted(events.owner, **args))
+            if call['name'] == 'edit_event' and _replayable(llm.budget.variant, call['name']) and not extras:
+                replay = {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)
+            if replay:
                 return handler(request)
             if reason := events.correction_error(call, extras):
                 result = ToolMessage(content=json.dumps({'stop': reason}, ensure_ascii=False),
@@ -338,7 +352,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if parallel_write:
             first = response.tool_calls[0]
             # 仅放行完全相同的提交。不同写入没有可靠的执行次序。
-            parallel_write = first['name'] != 'submit_events' or any(
+            replayable = _replayable(llm.budget.variant, first['name'])
+            parallel_write = not replayable or any(
                 call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
                 != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])
         if (parallel_write or response.invalid_tool_calls

@@ -10,17 +10,24 @@ from .test_first_read import call as search
 from .test_owner_correction import call, missing_owner_ref, feedback, repair, finish
 
 
-def submit(request):
+def first_owner(request):
     result = feedback(request, 'first')
     rows = result.get('matches', [])
     if (result.get('status') != '完整' or len(rows) != 1
             or (rows[0]['start'], rows[0]['end'], rows[0]['excerpt']) != (42, 45, '工程师')
             or '阿旧误以为眼镜属于林渡。林渡澄清眼镜属于工程师。' not in rows[0]['context']):
+        return None
+    return rows[0]['excerpt']
+
+
+def submit(request):
+    owner = first_owner(request)
+    if not owner:
         return []
     body = candidate()
     event = body['classifications'][1]['events'][0]
     event['participants'].pop()
-    event['relations'][2]['target'] = rows[0]['excerpt']
+    event['relations'][2]['target'] = owner
     return call('submit_events', request='initial', body=body)
 
 
@@ -102,17 +109,27 @@ def check_expanded(variant, interrupt=None, *, cap=8):
     return run
 
 
-def verified_edit(request):
+def verified_search(request):
     messages = request['messages']
     result = feedback(request, 'owner')
     print('补查', result)
     first = feedback(dict(messages=messages[:-4]), 'first')
-    if (first.get('matches') and result.get('status') == '完整'
+    if verified_matches(first, result):
+        return dict(messages=messages[:-2])
+    return None
+
+
+def verified_matches(first, result):
+    return (first.get('matches') and result.get('status') == '完整'
             and [(m['start'], m['end'], m['excerpt']) for m in result['matches']]
             == [(0, 3, '工程师'), (11, 14, '工程师')]
             and all(m.get('reference') and '工程师的眼镜递给阿旧' in m.get('context', '') for m in result['matches'])
-            and result.get('references') == [first['matches'][0]['reference']]):
-        return repair(dict(messages=messages[:-2]))
+            and result.get('references') == [first['matches'][0]['reference']])
+
+
+def verified_edit(request):
+    if diagnostic := verified_search(request):
+        return repair(diagnostic)
     return []
 
 

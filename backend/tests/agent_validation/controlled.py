@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
+import os
+import signal
 from threading import Event
 from time import monotonic
 from uuid import uuid4
@@ -37,7 +39,9 @@ def provider(receipts, case, *, usage=None):
                 content = content(request)
             message = dict(role="assistant", content=content)
             if delivery == 'tool_calls':
-                message = dict(role='assistant', content=None, tool_calls=content)
+                # 分项取材时允许同一回复携带上一职责的阶段输出。
+                draft, calls = content if isinstance(content, tuple) else (None, content)
+                message = dict(role='assistant', content=draft, tool_calls=calls)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
@@ -82,14 +86,14 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
 
 
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, mysql=False, takeover=None, raw_response=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
     key = str(uuid4())
     note = dict(id='manual', policy_version=2, excerpt='', text=f'合成章节编号 {key}',
                 source_version=sha256(basis.raw_text.encode()).hexdigest())
-    content = json.dumps(answer, ensure_ascii=False)
+    content = json.dumps(answer, ensure_ascii=False) if raw_response is None else raw_response
     if delivery == 'length':
         content = content[:-1]
     def after_method(request):
@@ -103,9 +107,13 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
 
     def hold(_request):
         assert release.wait(30)
-        return content
+        return final(_request) if final else content
 
-    if during:
+    if takeover:
+        assert mysql and not interrupt
+        interrupt = "edit-takeover"
+    if during or takeover:
+        final = final_reply
         final_reply = hold
     answers = [*rounds, (final_reply or (after_method if rounds and rounds[-1][1] == 'tool_calls' else content), delivery)]
     if prior_answer is not None:
@@ -114,7 +122,11 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
     if limits:
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
-    with workload(iter(answers), worker_env=options, provider_handler=provider, candidate_requests=candidate_requests, variant=variant) as (client, _, receipts, launch):
+    provider_handler = provider
+    if mysql:
+        from .test_mysql_budget import measured
+        provider_handler = measured
+    with workload(iter(answers), worker_env=options, provider_handler=provider_handler, mysql=mysql, candidate_requests=candidate_requests, variant=variant) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -134,7 +146,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
         saved = client.patch(CHAPTER, json=save)
         assert saved.is_success, saved.text
-        worker = None if delivery == "cancel" else launch(interrupt='staged' if staged else interrupt)
+        worker = None if delivery == "cancel" else launch(interrupt=('staged' if staged is True else staged) or interrupt)
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
             setup.raise_for_status()
@@ -151,6 +163,12 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         print('初态', before, '历史条数', len(history), flush=True)
         assert history and before['raw_text'] == basis.raw_text
         assert [row['name'] for row in before['source_identities']] == [i['name'] for i in basis.identities]
+        def check_resources():
+            for kind in ('actor', 'prop', 'scene', 'costume'):
+                assert not get(f'/api/v1/studio/entities/{kind}?project_id=project')['items']
+
+        if verify_scope:
+            check_resources()
         started = monotonic()
         request = dict(request_id=key)
         endpoint = CHAPTER + '/analysis/tasks'
@@ -169,20 +187,45 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         accepted = client.post(endpoint, json=request)
         assert accepted.status_code == 201, accepted.text
         task = '/api/v1/film/tasks/' + accepted.json()['data']['task_id']
-        if during:
+        if during or takeover:
+            old = worker if takeover else None
             try:
-                wait_for(worker, lambda: bool(receipts))
+                if old:
+                    # 旧执行者已收到修正，只有接管者能继续发出结束请求。
+                    wait_for(old, lambda: os.waitpid(old.pid, os.WNOHANG | os.WUNTRACED)[0])
+                    assert len(receipts) == len(rounds) and receipts[-1]['http'] == 200
+                    worker = launch()
+                    interrupt = None
+                wait_for(worker, lambda: len(receipts) == len(rounds) + 1)
                 assert get(task + '/status')['status'] == 'running'
-                during(client, task, before)
+                if during:
+                    during(client, task, before)
                 protected = get(CHAPTER)
                 protected_history = get(CHAPTER + '/history')
+                if old:
+                    if takeover == 'after':
+                        release.set()
+                        wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
+                    snapshot = get(task + '/result'), get(CHAPTER), get(CHAPTER + '/history')
+                    old.send_signal(signal.SIGCONT)
+                    assert old.wait(timeout=10) == 82
+                    if takeover == 'after':
+                        assert snapshot == (get(task + '/result'), get(CHAPTER), get(CHAPTER + '/history'))
+                    else:
+                        assert get(task + '/status')['status'] == 'running'
+                        assert snapshot[1:] == (get(CHAPTER), get(CHAPTER + '/history'))
             finally:
                 release.set()
+                if old and old.poll() is None:
+                    old.kill()
+        if during:
             wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'cancelled', 'succeeded'})
-            assert len(receipts) == 1 and basis.raw_text in str(receipts[0]['request'])
+            assert len(receipts) == len(rounds) + 1
+            if not staged:
+                assert basis.raw_text in str(receipts[0]['request'])
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
-            yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content)
+            yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content, requests=tuple(r['request'] for r in receipts))
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             return
         if interrupt == 'adopted':
@@ -193,11 +236,15 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             worker = launch()
             assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
             assert get(task + '/result') == applied and get(CHAPTER) == chapter
-        elif interrupt:
+        elif interrupt and interrupt != 'edits':
             assert worker.wait(timeout=40) == 81
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'
             assert get(CHAPTER)['understanding'] == before['understanding']
+            if paused:
+                paused(client, task, before)
+                protected = get(CHAPTER)
+                protected_history = get(CHAPTER + '/history')
             if change_source:
                 client.patch(CHAPTER, json=dict(raw_text='已修改正文。',
                                                 expected_basis_version=before['basis_version'])).raise_for_status()
@@ -206,12 +253,23 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             cancellation = client.post(task + '/cancel', json={}).raise_for_status().json()['data']
             assert cancellation['effective_immediately']
         else:
-            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded'})
+            wait_for(worker, lambda: get(task + '/status')['status'] in {'failed', 'succeeded', 'cancelled'})
         status = get(task + '/status')
         result = get(task + '/result')
         print('任务', task, '秒', monotonic() - started, '终态', status, '首次结果', result)
         after = get(CHAPTER)
-        print('请求数', len(receipts), '提供方用量未知')
+        if verify_scope:
+            count = len(receipts)
+            assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == result['task_id']
+            assert get(task + '/result') == result and get(CHAPTER) == after
+            check_resources()
+            assert len(receipts) == count
+        print('请求数', len(receipts), '合成用量' if mysql else '提供方用量未知')
+        if paused:
+            assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
+            assert after == protected and get(CHAPTER + '/history') == protected_history
+            yield Run(before, after, status, result, request, content)
+            return
         if change_source:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert result['task_id'] == accepted.json()['data']['task_id']
@@ -259,7 +317,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
             assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
-        if staged:
+        if isinstance(staged, str):
+            assert payload['raw_text'] == basis.raw_text[:int(staged.split('-')[1])]
+        elif staged:
             assert payload['raw_text'] == ' ' * 22 + basis.raw_text[22:]
         elif not basis.authorized and 'segment_start' not in payload:
             assert payload['raw_text'] == basis.raw_text

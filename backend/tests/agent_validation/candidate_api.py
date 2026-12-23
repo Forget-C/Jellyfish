@@ -14,9 +14,10 @@ if __name__ == '__main__':
     parser.add_argument('--variant', choices=('C', 'D', 'E', 'F'), default=None)
     parser.add_argument('--fd', type=int, required=True)
     parser.add_argument('--log-level')
+    parser.add_argument('--shared-drafts', action='store_true')
     args = parser.parse_args()
-    if args.requests in (4, 5, 6) and args.variant != "C":
-        parser.error("临界值仅供 C 组验证")
+    if args.requests in (4, 5, 6) and args.variant not in ("C", "E"):
+        parser.error("临界值仅供 C、E 组验证")
     if os.environ.get("DATABASE_URL", "").startswith("mysql+aiomysql:"):
         from tests.isolated_mysql import isolated_mysql_url
 
@@ -29,6 +30,20 @@ if __name__ == '__main__':
         parser.error('需要无 .env 的隔离工作树')
 
     from app.services.directing import task_budget
+
+    if args.shared_drafts:
+        if not os.environ['DATABASE_URL'].startswith('mysql+aiomysql:'):
+            parser.error('共享操作只用于隔离 MySQL')
+        from sqlalchemy import event
+        from app.models.task import Task
+
+        # 两份草稿在受理事务内冻结同一个操作标识，不改任务计量与执行。
+        roots = {}
+
+        @event.listens_for(Task, 'before_insert')
+        def group_drafts(_mapper, _connection, task):
+            if task.target_type == 'chapter_draft_analysis':
+                task.input_snapshot['operation_root'] = roots.setdefault(task.project_id, task.id)
 
     task_budget.SOURCE_VARIANT = args.variant or ''
     task_budget.LIMITS['chapter_analysis'] = (args.requests, 180)

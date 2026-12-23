@@ -5,7 +5,7 @@ from typing import get_args
 
 from fastapi import HTTPException
 
-from app.core.contracts.source_analysis import AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
@@ -261,7 +261,7 @@ def analyze(llm, inputs):
     return read_source(llm, inputs, prompt, validate_reading)
 
 
-def validate_reading(response, lookup, inputs, left, right):
+def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
     """在本段内解析编号与引文，保留全章坐标。"""
     try:
         reading = Reading.model_validate_json(response.text)
@@ -310,6 +310,9 @@ def validate_reading(response, lookup, inputs, left, right):
                     **feature.model_dump(), start=start + offset, end=start + offset + len(feature.quote),
                     excerpt=item.excerpt, passage_start=start))
             for event in item.events:
+                if not candidate and (any(p.ref or p.kind for p in event.participants)
+                                      or any(r.kind in CANDIDATE_RELATIONS for r in event.relations)):
+                    raise ValueError('事件内引用须经候选工具核验')
                 events.append(LocatedEvent(
                     **event.model_dump(), start=start, end=cursor, excerpt=item.excerpt,
                     is_fact=event.nature == '实际发生' and event.layer == '现实'))

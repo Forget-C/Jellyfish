@@ -1,14 +1,16 @@
 """一次执行中一个授权片段的自动事件候选，业务调用方提供当前任务快照。"""
 import json
+from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
-from app.core.contracts.source_analysis import AnalysisInput, EventParticipant
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, EventParticipant
 from app.services.chapters.analysis_scope import gaps
+from app.services.chapters.ownership_review import ReviewBasis, affected_slots
 from app.services.chapters.dependencies import review_dependencies
-from app.services.chapters.event_review import EventReport, EventReview, endpoint_names
+from app.services.chapters.event_review import EventReport, CandidateRejected, EventReview, endpoint_names
 
 
 @dataclass(frozen=True)
@@ -28,22 +30,58 @@ class Receipt:
     refs: dict[str, tuple]
     changed: tuple[str, ...]
     stage: dict
+    event_indices: dict[tuple[int, int], int]
 
     def can_finish(self, final: bool | None) -> bool:
         """明确阶段提交保留后续判断。无声明时仅接受每段剧情已有事件判断的封闭目标。"""
         if (final is False or not self.stage['complete'] or self.stage['remaining']
                 or self.stage.get('lost_relations')):
             return False
-        events = {(row.start, row.end) for row in self.report.verified.events}
-        return final is True or all(
-            row.category != '剧情正文' or (row.start, row.end) in events
-            for row in self.report.verified.classifications)
+        # 新版关系的结构完整不能替代对归属、持有、保管语义的明确结束判断。
+        if final is None and any(link.kind in CANDIDATE_RELATIONS
+                                 for event in self.report.verified.events for link in event.relations):
+            return False
+        return final is True or not missing_actions(self.report.verified)
+
+
+def missing_actions(result, required=()):
+    """同段可以承载多件事，既有交付数及固定正文范围不随重新分类缩减。"""
+    counts = Counter((event.start, event.end) for event in result.events)
+    targets = Counter(required)
+    for row in result.classifications:
+        if row.category == '剧情正文':
+            targets.setdefault((row.start, row.end), 1)
+    return [list(span) for span, minimum in targets.items() if counts[span] < minimum]
+
+
+def frozen_delivery(basis, window, review):
+    """只使用任务授权内仍可定位的原有依据，按出处和动作匹配必要关系。"""
+    def active(row):
+        return (not row.get('needs_review') and window[0] <= row['start'] < row['end'] <= window[1]
+                and basis.raw_text[row['start']:row['end']] == row['excerpt'])
+
+    actions = []
+    prior = defaultdict(list)
+    for row in basis.prior.get('events', []):
+        if active(row):
+            span = row['start'], row['end']
+            actions.append(span)
+            prior[span, row['action']].append(len(row.get('relations', [])))
+    for row in basis.classifications:
+        span = row['start'], row['end']
+        if row['category'] == '剧情正文' and active(row) and span not in actions:
+            actions.append(span)
+    for key, event in zip(review.links, review.base.events, strict=True):
+        if counts := prior.get(((event.start, event.end), event.action)):
+            review.required[key] = counts.pop(0)
+    return actions
 
 
 class CandidateBook:
     """由任务执行循环串行使用，不持有正式写入能力。"""
 
-    def __init__(self, owner: Ownership, *, window=None, issued=()):
+    def __init__(self, owner: Ownership, *, window=None, issued=(), check_coverage=False):
+        self._check_coverage = check_coverage
         self._window = tuple(window or (0, len(owner.basis.raw_text)))
         if not 0 <= self._window[0] < self._window[1] <= len(owner.basis.raw_text):
             raise PermissionError('候选不可用')
@@ -54,6 +92,8 @@ class CandidateBook:
         self._current = None
         self._review = None
         self._refs = {}
+        self._required_actions = []
+        self._event_indices = {}
         self._issued = iter(issued)
 
     def _token(self):
@@ -126,9 +166,16 @@ class CandidateBook:
 
     def submitted(self, owner, request, body):
         """按原提交的编号和完整内容判断是否应重放，避免误入后续局部修正。"""
+        return self._matches(owner, request, ['submit', body])
+
+    def edited(self, owner, request, ref, value=None, add=None):
+        """已受理的修正按原始命令重放，不再依据修正后的未决范围判断。"""
+        return self._matches(owner, request, ['edit', ref, value, add])
+
+    def _matches(self, owner, request, command):
         self._check(owner)
         prior = self._history.get(request) if isinstance(request, str) else None
-        return prior is not None and prior[0] == json.dumps(['submit', body], sort_keys=True)
+        return prior is not None and prior[0] == json.dumps(command, sort_keys=True)
 
     def submit(self, owner, request, body):
         """同一提交只处理一次，重放保留原始回执。"""
@@ -166,17 +213,27 @@ class CandidateBook:
                          dependencies=[dict(index=i, reasons=r) for i, r in checked.blockers.items()],
                          pending_relations=report.pending + [issue.position for issue in checked.relation_issues],
                          complete=report.complete and not checked.blockers and not checked.relation_issues)
+            if pending := [issue.position for issue in checked.relation_issues
+                           if issue.reasons.get('ownership') == '相关认知待复核']:
+                stage['review_required'] = pending
             # 关系按稳定引用跨修正核对，撤回或依赖受阻都不算解决。
             if self._current:
                 self._compare_relations(stage, self._current)
             else:
                 stage['resolved_relations'] = []
+        if self._review.reviews:
+            stage['ownership_reviews'] = list(self._review.reviews)
+        if self._check_coverage or self._required_actions:
+            missing = missing_actions(report.verified, self._required_actions)
+            if missing:
+                stage['missing_actions'] = missing
+                stage['complete'] = False
         stage['gains'] = []
         for problem in missing_endpoints(report):
             if problem not in self._diagnosed:
                 self._diagnosed.add(problem)
                 stage['gains'].append(dict(problem=problem, reason='定位缺端'))
-        self._current = Receipt(report, self._refs.copy(), changed, stage)
+        self._current = Receipt(report, self._refs.copy(), changed, stage, self._event_indices)
         self._history[request] = signature, self._current
         return deepcopy(self._current)
 
@@ -203,13 +260,17 @@ class CandidateBook:
         if self._current:
             raise PermissionError('候选不可用')
         review = EventReview(owner.basis, body, window=self._window)
+        if self._check_coverage and (review.failure or review.location_error):
+            raise CandidateRejected(review.failure or review.location_error)
         if not review.base:
             raise PermissionError('候选不可用')
+        self._required_actions = frozen_delivery(owner.basis, self._window, review)
         for key, event in zip(review.links, review.events, strict=True):
             self._refs[self._token()] = (*key, 'event')
             for field, rows in [('participants', event.participants), ('relations', review.links[key])]:
                 for index in range(len(rows)):
                     self._refs[self._token()] = (*key, field, index)
+        self._event_indices = {key: index for index, key in enumerate(review.links)}
         self._review = review
 
     def protect(self, owner, refs):
@@ -224,13 +285,26 @@ class CandidateBook:
         if ref not in self._refs:
             raise PermissionError('候选不可用')
         i, j, field, *slot = self._refs[ref]
+        if field == 'event' and add == 'ownership_review':
+            basis = ReviewBasis.model_validate(value)
+            index = self._event_indices[i, j]
+            evidence = basis.check(self._review.base.events, index)
+            evidence['event'] = index
+            slots = affected_slots(self._review.links[i, j], evidence)
+            affected = [token for token, path in self._refs.items()
+                        if path[:3] == (i, j, 'relations') and path[3] in slots]
+            if self._protected.intersection([ref, *affected]):
+                raise PermissionError('候选不可用')
+            if evidence not in self._review.reviews:
+                self._review.reviews.append(evidence)
+            return tuple(affected)
         if add is not None:
             if field != 'event' or add not in ('participants', 'relations') or value is None:
                 raise PermissionError('候选不可用')
             field = add
         elif field == 'event':
             raise PermissionError('候选不可用')
-        event = self._review.base.events[list(self._review.links).index((i, j))]
+        event = self._review.base.events[self._event_indices[i, j]]
         links = self._review.links[i, j]
         rows = links if field == 'relations' else event.participants
         if value is not None:
@@ -242,7 +316,7 @@ class CandidateBook:
             return ()
         changed = [ref]
         if field == 'participants':
-            names = [p.name for p in (old, value) if p]
+            names = [p.ref or p.name for p in (old, value) if p]
             for token, path in self._refs.items():
                 if path[:3] == (i, j, 'relations'):
                     link = links[path[3]]

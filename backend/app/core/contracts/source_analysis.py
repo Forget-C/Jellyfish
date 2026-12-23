@@ -1,8 +1,10 @@
 """整章原文分析只接受逐字引文，由服务端还原位置。"""
 from collections import Counter
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from pydantic.json_schema import SkipJsonSchema
 
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
@@ -54,6 +56,9 @@ class EventParticipant(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     role: str = Field(min_length=1)
     name: str = Field(min_length=1)
+    # 仅供共享候选工具的事件内引用，不扩展普通入口的模型提示。
+    ref: SkipJsonSchema[str | None] = Field(None, min_length=1, exclude_if=lambda v: v is None)
+    kind: SkipJsonSchema[str | None] = Field(None, min_length=1, exclude_if=lambda v: v is None)
     features: list[ContextFeature] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
@@ -64,11 +69,15 @@ class CharacterBelief(BaseModel):
     belief: str = Field(min_length=1)
 
 
+CandidateRelation = Literal['owns', 'holds', 'keeps']
+CANDIDATE_RELATIONS = get_args(CandidateRelation)
+
+
 class ObjectRelation(BaseModel):
     """有方向的事件内联系，结束与原文明示否定分开记录。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     subject: str = Field(min_length=1)
-    kind: Literal['持有', '所属', '使用', '位于', '成员归属', '部件归属', '影响', '亲属', '其他']
+    kind: Literal['持有', '所属', '使用', '位于', '成员归属', '部件归属', '影响', '亲属', '其他'] | SkipJsonSchema[CandidateRelation]
     target: str = Field(min_length=1)
     status: Literal['成立', '结束', '否定']
 
@@ -89,7 +98,7 @@ class StoryEvent(BaseModel):
     @model_validator(mode='after')
     def check_relations(self):
         """两端必须分别对应事件中的一位参与者。"""
-        counts = Counter(person.name for person in self.participants)
+        counts = Counter(person.ref or person.name for person in self.participants)
         for link in self.relations:
             if link.subject == link.target or counts[link.subject] != 1 or counts[link.target] != 1:
                 raise ValueError('对象关系须指向两名可区分的参与者')
