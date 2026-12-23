@@ -1045,7 +1045,9 @@ function ChapterEditor({
       setAnalysisId(data?.task_id)
       analysis.trackTaskData(data)
     } catch (error) {
-      message.error(apiErrorMessage(error))
+      message.error(options.scope === 'story_facts' && error instanceof ApiError && error.status === 403
+        ? uiText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。')
+        : apiErrorMessage(error))
     } finally {
       setSubmittingAnalysis(false)
     }

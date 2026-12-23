@@ -58,7 +58,15 @@ try {
   const denied = page.waitForResponse(r => r.url().endsWith('/drafts/analysis/tasks'))
   await button('分析剧情事实').click()
   assert.equal((await denied).status(), 403)
-  await page.getByText('无权访问此项目').first().waitFor()
+  await page.getByText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。').first().waitFor({ timeout: 3000 })
+  assert.equal((await send(controls)).analysis_calls.length, 3)
+  // 保持同一受控主体的编辑权，只撤销任务执行权。
+  const noExecution = { subject: ['default', 'admin'], denied_actions: ['execute'] }
+  await send(controls, noExecution)
+  const forbidden = page.waitForResponse(r => r.url().endsWith('/drafts/analysis/tasks'))
+  await button('分析剧情事实').click()
+  assert.equal((await forbidden).status(), 403)
+  await page.getByText('无权发起本次分析。仍可查看本机输入，保存需有编辑权限。').first().waitFor({ timeout: 3000 })
   assert.equal((await send(controls)).analysis_calls.length, 3)
   await send(controls, { subject: ['default', 'admin'], pause_worker: true })
   const defaults = api + '/api/v1/llm/model-settings'
@@ -118,6 +126,7 @@ try {
   await button('关闭旧分析').click()
   await page.getByText(/已暂存到本浏览器/).waitFor()
   await send(defaults, { default_text_model_id: null }, 'PUT')
+  await send(controls, noExecution)
   await reopen()
   await page.getByText('请设置默认文本模型', { exact: true }).first().waitFor()
   assert.equal(await text.inputValue(), raw + '灯亮了。')
@@ -146,7 +155,7 @@ try {
   await button(/门前 · 编辑章节/).click()
   assert.equal(await text.inputValue(), raw + '灯亮了。')
   assert.deepEqual(await send(path + '/history'), history)
-  assert.equal(tasks.length, 6)
+  assert.equal(tasks.length, 7)
   assert.ok(tasks.every(request => request.draft_id === tasks[0].draft_id))
   assert.equal((await send(api + '/api/v1/film/tasks?target_type=chapter_draft_analysis')).items.length, 5)
   assert.equal((await send(controls)).analysis_calls.length, 4)

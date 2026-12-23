@@ -15,7 +15,7 @@ from tests.test_task_admission import Policy
 from tests.test_task_worker_access import drain
 
 
-@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue"])
+@pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue", "recheck"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
     monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
@@ -133,7 +133,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                 ]
 
             def answer(_):
-                if change == "final":
+                if change == "final" or (change == "recheck" and len(receipts) == 7):
                     policy.level = ProjectAccess.READ
                 return json.dumps(
                     dict(findings=[dict(claim=claim, kind="客观归属", reason="原文明示", counter=[])])
@@ -146,11 +146,18 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             result = await analyze("story_facts")
             if change.startswith("temporary"):
                 assert policy.checks >= 2 and len(receipts) == 5
-            if change in ("none", "temporary", "remove"):
+            if change in ("none", "temporary", "remove", "recheck"):
                 assert result["status"] == "succeeded", result
                 delivered = await read()
                 evidence = delivered["understanding"]["relations"]
                 assert not evidence[0].get("pending_review")
+                if change == "recheck":
+                    cases.extend([(json.dumps(dict(relations=[claim])), "stop"), (answer, "stop")])
+                    late = await analyze("story_facts")
+                    assert late["error_code"] == "task_access_denied", late
+                    assert await read() == delivered
+                    assert len(receipts) == 7
+                    return
                 if change == "temporary":
                     assert len(evidence) == 1
                     return

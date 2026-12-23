@@ -78,7 +78,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
   }] : []
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-relations-', port: 15262, apiPort: 18262,
-    env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+    env: { ...(family ? { CHAPTER_IDENTITY_TEST: '1' } : {}), JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText
         ? relations.filter(r => r.qualifiers.position !== '外聘顾问') : relations }),
       CANVAS_BROWSER_UPDATED_FACTS: JSON.stringify({ relations: [relations[0], relations.at(-2)] }),
@@ -401,6 +401,21 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
       await partner.getByText(/保存后移除本组自动关系/).waitFor()
       await button('采用本章决定').click()
       assert.deepEqual((await read()).understanding.relations, latest.understanding.relations)
+      const access = async denied_actions => {
+        const response = await page.request.post(api + '/test/runtime-controls', {
+          data: { subject: ['default', 'admin'], denied_actions },
+        })
+        assert.ok(response.ok())
+      }
+      await access(['update'])
+      const revoked = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await button('保存').click()
+      assert.equal((await revoked).status(), 403)
+      await page.getByText('无权访问此章节').first().waitFor()
+      assert.deepEqual(await history(), [latest, ...older])
+      assert.deepEqual((await read()).understanding.relations, latest.understanding.relations)
+      await access([])
+      await button('核实保存结果').click()
       await button('保存').click()
       await page.getByText('章节已保存').waitFor()
       const [removed, ...previous] = await history()

@@ -197,8 +197,8 @@ async function verify(stance, later = false, entry = 2) {
       await button('撤回待保存决定').waitFor()
       assert.deepEqual(await history(), previous)
       const endpoint = studio + '/chapters/' + id
-      const subject = async user => {
-        assert.ok((await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user] } })).ok())
+      const subject = async (user, denied_actions = []) => {
+        assert.ok((await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user], denied_actions } })).ok())
       }
       const saving = () => page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
       await subject('reader')
@@ -220,7 +220,8 @@ async function verify(stance, later = false, entry = 2) {
         assert.equal(invalid.status(), status)
       }
       assert.deepEqual(await history(), previous)
-      // 同一账号、两个浏览器存储区，针对同一认知另作判断。
+      // 不同受控主体、两个浏览器存储区，针对同一认知另作判断。
+      await subject('other')
       const context = await browser.newContext()
       context.setDefaultTimeout(15000)
       await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
@@ -234,6 +235,7 @@ async function verify(stance, later = false, entry = 2) {
       await control(other, '采用本章决定').click()
       const title = other.getByRole('textbox', { name: '章节名称', exact: true })
       await title.fill('保留本机标题')
+      await subject('admin')
       const accepted = saving()
       await button('保存').click()
       const response = await accepted
@@ -257,6 +259,16 @@ async function verify(stance, later = false, entry = 2) {
       await button('剧情事实').click()
       await page.getByText(/人工决定.*纠正理解.*只说明阿旧相信/).waitFor()
       assert.deepEqual((await read()).understanding, latest.understanding)
+      assert.equal(latest.decided_by, 'admin')
+      await subject('other', ['update'])
+      const revoked = other.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await control(other, '保存').click()
+      assert.equal((await revoked).status(), 403)
+      await other.getByText('无权访问此章节').first().waitFor()
+      assert.equal(await title.inputValue(), '保留本机标题')
+      assert.deepEqual(await history(), [latest, ...older])
+      await subject('other')
+      await control(other, '核实保存结果').click()
       const rejected = other.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
       await control(other, '保存').click()
       assert.equal((await rejected).status(), 409)
@@ -311,6 +323,7 @@ async function verify(stance, later = false, entry = 2) {
       await next.reload()
       await next.waitForFunction(() => document.querySelector('input[aria-label="章节名称"]')?.value === '接管后续写')
       assert.equal((await history()).length, records.length + 1)
+      assert.equal((await history())[0].decided_by, 'other')
       assert.equal(await control(other, '放弃草稿').count(), 0)
       assert.equal(await title.inputValue(), '接管前续写')
       assert.equal(await reason.inputValue({ timeout: 3000 }), '尚未采用的事件解释')

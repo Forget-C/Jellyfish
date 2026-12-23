@@ -766,6 +766,7 @@
   "允许重新识别本场已删除对象": "Allow deleted objects to be detected again in this scene",
   "下次提取可再次识别：{{names}}": "The next extraction can detect these objects again: {{names}}",
   "允许重新识别": "Allow detection again",
+  "无权发起本次分析。仍可查看本机输入，保存需有编辑权限。": "You don’t have permission to run this analysis. You can still view your local input. Saving requires edit access.",
   "请设置默认文本模型": "Set a default text model",
   "默认文本模型需支持文本输入输出、工具调用和工具结果回传": "The default text model must support text input and output, tool calls and tool results.",
   "当前接入未通过工具调用和工具结果回传验证": "The current endpoint failed verification for tool calls and tool results.",
