@@ -261,6 +261,7 @@ class AnalysisFollowup(BaseModel, extra='forbid'):
 
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
+    project_id: str | None = Field(None, description="仅供核对已有章节归属，不可切换项目")
     followup: AnalysisFollowup | None = None
     suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
@@ -278,12 +279,14 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if 'project_id' in body.model_fields_set and body.project_id != chapter.project_id:
+        raise HTTPException(422, '章节不能更换项目')
     if body.decision:
         if any((body.suggestion, body.scope != 'first', body.spans, body.basis_version, body.interactive, body.followup)):
             raise HTTPException(422, '答复不能改变授权范围')
         return await TaskService(db).answer_source(chapter, body.decision)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
-                   request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True))
+                   request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True, exclude={'project_id'}))
     if prior := await find_one_shot_request(db, **request):
         return prior
     if not chapter.raw_text.strip():

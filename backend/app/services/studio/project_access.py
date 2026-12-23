@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.core.permissions import Action, PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
-from app.models.studio import Project
+from app.models.studio import Chapter, Project
 
 
 async def _allows(db: TenantAsyncSession, project_id: str | None, action: Action) -> bool:
@@ -31,11 +31,26 @@ async def readable_projects(db: TenantAsyncSession) -> list[str]:
     return [key for key in ids if await _allows(db, key, "read")]
 
 
-async def require_project(db: TenantAsyncSession, project_id: str, action: Action) -> Project:
+async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock=False) -> Project:
     """先按当前范围定位真实项目，拒绝数据库排序规则匹配的其他标识。"""
-    project = await db.get(Project, project_id)
+    project = await db.get(Project, project_id, with_for_update=lock)
     if project is None or project.id != project_id:
         raise HTTPException(404, "Project not found")
     if not await _allows(db, project.id, action):
         raise HTTPException(403, "无权访问此项目")
     return project
+
+
+async def require_chapter(db: TenantAsyncSession, chapter_id: str, action: Action, *, lock=False) -> Chapter:
+    """从租户内定位真实章节，写入时先锁定再核权，避免沿用等待前的资格。"""
+    chapter = await db.get(Chapter, chapter_id, with_for_update=lock)
+    if chapter is None or chapter.id != chapter_id:
+        raise HTTPException(404, "Chapter not found")
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    target = PermissionResource(kind="chapter", tenant_id=access.principal.membership.tenant_id,
+                                project_id=chapter.project_id, resource_id=chapter.id)
+    if not await access.policy.allows(access.principal, action, target):
+        raise HTTPException(403, "无权访问此章节")
+    return chapter

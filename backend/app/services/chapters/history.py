@@ -231,6 +231,7 @@ def _reference_additions(original, submitted, result):
 async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
     from app.services.chapters.analysis import basis, merge_reading
+    from app.services.task_service import require_task_initiator
     from app.services.chapters.identity_clues import current_clues
 
     receipt = values.pop('draft_analysis', None)
@@ -241,6 +242,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
         raise HTTPException(409, '草稿分析不可用')
     draft_id = str(receipt['draft_id'])
     project_id = values.get('project_id', chapter.project_id if chapter else None)
+    require_task_initiator(db, task)
     if (task.project_id != project_id or task.result['draft_id'] != draft_id
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
@@ -445,6 +447,8 @@ def recheck_mentions(rows, text, identities, previous):
 
 async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_project=None):
     """持有章节锁时保存，首次实质变化同时保留修改前内容。"""
+    if update.pop('project_id', chapter.project_id) != chapter.project_id:
+        raise HTTPException(422, '章节不能更换项目')
     if update.get('source_classifications') is None:
         update.pop('source_classifications', None)
     previous = content(chapter)
@@ -517,8 +521,6 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             return impact
     choices = ()
     if (update.get('role_changes') or {}).get('reassignment'):
-        if update.get('project_id', chapter.project_id) != chapter.project_id:
-            raise HTTPException(422, '角色调整不能更换项目')
         choices = await plan_choices(db, chapter, readable_project)
     if impact := apply_roles(update, chapter, preview, choices):
         return impact
@@ -679,13 +681,5 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
     if active:
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     update = chapter_update_values(body)
-    if "project_id" in update:
-        await require_entity(
-            db,
-            Project,
-            update["project_id"],
-            detail=entity_not_found("Project"),
-            status_code=400,
-        )
     await save(db, obj, update, readable_project=readable_project)
     return await record_result(db, obj, body)

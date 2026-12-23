@@ -3718,6 +3718,8 @@
   "新建服装": "New costume",
   "新建画布": "New canvas",
   "新建短剧项目": "New series project",
+  "无权新建章节": "You do not have permission to create chapters",
+  "暂时无法核实建章资格": "Unable to verify chapter creation permission right now",
   "新建章节": "Create chapter",
   "新建节点": "New node",
   "新建角色": "New character",

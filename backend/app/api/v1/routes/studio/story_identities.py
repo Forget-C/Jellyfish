@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.tenant import get_tenant_db
 from app.dependencies import get_db
 from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
@@ -33,7 +34,7 @@ class StoryAccess:
         return self.project_id if self.read else None
 
 
-async def story_project(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> str:
+async def story_project(request: Request, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> str:
     """章节分析沿用项目资料的读取授权，正式章以数据库中的归属为准。"""
     if "project_id" in request.path_params:
         return request.path_params["project_id"]

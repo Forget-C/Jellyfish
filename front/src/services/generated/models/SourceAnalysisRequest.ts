@@ -10,6 +10,10 @@ import type { SourceSpan } from './SourceSpan';
  */
 export type SourceAnalysisRequest = {
     request_id: string;
+    /**
+     * 仅供核对已有章节归属，不可切换项目
+     */
+    project_id?: (string | null);
     followup?: (AnalysisFollowup | null);
     suggestion?: string;
     interactive?: boolean;

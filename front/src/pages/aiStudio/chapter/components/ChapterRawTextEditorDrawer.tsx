@@ -236,6 +236,27 @@ function IdentifiedChapter(props: IdentifiedProps) {
   const { prefix } = props
   const [draftKey, setDraftKey] = useState(() => prefix + (props.chapterId ? 'edit:' + props.chapterId : 'new:' + (props.newDraft ?? crypto.randomUUID())))
   const uiText = useUiText()
+  // 两种创建方式及任务深链都必须先核实项目，才能读取本机稿件。
+  const creating = !!props.onCreate
+  const [creation, setCreation] = useState<'checking' | 'allowed' | 'denied' | 'failed'>('checking')
+  useEffect(() => {
+    if (!creating || creation !== 'checking') return
+    const request = StudioChaptersService.checkChapterCreation({ projectId: props.projectId })
+    void request.then(() => {
+      if (!request.isCancelled) setCreation('allowed')
+    }).catch(error => {
+      if (!request.isCancelled) setCreation(error instanceof ApiError && error.status === 403 ? 'denied' : 'failed')
+    })
+    return () => request.cancel()
+  }, [creating, props.projectId, creation])
+  if (creating && creation !== 'allowed') {
+    if (creation === 'checking') return <Spin />
+    return <Alert type="warning" message={creation === 'denied' ? uiText("无权新建章节") : uiText("暂时无法核实建章资格")}
+      action={<Space>
+        <Button onClick={() => setCreation('checking')}>{uiText("重试")}</Button>
+        <Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>
+      </Space>} />
+  }
   if (props.newDraft && !readChapterDraft(draftKey)) {
     return <Alert type="warning" message={uiText("本机找不到原新建稿，可能已创建或清除")}
       action={<Button onClick={props.onClose}>{uiText("返回章节列表")}</Button>} />

@@ -162,6 +162,14 @@ class ChapterCreate(ChapterBase):
     request_id: str | None = Field(None, min_length=1, max_length=64)
     id: str = Field(..., description="章节 ID")
 
+    @field_validator("id")
+    @classmethod
+    def valid_id(cls, value: str) -> str:
+        """新建稿的稳定标识须能作为正式章节及权限资源标识。"""
+        if not value or len(value) > 64 or any(ch.isspace() for ch in value):
+            raise ValueError("无效章节 ID")
+        return value
+
 
 class ChapterUpdate(BaseModel):
     role_changes: RoleChanges | None = None

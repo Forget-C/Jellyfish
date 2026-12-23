@@ -6,12 +6,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.project_access import readable_projects, require_project
+from app.services.studio.project_access import readable_projects, require_chapter, require_project
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.dependencies import get_db
@@ -20,7 +21,7 @@ from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters import history, storyboard_duplicates, storyboard_undo
 from app.services.common import (
-    delete_if_exists,
+    entity_already_exists,
     entity_not_found,
     get_or_404,
 )
@@ -106,10 +107,20 @@ async def list_chapters(
     )
 
 
+@router.get("/drafts/creation-access", operation_id="check_chapter_creation")
+async def check_chapter_creation(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """打开新建引导前核实父项目，不签发凭据，正式提交仍须重新核实。"""
+    await require_project(db, project_id, "create")
+    return empty_response()
+
+
 @router.post("/identity-preview", operation_id="new_chapter_identity_preview")
-async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(get_db),
+async def new_identity_preview(body: ChapterCreate, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
                                access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """预演新章节草稿，不创建章节。"""
+    await require_project(db, body.project_id, "create")
     return success_response(await history.preview_creation(db, body, access.readable_project))
 
 
@@ -122,16 +133,28 @@ async def new_identity_preview(body: ChapterCreate, db: AsyncSession = Depends(g
 async def create_chapter(
     body: ChapterCreate,
     access: StoryAccess = Depends(story_access),
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    return created_response(await history.create(db, body, access.readable_project))
+    await require_project(db, body.project_id, "create", lock=True)
+    try:
+        return created_response(await history.create(db, body, access.readable_project))
+    except IntegrityError as exc:
+        # 共享库仍保留全局主键。冲突不返回其他租户的章节内容或实际项目。
+        if "UNIQUE constraint failed: chapters.id" in str(exc.orig) or (
+            exc.orig.args[0] == 1062 and "PRIMARY" in str(exc.orig)
+        ):
+            raise HTTPException(400, entity_already_exists("Chapter")) from exc
+        raise
 
 
 @router.get("/{chapter_id}/receipts/{request_id}", operation_id="chapter_save_receipt")
 async def chapter_save_receipt(chapter_id: str, request_id: str,
-                               db: AsyncSession = Depends(get_db)) -> ApiResponse[ChapterRead | None]:
+                               db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[ChapterRead | None]:
     """查询原提交结果，未提交时返回空值。"""
-    return success_response(await history.receipt(db, chapter_id, request_id))
+    result = await history.receipt(db, chapter_id, request_id)
+    if result is not None:
+        await require_chapter(db, chapter_id, "read")
+    return success_response(result)
 
 
 @router.get(
@@ -143,10 +166,7 @@ async def get_chapter(
     chapter_id: str,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
-    obj = await get_or_404(db, Chapter, chapter_id, detail=entity_not_found("Chapter"))
-    if obj.id != chapter_id:
-        raise HTTPException(404, entity_not_found("Chapter"))
-    await require_project(db, obj.project_id, "read")
+    obj = await require_chapter(db, chapter_id, "read")
     count_stmt = select(func.count(Sequence.id)).where(Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True))
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)
@@ -164,9 +184,10 @@ async def chapter_history(chapter_id: str, db: AsyncSession = Depends(get_db)) -
 
 
 @router.post("/{chapter_id}/identity-preview", operation_id="chapter_identity_preview")
-async def identity_preview(chapter_id: str, body: ChapterUpdate, db: AsyncSession = Depends(get_db),
+async def identity_preview(chapter_id: str, body: ChapterUpdate, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
                            access: StoryAccess = Depends(story_access)) -> ApiResponse[IdentityImpact]:
     """仅在章节副本上预览改稿影响。指定身份调整时同时返回确认依据。"""
+    await require_chapter(db, chapter_id, "update")
     return success_response(await history.preview_update(db, chapter_id, body, access.readable_project))
 
 
@@ -179,8 +200,9 @@ async def update_chapter(
     chapter_id: str,
     body: ChapterSave,
     access: StoryAccess = Depends(story_access),
-    db: AsyncSession = Depends(get_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[ChapterRead]:
+    await require_chapter(db, chapter_id, "update", lock=True)
     return success_response(await history.update_chapter(db, chapter_id, body, access.readable_project))
 
 
@@ -191,9 +213,12 @@ async def update_chapter(
 )
 async def delete_chapter(
     chapter_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    await delete_if_exists(db, Chapter, chapter_id)
+    if await db.get(Chapter, chapter_id) is not None:
+        chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+        await db.delete(chapter)
+        await db.flush()
     return empty_response()
 
 
@@ -547,7 +572,7 @@ async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: 
 
 
 async def analysis_retry_db(x_storyboard_model: str | None = Header(default=None, max_length=64),
-                            db: AsyncSession = Depends(get_db, scope='function')) -> AsyncSession:
+                            db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> TenantAsyncSession:
     """换模确认只传递给当前请求，不写进草稿或默认设置。"""
     db.info['storyboard_model'] = x_storyboard_model
     return db
@@ -555,17 +580,24 @@ async def analysis_retry_db(x_storyboard_model: str | None = Header(default=None
 
 @router.post("/drafts/analysis/tasks", operation_id="analyze_chapter_draft", status_code=201)
 async def analyze_chapter_draft(
-    body: chapter_tasks.DraftAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    body: chapter_tasks.DraftAnalysisRequest, db: TenantAsyncSession = Depends(analysis_retry_db, scope="function"),
     access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析未保存的章节内容，成果仅归本次草稿。"""
+    if body.chapter_id is None:
+        await require_project(db, body.project_id, "execute")
+    else:
+        chapter = await require_chapter(db, body.chapter_id, "execute")
+        if chapter.project_id != body.project_id:
+            raise HTTPException(404, entity_not_found("Chapter"))
     return created_response(await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.readable_project))
 
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
 async def analyze_chapter_source(
-    chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: AsyncSession = Depends(analysis_retry_db),
+    chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: TenantAsyncSession = Depends(analysis_retry_db, scope="function"),
     access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
     """主动分析已保存的原文，按授权范围更新。"""
+    await require_chapter(db, chapter_id, "execute")
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))

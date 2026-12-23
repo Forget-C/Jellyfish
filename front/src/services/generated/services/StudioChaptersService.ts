@@ -155,6 +155,28 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Check Chapter Creation
+     * 打开新建引导前核实父项目，不签发凭据，正式提交仍须重新核实。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static checkChapterCreation({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/drafts/creation-access',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * New Identity Preview
      * 预演新章节草稿，不创建章节。
      * @returns ApiResponse_IdentityImpact_ Successful Response
