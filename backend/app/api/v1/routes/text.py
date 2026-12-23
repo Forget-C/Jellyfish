@@ -63,8 +63,9 @@ async def create_text_optimization_task(
 
 @router.get("/optimization/tasks/{task_id}/rejection", operation_id="read_rejected_repair")
 async def read_rejected_repair(
-    task_id: str, project_id: str, chapter_id: str, request_id: str = Header(min_length=1),
+    task_id: str, project_id: str, chapter_id: str | None = None, draft_id: str | None = None,
+    request_id: str = Header(min_length=1),
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[RejectedRepairRead]:
-    """按原章节和本次提交凭据读取越界修复稿，仅供对照。"""
-    return success_response(await tasks.rejected_repair(db, task_id, project_id, chapter_id, request_id))
+    """按原章节或新建稿和本次提交凭据读取越界修复稿，仅供对照。"""
+    return success_response(await tasks.rejected_repair(db, task_id, project_id, chapter_id, draft_id, request_id))
