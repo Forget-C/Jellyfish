@@ -4,6 +4,7 @@ from collections.abc import Collection
 from sqlalchemy import and_, literal, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.task import OperationSource
 from app.models.studio import FileItem, FileUsage
 from app.models.task import Task, TaskOutput
 from app.services.studio.entity_specs import entity_spec
@@ -12,6 +13,13 @@ from app.services.studio.entity_specs import entity_spec
 FREE_CANVAS_MCP = 'free_canvas_mcp'
 CANVAS_MCP_UPLOAD_USAGE = 'canvas_mcp_upload'
 CANVAS_MCP_UPLOAD_PREFIX = 'files/mcp-canvas-uploads/'
+
+
+def requires_private_file_filter(task: Task) -> bool:
+    """旧自由画布任务没有区分 MCP 与工作区，按二者共有的文件范围恢复。"""
+    return task.operation_source == OperationSource.mcp or (
+        task.is_legacy and not task.project_id and task.target_type in {"canvas_node", "canvas_processor"}
+    )
 
 
 def mcp_upload_origin(canvas_id):

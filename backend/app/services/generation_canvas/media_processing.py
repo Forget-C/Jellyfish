@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.services.llm.task_dispatch import DispatchDenied, verify_execution
 from app.core.contracts.task import OperationSource
-from app.services.studio.file_scope import FREE_CANVAS_MCP
+from app.services.studio.file_scope import FREE_CANVAS_MCP, requires_private_file_filter
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.studio import FileItem
 from app.models.task import Task
@@ -171,7 +171,7 @@ async def execute_processing(worker, task):
     snapshot = task.input_snapshot
 
     async def current_source(db):
-        if task.operation_source == OperationSource.mcp:
+        if requires_private_file_filter(task):
             db.info[FREE_CANVAS_MCP] = True
         try:
             source = await require_available_file(
