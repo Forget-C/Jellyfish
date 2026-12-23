@@ -191,9 +191,9 @@ def apply_changes(update, chapter=None, preview=False):
         decision = dict(**change, evidence=evidence)
         if move:
             moved = split(state, source, new, move)
+            assign_origins(state, old, new, moved)
             conflicts = []
         else:
-            moved = None
             conflicts = merge_conflicts(state, source, target)
             groups = state.get('story_roles', {})
             roles = [role for item in (target, source)
@@ -204,8 +204,7 @@ def apply_changes(update, chapter=None, preview=False):
             roster = state['identity_reading'] if source['source'] == 'automatic' else state
             merge(roster['identities'], source, target)
             conflicts.extend(remap_references(state, old, new))
-        assign_origins(state, old, new, moved)
-        if not move:
+            assign_origins(state, old, new, None)
             migrate_links(state, source, target, roles, before, text)
         payload = json.dumps([text, state, decisions, decision], ensure_ascii=False, sort_keys=True)
         token = sha256(payload.encode()).hexdigest()

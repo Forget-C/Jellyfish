@@ -63,6 +63,16 @@ try {
   await button('故事理解').click()
   await button('故事身份').click()
   const path = studio + '/chapters/' + chapter.id
+  const projectPath = studio + '/projects/canvas-project/story-identities'
+  const projectPeople = []
+  for (const display_name of ['林渡', '老林']) {
+    projectPeople.push(await send(projectPath, {
+      request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name, kind: 'person' },
+    }))
+  }
+  const production = studio + '/entities/character/object-browser-character'
+  const character = await send(production)
+  assert.equal(character.id, 'object-browser-character')
   const before = await send(path)
   const [lin, old, visitor] = before.understanding.identity_reading.identities
   async function preview() {
@@ -78,11 +88,17 @@ try {
   await button('取消预览').click()
   assert.deepEqual((await send(path)).understanding, before.understanding)
   await preview()
+  await button('#3「林渡」').first().click()
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el =>
+    el.selectionStart === 2 && el.value.slice(el.selectionStart, el.selectionEnd) === '林渡'))
+  await preview()
   await button('确认到草稿').click()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   const merged = await send(path)
   assert.equal(merged.raw_text, raw)
+  assert.deepEqual(await send(production), character)
+  for (const person of projectPeople) assert.deepEqual(await send(projectPath + '/' + person.id), person)
   assert.equal(merged.manual_decisions.at(-1).reason, '同一旅人的不同时期')
   const state = merged.understanding
   assert.deepEqual(state.identity_reading.identities, [
