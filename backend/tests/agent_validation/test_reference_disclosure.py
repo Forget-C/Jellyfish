@@ -70,3 +70,12 @@ def test_disclosure(case):
         assert [RAW[e['start']:e['end']] for e in secret['evidence']] == SECRET['evidence']
         assert secret['evidence'][-1]['purpose'] == '暂不揭示'
         assert not saved['understanding'].get('events')
+
+        # 同一处没看清可由作者另行明确留白，不能把模型的未知当作这一决定。
+        decision = dict(start=unknown['start'], end=unknown['end'], excerpt='来者', targets=[],
+                        certainty='有意留白', reason='作者刻意不说明来者身份')
+        people[0]['references'] = [decision]
+        client.patch(CHAPTER, json=dict(source_identities=people,
+                     expected_basis_version=saved['basis_version'])).raise_for_status()
+        assert read()['source_identities'][0]['references'] == [decision]
+        assert len(receipts) == 1
