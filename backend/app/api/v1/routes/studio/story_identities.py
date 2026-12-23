@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.tenant import get_tenant_db
+from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
@@ -28,7 +29,6 @@ class StoryAccess:
 
     project_id: str
     read: bool = True
-    write: bool = False
 
     @property
     def readable_project(self) -> str | None:
@@ -53,8 +53,7 @@ async def story_access(project_id: str = Depends(story_project),
     if not isinstance(project_id, str) or not project_id:
         return StoryAccess("", read=False)
     read = await allows_story(db, project_id, "read")
-    write = read and await allows_story(db, project_id, "update")
-    return StoryAccess(project_id, read=read, write=write)
+    return StoryAccess(project_id, read=read)
 
 
 def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
@@ -65,11 +64,22 @@ def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
     return ProjectStoryGraph(db, project_id)
 
 
-def writable_graph(graph: ProjectStoryGraph = Depends(project_graph),
-                   access: StoryAccess = Depends(story_access)) -> ProjectStoryGraph:
-    """Authorize previews and commits on every request, including receipt replay."""
-    if access.project_id != graph.project_id or not access.write:
+async def require_graph_change(graph: ProjectStoryGraph, action: Action) -> None:
+    """只在实际预演和提交时核权，写资格暂不可用不阻止只读回查。"""
+    await graph.project(lock=True)
+    if not await allows_story(graph.db, graph.project_id, action):
         raise HTTPException(403, "无权修改故事资料")
+
+
+async def writable_graph(graph: ProjectStoryGraph = Depends(project_graph)) -> ProjectStoryGraph:
+    """合并、拆分、修订和撤销均修改现有项目资料。"""
+    await require_graph_change(graph, "update")
+    return graph
+
+
+async def removal_graph(graph: ProjectStoryGraph = Depends(project_graph)) -> ProjectStoryGraph:
+    """独立移除的预演和提交都需要删除权限，不能从关系修订资格推断。"""
+    await require_graph_change(graph, "delete")
     return graph
 
 
@@ -85,7 +95,8 @@ async def get_identity(identity_id: UUID, graph: ProjectStoryGraph = Depends(pro
 
 
 @router.post("", operation_id="saveStoryIdentity", summary="提交独立项目设定")
-async def save_identity(change: StoryWrite, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[StoryIdentity]:
+async def save_identity(change: StoryWrite, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryIdentity]:
+    await require_graph_change(graph, "update" if change.identity_id else "create")
     return success_response(await graph.submit(change))
 
 
@@ -120,10 +131,10 @@ async def role_change(change: RoleCommand, graph: ProjectStoryGraph = Depends(wr
 
 
 @router.post("/remove/preview", operation_id="previewIdentityRemoval", summary="核对身份移除影响")
-async def removal_preview(target: RemovalTarget, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RemovalPreview]:
+async def removal_preview(target: RemovalTarget, graph: ProjectStoryGraph = Depends(removal_graph)) -> ApiResponse[RemovalPreview]:
     return success_response(await story_removal.preview(graph, target))
 
 
 @router.post("/remove", operation_id="commitIdentityRemoval", summary="移除无有效引用的项目身份")
-async def remove(change: RemovalCommand, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[RemovalReceipt]:
+async def remove(change: RemovalCommand, graph: ProjectStoryGraph = Depends(removal_graph)) -> ApiResponse[RemovalReceipt]:
     return success_response(await story_removal.commit(graph, change))

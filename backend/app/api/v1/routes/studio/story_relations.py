@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from app.api.v1.routes.studio.story_identities import project_graph, writable_graph
+from app.api.v1.routes.studio.story_identities import project_graph, require_graph_change
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.common_neighbors import CommonNeighbors, NeighborQuery
 from app.schemas.studio.relation_paths import PathQuery, StoryPaths
@@ -20,8 +20,13 @@ async def direct_relations(identity: UUID, graph: ProjectStoryGraph = Depends(pr
 
 
 @router.post("", operation_id="saveStoryRelation", summary="提交项目关系设定")
-async def save_relation(change: RelationWrite, graph: ProjectStoryGraph = Depends(writable_graph)) -> ApiResponse[StoryRelation]:
-    return success_response(await graph.save_relation(change))
+async def save_relation(change: RelationWrite, graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[StoryRelation]:
+    await require_graph_change(graph, "update" if change.relation_id else "create")
+    result = await graph.save_relation(change)
+    # 同义关系在项目锁内才会识别为追加出处。提交前还须核实对原关系的修改资格。
+    if result.evidence_start is not None:
+        await require_graph_change(graph, "update")
+    return success_response(result)
 
 
 @router.post("/query", operation_id="queryStoryRelations", summary="筛选一跳正式关系")

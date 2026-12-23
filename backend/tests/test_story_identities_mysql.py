@@ -295,28 +295,36 @@ async def test_role_edit_keeps_reference_and_rejects_foreign_owner(studio):
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_project_access_before_replay(studio):
-    from app.api.v1.routes.studio.story_identities import StoryAccess, story_access
+    from app.api.permissions import get_permission_policy
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
 
     client, _ = studio
     path, other = await project(client), await project(client)
     key = path.split('/')[1]
     command = create()
-    access = StoryAccess(key, write=True)
-    app.dependency_overrides[story_access] = lambda: access
+
+    class Policy(ProjectPermissionPolicy):
+        grant = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.grant if project_id == key else ProjectAccess.NONE
+
+    policy = Policy()
+    app.dependency_overrides[get_permission_policy] = lambda: policy
     try:
         original = (await client.post(path, json=command)).raise_for_status().json()['data']
         assert (await client.get(other)).status_code == 403
         assert (await client.post(other, json=command)).status_code == 403
-        access = StoryAccess(key)
+        policy.grant = ProjectAccess.READ
         assert (await client.get(path)).json()['data']['items'] == [original]
         assert (await client.post(path + '/search', json={'queries': [{}]})).status_code == 200
         assert (await client.post(path, json=command)).status_code == 403
         assert (await client.post(path, json=create())).status_code == 403
-        access = StoryAccess(key, read=False)
+        policy.grant = ProjectAccess.NONE
         assert (await client.get(path)).status_code == 403
         assert (await client.post(path, json=command)).status_code == 403
     finally:
-        app.dependency_overrides.pop(story_access)
+        app.dependency_overrides.pop(get_permission_policy)
     assert (await client.get(path)).json()['data']['items'] == [original]
 
 
