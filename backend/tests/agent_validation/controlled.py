@@ -37,7 +37,9 @@ def provider(receipts, case, *, usage=None):
                 content = content(request)
             message = dict(role="assistant", content=content)
             if delivery == 'tool_calls':
-                message = dict(role='assistant', content=None, tool_calls=content)
+                # 分项取材时允许同一回复携带上一职责的阶段输出。
+                draft, calls = content if isinstance(content, tuple) else (None, content)
+                message = dict(role='assistant', content=draft, tool_calls=calls)
             response = dict(id='chatcmpl-synthetic', object='chat.completion', created=1700000000,
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
