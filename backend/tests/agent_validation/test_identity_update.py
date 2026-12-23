@@ -1,0 +1,110 @@
+"""整章授权后核对旧判断。只控制外部提供方。"""
+import json
+from hashlib import sha256
+from uuid import uuid4
+
+from tests.simplification_baseline import BACKEND, workload
+from .controlled import CHAPTER, provider
+from .test_admission import execute
+
+
+def test_authorized_identity_update():
+    assert not (BACKEND / '.env').exists()
+    first = '黑衣人开门。林渡坐着。'
+    old = '黑衣人是林渡'
+    new = '黑衣人是林渡的哥哥'
+    person = dict(name='林渡', unit=1, excerpt='林渡', attributes=dict(kind='person'), reason='坐着')
+    shadow = dict(person, name='黑衣人', excerpt='黑衣人', reason='开门')
+    brother = dict(shadow, name='哥哥', evidence=[dict(unit=2, excerpt=new, reason='结尾揭明')])
+    withdrawal = dict(previous=2, unit=2, excerpt=new, reason='黑衣人已明确是哥哥，不另立一人')
+    replies = [dict(identities=[person, shadow]), dict(identities=[person, brother]),
+               dict(identities=[person, brother], withdrawn=[dict(withdrawal, excerpt='错误')]),
+               dict(identities=[person, brother], withdrawn=[withdrawal]),
+               dict(identities=[person, brother]), dict(identities=[person, brother]),
+               dict(identities=[person, brother]),
+               dict(classifications=[dict(category='剧情正文', excerpt=first)])]
+    with workload(iter((json.dumps(reply), 'stop') for reply in replies),
+                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        def patch(**values):
+            client.patch(CHAPTER, json=dict(**values, expected_basis_version=read()['basis_version'])).raise_for_status()
+
+        patch(raw_text=first + '\n' + old)
+        worker = launch()
+        followup = {}
+        for index in range(len(replies)):
+            raw = first + '\n' + new
+            if index == 1:
+                patch(raw_text=raw)
+            if index == 4:
+                patch(source_explanations=[dict(id='note', source_version=sha256(raw.encode()).hexdigest(),
+                                                policy_version=2, text='哥哥名叫林远')])
+                assert not read()['understanding']['identity_reading']['complete']
+            if index == 6:
+                patch(source_identities=[dict(id='lin', name='林渡', excerpt='林渡', start=6, end=8,
+                                              mentioned_only=False, source='manual')])
+                assert not read()['understanding']['identity_reading']['complete']
+            scope = (dict(scope='identity_reading') if index < 7 else
+                     dict(scope='selection', spans=[dict(start=0, end=len(first))]))
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), **scope, basis_version=read()['basis_version'], **followup))
+            task = execute(client, worker, accepted)
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+            payload = json.loads(receipts[index]['request']['messages'][-1]['content'])
+            if index == 7:
+                assert payload['raw_text'] == first and new not in str(receipts[index]['request'])
+                assert task['status'] == 'succeeded' and task['result']['applied'], task
+                updated = read()
+                assert updated['understanding']['identity_reading'] == saved
+                assert updated['source_classifications'][0]['excerpt'] == first
+                continue
+            if index == 6:
+                assert payload['identities'][0]['id'] == 'lin'
+            assert [r['text'] for r in payload['units']] == [first, old if index == 0 else new]
+            saved = read()['understanding']['identity_reading']
+            if index == 0:
+                initial = saved['identities']
+            else:
+                assert payload['previous'][0]['name'] == '林渡'
+                assert saved['identities'][0]['id'] == initial[0]['id']
+            if index in (1, 2):
+                assert task['status'] == 'failed' and saved['identities'] == initial
+            else:
+                assert task['status'] == 'succeeded' and task['result']['applied'], task
+            if index == 3:
+                assert saved['withdrawn'][0]['id'] == initial[1]['id']
+                assert saved['identities'][1]['name'] == '哥哥'
+            if index >= 4:
+                assert payload['explanations'][0]['text'] == '哥哥名叫林远'
+        assert len(receipts) == len(replies)
+
+
+def test_ambiguous_quote_is_retained_for_review_only():
+    assert not (BACKEND / '.env').exists()
+    line = '林渡走来。'
+    person = dict(name='林渡', unit=1, excerpt='林渡', attributes=dict(kind='person'), reason='走来')
+    answers = [dict(identities=[person]), dict(identities=[], questions=[
+        dict(unit=1, excerpt='林渡', reason='同一句出现两次，待核对')])]
+    with workload(iter((json.dumps(reply), 'stop') for reply in answers),
+                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        worker = launch()
+        followup = {}
+        for raw in (line, '甲' + line + '\n乙' + line):
+            client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+            accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope='identity_reading', basis_version=read()['basis_version'], **followup))
+            task = execute(client, worker, accepted)
+            assert task['status'] == 'succeeded', task
+            followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
+            reading = read()['understanding']['identity_reading']
+            if raw == line:
+                previous = reading['identities'][0]
+            else:
+                assert 'previous' not in json.loads(receipts[-1]['request']['messages'][-1]['content'])
+                assert not reading['complete'] and reading['questions']
+                assert reading['identities'] == [dict(previous, needs_review=True)]

@@ -42,6 +42,11 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
       if (!ref.needs_review) linked.push(ref, ...ref.evidence ?? [])
     }
   }
+  for (const row of reading.identity_reading?.identities ?? []) {
+    if (row.needs_review) continue
+    people.set(row.id, row.name)
+    if (row.id === person) linked.push(row, ...[...row.evidence ?? [], ...row.aliases ?? []].filter(item => !item.needs_review))
+  }
   for (const row of reading.mentions ?? []) {
     if (row.needs_review) continue
     people.set(row.identity_id, row.name)
@@ -79,6 +84,7 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
         <Select style={{ width: '100%' }} value={person} placeholder={uiText('选择故事身份')} onChange={setPerson}
           options={Array.from(people, ([value, name]) => ({ value, label: name }))} />
         {linked.map((row, i) => <div key={i}>{label(row)}</div>)}
+        <p>{uiText('局部补查只读所列原文和全章解释。跨段归属需另行授权重读全文身份。')}</p>
         <Button disabled={disabled || !linked.length} onClick={() => run('identity', linked)}>{uiText('补查身份及关联依据')}</Button>
         {gaps.reduce((total, row) => total + row.end - row.start, 0) > text.length / 2 &&
           <p>{uiText('改写超过半章，建议全章重新分析。也可以只补查缺口。')}</p>}
