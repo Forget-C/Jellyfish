@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
 from app.api.tenant import get_tenant_db
-from app.dependencies import get_db
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
@@ -34,7 +33,7 @@ router = APIRouter()
 )
 async def create_asset_analysis_task(
     entity_type: Literal["actor", "scene", "prop", "costume"], entity_id: str,
-    body: AssetAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+    body: AssetAnalysisRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析编辑器中的资产描述并返回任务回执。"""
     receipt = await StudioEntitiesService(db).create_analysis_task(entity_type, entity_id, body)

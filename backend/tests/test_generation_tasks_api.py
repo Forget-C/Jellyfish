@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.api.v1.routes.studio import generation_tasks as route
-from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.main import app
 from app.schemas.task import TaskCreatedRead
 
@@ -24,7 +24,7 @@ def test_asset_image_task_routes_bind_asset_slots_from_path(client: TestClient, 
         return TaskCreatedRead(task_id="task-1", status="queued")
 
     monkeypatch.setattr(route, "submit_asset_image_task", submit)
-    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, get_tenant_db, override_db)
     cases = (
         ("/actors/actor-1/slots/11/tasks", "actor-1", "11", "actor"),
         ("/characters/character-1/slots/12/tasks", "character-1", "12", "character"),

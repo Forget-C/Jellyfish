@@ -203,6 +203,16 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             # 项目专属图片不能直接公开。后续共享引用使用另一次独立上传。
             denied = await client.post(f"/api/v1/studio/entities/{kind}/shared-actor/images", json={"file_id": file_id})
             assert denied.status_code == 403
+            library_slots = await client.get(f"/api/v1/studio/entities/{kind}/shared-actor/images")
+            library_slot = library_slots.json()["data"]["items"][0]["id"]
+            library_path = "actors/shared-actor" if kind == "actor" else f"assets/{kind}/shared-actor"
+            wrong_media = await client.post(
+                f"/api/v1/studio/generation-tasks/{library_path}/slots/{library_slot}/tasks", json={
+                    "model_id": "test-image-model", "execution_prompt": "库内任务不许直接引用专属图",
+                    "media": {"references": [{"file_id": file_id, "media_kind": "image", "ordinal": 0}]},
+                    "operation_input": {"kind": "image_generation"},
+                })
+            assert wrong_media.status_code == 403, wrong_media.text
             shared_upload = await client.post("/api/v1/studio/files/upload", files={
                 "file": ("shared.png", b"shared image contents", "image/png"),
             })

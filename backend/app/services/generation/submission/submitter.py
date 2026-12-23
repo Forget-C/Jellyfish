@@ -98,20 +98,25 @@ class GenerationSubmitter:
         kind = command.operation.value
         public_text_field = (TEXT_CHAT_PUBLIC_FIELD if kind == "text_chat" and target_type == "canvas_node"
                              and frozen and frozen.text_response_mode == "streaming" else None)
-        source = (await resolve_task_sources(db, [SimpleNamespace(
-            id="submission", target_type=target_type, target_id=target_id,
-            target_parent_id=data.get("target_parent_id"),
-        )])).get("submission")
+        if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
+            # 导航可省略项目。受理依据是已锁定的实际资产。
+            from app.services.studio.entity_specs import entity_spec
+            spec = entity_spec(command.target.asset_type)
+            asset = await db.get(spec.model, command.target.entity_id)
+            project_id = asset.project_id
+        else:
+            source = (await resolve_task_sources(db, [SimpleNamespace(
+                id="submission", target_type=target_type, target_id=target_id,
+                target_parent_id=data.get("target_parent_id"),
+            )])).get("submission")
+            project_id = source.project_id if source else None
         task = await TaskService(db).submit(
             kind=kind, snapshot=data, title=kind, target_type=target_type, target_id=target_id,
             expected_target_version=snapshot.expected_version_id, provider_id=provider_id, public_text_field=public_text_field,
-            execution_mode=mode, inputs=inputs, project_id=source.project_id if source else None, retry_of_task_id=retry_of_task_id,
+            execution_mode=mode, inputs=inputs, project_id=project_id, retry_of_task_id=retry_of_task_id,
         )
         if command.request.asset_references is not None:
-            from app.services.studio.entity_specs import entity_spec
             from app.services.studio.resource_references import validate_resource_references
-            spec = entity_spec(command.target.asset_type)
-            asset = await db.get(spec.model, command.target.entity_id)
-            await validate_resource_references(db, command.target.asset_type, asset.project_id,
+            await validate_resource_references(db, command.target.asset_type, project_id,
                 [ref.model_dump(exclude_none=True) for ref in command.request.asset_references])
         return GenerationAccepted(task_id=task.id, model_id=snapshot.model_id, status=TaskStatus(task.status))

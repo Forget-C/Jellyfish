@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.contracts.task import TaskStatus
 from app.dependencies import get_db
+from app.api.tenant import get_tenant_db
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead, TaskEventRead
 from app.services.task_events import stream_task_events
@@ -72,7 +73,7 @@ async def get_asset_image_parameters(
 
 
 @router.get("/tasks/{task_id}/status", response_model=ApiResponse[TaskStatusRead], summary="查询任务状态与进度")
-async def get_task_status(task_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[TaskStatusRead]:
+async def get_task_status(task_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[TaskStatusRead]:
     """直接返回主表轻量状态。"""
     return success_response(await TaskQueries(db).status(task_id))
 
