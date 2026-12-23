@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.task import Task
-from app.services.chapters.analysis_scope import automatic_classification
+from app.services.chapters.analysis_scope import automatic_classification, gaps
 from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project
 from app.schemas.studio.projects import ChapterRead, ChapterUpdate
 from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
@@ -93,6 +93,8 @@ def apply_classifications(update: dict, chapter: Chapter | None = None):
         understanding['classifications'] = items
     else:
         understanding.pop('classifications', None)
+    if understanding.get('analyzed') and any(gaps(text, items, [[0, len(text)]])):
+        understanding['needs_update'] = True
     update['understanding'] = understanding or None
 
 
@@ -238,7 +240,10 @@ async def adopt_draft_analysis(db, values, chapter=None):
         values['understanding'] = {**(current or {}), 'identity_reading': task.result['identity_reading']}
         return
     values['understanding'] = {**(current or {}), 'analyzed': True}
-    values['understanding'].pop('needs_update', None)
+    if any(gaps(inputs['raw_text'], task.result['classifications'], [[0, len(inputs['raw_text'])]])):
+        values['understanding']['needs_update'] = True
+    else:
+        values['understanding'].pop('needs_update', None)
     if inputs.get('classification_only') and not task.input_snapshot.get('agent_request', {}).get('previous_task_id'):
         return
     spans = inputs.get('authorized', [])
@@ -384,7 +389,15 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if 'source_classifications' in update and not any(
                 automatic_classification(row) for row in update['source_classifications']):
-            chapter.understanding = {k: v for k, v in chapter.understanding.items() if k not in ('analyzed', 'events', 'mentions', 'features', 'references')} or None
+            # 撤回本次自动结果时，恢复此前已保存的独立注解，后续再按原文和人工决定复核。
+            original = (pending.get('original') if isinstance(pending, dict) else None) or {}
+            restored = dict(chapter.understanding)
+            for key in ('analyzed', 'events', 'mentions', 'features', 'references'):
+                if key in original:
+                    restored[key] = original[key]
+                else:
+                    restored.pop(key, None)
+            chapter.understanding = restored or None
     # 只接受本章记录作为判断来源，用户在恢复之后的编辑相对该记录校验。
     if (record_id := update.pop('restore_record_id', None)) is not None:
         record = await db.scalar(select(ChapterHistory).where(
