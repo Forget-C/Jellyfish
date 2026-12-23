@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.routes.studio.story_identities import project_graph
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.story_evidence import EvidenceReport, EvidenceWrite, Subject
-from app.services.studio.story_evidence import attach, report
+from app.schemas.studio.story_evidence import EvidenceReport, EvidenceWrite, Subject, ReviewWrite, ReviewReceipt
+from app.services.studio.story_evidence import attach, report, review_fact
 from app.services.studio.story_identities import ProjectStoryGraph
 
 router = APIRouter(prefix="/projects/{project_id}/story-evidence")
@@ -22,3 +22,9 @@ async def read_evidence(kind: Subject, subject_id: UUID,
 async def add_evidence(kind: Subject, subject_id: UUID, change: EvidenceWrite,
                        graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[EvidenceWrite]:
     return success_response(await attach(graph, kind, subject_id, change))
+
+
+@router.post("/{kind}/{subject_id}/review", operation_id="reviewStoryFact", summary="核对反证与人工决定")
+async def review(kind: Subject, subject_id: UUID, change: ReviewWrite,
+                 graph: ProjectStoryGraph = Depends(project_graph)) -> ApiResponse[ReviewReceipt]:
+    return success_response(await review_fact(graph, kind, subject_id, change))

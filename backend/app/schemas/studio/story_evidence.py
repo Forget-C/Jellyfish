@@ -5,9 +5,33 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.studio.story_identities import StoryFact, StoryIdentity
-from app.schemas.studio.story_relations import StoryRelation
+from app.schemas.studio.story_relations import StoryRelation, Text
 
 Subject = Literal["identity", "relation"]
+
+
+class ReviewWrite(BaseModel):
+    """A human assessment of one saved value. Speech alone never establishes a fact."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    fact_id: UUID
+    expected_count: int = Field(strict=True, ge=0)
+    action: Literal["dialogue", "retelling", "doubt", "conflict", "keep", "revise", "phase",
+                    "defer", "exclude", "independent", "distinct", "revoke"]
+    reason: Text
+    scope: Text
+    peer_id: UUID | None = None
+
+
+class ReviewReceipt(ReviewWrite):
+    """Keep the original value and decision for comparison after later edits."""
+
+    subject_id: UUID
+    original: StoryFact
+    blocked: bool
+
+
 
 
 class DecisionRef(BaseModel):
@@ -30,6 +54,8 @@ class EvidenceFact(StoryFact):
 
     scope: str
     groups: list[EvidenceGroup]
+    reviews: list[ReviewReceipt] = Field(default_factory=list)
+    blocked: bool = False
 
 
 class EvidenceReport(BaseModel):
@@ -39,6 +65,8 @@ class EvidenceReport(BaseModel):
     subject_id: UUID
     items: list[EvidenceFact]
     decisions: list[StoryIdentity | StoryRelation]
+    distinctions: list[ReviewReceipt] = Field(default_factory=list)
+    history: list[ReviewReceipt] = Field(default_factory=list)
 
 
 class EvidenceWrite(EvidenceGroup):

@@ -1,3 +1,4 @@
+import { actions, StoryReview } from './StoryReview'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input } from 'antd'
 import { useUiText } from '../../../../../uiText'
@@ -20,12 +21,13 @@ const draft = (fact_id: string): EvidenceWrite => ({
 })
 
 /** Only saved values can receive evidence. Unsaved editor fields never change the target. */
-export function StoryEvidence({ subject, definitions = {}, roles = {} }: {
-  subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>
+export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [], reviewed }: {
+  subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
 }) {
   const t = useUiText()
   const kind = 'facts' in subject ? 'identity' : 'relation'
   const target = { kind, projectId: subject.project_id, subjectId: subject.id } as const
+  const [reviewing, setReviewing] = useState(false)
   const [opened, setOpened] = useState(false)
   const [report, setReport] = useState<EvidenceReport>()
   const [change, setChange] = useState(() => draft(''))
@@ -87,11 +89,17 @@ export function StoryEvidence({ subject, definitions = {}, roles = {} }: {
   return <details className="story-evidence" onToggle={e => { if (e.currentTarget.open) setOpened(true) }}>
     <summary>{t(kind === 'identity' ? '身份事实依据' : '关系事实依据')}</summary>
     <fieldset disabled={busy}>
-      {report && <label>{t('核对事实')}<select aria-label={t('核对事实')} value={change.fact_id} disabled={dirty}
+      {report && <label>{t('核对事实')}<select aria-label={t('核对事实')} value={change.fact_id} disabled={dirty || reviewing}
         onChange={e => { setSaved(''); setChange(draft(e.target.value)) }}>
         {!fact && <option value={change.fact_id}>{t('原事实已变化')}</option>}
         {report.items.map(item => <option key={item.id} value={item.id}>{label(item)} · {value(item)}</option>)}
       </select></label>}
+      {report?.distinctions?.map(item => <div key={item.request_id}>
+        {t('已明确区分身份')} · {item.subject_id === subject.id ? item.peer_id : item.subject_id} · {item.reason}
+      </div>)}
+      {report?.history?.map(item => <div key={item.request_id}>
+        {t('历史决定')} · {label(item.original)} · {value(item.original)} · {t(actions[item.action])} · {item.scope} · {item.reason}
+      </div>)}
       {fact && <>
         <div>{value(fact)} · {kind === 'identity' ? t('项目设定') : fact.scope}<AliasContext value={fact.condition} /></div>
         <small>{status(fact)}</small>
@@ -108,6 +116,8 @@ export function StoryEvidence({ subject, definitions = {}, roles = {} }: {
             </details>
           })}
         </div>)}
+        <StoryReview key={fact.id} target={target} editing={setReviewing} fact={fact} peers={peers}
+          done={() => { reload(n => n + 1); reviewed?.() }} />
       </>}
       {report && <>
         <label>{t('作用方向')}<select aria-label={t('作用方向')} value={change.stance}

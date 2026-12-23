@@ -129,6 +129,7 @@ export type { ApiResponse_ProviderModelImportResult_ } from './models/ApiRespons
 export type { ApiResponse_ProviderRead_ } from './models/ApiResponse_ProviderRead_';
 export type { ApiResponse_ProviderTestResult_ } from './models/ApiResponse_ProviderTestResult_';
 export type { ApiResponse_RenderedPromptSnapshot_ } from './models/ApiResponse_RenderedPromptSnapshot_';
+export type { ApiResponse_ReviewReceipt_ } from './models/ApiResponse_ReviewReceipt_';
 export type { ApiResponse_SceneCanvasesRead_ } from './models/ApiResponse_SceneCanvasesRead_';
 export type { ApiResponse_SceneObjectCandidateReceipt_ } from './models/ApiResponse_SceneObjectCandidateReceipt_';
 export type { ApiResponse_SceneObjectCandidateReview_ } from './models/ApiResponse_SceneObjectCandidateReview_';
@@ -607,6 +608,8 @@ export type { ReleaseBindingEdit } from './models/ReleaseBindingEdit';
 export type { RenderedPromptSnapshot } from './models/RenderedPromptSnapshot';
 export type { RepairImpact } from './models/RepairImpact';
 export type { ReplyUpdate } from './models/ReplyUpdate';
+export type { ReviewReceipt } from './models/ReviewReceipt';
+export type { ReviewWrite } from './models/ReviewWrite';
 export type { RoleWrite } from './models/RoleWrite';
 export type { SceneCanvasCreate } from './models/SceneCanvasCreate';
 export type { SceneCanvasesRead } from './models/SceneCanvasesRead';

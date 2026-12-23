@@ -84,4 +84,29 @@ export class StudioStoryRelationsService {
             },
         });
     }
+    /**
+     * 仅供核对的暂停关系
+     * @returns ApiResponse_DirectRelations_ Successful Response
+     * @throws ApiError
+     */
+    public static pausedStoryRelations({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: DirectQuery,
+    }): CancelablePromise<ApiResponse_DirectRelations_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/story-relations/paused',
+            path: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
 }

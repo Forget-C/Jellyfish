@@ -10,6 +10,7 @@ from app.models import StoryDecision
 from app.models import StoryRelationDecision as Decision
 from app.schemas.studio.story_relations import DirectQuery, RelationWrite, StoryRelation
 from app.services.studio.relation_query import matching
+from app.services.studio.story_reviews import protect_relation
 
 
 async def _endpoint(db: AsyncSession, project: str, identity: UUID):
@@ -94,6 +95,7 @@ async def write_relation(db: AsyncSession, project: str, change: RelationWrite) 
             raise HTTPException(409, "请求标识已用于其他关系设定")
         return original
     await _validate(db, project, change)
+    await protect_relation(db, project, change)
     revision = 0
     if change.relation_id:
         revision = await db.scalar(select(Decision.revision).where(

@@ -8,10 +8,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.core.story_relations import relations
-from app.models import Project, StoryDecision
+from app.models import Project, StoryDecision, StoryReview
 from app.models import StoryRelationDecision as Decision
 from app.schemas.studio.story_relations import DirectRelations, DirectQuery, StoryRelation
 from app.services.studio.story_search import cursor
+from app.services.studio.story_reviews import blocked_relation
 
 
 @dataclass(frozen=True)
@@ -23,24 +24,25 @@ class RelationAccess:
 
 
 async def read_basis(db, project, access):
-    """Both decision logs are append-only. Hold a shared project lock across
+    """The decision logs are append-only. Hold a shared project lock across
     reads under READ COMMITTED, paired with the writers' exclusive lock.
     """
     if await db.scalar(select(Project.id).where(Project.id == project).with_for_update(read=True)) != project:
         raise HTTPException(404, "项目不存在")
     counts = [await db.scalar(select(func.count()).select_from(model).where(model.project_id == project))
-              for model in (StoryDecision, Decision)]
+              for model in (StoryDecision, Decision, StoryReview)]
     allowed = sorted(access.identities) if access.identities is not None else None
     return sha256(json.dumps([project, access.grant, allowed, counts]).encode()).hexdigest()
 
 
-def matching(project: str, request: DirectQuery):
+def matching(project: str, request: DirectQuery, *, paused=False):
     """A newer revision supersedes the old one even if its endpoints changed."""
     newer = aliased(Decision)
     identity = str(request.identity)
     source, target = Decision.source_id, Decision.target_id
     query = select(Decision.receipt).where(
         Decision.project_id == project,
+        blocked_relation(project) if paused else ~blocked_relation(project),
         or_(source == identity, target == identity),
         Decision.receipt["confirmed_setting"].as_boolean().is_(True),
         ~select(newer.revision).where(newer.project_id == project, newer.relation_id == Decision.relation_id,
@@ -75,18 +77,18 @@ def _overlap(item: StoryRelation, start: int, end: int):
     return "unknown"
 
 
-async def direct(db, project, request, identities, access):
+async def direct(db, project, request, identities, access, *, paused=False):
     """Limit matching edges over the whole traversal, with one lookahead."""
     keys = {str(request.identity)}
     if request.peer:
         keys.add(str(request.peer))
-    query = matching(project, request)
+    query = matching(project, request, paused=paused)
     if access.identities is not None:
         if not keys.issubset(access.identities):
             raise HTTPException(403, "无权查阅此关系")
         query = query.where(Decision.source_id.in_(access.identities), Decision.target_id.in_(access.identities))
     basis = await read_basis(db, project, access)
-    scope = [basis, request.model_dump(mode="json", exclude={"cursor"})]
+    scope = [basis, paused, request.model_dump(mode="json", exclude={"cursor"})]
     offset = int(request.cursor.split("-")[0]) if request.cursor else 0
     if request.cursor and (offset >= request.scan_limit or request.cursor != cursor(scope, offset)):
         raise HTTPException(409, "授权、条件或读取依据已变化，请重新查阅")

@@ -19,9 +19,10 @@ function savedQuery(key: string, identity: string): DirectQuery {
   } catch { return { identity, limit: 5 } }
 }
 
-export function StoryRelations({ current, identities: visible }: { current: StoryIdentity; identities: StoryIdentity[] }) {
+export function StoryRelations({ current, identities: visible, review }: { review: number; current: StoryIdentity; identities: StoryIdentity[] }) {
   const t = useUiText()
   const { id, project_id: projectId } = current
+  const [paused, setPaused] = useState(false)
   const [result, setResult] = useState<DirectRelations>()
   const [draft, setDraft] = useState<RelationWrite>()
   const [busy, setBusy] = useState(false)
@@ -43,7 +44,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     let active = true
     setLoading(true)
     setReadError('')
-    const request = api.queryStoryRelations({ projectId, requestBody: query })
+    const request = (paused ? api.pausedStoryRelations : api.queryStoryRelations)({ projectId, requestBody: query })
     void request.then(({ data }) => {
       if (!active) return
       if (!data) throw new Error()
@@ -59,7 +60,7 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
       if (status === 403 || status === 404) setResult(undefined)
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false; request.cancel() }
-  }, [projectId, query, storage])
+  }, [projectId, query, storage, paused, review])
 
   // The identity list may be filtered to the current person. Page the picker
   // independently and retain the selected endpoint across page changes.
@@ -161,6 +162,8 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     {!validRange && <small>{t('请填写完整且顺序正确的剧情年份范围')}</small>}
     <Button disabled={!validRange} onClick={() => filter({ year_from: start, year_to: end })}>{t('查询关系')}</Button>
     {retry}
+    <Button onClick={() => { setPaused(!paused); filter() }}>{t(paused ? '返回正式关系' : '查阅暂停关系')}</Button>
+    {paused && <small>{t('暂停关系仅供核对，请检查关系事实及两端身份成立依据。')}</small>}
     {loading ? <small>{t('查阅中')}</small> : readError ? <Alert type="error" message={readError} /> : <>
     <small>{t('剧情年份（含首尾）')} · {query.year_from == null ? t('不限') : query.year_from + ' – ' + query.year_to}</small>
     <small title={result.basis}>{t('读取依据')} · {result.basis.slice(0, 12)}</small>
@@ -187,9 +190,9 @@ export function StoryRelations({ current, identities: visible }: { current: Stor
     <Button onClick={() => transition(() => open(undefined, 'partner'))}>{t('新建社会关系')}</Button>
     <Button onClick={() => transition(() => open(undefined, 'employed'))}>{t('新建组织关系')}</Button>
     {draft && <>
-      {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} />}
       {receipt?.evidence_start && <small>{t('已在原关系上补充独立依据')}</small>}
-      {receipt && <small>{t('人工设定 · 已确认 · 依据有效')} · {receipt.id} · {receipt.request_id}</small>}
+      {receipt && <StoryEvidence key={receipt.id} subject={receipt} roles={result.roles} reviewed={() => filter()} />}
+      {receipt && <small>{t('原始设定')} · {receipt.id} · {receipt.request_id}</small>}
       <label>{t('另一端身份')}<select aria-label={t('另一端身份')} value={draft[other]}
         onChange={event => {
           setPicked(choices.find(item => item.id === event.target.value))

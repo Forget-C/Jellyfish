@@ -16,6 +16,7 @@ from app.schemas.studio.story_identities import (
 )
 from app.schemas.studio.story_relations import DirectQuery, DirectRelations, RelationWrite, StoryRelation
 from app.services.studio.story_relations import write_relation
+from app.services.studio.story_reviews import protect_identity
 from app.services.studio.relation_query import RelationAccess, direct
 
 
@@ -135,6 +136,7 @@ class ProjectStoryGraph:
         if change.expected_revision != (previous.revision if previous else 0):
             raise HTTPException(409, "设定已变化，请重新核对")
         receipt = build_receipt(self.project_id, identity_id, change, previous)
+        await protect_identity(self.db, receipt)
         self.db.add(StoryDecision(project_id=self.project_id, request_id=decision_id,
                                   identity_id=identity_id, revision=receipt.revision, receipt=receipt.model_dump()))
         await self.db.flush()

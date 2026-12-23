@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AliasCondition } from './AliasCondition';
 import type { EvidenceGroup } from './EvidenceGroup';
+import type { ReviewReceipt } from './ReviewReceipt';
 /**
  * A single value with its original and supplementary groups.
  */
@@ -20,4 +21,6 @@ export type EvidenceFact = {
     validity?: string;
     scope: string;
     groups: Array<EvidenceGroup>;
+    reviews?: Array<ReviewReceipt>;
+    blocked?: boolean;
 };

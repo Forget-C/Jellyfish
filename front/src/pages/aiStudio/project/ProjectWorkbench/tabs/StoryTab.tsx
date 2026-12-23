@@ -39,6 +39,7 @@ function StoryEditor({ projectId }: { projectId: string }) {
   const [error, setError] = useState('')
   const [decision, setDecision] = useState<StoryIdentity>()
   const [target, setTarget] = useState<string>()
+  const [review, refreshReviews] = useState(0)
   const [detail, showDetail] = useState(false)
 
   function open(item?: StoryIdentity) {
@@ -185,8 +186,8 @@ function StoryEditor({ projectId }: { projectId: string }) {
             }<AliasContext value={fact.condition} /></div>)}
           </aside>}
         </details>}
-        {selected && <StoryEvidence key={"evidence-" + selected.id} subject={selected} definitions={definitions} />}
-        {selected && <StoryRelations key={selected.id} current={selected} identities={items} />}
+        {selected && <StoryEvidence key={"evidence-" + selected.id} subject={selected} definitions={definitions} peers={items} reviewed={() => refreshReviews(n => n + 1)} />}
+        {selected && <StoryRelations key={selected.id} current={selected} identities={items} review={review} />}
       </fieldset>}
     </div>
   </>

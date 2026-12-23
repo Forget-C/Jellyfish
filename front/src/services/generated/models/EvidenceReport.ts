@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EvidenceFact } from './EvidenceFact';
+import type { ReviewReceipt } from './ReviewReceipt';
 import type { StoryIdentity } from './StoryIdentity';
 import type { StoryRelation } from './StoryRelation';
 /**
@@ -13,4 +14,6 @@ export type EvidenceReport = {
     subject_id: string;
     items: Array<EvidenceFact>;
     decisions: Array<(StoryIdentity | StoryRelation)>;
+    distinctions?: Array<ReviewReceipt>;
+    history?: Array<ReviewReceipt>;
 };
