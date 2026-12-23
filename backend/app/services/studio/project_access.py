@@ -59,3 +59,16 @@ async def allows_chapter(db: TenantAsyncSession, chapter: Chapter, action: Actio
     target = PermissionResource(kind="chapter", tenant_id=access.principal.membership.tenant_id,
                                 project_id=chapter.project_id, resource_id=chapter.id)
     return await access.policy.allows(access.principal, action, target)
+
+
+async def allows_story(db: TenantAsyncSession, project_id: str, action: Action) -> bool:
+    """图谱入口和章节补查共用项目资料资格，不使用任务快照代替当前权限。"""
+    project = await db.get(Project, project_id)
+    if project is None or project.id != project_id:
+        raise HTTPException(404, "项目不存在")
+    access = db.access
+    if access.policy is None:
+        raise PermissionUnavailable
+    resource = PermissionResource(kind="story", tenant_id=access.principal.membership.tenant_id,
+                                  project_id=project.id, resource_id=project.id)
+    return await access.policy.allows(access.principal, action, resource)

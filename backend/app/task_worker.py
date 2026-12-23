@@ -378,12 +378,14 @@ class TaskWorker:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
                         async def verify():
-                            await verify_execution(self, task)
-                            async with self.sessions() as db:
+                            """核验后返回当前执行范围，补查工具只用该范围重开短会话。"""
+                            access = await verify_execution(self, task)
+                            async with access.session() as db:
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_agent:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
+                            return access
 
                         budget.worker_id = self.worker_id
                         budget.verify = verify

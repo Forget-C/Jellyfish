@@ -7,9 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.tenant import get_tenant_db
-from app.core.permissions import PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
-from app.models.studio import Chapter, Project
+from app.models.studio import Chapter
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.story_removal import RemovalCommand, RemovalPreview, RemovalReceipt, RemovalTarget
 from app.schemas.studio.story_merge import MergeCommand, MergePair, MergePreview, MergeReceipt
@@ -17,6 +16,7 @@ from app.services.studio import story_merge, story_role_change, story_removal
 from app.schemas.studio.story_role_change import RoleCommand, RolePlan, RolePreview, RoleReceipt
 from app.schemas.studio.story_identities import StoryIdentity, StoryList, StoryQuery, StoryWrite
 from app.schemas.studio.story_search import StorySearchBatch, CandidateResults
+from app.services.studio.project_access import allows_story
 from app.services.studio.story_identities import ProjectStoryGraph
 
 router = APIRouter(prefix="/projects/{project_id}/story-identities")
@@ -52,17 +52,9 @@ async def story_access(project_id: str = Depends(story_project),
     """每次按真实项目重查故事资料的授权，旧游标和历史选择不提供资格。"""
     if not isinstance(project_id, str) or not project_id:
         return StoryAccess("", read=False)
-    project = await db.get(Project, project_id)
-    if project is None or project.id != project_id:
-        raise HTTPException(404, "项目不存在")
-    access = db.access
-    if access.policy is None:
-        raise PermissionUnavailable
-    resource = PermissionResource(kind="story", tenant_id=access.principal.membership.tenant_id,
-                                  project_id=project.id, resource_id=project.id)
-    read = await access.policy.allows(access.principal, "read", resource)
-    write = read and await access.policy.allows(access.principal, "update", resource)
-    return StoryAccess(project.id, read=read, write=write)
+    read = await allows_story(db, project_id, "read")
+    write = read and await allows_story(db, project_id, "update")
+    return StoryAccess(project_id, read=read, write=write)
 
 
 def project_graph(project_id: str, access: StoryAccess = Depends(story_access),
