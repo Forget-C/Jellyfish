@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-batch-references-', port: 15133, apiPort: 18133,
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-batch-references-', port: 15133, apiPort: 18133, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } })
@@ -76,6 +76,21 @@ try {
   await target.selectOption('zhou')
   await button('提交批量调整').click()
   await page.getByText('第 6–6 字 · 周宁 · 人工决定', { exact: true }).waitFor()
+  const subject = async user => {
+    const response = await page.request.post(api + '/test/runtime-controls', { data: { subject: ['default', user] } })
+    assert.ok(response.ok())
+  }
+  const chapterUrl = studio + '/chapters/batch'
+  const before = (await (await page.request.get(chapterUrl)).json()).data
+  await subject('reader')
+  const saving = () => page.waitForResponse(r => r.url().endsWith('/chapters/batch') && r.request().method() === 'PATCH')
+  const denied = saving()
+  await button('保存').click()
+  assert.equal((await denied).status(), 403)
+  assert.deepEqual((await (await page.request.get(chapterUrl)).json()).data, before)
+  await subject('admin')
+  await button('核实保存结果').click()
+  const accepted = saving()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
   const saved = (await (await page.request.get(studio + '/chapters/batch')).json()).data
@@ -86,6 +101,9 @@ try {
   assert.deepEqual(refs.map(item => item.targets ?? ['lin']), [['zhou'], ['lin'], ['zhou'], ['lin'], ['lin'], ['lin']])
   assert.ok(refs.every(item => !item.excluded?.length))
   assert.equal(refs[3].reason, '独立手改')
+  await subject('reader')
+  assert.equal((await page.request.patch(chapterUrl, { data: (await accepted).request().postDataJSON() })).status(), 403)
+  assert.deepEqual((await (await page.request.get(chapterUrl)).json()).data, saved)
 } finally {
   await cleanup()
 }

@@ -21,7 +21,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import storyboard_explanations, validate_explanations
 from app.services.chapters.revision import relocate
-from app.services.chapters.role_changes import apply_roles, match_project, plan_choices, recheck_restored_matches
+from app.services.chapters.role_changes import apply_roles, assignment_options, match_project, plan_choices, recheck_restored_matches
 from app.services.chapters.source_lookup import summarize
 
 
@@ -228,11 +228,43 @@ def _reference_additions(original, submitted, result):
     return True
 
 
+async def verify_reading(db, project_id, readable_project, reading):
+    """预览不能替代正式采用时在同一事务内重读引用。"""
+    from app.services.chapters.identity_clues import current_clues
+
+    if checks := reading.get('project_checks'):
+        if project_id != readable_project or not await current_clues(db, project_id, checks, lock=True):
+            raise HTTPException(409, '身份查证依据已变化，请核对后重新提交')
+
+
+def uses_reading(update, state, text, reading):
+    """自动清单共用一次查证。独立的人工归属不因其他候选失效而阻塞。"""
+    automatic = {person['id'] for person in reading.get('identities', [])}
+    previous = {item['id']: item for item in state.get('identities', [])}
+    for item in update.get('source_identities') or []:
+        old = previous.get(item['id'], {})
+        if item['id'] in automatic and not old:
+            return True
+        if any(automatic.intersection(ref.get('targets', [])) and ref not in old.get('references', [])
+               for ref in item.get('references', [])):
+            return True
+    if any(item['source'] in automatic for item in update.get('identity_changes') or []):
+        return True
+    roles = update.get('role_changes') or {}
+    if (roles.get('reviews') or roles.get('review') or roles.get('reassignment')
+            or automatic.intersection(roles.get('edits', {}))):
+        return True
+    keys = set(roles.get('selections') or ()) | set(roles.get('project_matches') or {})
+    return bool(keys) and any(
+        row['owner'] in automatic and row['key'] in keys
+        for option in assignment_options(state, text) for row in [option, *option.get('fields', [])]
+    )
+
+
 async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     """核对归属和全部依据，拒绝把其他稿件或过期任务的结果标记为当前理解。"""
     from app.services.chapters.analysis import basis, merge_reading
     from app.services.task_service import require_task_initiator
-    from app.services.chapters.identity_clues import current_clues
 
     receipt = values.pop('draft_analysis', None)
     if not receipt:
@@ -247,9 +279,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
             or task.result['chapter_id'] != (chapter.id if chapter else None)
             or (not chapter and values['id'] != draft_id)):
         raise HTTPException(409, '草稿分析归属不符')
-    if checks := (task.result.get('identity_reading') or {}).get('project_checks'):
-        if project_id != readable_project or not await current_clues(db, project_id, checks, lock=True):
-            raise HTTPException(409, '身份查证依据已变化，请核对后重新提交')
+    await verify_reading(db, project_id, readable_project, task.result.get('identity_reading') or {})
     inputs = task.input_snapshot['agent_input']
     candidate = Chapter(raw_text=values.get('raw_text', chapter.raw_text if chapter else ''),
                         source_explanations=values.get('source_explanations', chapter.source_explanations if chapter else []),
@@ -452,6 +482,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if update.get('source_classifications') is None:
         update.pop('source_classifications', None)
     previous = content(chapter)
+    pending_reading = False
     if chapter.understanding_unsaved:
         pending = chapter.understanding['_pending']
         chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != '_pending'}
@@ -462,6 +493,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             previous = ChapterContent.model_validate(latest)
         else:
             previous.understanding = pending.get('original') if isinstance(pending, dict) else None
+        pending_reading = (chapter.understanding.get('identity_reading') !=
+                           (previous.understanding or {}).get('identity_reading'))
         # 分析期间修改了依据，草稿提交原有人工分类时，不继承未采用的分析标记。
         if ('source_classifications' in update and any(map(automatic_classification, chapter.source_classifications))
                 and not any(map(automatic_classification, update['source_classifications']))):
@@ -511,6 +544,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             if understanding.get(key):
                 understanding = {**understanding, key: review_passages(understanding[key], text)}
                 update['understanding'] = understanding
+    if (reading := understanding.get('identity_reading')) and reading.get('project_checks'):
+        if pending_reading or record_id is not None or uses_reading(update, understanding, text, reading):
+            await verify_reading(db, chapter.project_id, readable_project, reading)
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
