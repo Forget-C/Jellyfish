@@ -10,3 +10,5 @@ version: 1.0.0
 明确独立成立的对象关系填 relations，source、target 用本章身份 id，code 为 owns 表示人拥有物，不能按动作推断或补造事件。excerpt 逐字摘录，start 填全章字符起点。scope 写适用范围，restriction 写限制。
 
 关系使用规范方向，按反向读法提供两端时加 reverse: true。mentor 从导师指向学生，partner 合伙对称。只称呼「叔」等不说明亲属，basis 填 address，其他未明线索填 uncertain，模糊所属不推断 owns。明确叙述填 story。亲属未细分用 unspecified_kin，明确父母到子女用 parent，其他明确亲属用 relative。qualifiers.term 保留原文具体称谓，如养父，qualifiers.kinship_type 填原文明示的亲属类型（relative 必填）。罕见组合仍按实际身份和原文提交，不能擅改身份类型。
+
+同句重复代词逐处定位，省略主语引用相应动作位置。可辨认的匿名身份和有依据的自动指向可用，隐名沿用原称呼。替换候选会改变行动、关系、具体阶段或状态时，只在 waits 数组提交该处 start、excerpt、need（行动、关系、具体阶段或状态）、anchor（所指词的 start 和 excerpt），不要代选或按候选编写多套剧情。留白就保留留白。继续提交独立成立的陈设等事实。resolved_waits 提示可以补做的原句，按本次范围只补相应判断，不重写无关事实。

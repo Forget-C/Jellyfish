@@ -294,7 +294,7 @@ async def adopt_draft_analysis(db, values, chapter=None, readable_project=None):
     if inputs.get('facts_only'):
         values['understanding'] = {**(current or {}), **{key: task.result[key] for key in
             ('identity_reading', 'source_mentions', 'references', 'mention_issues', 'reference_progress',
-             'events', 'relations', 'features', 'mentions') if key in task.result}}
+             'events', 'relations', 'fact_waits', 'features', 'mentions') if key in task.result}}
         if task.result.get('classification_progress'):
             values['understanding']['analyzed'] = True
         return
@@ -480,7 +480,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             # 撤回本次自动结果时，恢复此前已保存的独立注解，后续再按原文和人工决定复核。
             original = (pending.get('original') if isinstance(pending, dict) else None) or {}
             restored = dict(chapter.understanding)
-            for key in ('analyzed', 'events', 'relations', 'mentions', 'features', 'references'):
+            for key in ('analyzed', 'events', 'relations', 'fact_waits', 'mentions', 'features', 'references'):
                 if key in original:
                     restored[key] = original[key]
                 else:

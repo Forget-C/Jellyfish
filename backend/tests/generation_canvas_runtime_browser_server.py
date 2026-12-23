@@ -157,6 +157,9 @@ class ControlledModel:
             if fixture := os.getenv('CANVAS_BROWSER_FACTS'):
                 payload = json.loads(messages[1].content)
                 if 'source_mentions' in payload:
+                    if control.get('facts_sent'):
+                        fixture = os.getenv('CANVAS_BROWSER_RECHECK_FACTS', fixture)
+                    control['facts_sent'] = True
                     facts = json.loads(fixture)
                     ids = [row['id'] for row in payload['identities']]
                     for row in facts.get('relations', []):
@@ -169,6 +172,8 @@ class ControlledModel:
             if fixture := os.getenv('CANVAS_BROWSER_REFERENCES'):
                 payload = json.loads(messages[1].content)
                 if 'references' in payload:
+                    if control.get('facts_sent'):
+                        fixture = os.getenv('CANVAS_BROWSER_RECHECK_REFERENCES', fixture)
                     refs = json.loads(fixture)
                     for ref in refs:
                         if 'role_index' in ref:

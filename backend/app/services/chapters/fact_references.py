@@ -1,0 +1,88 @@
+"""逐处核对事实的必要所指，只记录待辨出处和缺口，不构造各候选的剧情。"""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .analysis_scope import covered
+from .reference_use import reference_use
+
+
+class Anchor(BaseModel):
+    """原文字符位置，不按字面匹配其他同名提及。"""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    start: int = Field(ge=0)
+    excerpt: str = Field(pattern=r'\S')
+
+    def locate(self, text):
+        end = self.start + len(self.excerpt)
+        if text[self.start:end] != self.excerpt:
+            raise ValueError('待辨出处不符')
+        return dict(start=self.start, end=end, excerpt=self.excerpt)
+
+
+class Dependency(Anchor):
+    """不用猜出身份即可指出关键缺口。"""
+    anchor: Anchor
+    need: Literal['行动', '关系', '具体阶段', '状态']
+
+
+def fact_chapter(inputs):
+    return dict(raw_text=inputs.raw_text, source_identities=inputs.identities,
+                understanding={key: inputs.prior.get(key, []) for key in ('references', 'source_mentions')})
+
+
+def check_reference(chapter, anchor, need):
+    """指代优先。只有未作指代注解的直接称谓才可回到身份锚点。"""
+    use = reference_use(chapter, anchor, '具体阶段' if need == '具体阶段' else '唯一主体')
+    targets = set(use.targets)
+    if use.status == '未处理' and need != '具体阶段':
+        targets = {person['id'] for person in chapter['source_identities']
+                   for item in [person, *person.get('aliases', [])] if not item.get('needs_review')
+                   and (item['start'], item['end']) == (anchor['start'], anchor['end'])}
+    return use, targets
+
+
+def wait_for(span, need, use):
+    status = use.uncertainty or ('未处理' if use.status == '未处理' else '待核对')
+    return dict(span, need=need, anchor=use.source, status=status, reason=use.reason)
+
+
+def declared_wait(inputs, item):
+    dependency = Dependency.model_validate(item)
+    span = dependency.locate(inputs.raw_text)
+    anchor = dependency.anchor.locate(inputs.raw_text)
+    if (not covered(anchor, [(span['start'], span['end'])]) or not covered(span, inputs.authorized)
+            or not any(row['start'] <= span['start'] and span['end'] <= row['end'] and not row.get('question')
+                       and not row.get('needs_review') and row['category'] in ('剧情正文', '背景设定')
+                       for row in inputs.classifications)):
+        raise ValueError('待辨位置或分类不符')
+    use, targets = check_reference(fact_chapter(inputs), anchor, dependency.need)
+    if len(targets) == 1:
+        raise ValueError('此处所指已明确')
+    return wait_for(span, dependency.need, use)
+
+
+def resolved_waits(inputs):
+    """仅提示已有所指足以补做的位置。实际采用对应事实后才移除缺口。"""
+    chapter = fact_chapter(inputs)
+    for row in inputs.prior.get('fact_waits', []):
+        if (row.get('needs_review') or not covered(row, inputs.authorized)
+                or inputs.raw_text[row['start']:row['end']] != row['excerpt']):
+            continue
+        _, targets = check_reference(chapter, row['anchor'], row['need'])
+        if len(targets) == 1:
+            yield row
+
+
+def merge_waits(current, result):
+    """补做同一处行动不影响同句其他角色或状态疑问。"""
+    rows = list(current.get('fact_waits', []))
+    for event in result.get('events', []):
+        anchors = {(p['start'], p['end']) for p in event['participants'] if 'start' in p}
+        rows = [row for row in rows if row['need'] != '行动' or row['start'] != event['start']
+                or row['end'] != event['end'] or (row['anchor']['start'], row['anchor']['end']) not in anchors]
+    for item in result.get('fact_waits', []):
+        rows = [row for row in rows if any(row[k] != item[k] for k in ('start', 'end', 'anchor', 'need'))]
+        rows.append(item)
+    if rows or 'fact_waits' in current:
+        current['fact_waits'] = rows

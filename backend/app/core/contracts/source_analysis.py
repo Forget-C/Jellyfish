@@ -320,6 +320,7 @@ class AnalysisResult(BaseModel):
     features: list[LocatedFeature] = []
     relations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_relations: list[tuple[int, int, int]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    fact_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     pending_events: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     stages: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     correction_stop: str | None = Field(default=None, exclude_if=lambda value: value is None)

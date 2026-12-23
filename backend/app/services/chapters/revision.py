@@ -142,6 +142,15 @@ def relocate(data, before, after):
     for key in ('confirmations', 'retained'):
         if data.get(key):
             result[key] = [confirmation(row) for row in data[key]]
+    if data.get('fact_waits'):
+        waits = []
+        for row in data['fact_waits']:
+            moved = local_fact(row)
+            delta = moved['start'] - row['start']
+            anchor = row['anchor']
+            moved['anchor'] = dict(anchor, start=anchor['start'] + delta, end=anchor['end'] + delta)
+            waits.append(moved)
+        result['fact_waits'] = waits
     if groups := data.get('story_roles'):
         result['story_roles'] = {}
         for key, group in groups.items():
