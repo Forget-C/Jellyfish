@@ -9,6 +9,7 @@ from app.core.contracts.source_analysis import AnalysisResult, Passage, ReadingR
 from app.services.chapters.analysis import locate_references, quote_offset
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.history import propagate_uncertainty
+from app.services.chapters.role_changes import supported_role
 from app.services.chapters.source_mentions import locate_mentions
 from app.services.story_facts.source_units import source_units
 
@@ -130,6 +131,14 @@ def _check(inputs, items, reading, deviations, withdrawn):
     verified = {k: row for k, row in candidates.items() if k not in errors}
     issues.extend(dict(start=a, end=b, excerpt=text[a:b], issue=reason) for (a, b), reason in sorted(errors.items()))
     propagate_uncertainty([*inputs.identities, {'references': list(verified.values())}])
+    stages = {person['id']: person['roles'] for person in inputs.identities if 'roles' in person}
+    for (a, b), row in verified.items():
+        roles = stages.get(row['targets'][0]) if len(row['targets']) == 1 else None
+        stage = supported_role(row, roles or [])
+        if row.pop('role_id', None) and not stage:
+            issues.append(dict(start=a, end=b, excerpt=row['excerpt'], issue='unsupported_role'))
+        if roles is not None and row['certainty'] == '已确定':
+            row['role_id'] = stage
     kept = previous | verified
     # 同起点不同长度不能仅凭起点选择，避免修正误删相邻表达。
     anchors = Counter(a for a, _ in set(candidates) | set(errors))

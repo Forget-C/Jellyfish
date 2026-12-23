@@ -200,6 +200,7 @@ class Reference(BaseModel):
 
 class ReadingReference(Reference):
     """专项分析的未知候选不作为目标，末条限制引文与真实所指分开定位。"""
+    role_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
     candidates: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode='after')

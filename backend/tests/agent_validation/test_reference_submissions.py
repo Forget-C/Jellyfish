@@ -196,3 +196,22 @@ def test_later_identity_question_blocks_overlapping_candidate_and_dependent():
     assert result.reference_progress['verified'] == [6]
     assert [i['issue'] for i in result.reference_progress['issues']] == ['identity_question', 'dependency']
     assert result.reference_progress['revisable'] == [10]
+
+
+def test_stage_needs_its_own_target_and_source():
+    from app.core.contracts.source_analysis import AnalysisInput
+    from app.services.chapters.reference_candidates import ReferenceSubmissions
+
+    people = [dict(PEOPLE[0], roles=[dict(id='young', start=0, end=2),
+                                    dict(id='old', start=3, end=5)]), PEOPLE[1]]
+    inputs = AnalysisInput(raw_text=TEXT, authorized=[[0, len(TEXT)]], explanations=[], classifications=[],
+                           identities=people, decisions=[])
+    refs = [dict(FIRST, evidence=['林渡'], role_id='old'),
+            dict(SECOND, evidence=['林渡'], role_id='young'),
+            dict(ACTION, evidence=['林渡'], role_id='young')]
+    result = ReferenceSubmissions(inputs).submit(json.dumps(dict(references=refs, checked=[1])), final=True)
+    assert [r['targets'] for r in result.references] == [['0'], ['1'], ['0']]
+    assert [r.get('role_id') for r in result.references] == [None, None, 'young']
+    assert [(i['start'], i['issue']) for i in result.reference_progress['issues']] == [
+        (6, 'unsupported_role'), (8, 'unsupported_role')]
+    assert not result.reference_progress['complete']
