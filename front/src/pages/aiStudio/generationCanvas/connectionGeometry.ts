@@ -1,3 +1,4 @@
+import { readCanvasItem, storeCanvasItem } from './canvasDraft'
 import { useUiText } from '../../../uiText'
 import { useEffect, useState } from 'react'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
@@ -23,11 +24,11 @@ export function connectionPath(from: CanvasPoint, to: CanvasPoint, source: Conne
   return `M ${from.x} ${from.y} C ${first.x} ${first.y}, ${last.x} ${last.y}, ${to.x} ${to.y}`
 }
 /** 几何侧别仅存本浏览器布局，不进入业务文档、修订或生成依据；宿主按项目与画布身份重挂载。 */
-export function useConnectionSides(key: string, edgeIds: string[], defaults: Record<string, EdgeSides>) {
+export function useConnectionSides(key: string, legacy: string, edgeIds: string[], defaults: Record<string, EdgeSides>) {
   const uiText = useUiText()
   const read = () => {
     try {
-      const parsed = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, EdgeSides>
+      const parsed = readCanvasItem<Record<string, EdgeSides>>(key, legacy, value => !!value && typeof value === 'object' && !Array.isArray(value)) ?? {}
       return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value).map(([id, value]) => [id, {
         source: connectionSides.includes(value.source) ? value.source : defaults[id]?.source || 'right',
         target: connectionSides.includes(value.target) ? value.target : defaults[id]?.target || 'left',
@@ -38,7 +39,7 @@ export function useConnectionSides(key: string, edgeIds: string[], defaults: Rec
   const [error, setError] = useState('')
   const identity = edgeIds.join('|')
   useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(sides).filter(([id]) => identity.split('|').includes(id))))) }
+    try { storeCanvasItem(key, Object.fromEntries(Object.entries(sides).filter(([id]) => identity.split('|').includes(id)))) }
     catch { setError(uiText("浏览器存储不可用，连接侧边仅在本次会话保留")) }
   }, [uiText, key, sides, identity])
   return { sides, setSides, error }

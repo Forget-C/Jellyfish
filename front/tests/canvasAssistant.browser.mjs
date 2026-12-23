@@ -1733,7 +1733,7 @@ try {
       await panel.getByRole('button', { name: '重试本轮确认', exact: true }).waitFor({ state: 'hidden' })
       await page.unroute(batchUrl, observeBatch)
       assert.equal(requests[0].conflict_choices.length, initialConflicts)
-      if (loseResponse || failBeforeAdmission) assert.deepEqual(requests, [requests[0], requests[0]])
+      if (failBeforeAdmission) assert.deepEqual(requests, [requests[0], requests[0]])
       else assert.equal(requests.length, 1)
       const firstResult = (await snapshot()).turns.filter(turn => turn.confirmation_submission)
       assert.equal(firstResult.length, 1)
@@ -1840,6 +1840,23 @@ try {
         }
         return route.continue()
       })
+      if (!canvas.project_id) {
+        // 模拟旧版在最后一次勾选落盘后、请求离开浏览器前中断。
+        await page.evaluate(({ canvasId, sourceId }) => {
+          const suffix = 'jellyfish:assistant-card-review:' + canvasId + ':' + sourceId + ':forward:confirmation-draft'
+          const key = Object.keys(localStorage).find(name => name.endsWith(suffix))
+          const { value } = JSON.parse(localStorage.getItem(key))
+          value.draft.summary = true
+          value.draft.submissionId = crypto.randomUUID()
+          localStorage.setItem(suffix, JSON.stringify(value))
+          localStorage.removeItem(key)
+        }, { canvasId: canvas.id, sourceId: turn.request_id })
+        await page.reload()
+        await open()
+        await proposal.getByText('第 6 / 6 张', { exact: true }).waitFor()
+        assert.equal(seen.length, 0)
+        assert.deepEqual(await readCards(), [])
+      }
       await verifyDecisionPalettes(proposal, 'forward-confirmation-' + (canvas.project_id ? 'storyboard' : 'free'), 390)
       await proposal.getByRole('button', { name: '同意', exact: true }).click()
       if (loseResponse) {
@@ -1851,8 +1868,7 @@ try {
       }
       await panel.getByText('已写入 6 张', { exact: true }).waitFor()
       await page.unroute(decisionUrl)
-      if (loseResponse) assert.deepEqual(seen, [seen[0], seen[0]])
-      else assert.equal(seen.length, 1)
+      assert.equal(seen.length, 1, '已提交批次只查回执')
       assert.equal(seen[0].confirmation_choices.length, 6)
       assert.deepEqual(await readCards(), Array.from({ length: 6 }, (_, index) => '逐卡写入 ' + (index + 1)))
       const messages = (await readCanvasChat(canvas.id, query)).turns.filter(item => item.confirmation_submission)

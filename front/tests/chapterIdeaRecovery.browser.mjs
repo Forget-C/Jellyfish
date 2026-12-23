@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const candidate = '初稿。未用。'
-const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'chapter-idea-recovery-', port: 16122, apiPort: 17122,
   env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }) },
 })
 console.log(output)
 try {
-  const page = await device()
+  const context = await browser.newContext()
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const page = await context.newPage()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -88,7 +91,27 @@ try {
   await button('创建并继续').click()
   assert.match(await dialog.textContent(), /海风。尾声。/)
   const creation = page.waitForResponse(r => r.url().endsWith('/studio/chapters') && r.request().method() === 'POST')
+  // 旧窗口迟到的成功响应不能清理接管页的续写，原任务仍属于原新建稿。
+  const committed = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/studio/chapters', async route => {
+    const saved = await route.fetch()
+    committed.resolve(saved)
+    await release.promise
+    await route.fulfill({ response: saved })
+  }, { times: 1 })
   await button('确认创建').click()
+  const created = (await (await committed.promise).json()).data
+  await raw.fill('海风。尾声。泊岸。')
+  const other = await context.newPage()
+  const continued = other.getByRole('textbox', { name: '章节原文', exact: true })
+  try {
+    await other.goto(url + '&newDraft=' + created.id)
+    await other.getByRole('button', { name: '接管编辑' }).click()
+    await other.waitForURL(path => path.searchParams.get('edit') === created.id)
+    assert.equal(await continued.inputValue(), '海风。尾声。泊岸。')
+    await continued.fill('接管页继续写。')
+  } finally { release.resolve() }
   const response = await creation
   const chapter = (await response.json()).data
   const read = studio + '/chapters/' + chapter.id
@@ -97,14 +120,19 @@ try {
     assert.doesNotMatch(JSON.stringify(item), /潮声|保留悬念|未用|初稿/)
   }
   assert.equal((await send(read + '/history')).length, 1)
-  await page.waitForURL(path => path.searchParams.has('edit') || path.searchParams.has('canvases'))
+  await other.reload()
+  assert.equal(await continued.inputValue(), '接管页继续写。')
+  await other.close()
   await page.goto(url)
   await button(/夜归 · 编辑章节/).click()
-  assert.equal(await raw.inputValue(), '海风。尾声。')
+  assert.equal(await raw.inputValue(), '接管页继续写。')
   await start()
   await button('续写 · 夜归').click()
   assert.equal(await raw.inputValue(), '另一份正文')
-  assert.equal((await send(api + '/api/v1/film/tasks/' + task + '/result')).result.candidate, candidate)
+  const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+  assert.equal(result.result.candidate, candidate)
+  assert.equal(result.metadata.draft_id, created.id)
+  assert.ok(!result.metadata.chapter_id)
   assert.deepEqual((await send(controls)).source_calls.map(value => JSON.parse(value)), [
     { idea: '潮声', draft: '旧稿。', suggestion: '保留悬念' },
   ])

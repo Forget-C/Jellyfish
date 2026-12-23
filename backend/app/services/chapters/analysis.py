@@ -613,6 +613,16 @@ async def deliver_analysis(db, task, result):
     existing = chapter.source_classifications
     result['applied'] = True
     understanding = dict(chapter.understanding or {})
+    # 合并多轮分析时只追加实际发起人，原始理解保留第一次交付之前的内容。
+    pending = understanding.get('_pending') or {'original': chapter.understanding}
+    pending = dict(pending) if isinstance(pending, dict) else {}
+    previous_initiators = pending.get('initiators', [])
+    initiators = list(previous_initiators)
+    if task.initiator_user_id and task.initiator_user_id not in initiators:
+        initiators.append(task.initiator_user_id)
+    pending.update(initiators=initiators)
+    pending.pop('undo_facts', None)
+    understanding['_pending'] = pending
     if task.input_snapshot['agent_input'].get('facts_only'):
         from app.services.chapters.story_analysis import merge_facts
         if result.get('correction_stop') and not (result['events'] or result.get('fact_waits')):
@@ -620,18 +630,13 @@ async def deliver_analysis(db, task, result):
             result.update(applied=False, adopted_events=[], goal=dict(complete=False, adopted_events=[]),
                           not_applied_reason=result['correction_stop'])
         else:
-            pending = dict(understanding.get('_pending') or {'original': chapter.understanding})
             # 只保留最后一次交付前的事实，不嵌套历次待保存快照。
-            pending['undo_facts'] = dict(task_id=task.id, before={
+            pending['undo_facts'] = dict(task_id=task.id, initiators=previous_initiators, before={
                 key: understanding[key] for key in ('events', 'relations', 'fact_waits') if key in understanding})
-            understanding['_pending'] = pending
             merge_facts(understanding, result, chapter.manual_decisions or [])
             chapter.understanding = summarize(understanding, chapter.raw_text)
         return
-    if isinstance(understanding.get('_pending'), dict):
-        understanding['_pending'] = {'original': understanding['_pending'].get('original')}
     if task.input_snapshot['agent_input'].get('references_only'):
-        understanding.setdefault('_pending', {'original': chapter.understanding})
         understanding['references'] = result['references']
         understanding['source_mentions'] = result.get('source_mentions', [])
         understanding['reference_progress'] = result.get('reference_progress')
@@ -640,7 +645,6 @@ async def deliver_analysis(db, task, result):
         chapter.understanding = summarize(understanding, chapter.raw_text)
         return
     if task.input_snapshot['agent_input'].get('identity_only'):
-        understanding.setdefault('_pending', {'original': chapter.understanding})
         if withdrawal_conflict(understanding, result['identity_reading']):
             result.update(applied=False, not_applied_reason='旧身份存在人工确认或关联，请先核对')
             return
@@ -660,10 +664,7 @@ async def deliver_analysis(db, task, result):
         understanding['needs_update'] = True
     else:
         understanding.pop('needs_update', None)
-    # 老章节可能没有历史。连续分析只保留第一次分析之前的原始理解。
-    pending = understanding.get('_pending', {'original': chapter.understanding})
-    chapter.understanding = summarize({**understanding, 'classifications': rows,
-                                       'analyzed': True, '_pending': pending}, chapter.raw_text)
+    chapter.understanding = summarize({**understanding, 'classifications': rows, 'analyzed': True}, chapter.raw_text)
     if scoped and result.get('correction_stop') and not result['goal']['complete']:
         # 仅本次局部采用产生的变化可与原始输入配对，后续编辑须重新授权。
         task.storyboard_interaction = {**(task.storyboard_interaction or {}),

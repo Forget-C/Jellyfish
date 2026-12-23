@@ -26,6 +26,7 @@ import type { ApiResponse_StoryboardDiff_ } from '../models/ApiResponse_Storyboa
 import type { ApiResponse_StoryboardRetryBasis_ } from '../models/ApiResponse_StoryboardRetryBasis_';
 import type { ApiResponse_StoryboardTaskRead_ } from '../models/ApiResponse_StoryboardTaskRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ApiResponse_Union_CanvasRead__NoneType__ } from '../models/ApiResponse_Union_CanvasRead__NoneType__';
 import type { ApiResponse_Union_DivisionSaved__NoneType__ } from '../models/ApiResponse_Union_DivisionSaved__NoneType__';
 import type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from '../models/ApiResponse_Union_ShootingCheckRead__NoneType__';
 import type { DivisionDraft } from '../models/DivisionDraft';
@@ -857,6 +858,41 @@ export class StudioDirectingService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/diff',
+            path: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+                'sequence_id': sequenceId,
+                'task_id': taskId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Receipt
+     * 只读核实原分镜应用、撤销或重做结果。
+     * @returns ApiResponse_Union_CanvasRead__NoneType__ Successful Response
+     * @throws ApiError
+     */
+    public static directingStoryboardReceipt({
+        projectId,
+        chapterId,
+        sequenceId,
+        taskId,
+        requestBody,
+    }: {
+        projectId: string,
+        chapterId: string,
+        sequenceId: string,
+        taskId: string,
+        requestBody: (StoryboardApplication | StoryboardRestore),
+    }): CancelablePromise<ApiResponse_Union_CanvasRead__NoneType__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/receipt',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,

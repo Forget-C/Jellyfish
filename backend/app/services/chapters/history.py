@@ -42,6 +42,10 @@ class ChapterRecord(ChapterContent):
     """一次正式保存的只读记录。"""
     id: int
     saved_at: datetime
+    saved_by: str | None = None
+    restored_from: int | None = None
+    decided_by: str | None = None
+    initiated_by: list[str] = []
 
 
 def content(chapter: Chapter) -> ChapterContent:
@@ -51,7 +55,8 @@ def content(chapter: Chapter) -> ChapterContent:
                           manual_decisions=chapter.manual_decisions or [])
 
 
-async def archive(db, chapter: Chapter, previous: ChapterContent | None = None):
+async def archive(db, chapter: Chapter, previous: ChapterContent | None = None, *,
+                  restored_from=None, decision=False, initiators=()):
     """与正式章节写入同一事务。"""
     current = content(chapter)
     if previous == current:
@@ -59,7 +64,12 @@ async def archive(db, chapter: Chapter, previous: ChapterContent | None = None):
     if previous is not None and await db.scalar(select(ChapterHistory.id).where(
             ChapterHistory.chapter_id == chapter.id).limit(1).with_for_update()) is None:
         db.add(ChapterHistory(chapter_id=chapter.id, content=previous.model_dump(mode='json')))
-    db.add(ChapterHistory(chapter_id=chapter.id, content=current.model_dump(mode='json')))
+    # 署名只写入历史快照，不属于可恢复的 ChapterContent，也不参与实质内容比较。
+    saver = request_initiator(db)
+    snapshot = current.model_dump(mode='json')
+    snapshot.update(saved_by=saver, restored_from=restored_from, decided_by=saver if decision else None,
+                    initiated_by=list(dict.fromkeys(user for user in initiators if user)))
+    db.add(ChapterHistory(chapter_id=chapter.id, content=snapshot))
     await db.flush()
 
 
@@ -75,6 +85,15 @@ async def records(db, chapter_id: str) -> list[ChapterRecord]:
     rows = await db.scalars(select(ChapterHistory).where(
         ChapterHistory.chapter_id == chapter_id).order_by(ChapterHistory.id.desc()))
     return [_recover_record(row) for row in rows]
+
+
+async def draft_record(db, chapter_id: str, record_id: int) -> ChapterRecord:
+    """历史记录与本章必须同时匹配，恢复到本机不创建新记录。"""
+    row = await db.scalar(select(ChapterHistory).where(
+        ChapterHistory.chapter_id == chapter_id, ChapterHistory.id == record_id))
+    if row is None:
+        raise HTTPException(404, '章节保存记录不存在')
+    return _recover_record(row)
 
 
 def apply_classifications(update: dict, chapter: Chapter | None = None):
@@ -535,8 +554,11 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         update.pop('source_classifications', None)
     previous = content(chapter)
     pending_reading = False
+    initiators = []
     if chapter.understanding_unsaved:
         pending = chapter.understanding['_pending']
+        if isinstance(pending, dict):
+            initiators = list(pending.get('initiators', []))
         chapter.understanding = {k: v for k, v in chapter.understanding.items() if k != '_pending'}
         # 分析前的最后一次正式保存才是判断是否有实质变化的基线。
         latest = await db.scalar(select(ChapterHistory.content).where(
@@ -565,7 +587,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
             ChapterHistory.chapter_id == chapter.id, ChapterHistory.id == record_id))
         if record is None:
             raise HTTPException(404, '章节保存记录不存在')
-        patch_model(chapter, _recover_record(record).model_dump(exclude={'id', 'saved_at'}))
+        patch_model(chapter, _recover_record(record).model_dump(include=set(ChapterContent.model_fields)))
+        initiators = []
     validate_explanations(update.get('source_explanations', chapter.source_explanations) or [],
                           update.get('raw_text', chapter.raw_text))
     understanding = update.get('understanding', chapter.understanding) or {}
@@ -604,6 +627,9 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
         if (pending_reading or record_id is not None or uses_reading(update, understanding, text, reading)
                 or _uses_fact_identity(understanding, previous.understanding or {}, update, reading)):
             await verify_reading(db, chapter.project_id, readable_project, reading)
+    if update.get('draft_analysis'):
+        initiators.append(request_initiator(db))
+    decision = any(update.get(key) for key in ('identity_changes', 'role_changes', 'draft_analysis', 'relation_decisions'))
     await adopt_draft_analysis(db, update, chapter, readable_project)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
@@ -634,7 +660,7 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False, readable_pr
     if chapter.raw_text != previous.raw_text or chapter.understanding != previous.understanding:
         chapter.understanding = summarize(chapter.understanding, chapter.raw_text)
     await flush_and_refresh(db, chapter)
-    await archive(db, chapter, previous)
+    await archive(db, chapter, previous, restored_from=record_id, decision=decision, initiators=initiators)
     from app.services.task_service import TaskService
     await TaskService(db).invalidate_source(chapter)
 
@@ -746,7 +772,8 @@ async def create(db, body, readable_project=None):
     apply_relation_decisions(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     obj = await create_and_refresh(db, Chapter(**values))
-    await archive(db, obj)
+    await archive(db, obj, decision=bool(body.identity_changes or body.role_changes or body.draft_analysis or body.relation_decisions),
+                  initiators=[request_initiator(db)] if body.draft_analysis else [])
     return await record_result(db, obj, body)
 
 
@@ -791,6 +818,8 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
             raise HTTPException(409, '分析或决定已变化，请重新核对')
         for key in ('events', 'relations', 'fact_waits'):
             state.pop(key, None)
+        if 'initiators' in undo:
+            pending['initiators'] = undo['initiators']
         state.update(undo['before'], _pending=pending)
         obj.understanding = summarize(state, obj.raw_text)
         await flush_and_refresh(db, obj)

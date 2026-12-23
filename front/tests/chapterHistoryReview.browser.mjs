@@ -34,6 +34,8 @@ try {
   const current = await read()
   const records = await history()
   assert.equal(records.length, 2)
+  assert.equal(records[0].decided_by, 'admin')
+  assert.equal(records[1].decided_by, null)
   assert.equal(records[0].raw_text, records[1].raw_text)
   assert.equal(current.manual_decisions[0].reason, '确认是同一位访客')
   const compare = async () => {
@@ -121,7 +123,7 @@ try {
   await page.getByText('章节已保存').waitFor()
   const [latest, ...older] = await history()
   assert.deepEqual(older, afterSave)
-  assert.deepEqual(latest, { ...records[1], id: latest.id, saved_at: latest.saved_at, title: '重新编辑' })
+  assert.deepEqual(latest, { ...records[1], restored_from: records[1].id, id: latest.id, saved_at: latest.saved_at, title: '重新编辑' })
   assert.deepEqual((await read()).manual_decisions, [])
   const controls = await page.request.get(api + '/test/runtime-controls')
   assert.ok(controls.ok())

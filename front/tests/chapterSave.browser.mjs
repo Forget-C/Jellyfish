@@ -36,7 +36,8 @@ try {
   assert.equal(await raw.inputValue(), '本地改稿')
   await page.getByText('正式章节已更新', { exact: true }).waitFor({ timeout: 4000 })
   await page.getByText('查看差异', { exact: true }).click()
-  await page.getByText(/最新 · .*访客/).first().waitFor()
+  const latest = page.getByRole('region', { name: '故事身份', exact: true }).getByRole('textbox', { name: '最新' })
+  assert.match(await latest.innerText(), /访客/)
   await button('保留本地修改').click()
   await button('保存').click()
   await page.getByText('章节已保存').waitFor()
@@ -77,12 +78,19 @@ try {
   await lost
   await page.reload()
   await page.getByRole('button', { name: /新建章节/ }).click()
-  await button('续写 · 丢失创建响应').click()
-  assert.equal(await raw.inputValue(), '初稿')
-  await raw.fill('继续写')
+  // 重开先查原创建回执，核实期间的新输入仍归实际创建的章节。
+  const resume = Promise.withResolvers()
   const lookup = page.waitForRequest(request => request.url().includes('/receipts/'), { timeout: 5000 })
-  await button('创建并继续').click()
-  assert.ok((await lookup).url().endsWith('/' + posted.request_id))
+  await page.route('**/receipts/' + posted.request_id, async route => {
+    await resume.promise
+    await route.continue()
+  }, { times: 1 })
+  await button('续写 · 丢失创建响应').click()
+  try {
+    assert.ok((await lookup).url().endsWith('/' + posted.request_id))
+    assert.equal(await raw.inputValue(), '初稿')
+    await raw.fill('继续写')
+  } finally { resume.resolve() }
   await page.waitForURL('**&edit=' + posted.id)
   assert.equal(await raw.inputValue(), '继续写')
   assert.equal((await read(chapters + '/' + posted.id + '/history')).length, 1)

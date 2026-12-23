@@ -955,13 +955,6 @@ class TaskService:
             row.storyboard_interaction = {k: v for k, v in (row.storyboard_interaction or {}).items()
                                           if k not in ("source_pending", "source_delivery")}
         if error_code != "task_access_denied" and (analysis := (row.storyboard_interaction or {}).get('analysis')):
-            if row.target_type == 'storyboard_division' and 'completed' in analysis:
-                from app.models.directing import StoryboardDraft
-                metadata = row.input_snapshot['task_public_metadata']
-                await self.db.execute(update(StoryboardDraft).where(
-                    StoryboardDraft.id == metadata['draft_id'],
-                    StoryboardDraft.analysis_revision == metadata['revision']
-                ).values(adopted_understanding=analysis['completed']))
             if status == TaskStatus.failed and 'unprocessed' in analysis:
                 result = {**(result or {}), 'unprocessed': analysis['unprocessed'], 'review_pending': True}
             elif status != TaskStatus.failed:

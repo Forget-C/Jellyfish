@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-conflicts-', port: 15145, apiPort: 18145, env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
+  prefix: 'chapter-conflicts-', port: 15145, apiPort: 18145, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
       mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
       references: [{ excerpt: '他', role: '动作主体', targets: [1], certainty: '已确定',
@@ -42,6 +42,13 @@ try {
   await page.getByText('原项目不可用，请复制本机输入后返回项目列表。').waitFor({ timeout: 4000 })
   assert.equal(await raw.inputValue(), '暂留原稿。')
   assert.equal((await send()).raw_text, '林渡走来，他坐下。')
+  const projectAccess = async allowed => {
+    const response = await page.request.post(api + '/test/runtime-controls', { data: {
+      subject: ['default', 'artist'], denied_projects: allowed ? [] : ['canvas-project'],
+    } })
+    assert.ok(response.ok())
+  }
+  await projectAccess(true)
   await page.goto(url)
   await button(/早晨 · 编辑章节/).click()
   await raw.fill('本地手稿。')
@@ -59,6 +66,42 @@ try {
     assert.equal(await target.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '本地手稿。')
     assert.deepEqual(await send('/history'), before)
   }
+  // 两台设备分别暂存。核对期间对端把正式内容改回原依据，不再要求重复取舍。
+  await other.goto(url)
+  await button(/早晨 · 编辑章节/, other).click()
+  const remoteTitle = other.getByRole('textbox', { name: '章节名称', exact: true })
+  const originalBasis = (await send()).basis_version
+  await remoteTitle.fill('暂存晨景')
+  await other.getByText(/已暂存到本浏览器/).waitFor()
+  await other.reload()
+  assert.equal(await remoteTitle.inputValue(), '暂存晨景')
+  assert.equal(await raw.inputValue(), '本地手稿。')
+  assert.equal((await send()).title, '早晨')
+  const saveRemote = async () => {
+    const saved = other.waitForResponse(r => r.request().method() === 'PATCH')
+    await button('保存', other).click()
+    assert.equal((await saved).status(), 200)
+    await other.getByText('已保存', { exact: true }).first().waitFor()
+  }
+  await saveRemote()
+  await button('保存').click()
+  await check('章节名称', '早晨')
+  await projectAccess(false)
+  const denied = page.waitForResponse(r => r.url().endsWith('/chapters/conflict') && r.request().method() === 'GET')
+  await button('保留本地修改').click()
+  assert.equal((await denied).status(), 403)
+  await projectAccess(true)
+  await page.reload()
+  await check('章节名称', '早晨')
+  await remoteTitle.fill('早晨')
+  await saveRemote()
+  assert.equal((await send()).basis_version, originalBasis)
+  const history = await send('/history')
+  await button('保留本地修改').click()
+  await button('保留本地修改').waitFor({ state: 'hidden', timeout: 3000 })
+  assert.equal(await raw.inputValue(), '本地手稿。')
+  assert.deepEqual(await send('/history'), history)
+  await other.goto('about:blank')
   for (const [label, change, original] of [
     ['章节名称', { title: '夜景' }, '早晨'],
     ['精简内容', { condensed_text: '走来。' }],
@@ -175,7 +218,7 @@ try {
   assert.equal(records.length, 2)
   assert.equal(records[0].manual_decisions[0].reason, '同一人')
   assert.deepEqual(records[1].manual_decisions, [])
-  const content = ({ id, saved_at, manual_decisions, ...rest }) => rest
+  const content = ({ id, saved_at, manual_decisions, decided_by, ...rest }) => rest
   assert.deepEqual(content(records[0]), content(records[1]))
   await button('保存', writer).click()
   await check('人工决定', undefined, writer)

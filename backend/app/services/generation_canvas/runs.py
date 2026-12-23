@@ -39,7 +39,7 @@ class CanvasRuns(Protocol):
         """使用已核对的预检凭据受理单卡并记录回执。"""
         ...
 
-    async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasRunAccepted | None:
+    async def read_receipt(self, canvas_id: str, request_id: str, command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
         """由原请求标识查询回执，即使预检凭据已过期。"""
         ...
 
@@ -174,8 +174,8 @@ class _ScopedCanvasRuns:
         return CanvasRunAccepted.model_validate(await self.runtime.submit(
             canvas_id, command, operation_source=operation_source))
 
-    async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasRunAccepted | None:
-        return await self.runtime.read_receipt(canvas_id, request_id)
+    async def read_receipt(self, canvas_id: str, request_id: str, command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
+        return await self.runtime.read_receipt(canvas_id, request_id, command)
 
     async def read_task_run(self, canvas_id: str, task_id: str) -> CanvasRunRead | None:
         return await self.runtime.read_task_run(canvas_id, task_id)

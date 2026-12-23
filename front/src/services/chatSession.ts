@@ -98,6 +98,7 @@ function receiveTurn(
 export const chatClient = {
   canvasStopSnapshot: ChatService.chatCanvasStopSnapshot,
   canvasDecide: ChatService.chatCanvasDecide,
+  canvasConfirmationReceipt: ChatService.chatCanvasConfirmationReceipt,
   canvasLayout: ChatService.chatCanvasLayout,
   canvasGeneration: ChatService.chatCanvasGeneration,
   labModels: ChatService.chatLabModels,
