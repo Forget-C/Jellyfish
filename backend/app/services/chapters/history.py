@@ -19,6 +19,7 @@ from app.schemas.source_explanations import PRONOUNS, SourceExplanation
 from app.services.chapters.identity_changes import apply_changes
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.revision import relocate
+from app.services.chapters.role_changes import apply_roles
 from app.services.chapters.source_lookup import summarize
 
 
@@ -447,6 +448,8 @@ async def save(db, chapter: Chapter, update: dict, *, preview=False):
     await adopt_draft_analysis(db, update, chapter)
     apply_classifications(update, chapter)
     apply_identities(update, chapter)
+    if impact := apply_roles(update, chapter, preview):
+        return impact
     if preview and not update.get('identity_changes'):
         return dict(reason='改稿影响', evidence=[], conflicts=[], confirmation=None,
                     understanding=summarize(update.get('understanding', understanding), text) or {})
@@ -528,7 +531,7 @@ async def chapter_creation_values(db, body):
 async def preview_creation(db, body):
     """预演新章节身份调整。"""
     values = await chapter_creation_values(db, body)
-    return apply_changes(values, preview=True)
+    return apply_roles(values, preview=True) or apply_changes(values, preview=True)
 
 
 async def create(db, body):
@@ -562,6 +565,7 @@ async def create(db, body):
     if active:
         raise HTTPException(409, f'请等待{operations[active]}结束或取消生效后再创建')
     values = await chapter_creation_values(db, body)
+    apply_roles(values)
     apply_changes(values)
     values['understanding'] = summarize(values.get('understanding'), values.get('raw_text', ''))
     obj = await create_and_refresh(db, Chapter(**values))

@@ -5,6 +5,7 @@
 import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { IdentityChange } from './IdentityChange';
+import type { RoleChanges } from './RoleChanges';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -12,6 +13,7 @@ import type { SourceIdentity } from './SourceIdentity';
  * 正式保存必须核对编辑时读取的完整基线，预览仍可省略。
  */
 export type ChapterSave = {
+    role_changes?: (RoleChanges | null);
     identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);
     /**
