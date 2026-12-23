@@ -28,7 +28,7 @@ TARGET_COLUMNS = (
     select(ExperimentSession.owner_user_id).where(
         ExperimentSession.id == Task.target_id, Task.target_type == "experiment_session",
     ).correlate(Task).scalar_subquery().label("session_owner"),
-    Task.is_legacy, Task.created_at, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
+    Task.is_legacy, Task.target_removed, Task.created_at, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
 )
 _SHARED = {*SLOT_TARGETS, "directing_chapter", "directing_sequence", "directing_unit", "directing_image",
            "canvas_node", "canvas_check_report"}
@@ -54,6 +54,10 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
         owner = row.initiator_user_id == principal.user.user_id
         project = row.project_id
         legacy_admin = row.is_legacy and principal.membership.is_tenant_admin
+        if row.target_removed:
+            if legacy_admin:
+                allowed[row.id] = TaskRead.LEGACY
+            continue
         if row.target_type in SLOT_TARGETS or row.target_type in ANALYSIS_TARGETS:
             try:
                 project = await verified_task_project(db, row.id, project, "read")

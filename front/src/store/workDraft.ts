@@ -8,8 +8,9 @@ function ownerPrefix(area: DraftArea, user: CurrentUser) {
 }
 
 /** 项目、操作类型和实际对象共同定位一份工作稿，不含管理员或编辑资格。 */
-export function workDraftPrefix(area: DraftArea, user: CurrentUser, projectId: string) {
-  return ownerPrefix(area, user) + encodeURIComponent(projectId) + ':'
+export function workDraftPrefix(area: DraftArea, user: CurrentUser, projectId: string, instance?: string | null) {
+  // 新实例不承接已删除对象的暂存、关闭状态或窗口锁。升级前对象保留原键。
+  return ownerPrefix(area, user) + (instance ? 'instance:' + instance + ':' : '') + encodeURIComponent(projectId) + ':'
 }
 
 function storageFor(key: string) {

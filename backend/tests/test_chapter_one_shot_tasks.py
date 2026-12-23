@@ -2553,3 +2553,23 @@ async def test_late_division_does_not_adopt_analysis(chapter_task_client, monkey
         assert not result['candidates']
     assert current['adopted_understanding'] == original
     assert (await client.get(client.chapter_path)).json()['data']['source_classifications'] == []
+
+
+@pytest.mark.asyncio
+async def test_same_chapter_id_and_content_do_not_restore_prior_task_or_save_rights(chapter_task_client):
+    client, _ = chapter_task_client
+    path = client.chapter_path
+    first = (await client.get(path)).json()["data"]
+    route = "/api/v1/text/simplification/tasks"
+    body = {"chapter_id": first["id"], "request_id": "before-delete", "script_text": "一盏灯。"}
+    task = (await client.post(route, json=body)).json()["data"]["task_id"]
+    assert (await client.delete(path)).status_code == 200
+    creation = {key: first[key] for key in ("id", "project_id", "title", "index", "raw_text")}
+    next_chapter = await client.post("/api/v1/studio/chapters", json=creation)
+    assert next_chapter.status_code == 201, next_chapter.text
+    assert next_chapter.json()["data"]["basis_version"] != first["basis_version"]
+    late_save = {"raw_text": "旧窗口修改", "expected_basis_version": first["basis_version"], "request_id": "late"}
+    assert (await client.patch(path, json=late_save)).status_code == 409
+    assert (await client.get(f"/api/v1/film/tasks/{task}/result")).status_code == 404
+    assert (await client.post(route, json=body)).status_code == 409
+    assert (await client.post(route, json={**body, "request_id": "next"})).status_code == 201

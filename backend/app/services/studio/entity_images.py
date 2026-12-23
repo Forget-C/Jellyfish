@@ -147,6 +147,8 @@ async def delete_entity_image(
     if obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")
+    from app.services.studio.task_retirement import retire_asset_tasks
+    await retire_asset_tasks(db, normalize_entity_type(entity_type), entity_id, image_id)
     await db.delete(obj)
     await db.flush()
     await maintain_primary_image(db, spec, entity_id, None)

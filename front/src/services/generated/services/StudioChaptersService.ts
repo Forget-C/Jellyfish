@@ -27,6 +27,7 @@ import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_Tempora
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
+import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -157,15 +158,15 @@ export class StudioChaptersService {
     }
     /**
      * Check Chapter Creation
-     * 打开新建引导前核实父项目，不签发凭据，正式提交仍须重新核实。
-     * @returns ApiResponse_NoneType_ Successful Response
+     * 核实建章资格，返回区分同号项目的本机暂存范围。该标识不授予写入权限。
+     * @returns ApiResponse_Union_str__NoneType__ Successful Response
      * @throws ApiError
      */
     public static checkChapterCreation({
         projectId,
     }: {
         projectId: string,
-    }): CancelablePromise<ApiResponse_NoneType_> {
+    }): CancelablePromise<ApiResponse_Union_str__NoneType__> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/chapters/drafts/creation-access',

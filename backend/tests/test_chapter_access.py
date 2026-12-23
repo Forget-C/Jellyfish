@@ -143,3 +143,20 @@ async def test_restore_requires_current_operation_rights_and_records_the_new_sav
     assert (await api.delete(path)).status_code == 200
     assert (await api.get(draft)).status_code == 404
     assert (await api.get(path + "/receipts/restore")).json().get("data") is None
+    assert (await api.post("chapters", json=body)).status_code == 201
+    assert (await api.get(draft)).status_code == 404
+    assert (await api.get(path + "/receipts/restore")).json().get("data") is None
+
+
+async def test_recreated_project_does_not_accept_old_draft(api, members):
+    members.operate.add(None)
+    guide = "chapters/drafts/creation-access?project_id=project"
+    previous = (await api.get(guide)).json()["data"]
+    assert (await api.delete("projects/project")).status_code == 200
+    created = await api.post("projects", json={"id": "project", "name": "项目", "style": "真人都市"})
+    assert created.status_code == 201, created.text
+    current = (await api.get(guide)).json()["data"]
+    assert current and current != previous
+    body = dict(project_id="project", id=str(uuid4()), index=1, title="重新开始", project_instance_id=previous)
+    assert (await api.post("chapters", json=body)).status_code == 409
+    assert (await api.post("chapters", json={**body, "project_instance_id": current})).status_code == 201

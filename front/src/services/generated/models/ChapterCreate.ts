@@ -41,6 +41,10 @@ export type ChapterCreate = {
      * 章节状态
      */
     status?: ChapterStatus;
+    /**
+     * 打开新建稿时核实的项目实例
+     */
+    project_instance_id?: (string | null);
     role_changes?: (RoleChanges | null);
     identity_changes?: (Array<IdentityChange> | null);
     draft_analysis?: (DraftAnalysisReceipt | null);

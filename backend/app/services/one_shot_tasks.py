@@ -82,7 +82,7 @@ async def create_one_shot_task(
                 other = {'classification': 'identity_reading', 'identity_reading': 'classification'}.get(
                     request_payload.get('scope'))
         active = await db.scalars(select(Task).where(
-            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key,
+            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key, Task.target_removed.is_(False),
             Task.status.in_((TaskStatus.queued, TaskStatus.running)),
         ))
         if any(not other or row.input_snapshot.get('agent_request', {}).get('scope') != other for row in active):
@@ -113,6 +113,7 @@ async def create_one_shot_task(
     if operation.key == 'chapter_analysis':
         previous = await db.scalar(select(Task).where(
             Task.target_id == target_id, Task.target_type == target_type, Task.project_id == project_id,
+            Task.target_removed.is_(False),
             Task.kind == operation.key).order_by(Task.created_at.desc(), Task.id.desc()).limit(1)
             .with_for_update().execution_options(populate_existing=True))
         followup = (request_payload or {}).get('followup')

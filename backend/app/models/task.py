@@ -18,6 +18,8 @@ class Task(Base, TimestampMixin):
     tenant_id: Mapped[str | None] = mapped_column(String(64))
     initiator_user_id: Mapped[str | None] = mapped_column(String(64))
     operation_source: Mapped[str | None] = mapped_column(String(16))
+    # 原目标删除时在同一事务置真，同号重建不恢复关联。
+    target_removed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     # 仅升级前的任务置真，缺少可靠项目依据时限租户管理员核查。
     is_legacy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
 

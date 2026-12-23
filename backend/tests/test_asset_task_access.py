@@ -203,3 +203,28 @@ async def test_restricted_slot_cannot_probe_original_parameters(asset_api):
     assert (await client.get(url)).status_code == 200
     policy.level = ProjectAccess.NONE
     assert (await client.get(url)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_project_removal_retires_legacy_slot_without_navigation(asset_api):
+    from app.models.task import Task
+
+    client, _, sessions = asset_api
+    path = await image_path(client, "prop", "home")
+    accepted = await client.post(path, json=BODY, headers=KEY)
+    task_id = accepted.json()["data"]["task_id"]
+    async with sessions.begin() as db:
+        task = await db.get(Task, task_id)
+        task.project_id = None
+        task.is_legacy = True
+    assert (await client.delete("/api/v1/studio/projects/home")).is_success
+    client._transport.app.dependency_overrides.pop(get_permission_policy)
+    created = await client.post("/api/v1/studio/projects", json={"id": "home", "name": "家", "style": "真人都市"})
+    assert created.status_code == 201
+    from app.api.identity import current_principal
+    from app.core.identity import SingleUserIdentityProvider, TenantMembership
+    admin = await SingleUserIdentityProvider().current()
+    member = admin.model_copy(update={"membership": TenantMembership(tenant_id="default", is_tenant_admin=False)})
+    client._transport.app.dependency_overrides[current_principal] = lambda: member
+    client._transport.app.dependency_overrides[get_permission_policy] = ProjectGrant
+    assert (await client.get(f"/api/v1/film/tasks/{task_id}/status")).status_code == 404

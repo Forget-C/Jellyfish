@@ -42,6 +42,10 @@ export type ProjectRead = {
      * 聚合统计（JSON）
      */
     stats?: Record<string, any>;
+    /**
+     * 区分同号重建项目的本机暂存范围
+     */
+    draft_instance_id?: (string | null);
     facts?: (ProjectFacts | null);
     /**
      * 已保存的项目封面副本 ID
