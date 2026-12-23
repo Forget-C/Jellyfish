@@ -34,14 +34,19 @@ def test_empty_requires_unique_current_source():
             fact_stage(inputs, units, [], [], [], invalid)
 
 
+def story(text):
+    return AnalysisInput(raw_text=text, authorized=[[0, len(text)]], identities=[], explanations=[], decisions=[],
+                         classifications=[dict(start=0, end=len(text), excerpt=text, category='剧情正文')])
+
+
 def test_membership_does_not_cover_employment():
-    inputs = source()
-    unit = dict(start=0, excerpt='林渡是甲厂成员兼外聘顾问。')
+    inputs = story('林渡是甲厂成员兼外聘顾问。')
+    units = source_units(inputs)
     member = dict(start=0, end=12, code='member')
-    stage = fact_stage(inputs, [unit], [], [member], [], [])
+    stage = fact_stage(inputs, units, [], [member], [], [])
     assert stage['questions'] == [dict(start=8, excerpt='外聘顾问', need='任职关系')]
     job = dict(member, code='employed', qualifiers=dict(position='外聘顾问'))
-    assert fact_stage(inputs, [unit], [], [job], [], [])['complete']
+    assert fact_stage(inputs, units, [], [job], [], [])['complete']
 
 
 @pytest.mark.parametrize(('text', 'need'), [
@@ -52,10 +57,7 @@ def test_membership_does_not_cover_employment():
     ('没有新增线索。', None),
 ])
 def test_possible_changes_do_not_require_definite_end_or_joint_cause(text, need):
-    inputs = source()
-    inputs.raw_text = text
-    inputs.authorized = [[0, len(text)]]
-    inputs.classifications = [dict(start=0, end=len(text), excerpt=text, category='剧情正文')]
+    inputs = story(text)
     units = source_units(inputs)
     checked = [dict(units[0], reason='无新增')]
     stage = fact_stage(inputs, units, [], [], [], checked)
