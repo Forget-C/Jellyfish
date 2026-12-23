@@ -143,8 +143,12 @@ async def test_parallel_sources(studio):
     duplicate = dict(fact_id=facts[0]['id'], request_id=str(uuid4()), stance='support',
                      sources=[dict(kind='relation', request_id=b['request_id'])])
     assert (await client.post(report, json=duplicate)).status_code == 409
-    items = (await client.get(path + '/' + partner['source_id'])).json()['data']['items']
-    assert len(items) == 2 and first in items
+    for endpoint in ('source_id', 'target_id'):
+        items = (await client.get(path + '/' + partner[endpoint])).raise_for_status().json()['data']['items']
+        assert len(items) == 2 and first in items
+        assert {item['id'] for item in items} == {first['id'], a['id']}
+    undo = path.replace('story-relations', 'story-changes/undo')
+    assert (await client.get(undo)).raise_for_status().json()['data'] == []
 
 
 async def test_scoped_parallel_relations(studio):
