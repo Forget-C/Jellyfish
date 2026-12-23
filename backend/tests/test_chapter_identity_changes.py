@@ -90,3 +90,33 @@ async def test_split_moves_manual_reference_with_exact_evidence_and_keeps_name(t
         first, second = preview['understanding']['identities']
         assert first['name'] == '兄长' and not first.get('references')
         assert second['references'] == [ref]
+
+
+async def test_same_name_roles_move_together_without_coalescing(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        people = [A, B]
+        edits = {person['id']: [dict(id=person['id'] + '-r', name='旅人', scope=person['name'], reason='登场',
+                                     start=person['start'], end=person['end'], excerpt=person['excerpt'])]
+                 for person in people}
+        roles = dict(edits=edits)
+        draft = dict(source_identities=people, role_changes=roles)
+        roles['confirmation'] = (await api.post(PREVIEW, json=draft)).json()['data']['confirmation']
+        assert (await save_chapter(api, PATH, json=draft)).is_success
+        merge = dict(MERGE)
+        request = dict(identity_changes=[merge])
+        impact = (await api.post(PREVIEW, json=request)).json()['data']
+        merge['confirmation'] = impact['confirmation']
+        groups = impact['understanding']['story_roles']
+        assert list(groups) == ['a']
+        assert [role['id'] for role in groups['a']['roles']] == ['a-r', 'b-r']
+        assert (await save_chapter(api, PATH, json=request)).is_success
+        assert (await api.get(PATH)).json()['data']['understanding']['story_roles'] == groups
+
+
+async def test_merge_must_not_erase_independently_confirmed_participants(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as api:
+        shared = dict(start=4, end=5, excerpt='中', targets=['a', 'b'], reason='两人一同在场')
+        draft = dict(source_identities=[A, dict(B, references=[shared])], identity_changes=[MERGE])
+        impact = (await api.post(PREVIEW, json=draft)).json()['data']
+        assert not impact['confirmation']
+        assert impact['conflicts'][0]['reference']['excerpt'] == '中'

@@ -5,14 +5,24 @@ import json
 
 from fastapi import HTTPException
 
+from app.services.chapters.identity_merge import merge_conflicts, migrate_links
+from app.services.chapters.role_changes import assignment_options
 from app.services.chapters.source_lookup import summarize
 
 
 def merge(rows, source, target):
     """保留原称谓出处，旧名称和人工决定另随依据存档。"""
     rows.remove(source)
-    target['mentioned_only'] &= source['mentioned_only']
-    alias = {key: source[key] for key in ('start', 'end', 'excerpt')}
+    alias = anchor(source)
+    if source.get('attributes'):
+        target['attributes'] = {**source['attributes'], **target.get('attributes', {})}
+    if source['source'] == 'automatic':
+        alias.update(unit=source['unit'], conditions={})
+        target['evidence'].append(dict(anchor(source), unit=source['unit'], reason=source['reason']))
+        for field in ('evidence', 'roles', 'role_questions'):
+            target[field].extend(source[field])
+    else:
+        target['mentioned_only'] &= source['mentioned_only']
     for item in [alias, *source.get('aliases', [])]:
         if item not in target.setdefault('aliases', []):
             target['aliases'].append(item)
@@ -24,7 +34,7 @@ def remap_references(state, source, target):
     """合并后按原文位置跨身份核对排除，不能借中间身份绕过。"""
     conflicts = []
     anchors = {}
-    for item in state['identities']:
+    for item in [*state['identities'], *state.get('identity_reading', {}).get('identities', [])]:
         if item['id'] == target:
             for row in [item, *item.get('aliases', [])]:
                 anchors[position(row)] = ({target}, set())
@@ -35,7 +45,10 @@ def remap_references(state, source, target):
         seen = {}
         for ref in owner.get('references', []):
             key = ref['start'], ref['end']
-            for field in ('targets', 'excluded'):
+            if (ref.get('certainty', '已确定') == '已确定'
+                    and {source, target} <= set(ref.get('targets', []))):
+                conflicts.append(dict(reason='同一处已确定多个参与者，请先核对各自归属', reference=deepcopy(ref)))
+            for field in ('targets', 'excluded', 'candidates'):
                 if source in ref.get(field, []):
                     ref[field] = list(dict.fromkeys(target if i == source else i for i in ref[field]))
             if ref.get('certainty') == '多候选' and len(ref['targets']) == 1:
@@ -61,9 +74,12 @@ def anchor(row):
 
 def resolve(state, key):
     """首次人工调整自动发现的身份时保留该提及为身份出处。"""
-    for item in state.setdefault('identities', []):
-        if item['id'] == key:
-            return item
+    people = [*state.setdefault('identities', []), *state.get('identity_reading', {}).get('identities', [])]
+    matches = [item for item in people if item['id'] == key]
+    if len(matches) > 1:
+        raise HTTPException(422, '身份编号重复，请先核对出处')
+    if matches:
+        return matches[0]
     for mention in state.get('mentions', []):
         if mention['identity_id'] == key:
             item = dict(**anchor(mention), id=key, name=mention['name'], source='manual', mentioned_only=True)
@@ -118,10 +134,10 @@ def assign_origins(state, source, target, moved):
     for mention in state.get('mentions', []):
         if mention['identity_id'] == source and (moved is None or position(mention) in moved):
             mention['identity_id'] = target
-            if mention.get('target') == source:
-                mention['target'] = target
+        if mention.get('target') == source and (moved is None or position(mention) in moved):
+            mention['target'] = target
         names.append((mention, mention['identity_id'], mention['name']))
-    for item in state['identities']:
+    for item in [*state['identities'], *state.get('identity_reading', {}).get('identities', [])]:
         for row in [item, *item.get('aliases', [])]:
             names.append((row, item['id'], item['name']))
         for ref in item.get('references', []):
@@ -133,13 +149,17 @@ def assign_origins(state, source, target, moved):
     affected = {source, target}
     for feature in state.get('features', []):
         owners = anchors.get(position(feature), set())
-        if owners & affected or feature.get('identity_id') in affected:
+        if moved is None and feature.get('identity_id') in affected:
+            feature['identity_id'] = target
+        elif owners & affected or feature.get('identity_id') in affected:
             feature['identity_id'] = next(iter(owners)) if len(owners) == 1 else None
     for event in state.get('events', []):
         for role in event.get('participants', []):
             owners = {key for row, key, name in names if role['name'] in (name, row['excerpt'])
                       and event['start'] <= row['start'] and row['end'] <= event['end']}
-            if owners & affected or role.get('identity_id') in affected:
+            if moved is None and role.get('identity_id') in affected:
+                role['identity_id'] = target
+            elif owners & affected or role.get('identity_id') in affected:
                 role['identity_id'] = next(iter(owners)) if len(owners) == 1 else None
 
 
@@ -158,21 +178,35 @@ def apply_changes(update, chapter=None, preview=False):
         old, new = change['source'], change['target']
         source, target = resolve(state, old), resolve(state, new)
         move = change.get('move')
+        if source and source['source'] == 'automatic' and move:
+            raise HTTPException(422, '请先核对自动身份拆分范围')
+        if source and target and source['source'] != target['source']:
+            raise HTTPException(422, '请分别核对人工身份与自动清单的归属')
         if not source or source == target or bool(target) == bool(move):
             raise HTTPException(422, '合并需两个不同身份，拆分需新的身份编号')
         evidence = deepcopy([source, *(move or [target])])
         for row in evidence:
             if row.get('needs_review') or text[row['start']:row['end']] != row['excerpt']:
                 raise HTTPException(422, '身份出处需要重新核对')
+        decision = dict(**change, evidence=evidence)
         if move:
             moved = split(state, source, new, move)
             conflicts = []
         else:
             moved = None
-            merge(state['identities'], source, target)
-            conflicts = remap_references(state, old, new)
+            conflicts = merge_conflicts(state, source, target)
+            groups = state.get('story_roles', {})
+            roles = [role for item in (target, source)
+                     for role in groups.get(item['id'], item).get('roles', [])]
+            before = assignment_options(state, text)
+            if confirmations := [row for row in state.get('confirmations', []) if row['owner'] in (old, new)]:
+                decision['confirmations'] = confirmations
+            roster = state['identity_reading'] if source['source'] == 'automatic' else state
+            merge(roster['identities'], source, target)
+            conflicts.extend(remap_references(state, old, new))
         assign_origins(state, old, new, moved)
-        decision = dict(**change, evidence=evidence)
+        if not move:
+            migrate_links(state, source, target, roles, before, text)
         payload = json.dumps([text, state, decisions, decision], ensure_ascii=False, sort_keys=True)
         token = sha256(payload.encode()).hexdigest()
         if preview and index == len(changes) - 1:
