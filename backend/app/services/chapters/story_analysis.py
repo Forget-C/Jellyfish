@@ -118,7 +118,9 @@ def _details(inputs, item, span):
             raise ValueError('事件叙述超出事实目标')
         if (account['viewpoint'] not in quote['excerpt'] or not covered(quote, inputs.authorized)
                 or not any(row['start'] <= quote['start'] and quote['end'] <= row['end']
-                           and row['category'] == '剧情正文' and not row.get('question')
+                           and (row['category'] == '剧情正文' or (row['category'] == '连续性说明'
+                                and row.get('scope') and item['action'] in quote['excerpt']))
+                           and not row.get('question')
                            and not row.get('needs_review') for row in inputs.classifications)):
             raise ValueError('叙述视点、范围或分类不符')
         if 'told_at' in account and account['told_at'] not in quote['excerpt']:
