@@ -153,7 +153,9 @@ class ControlledModel:
                 if 'references' in payload:
                     refs = json.loads(fixture)
                     for ref in refs:
-                        ref['targets'] = [payload['identities'][i]['id'] for i in ref['targets']]
+                        for key in ('targets', 'candidates'):
+                            if key in ref:
+                                ref[key] = [payload['identities'][i]['id'] for i in ref[key]]
                     return AIMessage(content=json.dumps(dict(references=refs)), response_metadata={'finish_reason': 'stop'})
             return AIMessage(content=os.environ['CANVAS_BROWSER_ANALYSIS'], response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':
